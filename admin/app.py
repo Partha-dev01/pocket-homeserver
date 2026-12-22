@@ -1770,6 +1770,11 @@ def _ico(name, cls=""):
             f'{_ICONS.get(name, _ICONS["gear"])}</svg>')
 
 
+def _mark(icon, kind=""):
+    """The icon in front of a heading."""
+    return f'<span class="chip {kind}">{_ico(icon)}</span>'
+
+
 # service -> (name, icon, first part of its public address, kind, what it is). Kind is "app", "base" for what all
 # apps need, or "job" for helpers without a page. A service that is missing here is shown as a job under its own name.
 SERVICES = {
@@ -2267,11 +2272,16 @@ main { padding-block:var(--s-5) var(--s-8) }
 .box { padding:var(--s-5); margin:var(--s-4) 0 }
 .box h2 { display:flex; align-items:center; gap:var(--s-3); flex-wrap:wrap; font-size:var(--fs-md) }
 .box h3 { margin:var(--s-4) 0 var(--s-2); color:var(--text-dim); font-size:var(--fs-xs); text-transform:uppercase; letter-spacing:.1em }
-.box>:first-child,.box h2+* { margin-top:0 } .box h2+* { margin-top:var(--s-3) } .box>:last-child { margin-bottom:0 }
+.box>:first-child,.box h2+*,.wrap>.box:first-child { margin-top:0 } .box h2 { margin-bottom:var(--s-3) } .box>:last-child { margin-bottom:0 }
+.box p>form,.box>form,.box p>.btn { margin:0 .35rem .45rem 0 }
 .chip { display:grid; place-items:center; flex:none; width:32px; height:32px; border-radius:var(--r-md); color:var(--accent-bright);
   background:color-mix(in srgb,var(--accent) 10%,transparent); border:1px solid color-mix(in srgb,var(--accent) 22%,transparent) }
+.chip.warn { color:var(--warning); background:color-mix(in srgb,var(--warning) 11%,transparent); border-color:color-mix(in srgb,var(--warning) 32%,transparent) }
+.chip.bad { color:var(--danger); background:color-mix(in srgb,var(--danger) 11%,transparent); border-color:color-mix(in srgb,var(--danger) 35%,transparent) }
 .chip.big { width:40px; height:40px } .chip.big .ic { width:21px; height:21px }
 .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:var(--s-4) } .grid2>* { margin:0 }
+.statgrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:var(--s-3) } .stat { padding:var(--s-3) var(--s-4); border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface) }
+.stat .lbl { color:var(--text-dim); font-size:var(--fs-xs) } .stat .val { font-size:var(--fs-lg); font-weight:700; line-height:1.3; font-variant-numeric:tabular-nums } .stat .val small { color:var(--text-dim); font-size:var(--fs-sm); font-weight:500 }
 .cardgrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr)); gap:var(--s-4) } .cardgrid>.box { margin:0 }
 .box.danger-zone { border-color:color-mix(in srgb,var(--danger) 35%,transparent);
   background:linear-gradient(180deg,color-mix(in srgb,var(--danger) 8%,transparent),transparent 60%),var(--glass-bg) }
@@ -2417,7 +2427,7 @@ main { padding-block:var(--s-5) var(--s-8) }
 .metrics { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:var(--s-2) var(--s-4); margin:0; align-items:baseline } .metrics dt { color:var(--text-dim) } .metrics dd { margin:0; font-variant-numeric:tabular-nums; overflow-wrap:anywhere }
 .bar { height:6px; margin-top:var(--s-2); border-radius:var(--r-pill); background:var(--surface-2); overflow:hidden } .bar>span { display:block; height:100%; border-radius:inherit; background:linear-gradient(90deg,var(--accent-dim),var(--accent)); transform-origin:0 50%; transition:width .5s var(--ease) }
 .bar.warn>span { background:var(--warning) } .bar.danger>span { background:var(--danger) }
-svg.spark { display:block; margin-block:var(--s-3) } svg.spark .ln { fill:none; stroke:var(--accent); stroke-width:2; stroke-linejoin:round; stroke-linecap:round; vector-effect:non-scaling-stroke } svg.spark .ar { fill:var(--accent); opacity:.12 }
+svg.spark { display:block; margin-block:var(--s-3) } svg.spark .ln { fill:none; stroke:var(--accent); stroke-width:1.5; stroke-linejoin:round; stroke-linecap:round; vector-effect:non-scaling-stroke } svg.spark .ar { fill:var(--accent); opacity:.12 }
 .flash,.warn-box { display:flow-root; padding:var(--s-3) var(--s-5); margin:0 0 var(--s-4); border-radius:var(--r-md); border:1px solid var(--border); background:var(--surface); color:var(--text) }
 .flash { animation:settle var(--dur) var(--ease) } @keyframes settle { from { opacity:0; transform:translateY(-8px) } }
 .flash.ok { border-color:color-mix(in srgb,var(--accent) 32%,transparent); background:color-mix(in srgb,var(--accent) 9%,var(--surface)) }
@@ -2440,7 +2450,7 @@ a.btn.danger { background:color-mix(in srgb,var(--danger) 9%,transparent); borde
 button.small,.btn.small { padding:.6em 1em; font-size:var(--fs-xs); color:inherit } button.small.danger { color:var(--on-danger) } a.btn.small.danger { color:var(--danger) } button.small.primary { color:var(--on-accent) } .btn.small:hover { color:var(--accent-bright) }
 button.quiet { padding:.55em .8em; border-color:transparent; background:none; color:var(--text-dim); font-size:var(--fs-xs) } button.quiet:hover { border-color:var(--border); background:var(--surface-2); color:var(--accent-bright) }
 button[disabled] { opacity:.55; cursor:default; transform:none }
-form { display:inline-block; margin:0 } form.block { display:block; margin-top:var(--s-3) }
+form { display:inline-block; max-width:100%; margin:0 } form.block { display:block; margin-top:var(--s-3) }
 input[type=password],input[type=text],input[type=search],input[type=number],input:not([type]),select,textarea { min-width:0; max-width:100%; padding:.6em .85em; margin:.15rem .3rem .15rem 0; border:1px solid var(--border); border-radius:var(--r-md);
   background:var(--bg-elev); color:var(--text); font:400 var(--fs-sm)/1.4 var(--font-sans); transition:border-color var(--dur-fast) var(--ease) }
 input::placeholder { color:var(--text-muted); opacity:1 } input:hover,select:hover { border-color:var(--scroll) } input:focus-visible,select:focus-visible,textarea:focus-visible { outline-offset:0; border-color:transparent; border-radius:var(--r-md) }
@@ -2492,7 +2502,7 @@ details>summary.small { cursor:pointer; padding:var(--s-1) 0 }
   .tiles { gap:var(--s-3) } .tile { padding:var(--s-3) } .tile .val { font-size:1.35rem } .tile .val small { display:block; margin:0; font-size:var(--fs-xs); line-height:1.4 } .tile .cap:not(.keep) :nth-child(2),.tile .cap.keep :first-child { display:none }
   .svcs { grid-template-columns:minmax(0,1fr) } .svc { min-height:62px; grid-template-columns:34px minmax(0,1fr) auto 44px } .svc .who small { display:none } .svc .act button { width:44px; height:44px; border-color:var(--glass-border) }
   .apps { grid-template-columns:1fr } .app { padding:var(--s-4) } .app .end,.ask input { min-height:44px } .ask input,.ask button,.ask[open]>summary { height:44px } .ask[open]>summary { width:44px } .ask form { right:52px } .pfail { flex-wrap:wrap; padding:var(--s-3); gap:var(--s-2) var(--s-3) } .pfail .txt { flex:1 0 calc(100% - 60px) } .pfail>a:not(.btn) { margin-left:auto; padding:var(--s-3) } .pfail>.btn { margin-left:auto } .path h2 { font-size:var(--fs-base) } .flash.row .grow { flex:1 1 10rem }
-  input[type=password],input[type=text],select { min-height:44px; font-size:1rem } .phead { margin-bottom:var(--s-5) } .foot { padding-inline:var(--s-4) } td.path { max-width:160px }
+  input[type=password],input[type=text],select { min-height:44px; font-size:1rem } .phead { margin-bottom:var(--s-5) } .foot { padding-inline:var(--s-4) } td.path { max-width:160px } .box>table,.box>form>table { display:block; overflow-x:auto }
 }
 @media (prefers-reduced-motion:reduce) { *,*::before,*::after { animation-duration:.001ms!important; animation-delay:0s!important; animation-iteration-count:1!important; transition-duration:.001ms!important } }
 """
@@ -2855,7 +2865,7 @@ def flash_msg(msg, cat="ok"):
 def action_btn(cmd, label, cls=""):
     klass = f' class="{cls}"' if cls else ""
     return (
-        '<form method=post action=/action style="display:inline">'
+        '<form method=post action=/action>'
         f'<input type=hidden name=_csrf value="{e(new_csrf())}">'
         f'<input type=hidden name=cmd value="{e(cmd)}">'
         f"<button type=submit{klass}>{e(label)}</button></form>"
@@ -3368,11 +3378,11 @@ def action():
     if spec["kind"] == "async":
         ok, logname = run_script_detached(cmd)
         log_audit("action-async", cmd=cmd, ok=ok, log=logname)
-        icon = "\U0001F7E2" if ok else "❌"
+        icon = _mark("check") if ok else _mark("cross", "bad")
         verb = "started in the background" if ok else "FAILED to launch"
         body = f"""
 <div class=box>
-<h2>{icon} {e(cmd)} {verb}</h2>
+<h2>{icon}{e(cmd)} {verb}</h2>
 <p>This runs detached from the web worker, so this page does not block on it.</p>
 <p class=small>Its output, and whether it worked, is at the end of
 <a href="/logs/adminweb-async">the log</a>. New archives appear
@@ -3385,10 +3395,10 @@ on the <a href="/backups">backups page</a> as they finish.</p>
     log_audit("action-end", cmd=cmd, rc=rc)
     if request.headers.get("Accept") == "application/json":      # the panel's own script
         return json_response({"ok": rc == 0, "out": redact_secrets(out).strip()[-1500:]})
-    icon = "✅" if rc == 0 else "❌"
+    icon = _mark("check") if rc == 0 else _mark("cross", "bad")
     body = f"""
 <div class=box>
-<h2>{icon} {e(cmd)} → exit={rc}</h2>
+<h2>{icon}{e(cmd)} → exit={rc}</h2>
 <pre>{e(redact_secrets(out))}</pre>
 <a href="/">← dashboard</a>
 </div>"""
@@ -3432,13 +3442,13 @@ def confirm_action(action_key):
         if action_key == "rotate-admin-pass":
             session["pw_id"] = _password_id()    # keep this session, end the others
         log_audit("action-end", cmd=action_key, rc=rc)
-        icon = "✅" if rc == 0 else "❌"
+        icon = _mark("check") if rc == 0 else _mark("cross", "bad")
         # This page is the only place the new password is ever shown, so it must not
         # be redacted like every other script's output.
         shown = out if action_key == "rotate-admin-pass" else redact_secrets(out)
         body = f"""
 <div class=box>
-<h2>{icon} {e(meta['title'])} → exit={rc}</h2>
+<h2>{icon}{e(meta['title'])} → exit={rc}</h2>
 <pre>{e(shown)}</pre>
 <a href="/">← dashboard</a>
 </div>"""
@@ -3453,7 +3463,7 @@ def confirm_action(action_key):
     if stage == "1":
         body = f"""
 <div class="box danger-zone">
-<h2>⚠ {e(meta['title'])} — review</h2>
+<h2>{_mark("alert", "warn")}{e(meta['title'])} — review</h2>
 <div class=warn-box>
 <strong>What this does:</strong>
 <ul>{impact_html}</ul>
@@ -3470,7 +3480,7 @@ def confirm_action(action_key):
 
     body = f"""
 <div class="box danger-zone">
-<h2>⚠ {e(meta['title'])} — final confirm</h2>
+<h2>{_mark("alert", "warn")}{e(meta['title'])} — final confirm</h2>
 <div class=warn-box>
 <p class=small><a href="{url_for('confirm_action', action_key=action_key)}">← back to impact summary</a></p>
 <p>Three inputs. All required. None can be auto-completed.</p>
@@ -3599,7 +3609,7 @@ def backups_delete():
     if stage == "1":
         body = f"""
 <div class="box danger-zone">
-<h2>⚠ Delete backup — review</h2>
+<h2>{_mark("alert", "warn")}Delete backup — review</h2>
 <div class=warn-box>
 <p><strong>File:</strong> <code>{e(bucket)}/{e(fn)}</code> — {size_mb:.1f} MB, {age_h:.1f} h old</p>
 <strong>Impact:</strong>
@@ -3619,7 +3629,7 @@ def backups_delete():
 
     body = f"""
 <div class="box danger-zone">
-<h2>⚠ Delete backup — final confirm</h2>
+<h2>{_mark("alert", "warn")}Delete backup — final confirm</h2>
 <div class=warn-box>
 <p><strong>File:</strong> <code>{e(bucket)}/{e(fn)}</code> — {size_mb:.1f} MB, {age_h:.1f} h old</p>
 <p class=small><a href="{url_for('backups_delete', bucket=bucket, file=fn)}">← back to impact summary</a></p>
@@ -4505,7 +4515,7 @@ def sites_webhook_admin(name):
         # (admin/app.py:265, confirm_action()'s POST branch above).
         body = f"""
 <div class="box">
-<h2>✅ webhook secret {'rotated' if rotate else 'generated'} for {e(name)}</h2>
+<h2>{_mark("check")}Webhook secret {'rotated' if rotate else 'generated'} for {e(name)}</h2>
 <div class=warn-box>
 <p><strong>Shown ONCE — copy it now, it will not be shown again:</strong></p>
 <pre>{e(redact_secrets(secret))}</pre>
@@ -5105,7 +5115,7 @@ def sites_delete(name):
     if stage == "1":
         body = f"""
 <div class="box danger-zone">
-<h2>⚠ Delete site — review</h2>
+<h2>{_mark("alert", "warn")}Delete site — review</h2>
 <div class=warn-box>
 <p><strong>Site:</strong> <code>{e(name)}</code> — <a href="{e(url)}" target=_blank rel=noopener>{e(url)}</a></p>
 <strong>Impact:</strong>
@@ -5123,7 +5133,7 @@ def sites_delete(name):
 
     body = f"""
 <div class="box danger-zone">
-<h2>⚠ Delete site — final confirm</h2>
+<h2>{_mark("alert", "warn")}Delete site — final confirm</h2>
 <div class=warn-box>
 <p><strong>Site:</strong> <code>{e(name)}</code> — {e(url)}</p>
 <p class=small><a href="{url_for('sites_delete', name=name)}">← back to impact summary</a></p>
@@ -5423,7 +5433,7 @@ def problems_page():
         rest = " that the panic left on" if panic_mode() else ""
         body = f"""
 {_panic_banner()}<div class=box>
-<h2>✅ no problems</h2>
+<h2>{_mark("check")}No problems</h2>
 <p>All {h['summary']['proc_total']} services{rest} are running and all
 {h['summary']['http_total']} endpoint probes{rest} are green.</p>
 <p>{action_btn("run-doctor", "run doctor", "small")}<span class=small> &nbsp;read-only preflight check</span></p>
@@ -5470,7 +5480,7 @@ def problems_page():
                      f'to its login — that is expected, not an outage.</p></div>')
 
     body = f"""
-{_panic_banner()}<div class="flash err">⚠ {len(degraded)} crash-looping · {len(down)} down · {len(http_fail)} probe failure(s)</div>
+{_panic_banner()}<div class="flash err">{len(degraded)} crash-looping · {len(down)} down · {len(http_fail)} probe failure(s)</div>
 <p>{action_btn("run-doctor", "run doctor", "small")}
 <a href="/danger" class="btn danger small">full-stack restart…</a>
 <a href="/health" class="btn small">full health →</a></p>
@@ -5616,10 +5626,10 @@ def users_op():
     log_audit("user-op-start", op=op, target=val)
     rc, out = run_user_op(script, val)
     log_audit("user-op-end", op=op, target=val, rc=rc)
-    icon = "✅" if rc == 0 else "❌"
+    icon = _mark("check") if rc == 0 else _mark("cross", "bad")
     body = f"""
 <div class=box>
-<h2>{icon} {e(op)} {e(val)} → exit={rc}</h2>
+<h2>{icon}{e(op)} {e(val)} → exit={rc}</h2>
 <pre>{e(out)}</pre>
 <p class=small>Generated passwords and invites are shown above and in the admin room history.</p>
 <a href="/users">← users</a>
@@ -6617,10 +6627,10 @@ def honeypot_act(action, ip):
         log_audit("hp-action-go", act=action, ip=ipn)
         ok, summary, detail = _hp_execute(action, ipn, actor)
         log_audit("hp-action-end", act=action, ip=ipn, ok=ok, result=summary[:200])
-        icon = "✅" if ok else "❌"
+        icon = _mark("check") if ok else _mark("cross", "bad")
         body = f"""
 <div class=box>
-<h2>{icon} {e(meta['title'])} · <span class=mono>{e(ipn)}</span></h2>
+<h2>{icon}{e(meta['title'])} · <span class=mono>{e(ipn)}</span></h2>
 <p>{e(summary)}</p>
 <p class=small style="margin-top:.9rem">
  <a href="/honeypot/ip/{e(ipn)}">‹ back to {e(ipn)}</a> &nbsp;·&nbsp;
@@ -6633,7 +6643,7 @@ def honeypot_act(action, ip):
     if stage == "1":
         body = f"""
 <div class="box danger-zone">
-<h2>⚠ {e(meta['title'])} — review &nbsp;<span class=mono>{e(ipn)}</span></h2>
+<h2>{_mark("alert", "warn")}{e(meta['title'])} — review &nbsp;<span class=mono>{e(ipn)}</span></h2>
 <div class=warn-box>
 <strong>What this does:</strong>
 <ul>{impact_html}</ul>
@@ -6652,7 +6662,7 @@ asks for a typed phrase, the literal word <code>yes</code>, and your admin passw
 
     body = f"""
 <div class="box danger-zone">
-<h2>⚠ {e(meta['title'])} — final confirm &nbsp;<span class=mono>{e(ipn)}</span></h2>
+<h2>{_mark("alert", "warn")}{e(meta['title'])} — final confirm &nbsp;<span class=mono>{e(ipn)}</span></h2>
 <div class=warn-box>
 <p class=small><a href="{url_for('honeypot_act', action=action, ip=ipn)}">← back to impact summary</a></p>
 <p>Three inputs. All required. None can be auto-completed.</p>
