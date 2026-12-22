@@ -135,11 +135,12 @@ ok "binaries in tarball: ${INNER_DAEMON}, ${INNER_CLI}"
 say "installing tailscaled + tailscale into the userland (${INSTALL_DIR})"
 in_debian "mkdir -p ${INSTALL_DIR}"
 # Extract each single binary to stdout (-O) and stream it into the userland.
+# Written next to the old file and moved over it: the old one may still be running.
 tar -xzf "${TS_LOCAL}" -O "${INNER_DAEMON}" \
-  | proot-distro login debian -- bash -lc "cat > ${TAILSCALED_BIN} && chmod +x ${TAILSCALED_BIN}" \
+  | proot-distro login debian -- bash -lc "cat > ${TAILSCALED_BIN}.new && chmod +x ${TAILSCALED_BIN}.new && mv -f ${TAILSCALED_BIN}.new ${TAILSCALED_BIN}" \
   || die "failed to copy tailscaled into the userland"
 tar -xzf "${TS_LOCAL}" -O "${INNER_CLI}" \
-  | proot-distro login debian -- bash -lc "cat > ${TAILSCALE_BIN} && chmod +x ${TAILSCALE_BIN}" \
+  | proot-distro login debian -- bash -lc "cat > ${TAILSCALE_BIN}.new && chmod +x ${TAILSCALE_BIN}.new && mv -f ${TAILSCALE_BIN}.new ${TAILSCALE_BIN}" \
   || die "failed to copy tailscale into the userland"
 
 # ── 3. Verify the binaries run inside the userland (fail-closed) ──────────────

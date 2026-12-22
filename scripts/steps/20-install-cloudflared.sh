@@ -76,7 +76,8 @@ fi
 # don't hardcode the install location. Stream the binary in over stdin.
 say "installing cloudflared into the userland (/usr/local/bin)"
 in_debian 'mkdir -p /usr/local/bin'
-proot-distro login debian -- bash -lc 'cat > /usr/local/bin/cloudflared && chmod +x /usr/local/bin/cloudflared' \
+# Written next to the old file and moved over it: the old one may still be running.
+proot-distro login debian -- bash -lc 'cat > /usr/local/bin/cloudflared.new && chmod +x /usr/local/bin/cloudflared.new && mv -f /usr/local/bin/cloudflared.new /usr/local/bin/cloudflared' \
   < "${CF_LOCAL}" || die "failed to copy cloudflared into the userland"
 
 # ── 3. Verify ────────────────────────────────────────────────────────────────

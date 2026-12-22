@@ -87,8 +87,9 @@ ok "binary in tarball: ${INNER}"
 say "installing syncthing into the userland (/usr/local/bin)"
 in_debian 'mkdir -p /usr/local/bin'
 # Extract the single binary to stdout (-O) and stream it into the userland.
+# Written next to the old file and moved over it: the old one may still be running.
 tar -xzf "${SYNCTHING_LOCAL}" -O "${INNER}" \
-  | proot-distro login debian -- bash -lc 'cat > /usr/local/bin/syncthing && chmod +x /usr/local/bin/syncthing' \
+  | proot-distro login debian -- bash -lc 'cat > /usr/local/bin/syncthing.new && chmod +x /usr/local/bin/syncthing.new && mv -f /usr/local/bin/syncthing.new /usr/local/bin/syncthing' \
   || die "failed to copy syncthing into the userland"
 
 # ── 3. Verify the binary runs inside the userland (fail-closed) ───────────────
