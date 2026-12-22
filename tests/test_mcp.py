@@ -562,3 +562,23 @@ def test_gates_off_leaves_m3_gated_tools_unregistered():
     for name in ("pocket_doctor", "pocket_problems", "pocket_audit_recent",
                  "pocket_health"):
         assert hasattr(mod, name)
+
+
+# ── backups listing: archives live in per-kind subfolders ────────────────────
+
+def test_backups_list_looks_inside_the_kind_folders(tmp_path, monkeypatch):
+    """It used to list only the top of BACKUP_DIR, so it always said
+    "no backups present" however many there were."""
+    monkeypatch.setattr(mcpmod, "BACKUP_DIR", str(tmp_path))
+    assert mcpmod.pocket_backups_list() == "no backups present"
+    for kind, name in (("db", "db-2026-01-01T04-00Z.tar.zst"),
+                       ("apps", "vaultwarden-2026-01-01T04-00Z.tar.zst.age"),
+                       ("rootfs", "rootfs-2026-01-01T04-00Z.tar.zst")):
+        (tmp_path / kind).mkdir()
+        (tmp_path / kind / name).write_text("x")
+        (tmp_path / kind / f"{name}.sha256").write_text("x")
+    rows = mcpmod.pocket_backups_list().splitlines()
+    assert [r.split("\t")[0] for r in rows] == [
+        "db/db-2026-01-01T04-00Z.tar.zst",
+        "apps/vaultwarden-2026-01-01T04-00Z.tar.zst.age",
+        "rootfs/rootfs-2026-01-01T04-00Z.tar.zst"]

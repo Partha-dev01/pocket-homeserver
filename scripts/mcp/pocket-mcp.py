@@ -851,13 +851,15 @@ def pocket_backups_list() -> str:
     _audit("pocket_backups_list")
     rows = []
     try:
-        for fn in sorted(os.listdir(BACKUP_DIR)):
-            full = os.path.join(BACKUP_DIR, fn)
-            if not os.path.isfile(full):
-                continue
-            st = os.stat(full)
-            mtime = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(st.st_mtime))
-            rows.append(f"{fn}\t{st.st_size} bytes\t{mtime}")
+        os.listdir(BACKUP_DIR)      # raises if the directory itself is missing
+        for bucket in ("db", "apps", "rootfs"):
+            d = os.path.join(BACKUP_DIR, bucket)
+            for fn in sorted(os.listdir(d)) if os.path.isdir(d) else ():
+                if not fn.endswith((".tar.zst", ".tar.zst.age")):
+                    continue
+                st = os.stat(os.path.join(d, fn))
+                mtime = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(st.st_mtime))
+                rows.append(f"{bucket}/{fn}\t{st.st_size} bytes\t{mtime}")
     except FileNotFoundError:
         return f"no backup directory at {BACKUP_DIR}"
     except Exception as ex:
