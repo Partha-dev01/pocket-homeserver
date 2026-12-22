@@ -127,10 +127,10 @@ in_debian "
   cd '${LD_DIR}'
   git -C '${LD_DIR}' checkout -q '${LINKDING_TAG}'
   # Build the frontend static bundle (Linkding ships none prebuilt in the tree).
-  if [ ! -f '${LD_DIR}/.frontend-built' ] || [ -n \"\$(git -C '${LD_DIR}' status --porcelain rollup.config.mjs package.json 2>/dev/null)\" ]; then
+  if [ \"\$(cat '${LD_DIR}/.frontend-built' 2>/dev/null)\" != '${LINKDING_TAG}' ]; then
     npm ci
     npm run build
-    : > '${LD_DIR}/.frontend-built'
+    echo '${LINKDING_TAG}' > '${LD_DIR}/.frontend-built'
   fi
   # Python venv + project install (pip, not uv — more portable). Re-runs are cheap.
   [ -x '${LD_DIR}/.venv/bin/python' ] || python3 -m venv '${LD_DIR}/.venv'

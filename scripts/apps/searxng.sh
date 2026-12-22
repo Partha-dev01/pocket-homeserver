@@ -14,7 +14,7 @@
 #   1. installs the build/runtime apt deps inside the userland (a C toolchain is
 #      needed to compile the msgspec / lxml / pybind11 wheels) plus uWSGI and its
 #      python3 plugin,
-#   2. clones SearXNG (rolling — see the pin note) into /opt/searxng and installs
+#   2. checks out SearXNG (rolling — see the pin note) at /opt/searxng and installs
 #      it editable into a venv at /opt/searxng-venv,
 #   3. generates + persists a per-deployment server.secret_key under
 #      ${DATA_DIR}/secrets/searxng.env (chmod 600; reused on re-run) and injects
@@ -42,6 +42,7 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/source-build.sh"
 
 load_env
 require_var DOMAIN   "your public domain, e.g. example.com"
@@ -55,16 +56,12 @@ require_cmd openssl
 in_debian() { proot-distro login debian -- bash -lc "$1"; }
 
 # ── Pinned source ──────────────────────────────────────────────────────────────
-# SearXNG is a ROLLING release: upstream publishes NO version tags at all (the
-# reference deployment confirmed `git ls-remote` returns zero refs/tags), so
-# `master` IS the canonical install ref — this matches SearXNG's own install
-# docs. We shallow-clone master; on upgrade just re-run (re-pulls master). For a
-# hard pin, set SEARXNG_REF to a commit SHA (the full-clone fallback below handles
-# a non-branch ref). The reference deployment's master HEAD at clone time was
-# commit e964708c (INFORMATIONAL only — not enforced). Because there is no release
-# tarball and no published sha256 for a source checkout, there is no
-# fetch_verified pin here; integrity is the git ref fetched over HTTPS from the
-# canonical repo. (Do NOT invent a version or a sha256.)
+# SearXNG is a ROLLING release: upstream publishes no version tags and no release
+# tarball, so SEARXNG_REF is a branch or, for a hard pin, a full commit SHA. A
+# re-run keeps the build it finds while SEARXNG_REF is unchanged, even if the branch
+# has moved. `scripts/ops/update.sh searxng --to master` (or a SHA) fetches again.
+# There is no sha256 for a source checkout; integrity is the ref fetched over HTTPS
+# from the canonical repo. (Do NOT invent a version or a sha256.)
 SEARXNG_REF="${SEARXNG_REF:-master}"
 SEARXNG_REPO="${SEARXNG_REPO:-https://github.com/searxng/searxng.git}"
 
@@ -107,36 +104,37 @@ else
     || die "uwsgi still missing after apt — check 'dpkg --audit' inside the userland"
 fi
 
-# ── 2. Clone the source + build the venv (editable install) ──────────────────
-# Idempotent: clone only if absent (shallow on a branch ref, with a full-clone +
-# checkout fallback for a commit-SHA pin), then create the venv + pip-install the
-# project editable if `import searx` does not yet succeed. --use-pep517
-# --no-build-isolation is intentional (per SearXNG's build template) so the
-# system toolchain + the pre-installed build deps are used for the native wheels.
-say "building SearXNG into ${SX_DIR} (git clone + venv + editable install; first run is slow)"
-in_debian "
-  set -e
-  if [ -f '${SX_DIR}/searx/webapp.py' ]; then
-    echo 'searxng source already present at ${SX_DIR}'
-  else
-    git clone --depth 1 --branch '${SEARXNG_REF}' '${SEARXNG_REPO}' '${SX_DIR}' \
-      || { rm -rf '${SX_DIR}'; git clone '${SEARXNG_REPO}' '${SX_DIR}' && git -C '${SX_DIR}' checkout '${SEARXNG_REF}'; }
-  fi
-  if [ -x '${SX_VENV}/bin/python' ] && '${SX_VENV}/bin/python' -c 'import searx' 2>/dev/null; then
-    echo 'searxng venv already provisioned (searx importable)'
-  else
+# ── 2. Build the source + venv (editable install), unless it is already built ──
+# The running version keeps serving until the new one is built; see
+# lib/source-build.sh. --use-pep517 --no-build-isolation is intentional (per
+# SearXNG's build template) so the system toolchain + the pre-installed build deps
+# are used for the native wheels.
+SX_BUILT="[ -f '${SX_DIR}/searx/webapp.py' ] && [ -x '${SX_VENV}/bin/python' ] && '${SX_VENV}/bin/python' -c 'import searx'"
+if [ "${POCKET_ROLLBACK:-}" = 1 ] && built_from "${SEARXNG_REF}" "${SX_DIR}.pocket-prev"; then
+  say "putting the previous build (${SEARXNG_REF}) back"
+  build_restore searxng "${SX_VENV}" && build_restore searxng "${SX_DIR}" \
+    || die "could not put the previous SearXNG build back"
+elif [ -z "${POCKET_REBUILD:-}" ] && built_from "${SEARXNG_REF}" "${SX_DIR}" && in_debian "${SX_BUILT}"; then
+  ok "SearXNG ${SEARXNG_REF} is already built"
+  build_forget "${SX_DIR}" "${SX_VENV}"
+else
+  say "building SearXNG ${SEARXNG_REF} (source + venv + editable install; this is slow)"
+  build_stage "${SEARXNG_REF}" "${SEARXNG_REPO}" "${SX_DIR}" "${SX_VENV}" \
+    || die "could not fetch SearXNG ${SEARXNG_REF} (a commit has to be a full SHA)"
+  in_stage "
+    set -e
     [ -x '${SX_VENV}/bin/python' ] || python3 -m venv '${SX_VENV}'
     # Build prerequisites per the official build template, then editable install.
     '${SX_VENV}/bin/pip' install -U pip setuptools wheel pyyaml msgspec typing-extensions pybind11 >/dev/null
     cd '${SX_DIR}' && '${SX_VENV}/bin/pip' install --use-pep517 --no-build-isolation -e .
-    '${SX_VENV}/bin/python' -c 'import searx'
-  fi
-" 2>&1 | grep -v 'proot warning' || die "SearXNG build failed inside the userland (see output above)"
-
-# Fail closed: the source tree + the venv interpreter must exist and import searx.
-in_debian "[ -f '${SX_DIR}/searx/webapp.py' ] && [ -x '${SX_VENV}/bin/python' ] && '${SX_VENV}/bin/python' -c 'import searx'" \
-  || die "SearXNG build incomplete (need ${SX_DIR}/searx/webapp.py + an importable searx in ${SX_VENV})"
-ok "SearXNG built at ${SX_DIR} (venv ${SX_VENV})"
+  " "${SX_DIR}" "${SX_VENV}" 2>&1 | grep -v 'proot warning' || die "SearXNG build failed inside the userland (see output above)"
+  in_stage "${SX_BUILT}" "${SX_DIR}" "${SX_VENV}" \
+    || die "SearXNG build incomplete (need searx/webapp.py + an importable searx in the venv)"
+  # The venv first: until the source tree is swapped too, a re-run builds again.
+  build_swap searxng "${SX_VENV}" && build_swap searxng "${SX_DIR}" \
+    || die "could not put the new SearXNG build in place"
+fi
+ok "SearXNG built at ${SX_DIR}: $(in_debian "git -C '${SX_DIR}' log -1 --format='%h of %cs'" 2>/dev/null || true)"
 
 # ── 3. Generate + persist the per-deployment server.secret_key ────────────────
 # SearXNG REQUIRES server.secret_key. It is a PER-DEPLOYMENT secret (not a shared

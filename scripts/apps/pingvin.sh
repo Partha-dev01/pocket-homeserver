@@ -10,8 +10,9 @@
 #
 # ⚠ FIRST RUN IS VERY SLOW: two `npm install`s + a Next.js build + a Nest build +
 # `prisma generate` on a phone can take 15–40+ minutes and is the heaviest step in
-# the whole stack. Re-runs skip the build (idempotent). The build caps the V8 heap
-# so it cannot OOM-kill the live Matrix/Caddy stack while it runs.
+# the whole stack. Re-runs skip the build unless PINGVIN_TAG changed; the running
+# version keeps serving until the new one is built (lib/source-build.sh). The build
+# caps the V8 heap so it cannot OOM-kill the live Matrix/Caddy stack while it runs.
 #
 # ⚠ SECURITY — LOOPBACK BIND PATCH (fail-closed). Upstream's backend main.ts calls
 # `app.listen(port)` with NO host argument, so NestJS/Express defaults to 0.0.0.0
@@ -36,6 +37,7 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/source-build.sh"
 
 load_env
 require_var DOMAIN         "your public domain, e.g. example.com"
@@ -63,9 +65,8 @@ in_debian() { proot-distro login debian -- bash -lc "$1"; }
 # pre/postinstall lifecycle hooks in either package.json (the build-time RCE
 # surface), deps are the stock NestJS/Next set, and the main.ts app.listen() shape
 # the loopback patch targets is intact. A full line-by-line source review of the
-# divergent fork is out of scope (as it always was for upstream). To upgrade: back
-# up the DB + ${DATA_DIR}/pingvin FIRST, then bump PINGVIN_TAG and re-run (the
-# loopback patch re-applies, fail-closed).
+# divergent fork is out of scope (as it always was for upstream). To upgrade, use
+# scripts/ops/update.sh pingvin (the loopback patch re-applies, fail-closed).
 PINGVIN_TAG="${PINGVIN_TAG:-v1.19.0}"
 PINGVIN_REPO="${PINGVIN_REPO:-https://github.com/smp46/pingvin-share-x.git}"
 
@@ -104,32 +105,34 @@ if [ -n "${node_major}" ] && [ "${node_major}" -lt 20 ] 2>/dev/null; then
   warn "  if so, install a newer Node in the userland (e.g. via NodeSource) and re-run."
 fi
 
-# ── 2. Clone the pinned upstream tag (idempotent) ────────────────────────────
-if in_debian "[ -d '${PV}/.git' ]"; then
-  say "Pingvin source already present at ${PV} (reusing the clone)"
-else
-  say "cloning Pingvin ${PINGVIN_TAG} -> ${PV}"
-  in_debian "set -e; rm -rf '${PV}'; git clone --depth 1 --branch '${PINGVIN_TAG}' '${PINGVIN_REPO}' '${PV}'" \
-    || die "git clone of Pingvin ${PINGVIN_TAG} failed"
+# ── 2. Is the pinned tag already built? ───────────────────────────────────────
+PV_BUILT="[ -f '${PV}/backend/dist/src/main.js' ] && [ -f '${PV}/frontend/.next/BUILD_ID' ] && [ -d '${PV}/frontend/.next/server' ]"
+NEED_BUILD=1
+if [ "${POCKET_ROLLBACK:-}" = 1 ] && built_from "${PINGVIN_TAG}" "${PV}.pocket-prev"; then
+  say "putting the previous build (${PINGVIN_TAG}) back"
+  build_restore pingvin "${PV}" || die "could not put the previous Pingvin build back"
+  NEED_BUILD=0
+elif [ -z "${POCKET_REBUILD:-}" ] && built_from "${PINGVIN_TAG}" "${PV}" && in_debian "${PV_BUILT}"; then
+  ok "Pingvin ${PINGVIN_TAG} is already built"
+  build_forget "${PV}"
+  NEED_BUILD=0
 fi
+
+if [ "${NEED_BUILD}" = 1 ]; then
+say "fetching the Pingvin ${PINGVIN_TAG} source"
+build_stage "${PINGVIN_TAG}" "${PINGVIN_REPO}" "${PV}" || die "could not fetch Pingvin ${PINGVIN_TAG}"
 
 # ── 3. SECURITY: bind the NestJS backend to LOOPBACK ONLY (fail-closed) ───────
 # Upstream main.ts does `app.listen(port)` (defaults to 0.0.0.0). Add a host arg so
 # it binds 127.0.0.1 (honoring BIND_HOST, exported by run.sh). If the upstream
 # app.listen() signature ever changes so the patch can't apply, ABORT rather than
 # ship a 0.0.0.0-binding (LAN-exposed) backend.
-in_debian "[ -f '${MAIN_TS}' ]" || die "missing ${MAIN_TS} after clone — cannot apply the loopback bind patch"
-if in_debian "grep -q 'BIND_HOST' '${MAIN_TS}'"; then
-  ok "main.ts loopback patch already present (backend binds 127.0.0.1)"
-else
-  say "applying main.ts loopback patch (backend -> 127.0.0.1, honors BIND_HOST)"
-  in_debian "sed -i 's#\\(parseInt(process.env.BACKEND_PORT || process.env.PORT || \"8080\"),\\)#\\1\\n    process.env.BIND_HOST || \"127.0.0.1\",#' '${MAIN_TS}'"
-  in_debian "grep -q 'BIND_HOST' '${MAIN_TS}'" \
-    || die "could not apply the main.ts loopback patch — upstream app.listen() signature changed; refusing to build a 0.0.0.0-binding backend (inspect ${MAIN_TS})"
-  # Drop any stale backend build so the patched source is recompiled.
-  in_debian "rm -rf '${PV}/backend/dist'"
-  ok "main.ts loopback patch applied + stale backend dist cleared (forces rebuild)"
-fi
+in_stage "[ -f '${MAIN_TS}' ]" "${PV}" || die "missing ${MAIN_TS} after clone — cannot apply the loopback bind patch"
+say "applying main.ts loopback patch (backend -> 127.0.0.1, honors BIND_HOST)"
+in_stage "sed -i 's#\\(parseInt(process.env.BACKEND_PORT || process.env.PORT || \"8080\"),\\)#\\1\\n    process.env.BIND_HOST || \"127.0.0.1\",#' '${MAIN_TS}'" "${PV}"
+in_stage "grep -q 'BIND_HOST' '${MAIN_TS}'" "${PV}" \
+  || die "could not apply the main.ts loopback patch — upstream app.listen() signature changed; refusing to build a 0.0.0.0-binding backend"
+ok "main.ts loopback patch applied"
 
 # ── 4. Build the frontend (Next.js) + backend (NestJS) — heavy, idempotent ────
 # proot mishandles npm cacache's concurrent atomic renames over a flaky link, so we
@@ -137,7 +140,7 @@ fi
 # the live stack), and use INCREMENTAL `npm install` (not `npm ci`, which is
 # all-or-nothing). Re-runs skip a stage whose output already exists.
 say "building Pingvin (this is the heaviest step — 15-40+ minutes on a phone; re-runs skip it)"
-in_debian "
+in_stage "
   set -e
   export NODE_OPTIONS='--max-old-space-size=1536'
   export NEXT_TELEMETRY_DISABLED=1 CI=1
@@ -170,12 +173,14 @@ in_debian "
   npx prisma generate || { echo 'FAIL: prisma generate'; exit 5; }
   if [ ! -f dist/src/main.js ]; then npm run build || { echo 'FAIL: backend build'; exit 6; }; fi
   npx tsc prisma/seed/config.seed.ts --outDir dist/prisma/seed --rootDir prisma/seed || echo 'WARN: seed tsc non-zero (often ok)'
-" 2>&1 | grep -v 'proot warning' || die "Pingvin build failed inside the userland (see output above)"
+" "${PV}" 2>&1 | grep -v 'proot warning' || die "Pingvin build failed inside the userland (see output above)"
 
 # Fail closed: both build outputs must exist.
-in_debian "[ -f '${PV}/backend/dist/src/main.js' ] && [ -f '${PV}/frontend/.next/BUILD_ID' ] && [ -d '${PV}/frontend/.next/server' ]" \
+in_stage "${PV_BUILT}" "${PV}" \
   || die "Pingvin build incomplete (need backend/dist/src/main.js + frontend/.next/{BUILD_ID,server})"
-ok "Pingvin built (frontend .next + backend dist present)"
+build_swap pingvin "${PV}" data || die "could not put the new Pingvin build in place"
+ok "Pingvin ${PINGVIN_TAG} built"
+fi
 
 # ── 5. initUser seeding guard (avoid the P2002 crash loop) ───────────────────
 # Pingvin re-creates the seed admin on EVERY boot unless exactly one admin exists;
