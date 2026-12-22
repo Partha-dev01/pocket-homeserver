@@ -282,6 +282,19 @@ def test_going_back_to_an_older_snappymail_serves_the_older_one(phone):
     assert "'1'" in index.read_text()
 
 
+# ── sign-in gateway ──────────────────────────────────────────────────────────
+
+def test_a_gateway_rerun_loads_the_new_code(phone):
+    port = free_port()
+    phone.env.update(ENABLE_AUTH_GATEWAY="true", AUTHGW_PORT=str(port))
+    (phone.state / "authgw-apt.done").write_text("")
+    phone.bash("supervise auth-gw -- sleep 300")         # stands for the version from before
+    before = phone.pid("auth-gw")
+    phone.install("steps/60-install-auth-gw.sh")
+    assert phone.pid("auth-gw") != before
+    assert urllib.request.urlopen(f"http://127.0.0.1:{port}/authgw/health", timeout=5).read() == b"ok"
+
+
 # ── vault: whose address the login limit counts ──────────────────────────────
 
 VAULT = r"""#!/usr/bin/env python3

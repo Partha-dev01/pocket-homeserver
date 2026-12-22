@@ -212,6 +212,7 @@ ok "wrote the launcher"
 # ── 5. Supervise + health-check ──────────────────────────────────────────────
 # The shared supervisor (respawn loop + identity-checked pidfile) runs the
 # launcher inside the userland with the secrets/state dir bind-mounted in.
+unsupervise auth-gw      # supervise leaves a running gateway, and its old code, alone
 supervise auth-gw -- \
   proot-distro login debian \
   --bind "${GW_DATA_HOST}:${GW_DATA_USERLAND}" \
