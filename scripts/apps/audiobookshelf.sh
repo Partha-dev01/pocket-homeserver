@@ -76,7 +76,7 @@ in_debian() { proot-distro login debian -- bash -lc "$1"; }
 # repo (do NOT invent a tarball sha — same posture as apps/pingvin.sh). To upgrade:
 # back up the DB ($HOME/.pocket/audiobookshelf) FIRST, then bump ABS_TAG and re-run
 # (the loopback assert re-applies, fail-closed).
-ABS_TAG="${ABS_TAG:-v2.35.1}"
+ABS_TAG="${ABS_TAG:-v2.38.0}"
 ABS_REPO="${ABS_REPO:-https://github.com/advplyr/audiobookshelf.git}"
 
 # ── Pinned native nunicode (unicode-FTS) SQLite extension ────────────────────
@@ -131,8 +131,9 @@ in_debian 'true' >/dev/null 2>&1 || die "proot-distro debian not reachable — i
 # ABS's client + server need Node.js + npm; node-pre-gyp pulls a glibc arm64 sqlite3
 # prebuilt, with build-essential + python3 as the compile fallback. ffmpeg/ffprobe
 # are MANDATORY for ABS (BinaryManager exits if their env vars are unset). tzdata +
-# unzip + ca-certificates + curl round it out. (Node version note: ABS expects Node
-# 20+. Debian bookworm's apt nodejs may be older; we WARN, not fail — the build will
+# unzip + ca-certificates + curl round it out. (Node version note: upstream
+# builds 2.37+ with Node 24, and 2.39+ asks for it. 2.38.0 also builds and runs with
+# Debian 13's Node 20. Debian 12's is older; we WARN, not fail — the build will
 # surface a real incompatibility loudly.)
 run_once audiobookshelf-apt -- in_debian \
   "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -153,29 +154,34 @@ FFPROBE_BIN="$(in_debian 'command -v ffprobe' 2>/dev/null | tr -d '\r' || true)"
 [ -n "${FFPROBE_BIN}" ] || die "ffprobe not found in the userland after apt install — Audiobookshelf needs it (FFPROBE_PATH); fix the apt step and re-run"
 ok "ffmpeg: ${FFMPEG_BIN}  ffprobe: ${FFPROBE_BIN} (apt; satisfies ABS's >=5.1 floor)"
 
-# ── 2. Pre-place the pinned nunicode SQLite extension (fail-closed sha256) ────
-# fetch_verified reuses a cached copy that already matches the pin and deletes +
-# aborts on any mismatch. Unzip onto ext4 (the userland rootfs) and assert the .so.
-fetch_verified "${ABS_NUSQLITE_URL}" "${ABS_NUSQLITE_ZIP}" "${ABS_NUSQLITE_SHA256}"
-say "installing the nunicode SQLite extension into the userland (${ABS_NUSQLITE_SO})"
-in_debian "mkdir -p '${ABS_NUSQLITE_DIR}'" || die "cannot create ${ABS_NUSQLITE_DIR} in the userland"
-proot-distro login debian -- bash -lc "unzip -o -j - -d '${ABS_NUSQLITE_DIR}'" < "${ABS_NUSQLITE_ZIP}" \
-  >/dev/null 2>&1 || die "failed to unzip the nunicode extension into the userland"
-# The zip may name the file libnusqlite3.so directly or carry a path; normalize.
-in_debian "[ -f '${ABS_NUSQLITE_SO}' ] || { f=\$(find '${ABS_NUSQLITE_DIR}' -name 'libnusqlite3*.so' | head -1); [ -n \"\$f\" ] && mv -f \"\$f\" '${ABS_NUSQLITE_SO}'; }"
-in_debian "[ -f '${ABS_NUSQLITE_SO}' ]" || die "libnusqlite3.so missing after unzip at ${ABS_NUSQLITE_SO}"
-ok "nunicode extension placed (${ABS_NUSQLITE_SO}; sha256-pinned ${ABS_NUSQLITE_SHA256})"
-
-# ── 3. Clone the pinned upstream tag (idempotent) ────────────────────────────
-if in_debian "[ -d '${ABS}/.git' ]"; then
-  say "Audiobookshelf source already present at ${ABS} (reusing the clone)"
+# ── 2. Clone the pinned upstream tag ─────────────────────────────────────────
+# A new ABS_TAG replaces the tree, build output included. This login has no bind
+# mounts, so the DB and the library are out of reach here. It comes before the
+# SQLite extension, which lives inside the tree.
+if in_debian "[ \"\$(git -C '${ABS}' describe --tags --exact-match 2>/dev/null)\" = '${ABS_TAG}' ]"; then
+  say "Audiobookshelf ${ABS_TAG} already present at ${ABS} (reusing the clone)"
 else
+  unsupervise audiobookshelf || true
   say "cloning Audiobookshelf ${ABS_TAG} -> ${ABS}"
   in_debian "set -e; rm -rf '${ABS}'; git clone --depth 1 --branch '${ABS_TAG}' '${ABS_REPO}' '${ABS}'" \
     || die "git clone of Audiobookshelf ${ABS_TAG} failed"
 fi
 in_debian "[ -f '${ABS}/index.js' ] && [ -d '${ABS}/client' ]" \
   || die "expected ${ABS}/index.js + ${ABS}/client after clone — upstream layout changed?"
+
+# ── 3. Pre-place the pinned nunicode SQLite extension (fail-closed sha256) ────
+# fetch_verified reuses a cached copy that already matches the pin and deletes +
+# aborts on any mismatch. Unzip onto ext4 (the userland rootfs) and assert the .so.
+fetch_verified "${ABS_NUSQLITE_URL}" "${ABS_NUSQLITE_ZIP}" "${ABS_NUSQLITE_SHA256}"
+say "installing the nunicode SQLite extension into the userland (${ABS_NUSQLITE_SO})"
+in_debian "mkdir -p '${ABS_NUSQLITE_DIR}'" || die "cannot create ${ABS_NUSQLITE_DIR} in the userland"
+# unzip can't read from standard input, so the zip needs a file of its own there.
+proot-distro login debian -- bash -lc "set -e; z='${ABS_NUSQLITE_DIR}/download.zip'; cat > \"\$z\"; unzip -o -j \"\$z\" -d '${ABS_NUSQLITE_DIR}'; rm -f \"\$z\"" < "${ABS_NUSQLITE_ZIP}" \
+  >/dev/null 2>&1 || die "failed to unzip the nunicode extension into the userland"
+# The zip may name the file libnusqlite3.so directly or carry a path; normalize.
+in_debian "[ -f '${ABS_NUSQLITE_SO}' ] || { f=\$(find '${ABS_NUSQLITE_DIR}' -name 'libnusqlite3*.so' | head -1); [ -n \"\$f\" ] && mv -f \"\$f\" '${ABS_NUSQLITE_SO}'; }"
+in_debian "[ -f '${ABS_NUSQLITE_SO}' ]" || die "libnusqlite3.so missing after unzip at ${ABS_NUSQLITE_SO}"
+ok "nunicode extension placed (${ABS_NUSQLITE_SO}; sha256-pinned ${ABS_NUSQLITE_SHA256})"
 
 # ── 4. Build the client (Nuxt) + server deps — heavy, idempotent ─────────────
 # Upstream's package.json: client build is `cd client && npm ci && npm run generate`,
@@ -216,7 +222,7 @@ in_debian "
   # server — install deps in the repo root (node-pre-gyp pulls the sqlite3 prebuilt)
   cd '${ABS}'
   if [ ! -d node_modules ]; then npm_install_retry || { echo 'FAIL: server npm install'; exit 4; }; fi
-" 2>&1 | grep -v 'proot warning' || die "Audiobookshelf build failed inside the userland (see output above)"
+" 2>&1 | { grep -v 'proot warning' || true; } || die "Audiobookshelf build failed inside the userland (see output above)"
 
 # Fail closed: both build outputs must exist.
 in_debian "[ -d '${ABS}/client/dist' ] && [ -d '${ABS}/node_modules' ] && [ -f '${ABS}/index.js' ]" \
@@ -266,7 +272,7 @@ ok "wrote ${ABS}/run.sh"
 # Guards against the 0.0.0.0 default: refuse to start unless run.sh pins HOST to
 # loopback, and refuse if it ever sets 0.0.0.0.
 say "asserting the Audiobookshelf bind is loopback (guards against the 0.0.0.0 default)"
-in_debian "grep -Eq '^[[:space:]]*export HOST=127\.0\.0\.1[[:space:]]*\$' '${ABS}/run.sh'" \
+in_debian "grep -Eq '^[[:space:]]*export HOST=127\.0\.0\.1([[:space:]]|\$)' '${ABS}/run.sh'" \
   || die "HOST is NOT pinned to 127.0.0.1 in ${ABS}/run.sh — refusing to start a LAN-exposed server"
 in_debian "grep -Eq 'HOST=0\.0\.0\.0|HOST=::' '${ABS}/run.sh'" \
   && die "Audiobookshelf run.sh binds 0.0.0.0/:: — refusing to start (check ${ABS}/run.sh)" || true
