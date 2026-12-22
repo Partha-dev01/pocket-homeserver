@@ -88,7 +88,7 @@ submission tcp://127.0.0.1:__SUBMISSION_PORT__ {
     source $(local_domains) {
         check {
             authorize_sender
-            command awk "/^[[:space:]]*$/ { exit } tolower($0) ~ /^sender[[:space:]]*:/ || (tolower($0) ~ /^from[[:space:]]*:/ && n++) { bad = 1 } END { exit bad }"
+            command /usr/bin/awk "/^[[:space:]]*$/ { exit } tolower($0) ~ /^sender[[:space:]]*:/ || (tolower($0) ~ /^from[[:space:]]*:/ && n++) { bad = 1 } END { exit bad }"
         }
         destination postmaster $(local_domains) { deliver_to &local_mailboxes }
         destination $(local_domains)            { deliver_to &local_mailboxes }

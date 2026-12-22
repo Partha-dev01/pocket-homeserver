@@ -233,6 +233,9 @@ class LoginMatrixOidcPlugin extends \RainLoop\Plugins\AbstractPlugin
 			$oActions->Logger()->Write('login-matrix-oidc: first login failed for '
 				.$sEmail.' — attempting JIT mailbox provision', \LOG_NOTICE, 'MatrixOIDC');
 			$this->ensureMailbox($oActions, $sEmail, $sPass);
+			// SnappyMail waits for a server greeting on every login, up to 5 minutes. The
+			// connection of the failed login has already had its greeting, so close it.
+			$oActions->ImapClient()->Disconnect();
 			try {
 				$oActions->LoginProcess($sEmail, new \SnappyMail\SensitiveString($sPass));
 				$oActions->Logger()->Write('login-matrix-oidc: JIT provision + login OK for '.$sEmail, \LOG_NOTICE, 'MatrixOIDC');

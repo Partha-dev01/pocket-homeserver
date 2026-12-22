@@ -339,15 +339,30 @@ def test_mail_rerun_restarts_maddy_and_hides_passwords(phone):
     assert 'entry "ingest@mail.my.example.org" "*"' in conf and not re.search(r"^[^#]*__\w+__", conf, re.M)
 
 
+# SnappyMail's IMAP client waits for a server greeting on every Connect, also on a connection
+# that is still open, where none comes. The stand-in reports that as "HANG".
 PLUGIN = r"""<?php
 namespace RainLoop\Plugins { class AbstractPlugin {} }
-namespace RainLoop { class Actions { function Logger() { return $this; } function Write() {} } }
+namespace SnappyMail { class SensitiveString { function __construct(public $s) {} } }
+namespace RainLoop { class Actions {
+    public $open = false;
+    function Logger() { return $this; } function Write() {} function WriteException() {}
+    function ImapClient() { return $this; } function Disconnect() { $this->open = false; }
+    function LoginProcess($user, $pass) {
+        if ($this->open) { echo "HANG\n"; exit; }
+        $this->open = true;
+        if (!\is_file('boxes')) throw new \Exception('AuthError');
+    }
+} }
 namespace {
 eval('?>' . str_replace(['__MADDY_DIR__', '__MADDY_CONFIG__'], [$argv[2], 'c'], file_get_contents($argv[1])));
 $create = new ReflectionMethod('LoginMatrixOidcPlugin', 'ensureMailbox');
 foreach ([['bob@mail.example.org', 'pw1'], ['bob@mail.example.org', 'pw1'], ['eve@mail.example.org', '']] as $u) {
     echo json_encode($create->invoke(new LoginMatrixOidcPlugin, new \RainLoop\Actions, ...$u)), "\n";
 }
+\unlink('users'); \unlink('boxes');
+$login = new ReflectionMethod('LoginMatrixOidcPlugin', 'loginWithProvision');
+echo json_encode($login->invoke(new LoginMatrixOidcPlugin, new \RainLoop\Actions, 'bob@mail.example.org', 'pw1')), "\n";
 }
 """
 ACCOUNTS = r"""#!/bin/sh
@@ -367,9 +382,10 @@ def test_first_webmail_sign_in_creates_the_mailbox_and_hides_its_password(tmp_pa
     (tmp_path / "maddy").chmod(0o755)
     (tmp_path / "t.php").write_text(PLUGIN)
     src = REPO_ROOT / "scripts/email/snappymail/plugins/login-matrix-oidc/index.php"
-    out = subprocess.run(["php", str(tmp_path / "t.php"), str(src), str(tmp_path)],
+    out = subprocess.run(["php", str(tmp_path / "t.php"), str(src), str(tmp_path)], cwd=tmp_path,
                          capture_output=True, text=True, timeout=60, check=True).stdout
-    assert out.split() == ["true", "false", "false"]     # new, already there, refused without a password
+    # new, already there, refused without a password; then a whole first sign-in
+    assert out.split() == ["true", "false", "false", "true"]
     log = (tmp_path / "log").read_text().splitlines()
-    assert log.count("stdin pw1") == 1 and not [x for x in log if x.startswith("argv") and "pw1" in x]
+    assert log.count("stdin pw1") == 2 and not [x for x in log if x.startswith("argv") and "pw1" in x]
     assert "eve" not in " ".join(log)

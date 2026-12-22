@@ -67,7 +67,7 @@ def mail(tmp_path_factory):
     for s in held:
         s.close()
     (root / "maddy.conf").write_text(render(root, *ports, relay.server_address[1]))
-    env = {"MADDY_CONFIG": str(root / "maddy.conf"), "PATH": "/usr/bin:/bin"}
+    env = {"MADDY_CONFIG": str(root / "maddy.conf")}      # no PATH: webmail's php-fpm runs Maddy like this
     for user in ("ingest", "admin", "alice", "bob"):
         subprocess.run([maddy, "creds", "create", user + D], input=b"pw\n", env=env, check=True, capture_output=True)
         subprocess.run([maddy, "imap-acct", "create", user + D], env=env, check=True, capture_output=True)
