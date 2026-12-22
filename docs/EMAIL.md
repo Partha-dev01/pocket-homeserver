@@ -130,7 +130,12 @@ message is lost, and only one that was being delivered at that moment can arrive
 
 - Maddy binds **loopback only**; there is no public mail listener on the phone.
 - The inject endpoint REQUIRES SMTP AUTH, closing the Android shared-loopback hole
-  (any app with the INTERNET permission can reach a localhost port).
+  (any app with the INTERNET permission can reach a localhost port). Only the drain's
+  own login may use it.
+- A mailbox can send only as **its own address**. Webmail refuses a message with
+  another member's or a role address in From, so replies to mail that landed in
+  `inbox@` or `admin@` go out as that mailbox. An app that logs in to the submission
+  port must use the address it logs in with as its sender.
 - The R2 token is **bucket-scoped, read/write only**; the Resend key is the only
   outbound credential. Both live in `0600` files and are exported into a child env —
   never on argv / `ps`.

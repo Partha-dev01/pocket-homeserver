@@ -45,6 +45,7 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/edge.sh"
 
 load_env
 
@@ -158,6 +159,9 @@ ok "Maddy state backing dir ready: ${MADDY_STATE_HOST} (bind-mounted at ${MADDY_
 # ── 3. Render maddy.conf from the template ───────────────────────────────────
 # Substitute the __PLACEHOLDER__ tokens with .env-derived values. No secrets are
 # rendered — RESEND_API_KEY stays a {env:...} reference resolved at runtime.
+# The drain's login name comes from its credential file, because that file keeps the
+# address it was created with. maddy looks it up in lower case.
+inject_user="$( [ ! -s "${INJECT_ENV}" ] || . "${INJECT_ENV}"; printf '%s' "${INJECT_USER:-ingest@${MAIL_DOMAIN}}" )"
 say "rendering ${MADDY_CONF} from the template (hostname=${MAIL_HOSTNAME}, domain=${MAIL_DOMAIN})"
 rendered="$(
   sed \
@@ -165,6 +169,7 @@ rendered="$(
     -e "s|__MAIL_DOMAIN__|${MAIL_DOMAIN}|g" \
     -e "s|__IMAP_PORT__|${MAIL_IMAP_PORT}|g" \
     -e "s|__INJECT_PORT__|${MAIL_INJECT_PORT}|g" \
+    -e "s|__INJECT_USER__|${inject_user,,}|g" \
     -e "s|__SUBMISSION_PORT__|${MAIL_SUBMISSION_PORT}|g" \
     "${CONF_TMPL}"
 )"
@@ -340,7 +345,7 @@ ok "wrote the drain launcher"
 # ── 7. Supervise Maddy (in-proot) + the drain (native) ───────────────────────
 # The shared supervisor (respawn loop + identity-checked pidfile) runs the Maddy
 # launcher inside the userland with the state dir bind-mounted in.
-supervise maddy -- \
+restart_supervised maddy -- \
   proot-distro login debian \
   --bind "${MADDY_STATE_HOST}:${MADDY_STATE_USERLAND}" \
   -- bash "${MADDY_DIR}/run-maddy.sh"
@@ -349,7 +354,7 @@ supervise maddy -- \
 # inside proot). The launcher was written + chmod 700 just above; the guard is a
 # belt-and-suspenders against a failed write.
 if [ -x "${DRAIN_LAUNCHER}" ]; then
-  supervise mail-drain -- bash "${DRAIN_LAUNCHER}"
+  restart_supervised mail-drain -- bash "${DRAIN_LAUNCHER}"
 else
   warn "drain launcher missing/not executable (${DRAIN_LAUNCHER}) — mail-drain NOT supervised; re-run this step"
 fi

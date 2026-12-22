@@ -52,15 +52,23 @@ imap tcp://127.0.0.1:__IMAP_PORT__ {
 # ---- INJECT endpoint (loopback, AUTH REQUIRED) ----
 # mail-drain.py delivers fetched INBOUND mail here. A `submission` endpoint is used
 # because it REQUIRES auth -> closes the Android shared-loopback hole (any app with
-# the INTERNET permission can reach a localhost port). We do NOT load
-# check.authorize_sender, so an authenticated client may use ANY MAIL FROM (inbound
-# mail carries the original external sender). All recipients deliver locally;
+# the INTERNET permission can reach a localhost port). All mailbox passwords are in the
+# same table, so authorize_sender lets in only the drain, with any sender: inbound mail
+# carries an external From. All recipients deliver locally;
 # submission only inserts Date/Message-ID when MISSING (real inbound mail already
 # has them -> byte-preserved bar one added Received header).
 submission tcp://127.0.0.1:__INJECT_PORT__ {
     tls off
     insecure_auth yes
     auth &local_authdb
+    check {
+        authorize_sender {
+            user_to_email static {
+                entry "__INJECT_USER__" "*"
+            }
+            check_header no
+        }
+    }
     source $(local_domains) {
         default_destination { deliver_to &local_mailboxes }
     }
@@ -70,11 +78,18 @@ submission tcp://127.0.0.1:__INJECT_PORT__ {
 }
 
 # ---- SUBMISSION for OUTBOUND mail (loopback) -> smarthost ----
+# A mailbox may send only as its own address. authorize_sender looks at the first From
+# header, and accepts a foreign one when a Sender header names the mailbox. Mail programs
+# show the From, so awk refuses a message with a Sender header or a second From.
 submission tcp://127.0.0.1:__SUBMISSION_PORT__ {
     tls off
     insecure_auth yes
     auth &local_authdb
     source $(local_domains) {
+        check {
+            authorize_sender
+            command awk "/^[[:space:]]*$/ { exit } tolower($0) ~ /^sender[[:space:]]*:/ || (tolower($0) ~ /^from[[:space:]]*:/ && n++) { bad = 1 } END { exit bad }"
+        }
         destination postmaster $(local_domains) { deliver_to &local_mailboxes }
         destination $(local_domains)            { deliver_to &local_mailboxes }
         default_destination                     { deliver_to &outbound_smarthost }
