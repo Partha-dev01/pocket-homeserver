@@ -81,7 +81,7 @@ say "installing continuwuity into the userland (/opt/conduwuit/conduwuit)"
 in_debian 'mkdir -p /opt/conduwuit'
 # Rename it into place: a running homeserver has the old file mapped, and writing
 # into that one could crash it in the middle of a database write.
-proot-distro login debian -- bash -lc 'cd /opt/conduwuit && cat > conduwuit.new && chmod +x conduwuit.new && mv -f conduwuit.new conduwuit' \
+proot-distro login debian -- bash -lc 'cat > /opt/conduwuit/conduwuit.new && chmod +x /opt/conduwuit/conduwuit.new && mv -f /opt/conduwuit/conduwuit.new /opt/conduwuit/conduwuit' \
   < "${CW_LOCAL}" || die "failed to copy the continuwuity binary into the userland"
 ver="$(in_debian '/opt/conduwuit/conduwuit --version 2>&1 | head -1' || true)"
 [ -n "${ver}" ] && ok "continuwuity: ${ver}" || die "continuwuity binary did not run inside the userland"

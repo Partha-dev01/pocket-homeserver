@@ -36,7 +36,7 @@ def box(tmp_path):
     sha = hashlib.sha256(binary).hexdigest()
     u = Userland(tmp_path, f'CW_VER="${{CW_VER:-1}}"\nCW_SHA256="${{CW_SHA256:-{sha}}}"\n', "ADMIN_PASSWORD=long-enough-pw\n")
     (u.data / "binaries").mkdir()
-    (u.data / "binaries/conduwuit-linux-arm64").write_bytes(binary)
+    (u.data / "binaries/conduwuit-linux-static-arm64").write_bytes(binary)
     for step in (u.repo / "scripts/steps").glob("*.sh"):
         if step.name not in KEEP:
             step.write_text("exit 0\n")
