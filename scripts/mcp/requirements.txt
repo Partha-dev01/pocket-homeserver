@@ -17,10 +17,9 @@
 # adequately, so re-pinning them here would just create avoidable upgrade drift.
 #
 # API NOTE for whoever writes pocket-mcp.py: with mcp 1.x the server class is
-# `FastMCP`, imported as `from mcp.server.fastmcp import FastMCP`. The unreleased
-# 2.x line RENAMES it to `MCPServer` under `mcp.server.mcpserver.*` — do NOT use
-# the 2.x symbols against this 1.28.0 pin. (See requirements rationale + the
-# API cheatsheet handed to the main loop.)
+# `FastMCP`, imported as `from mcp.server.fastmcp import FastMCP`. 2.x renames it to
+# `MCPServer` and moves its settings, so a move to 2.x means changing the server.
+# 1.x still gets security fixes.
 #
 # Termux/aarch64 caveat: `mcp` pulls `pydantic-core`, a compiled Rust extension.
 # Prefer a prebuilt aarch64 wheel; if none resolves, pip will build from source,
@@ -29,7 +28,7 @@
 
 # Official Model Context Protocol Python SDK (high-level FastMCP server +
 # stdio and Streamable-HTTP transports + JSON-RPC wire protocol).
-mcp==1.28.0
+mcp==1.30.0
 
 # ASGI server for the optional Streamable-HTTP transport (serves
 # FastMCP.streamable_http_app()). Not used in the default stdio-over-SSH path.
