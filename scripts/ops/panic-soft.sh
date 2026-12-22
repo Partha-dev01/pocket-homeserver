@@ -17,8 +17,9 @@ set -euo pipefail
 load_env
 
 warn "SOFT PANIC: stopping the Cloudflare Tunnel — public access goes OFF"
+panic_set soft          # first, so a watchdog tick can't start it again
 unsupervise cloudflared
 
 ok "SOFT PANIC done — the box is no longer reachable from the internet."
-say "Local/loopback services are still running. Recover public access with:"
+say "It stays off, across reboots too, until you start the stack yourself:"
 say "  bash ${POCKET_ROOT}/scripts/start-stack.sh"

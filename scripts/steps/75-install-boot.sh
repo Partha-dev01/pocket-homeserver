@@ -63,7 +63,7 @@ termux-wake-lock 2>/dev/null || true
 # yet at boot, so wiping is always safe.
 rm -f "${POCKET_STATE_DIR}"/*.pid 2>/dev/null || true
 sleep 10   # let Android's network settle
-exec bash "${POCKET_ROOT}/scripts/start-stack.sh" >> "${POCKET_LOG_DIR}/boot.log" 2>&1
+exec bash "${POCKET_ROOT}/scripts/start-stack.sh" --auto >> "${POCKET_LOG_DIR}/boot.log" 2>&1
 EOF
 chmod 700 "$BOOT_SCRIPT"
 ok "wrote Termux:Boot launcher → $BOOT_SCRIPT"

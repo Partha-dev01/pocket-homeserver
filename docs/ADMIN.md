@@ -81,6 +81,9 @@ audit-logged (timestamp + IP + user-agent) to `${DATA_DIR}/logs/admin-audit.log`
   still works) — fully reversible with `start-stack.sh`.
 - **Hard panic** stops the whole stack *except the panel itself*, so you can
   recover from the loopback PWA.
+- Both panics hold until you end them. The watchdog and a reboot leave them in
+  place; running `scripts/start-stack.sh` yourself, or restarting the stack from the
+  panel, brings everything back.
 - **Rotate admin password** mints a new panel password, shown once.
 - **Rotate registration token** mints a new Matrix invite token and restarts the
   homeserver. (Rotating a *Matrix admin user's* password is a future addition.)

@@ -41,13 +41,14 @@ mkdir -p "${DEST_DIR}" "${POCKET_STATE_DIR}"
 if ! (set -o noclobber; : > "${LOCK}") 2>/dev/null; then
   die "another backup appears to be in progress (lock: ${LOCK}) — aborting"
 fi
-trap 'rm -f "${LOCK}"' EXIT
+trap 'release_service matrix; rm -f "${LOCK}"' EXIT
 
 TS="$(date -u +%FT%H-%MZ)"
 DEST="${DEST_DIR}/rootfs-${TS}.tar.zst"
 
 # ── Stop the homeserver for a consistent DB inside the rootfs ─────────────────
 say "stopping the homeserver for a consistent rootfs snapshot"
+hold_service matrix
 unsupervise matrix || true
 sleep 2
 
@@ -63,13 +64,15 @@ if tar --zstd --transform "flags=rhS;s,^${rootfs_name},debian," \
 else
   rm -f "${DEST}.tmp"
   # Always try to bring the homeserver back even on failure.
-  bash "${POCKET_ROOT}/scripts/start-stack.sh" >/dev/null 2>&1 || true
+  release_service matrix
+  bash "${POCKET_ROOT}/scripts/start-stack.sh" --auto >/dev/null 2>&1 || true
   die "rootfs tar failed"
 fi
 
 # ── Bring the homeserver back up ──────────────────────────────────────────────
 say "restarting the homeserver"
-bash "${POCKET_ROOT}/scripts/start-stack.sh" >/dev/null 2>&1 || warn "homeserver restart reported a problem — check ${POCKET_LOG_DIR}/matrix.log"
+release_service matrix
+bash "${POCKET_ROOT}/scripts/start-stack.sh" --auto >/dev/null 2>&1 || warn "homeserver restart reported a problem — check ${POCKET_LOG_DIR}/matrix.log"
 
 # ── Integrity sidecar ─────────────────────────────────────────────────────────
 [ -s "${DEST}" ] || die "rootfs archive was not produced at ${DEST}"

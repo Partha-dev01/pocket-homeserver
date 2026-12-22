@@ -50,6 +50,7 @@ stop_app() {
     _supervisor_alive "$POCKET_STATE_DIR/$svc.pid" "$svc" || continue
     pid="$(cat "$POCKET_STATE_DIR/$svc.pid")"
     _BACKUP_STOPPED+=("$svc")
+    hold_service "$svc"
     unsupervise "$svc"
     # unsupervise only sends the signal. Wait for the process group to exit, so
     # nothing is still writing when the copy starts.
@@ -64,6 +65,7 @@ stop_app() {
 start_stopped_apps() {
   local svc rc=0
   for svc in ${_BACKUP_STOPPED[@]+"${_BACKUP_STOPPED[@]}"}; do
+    release_service "$svc"
     bash "${POCKET_ROOT}/scripts/ops/restart.sh" "$svc" || { warn "could not restart $svc"; rc=1; }
   done
   _BACKUP_STOPPED=()

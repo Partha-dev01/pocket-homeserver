@@ -85,7 +85,7 @@ proot-distro login debian -- bash -lc 'grep -qE "^registration_token[[:space:]]*
 # ── Restart the homeserver so the new token takes effect ──────────────────────
 say "restarting the homeserver to load the new token"
 bash "${POCKET_ROOT}/scripts/ops/restart.sh" matrix >/dev/null 2>&1 \
-  || bash "${POCKET_ROOT}/scripts/start-stack.sh" >/dev/null 2>&1 \
+  || bash "${POCKET_ROOT}/scripts/start-stack.sh" --auto >/dev/null 2>&1 \
   || warn "homeserver restart reported a problem — check ${POCKET_LOG_DIR}/matrix.log"
 
 ok "registration token rotated"

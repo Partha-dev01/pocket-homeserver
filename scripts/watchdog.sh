@@ -36,7 +36,7 @@ mkdir -p "${POCKET_LOG_DIR}" 2>/dev/null || true
 command -v termux-wake-lock >/dev/null 2>&1 && { termux-wake-lock 2>/dev/null || true; }
 
 echo "$(date -u +%FT%TZ) [watchdog] tick — running start-stack (idempotent)" >> "$LOG"
-bash "${POCKET_ROOT}/scripts/start-stack.sh" > "$LAST" 2>&1
+bash "${POCKET_ROOT}/scripts/start-stack.sh" --auto > "$LAST" 2>&1
 rc=$?
 
 # Compact summary: which services start-stack's status section reported DOWN

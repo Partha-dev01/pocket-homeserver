@@ -24,7 +24,8 @@ PRESERVE="adminweb"
 
 warn "HARD PANIC: taking the whole stack offline (admin panel preserved for recovery)"
 
-# 1) Cut public ingress first.
+# 1) Record it, so a watchdog tick can't start things again, then cut public ingress.
+panic_set hard
 unsupervise cloudflared
 
 # 2) Stop everything else still supervised, except the preserved set + cloudflared.
@@ -38,6 +39,6 @@ for pidfile in "${POCKET_STATE_DIR}"/*.pid; do
 done
 shopt -u nullglob
 
-ok "HARD PANIC done — only the admin panel survives (loopback)."
+ok "HARD PANIC done — only the admin panel survives (loopback), and it stays that way across reboots."
 say "Recover the whole stack (core + every installed app) with:"
 say "  bash ${POCKET_ROOT}/scripts/start-stack.sh"

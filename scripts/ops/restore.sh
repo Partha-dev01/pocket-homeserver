@@ -109,6 +109,7 @@ assert_tar_safe "$DB_PLAIN" || die "db tarball failed its safety scan — nothin
 
 # 1) stop supervised services (whatever is running on this host).
 say "stopping supervised services"
+hold_service _everything
 shopt -s nullglob
 for pidfile in "${POCKET_STATE_DIR}"/*.pid; do
   unsupervise "$(basename "$pidfile" .pid)" || true
@@ -158,6 +159,7 @@ ok "extraction complete"
 
 # 5) bring the stack back up (start-stack re-supervises core + every installed app).
 say "starting the stack"
+release_service _everything
 bash "${POCKET_ROOT}/scripts/start-stack.sh" || warn "stack start reported a problem — check ${POCKET_LOG_DIR}/matrix.log"
 
 echo

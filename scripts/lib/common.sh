@@ -247,6 +247,34 @@ unsupervise() {
   rm -f "$pidfile"
 }
 
+# ── Reasons to leave a service stopped ───────────────────────────────────────
+# The watchdog and the boot launcher run `start-stack.sh --auto` with nobody
+# watching, so they need to know what was stopped on purpose.
+#
+# A panic stop records itself as "soft" (tunnel off) or "hard" (everything off).
+# It holds until somebody starts the stack deliberately.
+panic_mode()  { cat "$POCKET_STATE_DIR/panic" 2>/dev/null || true; }
+panic_clear() { rm -f "$POCKET_STATE_DIR/panic"; }
+panic_set() {
+  mkdir -p "$POCKET_STATE_DIR"
+  if [ "$1" = "soft" ] && [ "$(panic_mode)" = "hard" ]; then return 0; fi
+  printf '%s\n' "$1" > "$POCKET_STATE_DIR/panic" \
+    || warn "could not record the panic — the watchdog may start services again within 15 minutes"
+}
+
+# A backup or restore holds each service it stops, so that nothing starts it while
+# its files are being copied. "_everything" holds the whole stack. The hold names
+# the script's PID and ends with it, even if Android kills the script.
+hold_service()    { mkdir -p "$POCKET_STATE_DIR"; printf '%s\n' "$$" > "$POCKET_STATE_DIR/$1.held"; }
+release_service() { rm -f "$POCKET_STATE_DIR/$1.held"; }
+is_held() {
+  local pid
+  pid="$(cat "$POCKET_STATE_DIR/$1.held" 2>/dev/null || true)"
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || return 1
+  # The PID may have been reused since; only an ops script can hold a service.
+  [ ! -r "/proc/$pid/cmdline" ] || tr '\0' ' ' < "/proc/$pid/cmdline" | grep -q 'scripts/ops/'
+}
+
 # ── Crash-loop / DEGRADED state (raised by supervise's circuit breaker) ──────
 # is_degraded NAME    — rc 0 if the service is currently flagged crash-looping.
 # degraded_info NAME  — print the marker (service/rc/fails/since) if present.

@@ -26,6 +26,12 @@ load_env
 svc="${1:-}"
 [ -n "$svc" ] || die "usage: ops/restart.sh <service>   (e.g. matrix, caddy, cloudflared, auth-gw, adminweb, linkding, …)"
 
+if is_held "$svc" || is_held _everything; then
+  die "'$svc' is stopped while a backup or restore uses its files — it starts again when that finishes"
+fi
+# Starting the tunnel by hand is what ends a soft panic.
+if [ "$svc" = "cloudflared" ] && [ "$(panic_mode)" = "soft" ]; then panic_clear; fi
+
 cmdfile="${POCKET_STATE_DIR}/${svc}.cmd"
 
 if [ -f "$cmdfile" ]; then

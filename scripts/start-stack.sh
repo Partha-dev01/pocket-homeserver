@@ -22,6 +22,10 @@
 # Idempotent: `supervise` no-ops if a service is already running. Pass --restart to
 # stop then re-start every service (a brief ingress outage while cloudflared cycles).
 #
+# --auto is for unattended runs (watchdog, boot, backups): it respects a panic stop.
+# Without it, this is a deliberate start and ends the panic. Neither starts a
+# service whose files a running backup is copying.
+#
 # The Cloudflare Tunnel token is passed to cloudflared via the TUNNEL_TOKEN
 # environment variable — NEVER on argv (it would otherwise show in /proc/*/cmdline).
 #
@@ -35,12 +39,29 @@ require_var DATA_DIR        "folder on your large volume / SD card"
 require_var CF_TUNNEL_TOKEN  "the Cloudflare Tunnel token"
 require_cmd proot-distro
 
-RESTART=0
+RESTART=0 AUTO=0
 case "${1:-}" in
   --restart) RESTART=1 ;;
+  --auto)    AUTO=1 ;;
   "") ;;
-  *) die "usage: start-stack.sh [--restart]" ;;
+  *) die "usage: start-stack.sh [--restart | --auto]" ;;
 esac
+
+if is_held _everything; then
+  if [ "${AUTO}" -eq 1 ]; then say "a restore is running — starting nothing"; exit 0; fi
+  die "a restore is running — wait for it to finish"
+fi
+[ "${AUTO}" -eq 1 ] || panic_clear
+PANIC="$(panic_mode)"
+[ -z "${PANIC}" ] || warn "${PANIC} panic is active — end it with: bash ${POCKET_ROOT}/scripts/start-stack.sh"
+
+may_start() {
+  if is_held "$1"; then say "leaving $1 stopped — a backup is copying its files"; return 1; fi
+  case "${PANIC}" in
+    soft) [ "$1" != "cloudflared" ] ;;
+    hard) [ "$1" = "adminweb" ] ;;
+  esac
+}
 
 # Acquire a wake-lock so Android doesn't doze the long-running stack (best effort).
 command -v termux-wake-lock >/dev/null 2>&1 && { termux-wake-lock 2>/dev/null || true; }
@@ -94,20 +115,20 @@ if [ "${RESTART}" -eq 1 ]; then
 fi
 
 # ── Start in dependency order (supervise no-ops if already running) ──────────
-# Stage the cloudflared token + launcher first (idempotent; picks up token changes).
-say "staging cloudflared token (0600, kept off argv)"
-stage_cloudflared || die "failed to stage the cloudflared token in the userland"
-
 say "== starting core stack =="
-supervise matrix      -- "${matrix_cmd[@]}"
-supervise caddy       -- "${caddy_cmd[@]}"
-supervise cloudflared -- "${cloudflared_cmd[@]}"
+if may_start matrix; then supervise matrix -- "${matrix_cmd[@]}"; fi
+if may_start caddy;  then supervise caddy  -- "${caddy_cmd[@]}"; fi
+if may_start cloudflared; then
+  say "staging cloudflared token (0600, kept off argv)"
+  stage_cloudflared || die "failed to stage the cloudflared token in the userland"
+  supervise cloudflared -- "${cloudflared_cmd[@]}"
+fi
 
 # ── Scheduled backup daemon (opt-in; flag-gated, NOT .cmd-driven) ─────────────
 # Controlled by ENABLE_BACKUP_DAEMON, not by a lingering .cmd, so it is supervised
 # here explicitly and skipped by the *.cmd glob below. Started after core (a
 # snapshot stops/starts the homeserver, so core should be up first).
-if [ "${ENABLE_BACKUP_DAEMON:-false}" = "true" ]; then
+if [ "${ENABLE_BACKUP_DAEMON:-false}" = "true" ] && may_start backup-daemon; then
   say "== starting scheduled backup daemon =="
   supervise backup-daemon -- bash "${POCKET_ROOT}/scripts/ops/backup-daemon.sh"
 fi
@@ -130,6 +151,7 @@ for cmdfile in "${POCKET_STATE_DIR}"/*.cmd; do
   case " matrix caddy cloudflared backup-daemon exobot-ui " in *" ${name} "*) continue ;; esac
   mapfile -t _cmd < "${cmdfile}"
   [ "${#_cmd[@]}" -gt 0 ] || { warn "empty launch command for '${name}' (${cmdfile}) — skipping"; continue; }
+  if ! may_start "${name}"; then extras=1; continue; fi
   [ "${RESTART}" -eq 1 ] && unsupervise "${name}"
   supervise "${name}" -- "${_cmd[@]}"
   extras=1

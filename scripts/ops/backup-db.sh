@@ -32,13 +32,14 @@ mkdir -p "${DEST_DIR}" "${POCKET_STATE_DIR}"
 if ! (set -o noclobber; : > "${LOCK}") 2>/dev/null; then
   die "another backup appears to be in progress (lock: ${LOCK}) — aborting"
 fi
-trap 'rm -f "${LOCK}" "${DEST_DIR}/${INFLIGHT}"' EXIT
+trap 'release_service matrix; rm -f "${LOCK}" "${DEST_DIR}/${INFLIGHT}"' EXIT
 
 TS="$(date -u +%FT%H-%MZ)"
 DEST="${DEST_DIR}/db-${TS}.tar.zst"
 
 # ── Stop the homeserver for a consistent snapshot ─────────────────────────────
 say "stopping the homeserver for a consistent DB snapshot"
+hold_service matrix
 unsupervise matrix || true
 # Give RocksDB a moment to flush + release the lock after the supervisor stop.
 sleep 2
@@ -56,7 +57,8 @@ fi
 
 # ── Bring the homeserver back up (start-stack re-supervises only what's down) ─
 say "restarting the homeserver"
-bash "${POCKET_ROOT}/scripts/start-stack.sh" >/dev/null 2>&1 || warn "homeserver restart reported a problem — check ${POCKET_LOG_DIR}/matrix.log"
+release_service matrix
+bash "${POCKET_ROOT}/scripts/start-stack.sh" --auto >/dev/null 2>&1 || warn "homeserver restart reported a problem — check ${POCKET_LOG_DIR}/matrix.log"
 
 # Fail closed: the archive must exist and be non-empty.
 [ -s "${DEST_DIR}/${INFLIGHT}" ] || die "DB archive was not produced (is the userland reachable? see ${POCKET_LOG_DIR})"
