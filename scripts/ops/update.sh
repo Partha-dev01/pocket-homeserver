@@ -45,7 +45,7 @@ reg() { U_VERVAR[$1]="$2"; U_SHAVAR[$1]="$3"; U_STEP[$1]="$4"; U_SVC[$1]="$5"; U
 reg cloudflared     CF_VER             CF_SHA256           steps/20-install-cloudflared.sh cloudflared                 binary -                     "/usr/local/bin/cloudflared --version"
 reg matrix          CW_VER             CW_SHA256           steps/40-install-matrix.sh      matrix                      schema -                     "/opt/conduwuit/conduwuit --version"
 reg element         EL_VER             EL_SHA256           steps/50-install-element.sh     -                           static -                     "cat /var/www/element/version"
-reg memos           MEMOS_VER          MEMOS_SHA256        apps/memos.sh                   memos                       app    ENABLE_MEMOS          "/opt/memos/memos --version"
+reg memos           MEMOS_VER          MEMOS_SHA256        apps/memos.sh                   memos                       app    ENABLE_MEMOS          "/opt/memos/memos version"
 reg vikunja         VIKUNJA_VERSION    VIKUNJA_SHA256      apps/vikunja.sh                 vikunja                     app    ENABLE_VIKUNJA        "/opt/vikunja/vikunja version"
 reg freshrss        FRESHRSS_VERSION   FRESHRSS_SHA256     apps/freshrss.sh                freshrss,freshrss-refresh   app    ENABLE_FRESHRSS       "grep FRESHRSS_VERSION /opt/freshrss/constants.php"
 reg ittools         ITTOOLS_VERSION    ITTOOLS_ZIP_SHA256  apps/ittools.sh                 -                           static ENABLE_ITTOOLS        -

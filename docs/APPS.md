@@ -134,9 +134,11 @@ served by a dedicated php-fpm pool via Caddy's `php_fastcgi`.
 A lightweight note / micro-blog app. A single static Go binary at `/opt/memos`,
 supervised on `127.0.0.1:9110`.
 
-- **Login:** Memos' own accounts. ⚠ **Disable open registration** in Memos'
-  settings right after you create your first user (it ships registration *on*) —
-  see the installer's closing notes.
+- **Login:** Memos' own accounts. Upstream ships with open sign-up and makes the
+  first account the admin, so on a new install the installer creates the admin from
+  `ADMIN_USER` / `ADMIN_PASSWORD` and turns sign-up off. On an install that already
+  has accounts it changes nothing, but warns while sign-up is open: switch on
+  **Disallow user registration** in Memos' settings.
 - **Data:** `${DATA_DIR}/memos` (SQLite DB + uploads); survives a rootfs rebuild.
 
 ## Vikunja — tasks / kanban / GTD (`tasks.${DOMAIN}`)

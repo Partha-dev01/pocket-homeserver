@@ -18,10 +18,11 @@
 #
 # Auth model: by DEFAULT, Memos is gated at the Cloudflare edge (Cloudflare
 # Access — configured by you in the Cloudflare dashboard, NOT in this script)
-# and Memos keeps its OWN native login. Memos ships with OPEN sign-up, so a
-# private server MUST disable public registration in Memos' settings (see the
-# closing notes). The optional Matrix-SSO gateway is an advanced add-on: a
-# commented `forward_auth` block in the vhost shows where it would hook in.
+# and Memos keeps its OWN native login. Memos ships with OPEN sign-up and makes the
+# first account its admin, so on a new install this script creates the admin from
+# ADMIN_USER / ADMIN_PASSWORD and turns sign-up off (step 7). The optional
+# Matrix-SSO gateway is an advanced add-on: a commented `forward_auth` block in the
+# vhost shows where it would hook in.
 # See docs/APP_AUTH.md.
 #
 # Memos is configured entirely by flags + env — there is no auth section in any
@@ -38,6 +39,7 @@ require_var DOMAIN   "your apex domain (DNS on Cloudflare)"
 require_var DATA_DIR "folder on your large volume / SD card"
 require_cmd proot-distro
 require_cmd curl
+require_cmd python3
 
 in_debian() { proot-distro login debian -- bash -lc "$1"; }
 
@@ -55,10 +57,14 @@ MEMOS_VER="${MEMOS_VER:-0.29.0}"
 MEMOS_SHA256="${MEMOS_SHA256:-ed8379f95250ecff330332d403182120e7498032006e1e73d91cf0f1831087be}"
 MEMOS_ARCH="arm64"
 MEMOS_TARBALL="memos_${MEMOS_VER}_linux_${MEMOS_ARCH}.tar.gz"
-MEMOS_URL="${MEMOS_URL:-https://github.com/usememos/memos/releases/download/v${MEMOS_VER}/${MEMOS_TARBALL}}"
+case "${MEMOS_VER}" in
+  0.*) MEMOS_TAG="v${MEMOS_VER}" ;;
+  *)   MEMOS_TAG="${MEMOS_VER}" ;;        # the 26.x tags have no "v"
+esac
+MEMOS_URL="${MEMOS_URL:-https://github.com/usememos/memos/releases/download/${MEMOS_TAG}/${MEMOS_TARBALL}}"
 
 # ── Service coordinates ──────────────────────────────────────────────────────
-MEMOS_PORT=9110                          # loopback bind; only Caddy reaches it
+MEMOS_PORT="${MEMOS_PORT:-9110}"         # loopback bind; only Caddy reaches it
 MEMOS_HOST="notes.${DOMAIN}"             # public hostname (via the CF Tunnel)
 INSTALL_DIR=/opt/memos                   # in userland — the binary
 BIN="${INSTALL_DIR}/memos"               # in userland — /opt/memos/memos
@@ -85,7 +91,7 @@ in_debian "mkdir -p ${INSTALL_DIR}"
 proot-distro login debian -- bash -lc "tar -xzf - -C ${INSTALL_DIR} && chmod +x ${BIN}" \
   < "${MEMOS_LOCAL}" || die "failed to extract the Memos binary into the userland"
 in_debian "[ -x ${BIN} ]" || die "Memos binary missing after extract at ${BIN}"
-ver="$(in_debian "${BIN} --version 2>&1 | head -1" || true)"
+ver="$(in_debian "${BIN} version 2>/dev/null | head -1" || true)"
 [ -n "${ver}" ] && ok "Memos: ${ver}" || die "Memos binary did not run inside the userland"
 
 # ── 3. Data dir on ext4 (SQLite + uploads) ───────────────────────────────────
@@ -187,7 +193,7 @@ supervise memos -- \
 # port. A non-200 here is a WARNING (the supervisor keeps retrying), not fatal.
 say "waiting for Memos to answer on 127.0.0.1:${MEMOS_PORT}"
 healthy=0
-for _ in $(seq 1 30); do
+for _ in $(seq 1 60); do
   if curl -fsS -m 3 "http://127.0.0.1:${MEMOS_PORT}/" >/dev/null 2>&1; then
     healthy=1; break
   fi
@@ -199,29 +205,101 @@ else
   warn "Memos not yet answering on :${MEMOS_PORT} — check ${POCKET_LOG_DIR}/memos.log (the supervisor keeps retrying)"
 fi
 
-# ── 7. Closing notes (manual Cloudflare + hardening) ─────────────────────────
+# ── 7. Create the admin and close sign-up ────────────────────────────────────
+# Only on an install without any account. An existing one is left as its owner set
+# it, but reported. The password reaches python through the environment, which
+# load_env has filled, and never through a command line.
+signup="unknown"
+if [ "${healthy}" -eq 1 ]; then
+  signup="$(python3 - "http://127.0.0.1:${MEMOS_PORT}" <<'PY'
+import json, os, sys
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+
+def call(method, path, body=None, token=""):
+    data = None if body is None else json.dumps(body).encode()
+    req = Request(sys.argv[1] + path, data, {"Content-Type": "application/json"}, method=method)
+    if token:
+        req.add_header("Authorization", "Bearer " + token)
+    with urlopen(req, timeout=20) as r:
+        return json.load(r)
+
+
+def find_api():
+    for api in ("/api/v1", "/api"):             # 0.x, 26.x
+        try:
+            call("GET", api + "/instance/profile")
+            return api
+        except (HTTPError, ValueError):
+            pass
+    sys.exit("Memos has no API that this script knows")
+
+
+def role_of_a_stranger():
+    """What signing up would give: ADMIN = no account yet, USER = open, "" = closed."""
+    try:
+        return call("POST", api + "/users?validateOnly=true", {"username": "sign-up-check", "password": "x"})["role"]
+    except HTTPError as e:
+        if e.code == 403:
+            return ""
+        raise
+
+
+try:
+    api = find_api()
+    role = role_of_a_stranger()
+    if role == "ADMIN":
+        user, password = os.environ.get("ADMIN_USER") or "admin", os.environ["ADMIN_PASSWORD"]
+        call("POST", api + "/users", {"username": user, "password": password})
+        login = {"passwordCredentials": {"username": user, "password": password}}
+        call("PATCH", api + "/instance/settings/GENERAL?updateMask=generalSetting.disallowUserRegistration",
+             {"name": "instance/settings/GENERAL", "generalSetting": {"disallowUserRegistration": True}},
+             call("POST", api + "/auth/signin", login)["accessToken"])
+        if role_of_a_stranger():
+            sys.exit("Memos accepted the setting, but sign-up is still open")
+        print("created")
+    else:
+        print("open" if role else "closed")
+except HTTPError as e:
+    sys.exit("Memos answered %d: %s" % (e.code, e.read(300).decode("utf-8", "replace")))
+except (URLError, OSError, KeyError, ValueError) as e:
+    sys.exit("Memos: %r" % (e,))
+PY
+)" || signup="unknown"
+fi
+
+case "${signup}" in
+  created) ok "Memos admin '${ADMIN_USER:-admin}' created (password from .env ADMIN_PASSWORD — change it after the first login); sign-up is closed"
+           signup_note="Sign-up is closed. As the admin, add people in Memos under Settings." ;;
+  closed)  ok "Memos sign-up is closed"
+           signup_note="Sign-up is closed. As the admin, add people in Memos under Settings." ;;
+  open)    warn "Memos sign-up is OPEN: anyone who reaches ${MEMOS_HOST} can create an account"
+           signup_note="SIGN-UP IS OPEN: anyone who reaches ${MEMOS_HOST} can create an account.
+    Unless you want that, sign in as the Memos admin and switch on
+    \"Disallow user registration\" in the Settings." ;;
+  *)       warn "could not set up the Memos admin or check sign-up. Do NOT publish ${MEMOS_HOST} yet: the first visitor could become its admin"
+           signup_note="NOT SAFE TO PUBLISH YET: the admin account and the sign-up setting could
+    not be checked. The first visitor of a new Memos becomes its admin. Run
+    scripts/apps/memos.sh again, or create your account through an SSH tunnel
+    to 127.0.0.1:${MEMOS_PORT} and disallow user registration there." ;;
+esac
+
+# ── 8. Closing notes (manual Cloudflare steps) ───────────────────────────────
 cat >&2 <<EOF
 
 $(ok "Memos installed + supervised on 127.0.0.1:${MEMOS_PORT}" 2>&1)
 
-  Manual steps to finish (in the Cloudflare dashboard):
-    1. Public hostname: add a Public Hostname in your Cloudflare Tunnel:
+  ${signup_note}
+
+  Manual steps to finish (in the Cloudflare dashboard), in this order:
+    1. Cloudflare Access: add an Access application/policy covering
+         ${MEMOS_HOST}
+       so only people you allow can reach Memos.
+    2. Public hostname: add a Public Hostname in your Cloudflare Tunnel:
          ${MEMOS_HOST}  ->  http://localhost:${CADDY_PORT}
        (the tunnel's local service is this phone's loopback Caddy edge; plain
         HTTP — the tunnel terminates public TLS).
-    2. Cloudflare Access: add an Access application/policy covering
-         ${MEMOS_HOST}
-       so only people you allow can reach Memos. By default this is the ONLY
-       gate in front of Memos.
-
-  Hardening — DISABLE OPEN REGISTRATION (do this once Memos is up):
-    Memos ships with PUBLIC sign-up ON. On a private server you MUST turn it
-    off, or anyone who reaches the page can self-register. After creating your
-    own admin account, in the Memos UI go to:
-         Settings -> System (admin)  ->  disable "Allow user signup"
-                                     (and "Disallow password auth" if you only
-                                      want SSO).
-    This is essential even with Cloudflare Access in front.
 
   If the stack is ALREADY running, reload Caddy so the new vhost goes live:
          scripts/start-stack.sh --restart
@@ -231,4 +309,4 @@ $(ok "Memos installed + supervised on 127.0.0.1:${MEMOS_PORT}" 2>&1)
   /etc/caddy/apps/memos.caddy and docs/APP_AUTH.md.
 EOF
 
-ok "apps/memos.sh done (notes.${DOMAIN} once the Cloudflare hostname + Access policy are added)"
+ok "apps/memos.sh done (notes.${DOMAIN} once the Cloudflare Access policy + hostname are added)"
