@@ -37,8 +37,8 @@ in_debian() { proot-distro login debian -- bash -lc "$1"; }
 # browser. Get the hash from the release checksums or by hashing a trusted copy:
 #   sha256sum element-vX.Y.Z.tar.gz
 # Both can also be overridden from the environment without editing this file.
-EL_VER="${EL_VER:-v1.12.15}"
-EL_SHA256="${EL_SHA256:-3a729326fe295b3631ba17bda0775db30f41a6bb0ba12a4aff4d5f488d5e91e3}"
+EL_VER="${EL_VER:-v1.12.38}"
+EL_SHA256="${EL_SHA256:-ecd24924da6c39a4d2bd73ec8855f710306435bb578705976fb8e8c8071e133c}"
 EL_URL="${EL_URL:-https://github.com/element-hq/element-web/releases/download/${EL_VER}/element-${EL_VER}.tar.gz}"
 
 CACHE_DIR="${DATA_DIR}/binaries"
