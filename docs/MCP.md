@@ -168,7 +168,7 @@ never appears in `tools/list` and a call to it is refused.
 |---|---|
 | `pocket_status` | overall stack snapshot (services, uptime, disk, memory) |
 | `pocket_health` | per-service up/down/**degraded** (pidfiles + crash-loop markers) + the 3 core HTTP probes (conduwuit, matrix-via-Caddy, admin `/login`) |
-| `pocket_list_services` | supervised services and their liveness |
+| `pocket_list_services` | supervised services and their liveness; modules that are switched off are left out here, in `pocket_health` and in `pocket_problems` |
 | `pocket_logs` | last N lines of an **allowlisted** log file, **redacted** |
 | `pocket_config` | which subsystems are enabled (`ENABLE_*` + non-secret keys; **no secrets**) |
 | `pocket_backups_list` | backups present (name / size / mtime; no contents) |

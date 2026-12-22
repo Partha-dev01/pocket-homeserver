@@ -494,7 +494,8 @@ def _supervised_services():
     """The closed-world set of currently-supervised service names, read from
     ${POCKET_STATE_DIR}/*.cmd (one file per supervised service, written by
     common.sh supervise()). This is the allowlist the `service` argument of the
-    operate tools is validated against."""
+    operate tools is validated against. A module that is switched off in .env is
+    left out, unless it is still running."""
     names = set()
     try:
         for fn in os.listdir(STATE):
@@ -502,7 +503,24 @@ def _supervised_services():
                 names.add(fn[:-len(".cmd")])
     except Exception:
         pass
-    return names
+    stopped = {n for n in names if not _service_live(n)[0]}
+    return names - _switched_off(stopped)
+
+
+def _switched_off(names):
+    """Those of `names` whose module is off, by the rule start-stack.sh uses
+    (module_off in scripts/lib/common.sh). Empty if .env can't be read."""
+    if not names:
+        return set()
+    code = ('unset ${!ENABLE_@} EXOBOT_UI MCP_TRANSPORT\n'      # only .env counts, not this server's copy
+            '. "$1/lib/common.sh"; shift; load_env\n'
+            'for n; do if module_off "$n" >/dev/null; then echo "$n"; fi; done')
+    try:
+        p = subprocess.run(["bash", "-c", code, "_", SCRIPTS, *sorted(names)], capture_output=True,
+                           text=True, timeout=15, stdin=subprocess.DEVNULL)
+        return names & set(p.stdout.split())
+    except Exception:
+        return set()
 
 
 def _service_live(name):
