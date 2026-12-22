@@ -35,8 +35,10 @@ ok "registration is closed in the homeserver config"
 
 if [ "$(register_answer)" != "403" ]; then
   say "restarting the homeserver to apply it"
-  if ! bash "${POCKET_ROOT}/scripts/ops/restart.sh" matrix >/dev/null 2>&1; then
-    warn "the homeserver was not restarted — registration is closed from its next start on"
+  if ! refused="$(bash "${POCKET_ROOT}/scripts/ops/restart.sh" matrix 2>&1)"; then
+    [ "$(register_answer)" = "000" ] \
+      || die "the homeserver still accepts new accounts: it could not be restarted, so it runs with the old setting. ${refused##*$'\n'}"
+    warn "the homeserver is not running — registration is closed from its next start on"
     exit 0
   fi
   for _ in $(seq 1 "${REGISTRATION_WAIT_SECS:-60}"); do

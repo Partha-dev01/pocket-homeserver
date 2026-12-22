@@ -8,6 +8,7 @@ import hashlib
 import shutil
 import socket
 import subprocess
+import time
 import urllib.error
 import urllib.request
 
@@ -75,6 +76,13 @@ def answer(u):
         return 0
 
 
+def wait_for(ready, seconds=10):
+    end = time.time() + seconds
+    while time.time() < end and not ready():
+        time.sleep(0.1)
+    assert ready()
+
+
 def open_registration(u):
     u.log_argv_of("sed", "awk")
     r = u.run("ops/rotate-registration-token.sh")
@@ -82,6 +90,7 @@ def open_registration(u):
     saved = (u.data / "secrets/registration-token.txt").read_text().strip()
     assert setting(u) == "true" and token(u) == saved and len(saved) == 32
     assert saved not in u.argv.read_text()                        # nor on any command line
+    wait_for(lambda: answer(u) == 401)
     return saved
 
 
@@ -123,6 +132,22 @@ def test_closing_fails_loudly_if_the_server_stays_open(box):
     open_registration(box)
     r = box.run("ops/close-registration.sh", REGISTRATION_WAIT_SECS="3")
     assert r.returncode != 0 and "still accepts" in r.stderr
+
+
+@pytest.mark.parametrize("still_running", [True, False])
+def test_closing_when_the_restart_is_refused(box, still_running):
+    """Closed in the config is only good enough if no server runs with the old one."""
+    open_registration(box)
+    if not still_running:
+        box.lib("unsupervise matrix")
+        wait_for(lambda: answer(box) == 0)
+    (box.state / "panic").write_text("hard\n")
+    r = box.run("ops/close-registration.sh")
+    assert setting(box) == "false"
+    if still_running:
+        assert r.returncode != 0 and "still accepts new accounts" in r.stderr and "panic" in r.stderr
+    else:
+        assert r.returncode == 0 and "from its next start" in r.stderr
 
 
 def test_rotate_all_does_not_reopen(box):
