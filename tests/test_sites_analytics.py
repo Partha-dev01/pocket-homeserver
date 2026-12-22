@@ -196,6 +196,7 @@ def authed():
         s["auth"] = True
         s["user"] = "admin"
         s["boot_nonce"] = appmod.BOOT_NONCE
+        s["pw_id"] = appmod._password_id()
     return c
 
 
@@ -233,4 +234,5 @@ def test_analytics_disabled_404():
         s["auth"] = True
         s["user"] = "admin"
         s["boot_nonce"] = appmod_off.BOOT_NONCE
+        s["pw_id"] = appmod_off._password_id()
     assert c.get("/sites/blog/analytics").status_code == 404

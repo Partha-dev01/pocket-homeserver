@@ -168,7 +168,7 @@ export ENABLE_RADICALE='${ENABLE_RADICALE:-false}'
 export ENABLE_TRILIUM='${ENABLE_TRILIUM:-false}'
 export ENABLE_VAULTWARDEN='${ENABLE_VAULTWARDEN:-false}'
 # Optional Cloudflare Access JWT validation (also reads \${DATA_DIR}/secrets/cf-access.env).
-export CF_ACCESS_MODE='${CF_ACCESS_MODE:-log}'
+export CF_ACCESS_MODE='${CF_ACCESS_MODE:-}'   # empty: cf-access.env decides, then 'log'
 export CF_ACCESS_TEAM_DOMAIN='${CF_ACCESS_TEAM_DOMAIN:-}'
 export CF_ACCESS_AUD='${CF_ACCESS_AUD:-}'
 cd '${ADMIN_DIR}' || exit 1
@@ -177,7 +177,6 @@ exec '${ADMIN_VENV}/bin/gunicorn' \\
   --bind '127.0.0.1:${ADMIN_PORT}' \\
   --workers 1 --threads 4 --worker-class gthread \\
   --timeout 180 --graceful-timeout 30 \\
-  --max-requests 500 --max-requests-jitter 100 \\
   --log-level info --name adminweb \\
   app:app
 LAUNCH
@@ -185,6 +184,17 @@ chmod 700 "${ADMIN_DIR}/run.sh"
 ok "wrote the launcher"
 
 # ── 5. Caddy vhost (written + validated inside the userland) ─────────────────
+# In enforce mode, also refuse requests that carry no Access token at all. The
+# panel lets those through because `ssh -L` never has one, but nothing public
+# should arrive without it. Same mode lookup as the panel: .env, then cf-access.env.
+access_mode="${CF_ACCESS_MODE:-}"
+if [ -z "$access_mode" ] && [ -f "${DATA_DIR}/secrets/cf-access.env" ]; then
+  access_mode="$(sed -n 's/^CF_ACCESS_MODE=//p' "${DATA_DIR}/secrets/cf-access.env" | tail -n1 | tr -d "\"' ")"
+fi
+ACCESS_GATE=""
+if [ "$access_mode" = "enforce" ]; then
+  ACCESS_GATE=$'\t@no_cf_jwt not header Cf-Access-Jwt-Assertion *\n\trespond @no_cf_jwt "Forbidden: Cloudflare Access required" 403\n'
+fi
 # admin.${DOMAIN} -> the loopback panel. The panel sets its own CSP + X-Frame
 # DENY, so the vhost only adds HSTS + nosniff and forwards the proxy headers the
 # panel's ProxyFix + CSRF need. Default protection is Cloudflare Access at the edge
@@ -199,6 +209,7 @@ proot-distro login debian -- bash -lc 'mkdir -p /etc/caddy/apps && cat > /etc/ca
 http://${ADMIN_VHOST_HOST}:${CADDY_PORT} {
 	bind ${CADDY_BIND}
 
+${ACCESS_GATE}
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options nosniff
@@ -208,6 +219,10 @@ http://${ADMIN_VHOST_HOST}:${CADDY_PORT} {
 	reverse_proxy 127.0.0.1:${ADMIN_PORT} {
 		header_up Host {http.request.host}
 		header_up X-Forwarded-Proto https
+		# The panel reads the last X-Forwarded-For entry. Left alone, Caddy appends
+		# the tunnel's own 127.0.0.1, so every visitor would share one login lockout
+		# and the audit log would show no real address.
+		header_up X-Forwarded-For {client_ip}
 		# C-2 (SPEC-DIFFERENTIATORS): the panel's forms site-attribution/gate
 		# headers may ONLY ever be set by the sites wildcard vhost -- strip any
 		# client-supplied value on this, the other route into the panel.

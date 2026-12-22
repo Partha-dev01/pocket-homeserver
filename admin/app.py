@@ -305,7 +305,7 @@ DANGER_META = {
         "phrase": "change admin password",
         "impact": [
             "The web admin panel login password is replaced with a fresh random one.",
-            "No server downtime; your CURRENT session stays signed in.",
+            "No server downtime; your CURRENT session stays signed in, every other one is signed out.",
             "The new password is shown ONCE on the result page — save it then.",
             "New logins require the new password.",
         ],
@@ -548,12 +548,17 @@ _MAX_LOCKOUT_S = 24 * 3600
 # X-Forwarded-For hop by COUNT, not by proxy address, so anything that could reach
 # the bind port WITHOUT traversing Caddy could supply a forged XFF to evade the
 # per-IP lockout or frame a victim IP. ProxyFix stashes the real pre-rewrite socket
-# peer in environ['werkzeug.proxy_fix.orig_remote_addr']; if that is not loopback,
+# peer in environ['werkzeug.proxy_fix.orig']; if that is not loopback,
 # the request did NOT come through Caddy and its XFF is untrustworthy.
-def _socket_peer_trusted():
+def _socket_peer():
+    """The address that really connected, before ProxyFix replaced it."""
     env = request.environ
-    peer = env.get("werkzeug.proxy_fix.orig_remote_addr") or env.get("REMOTE_ADDR")
-    return peer in ("127.0.0.1", "::1")
+    orig = env.get("werkzeug.proxy_fix.orig") or {}
+    return orig.get("REMOTE_ADDR") or env.get("REMOTE_ADDR") or "?"
+
+
+def _socket_peer_trusted():
+    return _socket_peer() in ("127.0.0.1", "::1")
 
 
 def _lockout_ip():
@@ -563,36 +568,50 @@ def _lockout_ip():
     the spoofable XFF and key on the real socket peer instead."""
     if _socket_peer_trusted():
         return request.remote_addr or "?"
-    peer = request.environ.get("werkzeug.proxy_fix.orig_remote_addr") \
-        or request.environ.get("REMOTE_ADDR") or "?"
-    return f"untrusted:{peer}"
+    return f"untrusted:{_socket_peer()}"
+
+
+def _lockout_s(count, lifetime):
+    """Seconds to wait after the last failure: none for the first four, then
+    15 minutes, doubling with each further failure up to 24 hours."""
+    if count < 5:
+        return 0
+    return min(_MAX_LOCKOUT_S, _BASE_LOCKOUT_S * 2 ** min(max(0, lifetime - 5), 10))
 
 
 def rate_limit_login(ip):
     with _FAILS_LOCK:
         c, t = _FAILS.get(ip, (0, 0))
         lifetime = _FAILS_LIFETIME.get(ip, 0)
-    if time.time() - t > _BASE_LOCKOUT_S:
-        return True
-    if c < 5:
-        return True
-    if lifetime > 5:
-        extra = min(_MAX_LOCKOUT_S, _BASE_LOCKOUT_S * (2 ** (lifetime - 5)))
-        if time.time() - t < extra:
-            return False
-    return False
+    return time.time() - t >= _lockout_s(c, lifetime)
 
 def record_fail(ip):
+    now = time.time()
     with _FAILS_LOCK:
+        # Forget addresses that have been quiet for longer than any lockout lasts.
+        for old in [k for k, (_, t) in _FAILS.items() if now - t > _MAX_LOCKOUT_S]:
+            _FAILS.pop(old, None)
+            _FAILS_LIFETIME.pop(old, None)
         c, _ = _FAILS.get(ip, (0, 0))
-        _FAILS[ip] = (c + 1, time.time())
+        _FAILS[ip] = (c + 1, now)
         _FAILS_LIFETIME[ip] = _FAILS_LIFETIME.get(ip, 0) + 1
         _save_fails_unlocked()
 
 def clear_fail(ip):
     with _FAILS_LOCK:
         _FAILS.pop(ip, None)
+        _FAILS_LIFETIME.pop(ip, None)
         _save_fails_unlocked()
+
+
+def _password_id():
+    """Changes whenever the admin password does. Kept in each session, so rotating
+    the password signs out every other session."""
+    try:
+        with open(PASSWORD_FILE, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()[:16]
+    except OSError:
+        return ""
 
 
 def login_required(f):
@@ -600,7 +619,7 @@ def login_required(f):
     def inner(*a, **kw):
         if not session.get("auth"):
             return redirect(url_for("login"))
-        if session.get("boot_nonce") != BOOT_NONCE:
+        if session.get("boot_nonce") != BOOT_NONCE or session.get("pw_id") != _password_id():
             session.clear()
             return redirect(url_for("login"))
         return f(*a, **kw)
@@ -1832,7 +1851,7 @@ def login():
             pw = request.form.get("password", "")
             if verify_password(pw):
                 session["auth"] = True; session["user"] = ADMIN_USER
-                session["boot_nonce"] = BOOT_NONCE
+                session["boot_nonce"] = BOOT_NONCE; session["pw_id"] = _password_id()
                 session.pop("csrf", None); new_csrf(); clear_fail(ip)
                 log_audit("login", ok=True)
                 return redirect(url_for("dashboard"))
@@ -2335,6 +2354,8 @@ def confirm_action(action_key):
 
         log_audit("confirm-go", target=action_key)
         rc, out = run_script(action_key)
+        if action_key == "rotate-admin-pass":
+            session["pw_id"] = _password_id()    # keep this session, end the others
         log_audit("action-end", cmd=action_key, rc=rc)
         icon = "✅" if rc == 0 else "❌"
         # This page is the only place the new password is ever shown, so it must not

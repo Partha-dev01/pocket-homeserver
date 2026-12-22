@@ -75,6 +75,51 @@ def signed_in():
         return c, s["csrf"]
 
 
+# ── login lockout ────────────────────────────────────────────────────────────
+
+def test_lockout_doubles_up_to_a_day():
+    minutes = [A._lockout_s(n, n) // 60 for n in (1, 4, 5, 6, 7, 11, 12, 5000)]
+    assert minutes == [0, 0, 15, 30, 60, 960, 1440, 1440]
+
+
+def test_backoff_outlasts_the_first_fifteen_minutes():
+    now = time.time()
+    A._FAILS["x"], A._FAILS_LIFETIME["x"] = (7, now - 16 * 60), 7
+    assert not A.rate_limit_login("x")
+    A._FAILS["x"] = (7, now - 61 * 60)
+    assert A.rate_limit_login("x")
+
+
+def test_one_visitor_cannot_lock_out_another():
+    attacker, owner = A.app.test_client(), A.app.test_client()
+    for _ in range(6):
+        login(attacker, "guess", ip="203.0.113.9")
+    assert b"too many failed" in login(attacker, "guess", ip="203.0.113.9").data
+    assert login(owner, ip="198.51.100.7").status_code == 302
+
+
+def test_signing_in_clears_the_history():
+    c = A.app.test_client()
+    for _ in range(4):
+        login(c, "typo")
+    assert login(c).status_code == 302
+    assert not A._FAILS and not A._FAILS_LIFETIME
+
+
+@pytest.mark.parametrize("peer,key", [("127.0.0.1", "192.0.2.1"),
+                                      ("203.0.113.50", "untrusted:203.0.113.50")])
+def test_only_a_loopback_peer_may_say_who_the_visitor_is(peer, key):
+    c = A.app.test_client()
+    c.environ_base["REMOTE_ADDR"] = peer
+    login(c, "guess", ip="192.0.2.1")
+    assert list(A._FAILS) == [key]
+
+
+def test_vhost_sends_the_real_client_address():
+    text = (REPO_ROOT / "scripts/steps/70-install-admin.sh").read_text(encoding="utf-8")
+    assert "header_up X-Forwarded-For {client_ip}" in text
+
+
 # ── password rotation and sessions ───────────────────────────────────────────
 
 def rotate(client, csrf, monkeypatch):
@@ -95,6 +140,15 @@ def test_other_script_output_is_still_redacted(monkeypatch):
     c, csrf = signed_in()
     monkeypatch.setattr(A, "run_script", lambda key, timeout=600: (0, "ADMIN_PASSWORD=leaked-value"))
     assert b"leaked-value" not in c.post("/action", data={"_csrf": csrf, "cmd": "run-doctor"}).data
+
+
+def test_rotation_signs_out_other_sessions_only(monkeypatch):
+    mine, csrf = signed_in()
+    stolen, _ = signed_in()
+    assert stolen.get("/tokens").status_code == 200
+    rotate(mine, csrf, monkeypatch)
+    assert mine.get("/tokens").status_code == 200
+    assert stolen.get("/tokens").status_code == 302
 
 
 # ── danger zone ──────────────────────────────────────────────────────────────

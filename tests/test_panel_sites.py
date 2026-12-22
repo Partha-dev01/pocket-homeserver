@@ -102,6 +102,7 @@ def authed(client):
         s["auth"] = True
         s["user"] = "admin"
         s["boot_nonce"] = appmod.BOOT_NONCE
+        s["pw_id"] = appmod._password_id()
         s["csrf"] = CSRF
     return client
 
