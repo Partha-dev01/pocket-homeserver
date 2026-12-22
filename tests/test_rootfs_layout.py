@@ -49,7 +49,8 @@ def test_all_three_resolvers_agree(tmp_path, existing, expected):
     assert python_rootfs("scripts/mcp/pocket-mcp.py", tmp_path) == want
 
 
-@pytest.mark.parametrize("src,dst", [(V5, V5), (LEGACY, V5), (V5, LEGACY)])
+@pytest.mark.parametrize("src,dst", [(V5, V5), (LEGACY, V5), (V5, LEGACY)],
+                         ids=["src0-v5-v5", "src1-old-v5", "src2-v5-old"])
 def test_full_backup_restores_across_layouts(tmp_path, src, dst):
     """Real backup-all.sh + restore.sh, with start-stack.sh stubbed out."""
     if subprocess.run(["bash", "-c", "command -v zstd"], capture_output=True).returncode:

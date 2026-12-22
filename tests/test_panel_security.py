@@ -185,3 +185,32 @@ def test_action_respects_feature_flags(fresh, monkeypatch, cmd, feature):
     monkeypatch.setitem(A.ENABLE, feature, True)
     assert c.post("/action", data={"_csrf": csrf, "cmd": cmd}).status_code == 200
     assert fresh == [cmd]
+
+
+# ── auth gateway: where a sign-in may send you ───────────────────────────────
+
+def _safe_next():
+    src = REPO_ROOT / "scripts/gateway/matrix-auth-gw.py"
+    fn = next(n for n in ast.parse(src.read_text(encoding="utf-8")).body
+              if isinstance(n, ast.FunctionDef) and n.name == "safe_next")
+    ns = {"urllib": urllib}
+    exec(compile(ast.Module([fn], []), str(src), "exec"), ns)
+    return ns["safe_next"]
+
+
+@pytest.mark.parametrize("query", [
+    "https://evil.example", "//evil.example", "/%5Cevil.example", "/%09/evil.example", "/%2509/evil.example",
+    "%2F%2Fevil.example", "/%0d%0aSet-Cookie:%20a=b", "/%250d%250aSet-Cookie:%20a=b", "/%0a/evil.example", ""])
+def test_sign_in_link_cannot_leave_the_site(query):
+    """Checked the way a browser reads a Location header: tabs and newlines are dropped."""
+    value = urllib.parse.parse_qs("next=" + query).get("next", ["/"])[0]
+    out = _safe_next()(value)
+    seen = "".join(c for c in out if c not in "\t\r\n").replace("\\", "/")
+    assert out.isprintable()
+    assert seen.startswith("/") and not seen.startswith("//")
+
+
+def test_sign_in_link_keeps_the_page_and_its_query():
+    page = "/search?q=a%26b&lang=en"
+    value = urllib.parse.parse_qs("next=" + urllib.parse.quote(page))["next"][0]
+    assert _safe_next()(value) == page

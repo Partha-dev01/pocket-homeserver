@@ -627,11 +627,15 @@ def matrix_login(username, password):
 
 # ---- helpers ---------------------------------------------------------------
 def safe_next(raw):
-    """Only allow same-site relative paths; reject //evil and absolute URLs."""
-    if not raw:
+    """Only allow same-site relative paths; reject //evil and absolute URLs.
+
+    `raw` is already decoded once by the caller. Do not decode it again: that
+    turned %2509 into a tab, and browsers drop tabs, so "/<tab>/evil.example"
+    became "//evil.example". Control characters would also let a link write its
+    own response headers through the Location value."""
+    if not raw or not raw.startswith("/") or raw.startswith("//"):
         return "/"
-    raw = urllib.parse.unquote(raw)
-    if not raw.startswith("/") or raw.startswith("//") or raw.startswith("/\\"):
+    if "\\" in raw or not all(0x20 <= ord(c) <= 0x7e for c in raw):
         return "/"
     return raw
 
