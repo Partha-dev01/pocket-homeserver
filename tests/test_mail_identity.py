@@ -106,3 +106,26 @@ def test_nobody_can_register_the_name_another_member_was_given(gw):
     copycat = sign_in(gw, given["preferred_username"], "app", "s2")["claims"]
     assert copycat["email"] != given["email"]
     assert copycat["preferred_username"] != given["preferred_username"]
+
+
+# ── inbound mail: which mailbox an address means ─────────────────────────────
+
+@pytest.fixture(scope="module")
+def drain():
+    return _load("mail_drain_identity", "scripts/email/mail-drain.py", {
+        "R2_ACCOUNT_ID": "x", "R2_ACCESS_KEY_ID": "x", "R2_SECRET_ACCESS_KEY": "x",
+        "MAIL_DOMAIN": "mail.example.org"})
+
+
+@pytest.mark.parametrize("to,box", [
+    ("bob", "bob"), ("Bob", "bob"), ("jane_doe", "jane_doe"), ("abuse", "admin"), ("nobody", "inbox"),
+    ("bob+by", "inbox"), ("bob_", "inbox"), ("b=ob", "inbox"), ("a+buse", "inbox"), ("", "inbox")])
+def test_mail_goes_to_the_addressed_mailbox_or_the_catch_all(drain, to, box):
+    users = {"bob", "bobby", "jane_doe", "admin"}
+    assert drain.route_rcpt(f"{to}@mail.example.org", users) == f"{box}@mail.example.org"
+
+
+def test_only_exact_addresses_count_as_mailboxes(drain, monkeypatch):
+    listed = "Bob@mail.example.org\nb=ob2@mail.example.org\nx@other.example\njane_doe@mail.example.org\n"
+    monkeypatch.setattr(drain.subprocess, "run", lambda *a, **k: type("R", (), {"stdout": listed}))
+    assert drain.maddy_users() == {"bob", "jane_doe"}

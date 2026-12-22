@@ -60,9 +60,7 @@ STATE_DIR   = os.environ.get("POCKET_STATE_DIR", os.path.join(DATA_DIR, "state")
 # IF that localpart is provisioned (listed in MAIL_USERS_FILE, optionally seeded by
 # the operator); otherwise fall back to the catch-all RCPT (inbox@). The recipient
 # comes from the CF Worker, which records message.to in the R2 object's
-# customMetadata (x-amz-meta-to on GET) — so no Worker change is needed. The
-# localpart is canonicalised consistently so the membership set + the delivered
-# mailbox name line up exactly.
+# customMetadata (x-amz-meta-to on GET) — so no Worker change is needed.
 USERS_FILE  = os.environ.get("MAIL_USERS_FILE", os.path.join(STATE_DIR, "mail-users.txt"))
 # The authoritative "which mailboxes exist" set is Maddy itself: each pass we ask
 # `maddy imap-acct list` (in the same proot the server runs in) and union it with
@@ -235,19 +233,10 @@ def unclaim(db, sha):
 
 
 # ----- multi-user routing (recipient localpart -> provisioned mailbox) -----
-_CANON_DROP = re.compile(r"[^a-z0-9._-]+")
-
-def canon_localpart(lp):
-    """Canonicalise an email localpart (lowercase, drop disallowed chars, collapse
-    runs of dots, strip leading/trailing separators). An unparseable localpart
-    returns '' so it hits the catch-all."""
-    s = _CANON_DROP.sub("", lp.lower())
-    return re.sub(r"\.{2,}", ".", s).strip(".-_")
-
 _MADDY_ADDR_RE = re.compile(r"([a-z0-9._+-]+)@" + re.escape(MAIL_DOMAIN), re.I)
 
 def maddy_users():
-    """Canonical localparts of the Maddy imapsql accounts that actually exist (the
+    """Localparts of the Maddy imapsql accounts that actually exist (the
     authoritative 'which mailboxes can receive' set — an inject-only credential
     like `ingest@` has creds but no mailbox, so it's correctly absent). Runs the
     Maddy CLI inside the same proot the server uses. Best-effort: any failure (proot
@@ -262,15 +251,13 @@ def maddy_users():
         return set()
     users = set()
     for line in out.splitlines():
-        m = _MADDY_ADDR_RE.search(line.strip())
+        m = _MADDY_ADDR_RE.fullmatch(line.strip())
         if m:
-            lp = canon_localpart(m.group(1))
-            if lp:
-                users.add(lp)
+            users.add(m.group(1).lower())
     return users
 
 def load_users():
-    """Provisioned canonical localparts. Union of the live Maddy account list (the
+    """Provisioned localparts. Union of the live Maddy account list (the
     source of truth) and the optional USERS_FILE (operator pre-seeding / back-compat).
     Re-read each pass so newly provisioned users route correctly without restarting
     the drain."""
@@ -287,20 +274,20 @@ def load_users():
 # controls. Only takes effect if the admin mailbox is actually provisioned (else
 # they fall through to the per-user / catch-all path). `admin@` itself routes
 # naturally (it's a real account).
-ADMIN_LOCALPART = canon_localpart(os.environ.get("MAIL_ADMIN_LOCALPART", "admin"))
-ROLE_ALIASES = {canon_localpart(x) for x in
-                ("postmaster", "abuse", "hostmaster", "webmaster", "security", "dmarc", "root")}
+ADMIN_LOCALPART = os.environ.get("MAIL_ADMIN_LOCALPART", "admin").lower()
+ROLE_ALIASES = {"postmaster", "abuse", "hostmaster", "webmaster", "security", "dmarc", "root"}
 
 def route_rcpt(to_addr, users):
     """Original recipient -> provisioned per-user mailbox, else catch-all RCPT (inbox@).
+    Only the exact name counts: bob+by@ and bob_@ are not bobby@ and bob@.
     Role addresses (postmaster@, abuse@, dmarc@, ...) funnel to the admin mailbox when
     it's provisioned."""
     addr = (to_addr or "").strip().lower()
     if "@" in addr:
-        lp = canon_localpart(addr.split("@", 1)[0])
+        lp = addr.split("@", 1)[0]
         if lp in ROLE_ALIASES and ADMIN_LOCALPART in users:
             return f"{ADMIN_LOCALPART}@{MAIL_DOMAIN}"
-        if lp and lp in users:
+        if lp in users:
             return f"{lp}@{MAIL_DOMAIN}"
     return RCPT
 
