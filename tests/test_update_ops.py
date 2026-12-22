@@ -67,7 +67,7 @@ def test_a_crash_loop_is_rolled_back(box):
 def test_a_slow_crash_loop_is_rolled_back(box):
     """Each run lasts a while, but never long enough to count as healthy."""
     service = f'grep -q "memos 1" "{box.root}/opt/memos/memos" && exec sleep 300; sleep 1; exit 3'
-    r = box.run("ops/update.sh", "memos", *TO, FAKE_SERVICE=service, POCKET_HEALTHY_SECS="2", POCKET_CRASHLOOP_FAILS="3")
+    r = box.run("ops/update.sh", "memos", *TO, FAKE_SERVICE=service, POCKET_HEALTHY_SECS="4", POCKET_CRASHLOOP_FAILS="3")
     assert r.returncode != 0
     assert installed(box) == "1.0.0"
 
@@ -119,6 +119,26 @@ def test_nothing_is_updated_during_a_panic(box):
     r = box.run("ops/update.sh", "memos", *TO)
     assert r.returncode != 0 and "panic" in r.stderr
     assert installed(box) == "1.0.0" and "2.0.0" not in pin(box)
+
+
+# Like Forgejo's: the server leaves its supervisor's process group and outlives it, holding
+# its port. The step stops it for good, but may fail before it has started the new one.
+OWN_SESSION = INSTALLER.replace("supervise memos", """unsupervise memos
+pkill -f "$FAKE_ROOT/the-server" || true; rm -f "$FAKE_ROOT/port"
+[ "$MEMOS_VER" != "${BROKEN_CONFIG:-}" ] || die "bad config"
+supervise memos""")
+
+
+def test_a_rollback_does_not_restart_what_the_step_has_started(box):
+    server = box.root / "the-server"
+    server.write_text(f'mkdir "{box.root}/port" || exit 1\ntrap "exit 0" TERM\nwhile :; do sleep 0.2; done\n')
+    (box.repo / "scripts/apps/memos.sh").write_text(OWN_SESSION.replace("rm -f", "rm -rf"))
+    box.env["FAKE_SERVICE"] = f'exec setsid --wait bash "{server}"'
+    assert box.run("apps/memos.sh").returncode == 0
+    r = box.run("ops/update.sh", "memos", *TO, BROKEN_CONFIG="2.0.0")
+    assert r.returncode != 0 and "1.0.0 is back and running" in r.stderr, r.stderr
+    log = (box.logs / "memos.log").read_text()
+    assert "exited" not in log                                    # no second server tried to take the port
 
 
 def test_every_component_matches_the_repo():

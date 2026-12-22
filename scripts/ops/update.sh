@@ -67,7 +67,7 @@ reg forgejo         FORGEJO_VER        FORGEJO_SHA256      apps/forgejo.sh      
 reg adguard         AGH_VER            AGH_SHA256          apps/adguard.sh                 adguard                     app    ENABLE_ADGUARD        "/opt/adguard/AdGuardHome --version"
 reg syncthing       SYNCTHING_VER      SYNCTHING_SHA256    steps/89-install-syncthing.sh   syncthing                   app    ENABLE_SYNCTHING      "/usr/local/bin/syncthing --version"
 reg tailscale       TS_VER             TS_SHA256           steps/90-install-tailscale.sh   tailscaled                  binary ENABLE_TAILSCALE      "/opt/tailscale/tailscale version"
-reg snappymail      SNAPPYMAIL_VERSION SNAPPYMAIL_SHA256   steps/86-install-webmail.sh     snappymail-fpm              app    ENABLE_EMAIL          -
+reg snappymail      SNAPPYMAIL_VERSION SNAPPYMAIL_SHA256   steps/86-install-webmail.sh     snappymail-fpm              app    ENABLE_EMAIL          "grep VERSION /opt/snappymail/index.php"
 reg maddy           MADDY_VERSION      MADDY_SHA256        steps/85-install-email.sh       maddy                       binary ENABLE_EMAIL          "/opt/maddy/maddy version"
 
 # These can't be changed with one --to and one --sha256.
@@ -179,8 +179,8 @@ for v in "$vervar" ${shavar#-}; do
   [ -z "$own" ] || die "$v is also set in your .env, which wins over config/versions.env — remove that line first"
 done
 
-# load_env exported the current pins, and an exported pin wins over versions.env
-# too: without this the install step would install the old version again.
+# An exported pin wins over versions.env too, and a shell or service that v1.1.0
+# started still exports the old ones: the step would install the old version again.
 unpin=()
 while IFS= read -r v; do unpin+=(-u "$v"); done < <(grep -oE '^[A-Z][A-Z0-9_]*' "$VERSIONS" | sort -u)
 run_step() { env "${unpin[@]}" "$@" bash "${POCKET_ROOT}/scripts/$step"; }
@@ -208,14 +208,16 @@ log_size() { stat -c %s "${POCKET_LOG_DIR}/$1.log" 2>/dev/null || echo 0; }
 # install_and_watch [VAR=VALUE] — run the install step, restart the services it
 # left running, and wait until they are stable. Sets `why` on failure.
 install_and_watch() {
-  local svc; local -A pid mark
+  local svc now; local -A pid mark
   for svc in "${svcs[@]}"; do pid[$svc]="$(svc_pid "$svc")"; mark[$svc]="$(log_size "$svc")"; done
   run_step "$@" || { why="the install step failed"; return 1; }
   if not_installed "$WANT" "$OTHER"; then why="the installed version is still $OTHER"; return 1; fi
   for svc in "${svcs[@]}"; do
-    # A step that replaced the service itself started it with the new version.
-    # Restarting that one could interrupt a database migration.
-    if [ -n "${pid[$svc]}" ] && [ "$(svc_pid "$svc")" != "${pid[$svc]}" ]; then continue; fi
+    # Many steps start the new version themselves. Restarting that one could
+    # interrupt a database migration, and Forgejo's server can outlive its supervisor
+    # and keep the port. The pidfile appears a moment after `supervise` returns.
+    for _ in 1 2 3 4 5; do now="$(svc_pid "$svc")"; [ -z "$now" ] || break; sleep 0.4; done
+    if [ -n "$now" ] && [ "$now" != "${pid[$svc]}" ]; then continue; fi
     mark[$svc]="$(log_size "$svc")"
     bash "${POCKET_ROOT}/scripts/ops/restart.sh" "$svc" || { why="'$svc' could not be restarted"; return 1; }
   done
