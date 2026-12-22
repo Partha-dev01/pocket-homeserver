@@ -2321,26 +2321,29 @@ def confirm_action(action_key):
         pw           = request.form.get("password", "")
 
         if typed_phrase != meta["phrase"]:
-            log_audit("confirm", action=action_key, ok=False, reason="phrase-mismatch")
+            log_audit("confirm", target=action_key, ok=False, reason="phrase-mismatch")
             flash_msg(f"confirmation phrase mismatch — type exactly: {meta['phrase']}", "err")
             return redirect(url_for("confirm_action", action_key=action_key, stage=2))
         if typed_yes != "yes":
-            log_audit("confirm", action=action_key, ok=False, reason="yes-not-typed")
+            log_audit("confirm", target=action_key, ok=False, reason="yes-not-typed")
             flash_msg("you must literally type 'yes' to confirm", "err")
             return redirect(url_for("confirm_action", action_key=action_key, stage=2))
         if not pw or not verify_password(pw):
-            log_audit("confirm", action=action_key, ok=False, reason="bad-password")
+            log_audit("confirm", target=action_key, ok=False, reason="bad-password")
             flash_msg("password incorrect — re-auth required", "err")
             return redirect(url_for("confirm_action", action_key=action_key, stage=2))
 
-        log_audit("confirm-go", action=action_key)
+        log_audit("confirm-go", target=action_key)
         rc, out = run_script(action_key)
         log_audit("action-end", cmd=action_key, rc=rc)
         icon = "✅" if rc == 0 else "❌"
+        # This page is the only place the new password is ever shown, so it must not
+        # be redacted like every other script's output.
+        shown = out if action_key == "rotate-admin-pass" else redact_secrets(out)
         body = f"""
 <div class=box>
 <h2>{icon} {e(meta['title'])} → exit={rc}</h2>
-<pre>{e(redact_secrets(out))}</pre>
+<pre>{e(shown)}</pre>
 <a href="/">← dashboard</a>
 </div>"""
         return render(f"{action_key} — {BRAND} admin", body)
