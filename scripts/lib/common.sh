@@ -350,6 +350,19 @@ module_off() {
 is_degraded()   { [ -f "$POCKET_STATE_DIR/$1.degraded" ]; }
 degraded_info() { cat "$POCKET_STATE_DIR/$1.degraded" 2>/dev/null; }
 
+# ── Tunnel state ─────────────────────────────────────────────────────────────
+# tunnel_connections LOG_OFFSET — print how many live connections to Cloudflare the
+# cloudflared has that started after byte LOG_OFFSET of its log; rc 1 if none answers.
+# It logs the port of its /ready page when it starts. Its log can't tell whether a
+# connection is still there. admin/app.py asks the same page. Needs curl.
+tunnel_connections() {
+  local port
+  port="$(tail -c "+$(( $1 + 1 ))" "$POCKET_LOG_DIR/cloudflared.log" 2>/dev/null \
+    | sed -n 's|.*Starting metrics server on [^ ]*:\([0-9][0-9]*\)/metrics.*|\1|p' | tail -n 1)"
+  [ -n "$port" ] || return 1
+  curl -s -m 2 "http://127.0.0.1:$port/ready" | sed -n 's/.*"readyConnections":[ ]*\([0-9][0-9]*\).*/\1/p' | grep .
+}
+
 # ── Storage tier: ext4-vs-exFAT enforcement + one-time migration ─────────────
 # Any embedded SQLite DB / WAL / lock / index MUST live on ext4 (the userland),
 # NEVER on the exFAT SD card (DATA_DIR): exFAT cannot do POSIX locks, atomic

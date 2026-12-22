@@ -69,7 +69,8 @@ bash scripts/ops/restore-app.sh vaultwarden --confirm=RESTORE-APP   # restore
    ```
 
    It rewrites the `CF_TUNNEL_TOKEN` line in `.env` (atomic, 0600; previous `.env`
-   backed up under `${BACKUP_DIR}/config`) and restarts the tunnel.
+   backed up under `${BACKUP_DIR}/config`) and restarts the stack. Then it waits up
+   to 30 seconds for the new tunnel to connect to Cloudflare, and fails if it doesn't.
 
 ### Auth-gateway RS256 key — `rotate-authgw-rs.sh`
 

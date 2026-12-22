@@ -33,6 +33,7 @@ set -euo pipefail
 
 load_env
 require_var DATA_DIR "folder on your large volume / SD card"
+require_cmd curl
 
 ENVF="${POCKET_ENV:-$POCKET_ROOT/.env}"
 [ -f "$ENVF" ] || die "no .env at $ENVF"
@@ -122,16 +123,18 @@ if [ -n "$(panic_mode)" ]; then
   exit 0
 fi
 say "restarting the tunnel with the new token"
+log_size="$(wc -c 2>/dev/null < "${POCKET_LOG_DIR}/cloudflared.log" || echo 0)"
 bash "${POCKET_ROOT}/scripts/start-stack.sh" --restart >/dev/null 2>&1 \
   || bash "${POCKET_ROOT}/scripts/ops/restart.sh" cloudflared >/dev/null 2>&1 \
   || warn "cloudflared restart reported a problem — check ${POCKET_LOG_DIR}/cloudflared.log"
 
-# Best-effort confirmation: look for a fresh tunnel registration in the log.
-sleep 5
-if grep -q 'Registered tunnel connection' "${POCKET_LOG_DIR}/cloudflared.log" 2>/dev/null; then
-  ok "tunnel re-registered (see ${POCKET_LOG_DIR}/cloudflared.log)"
-else
-  warn "tunnel has not registered yet — watch ${POCKET_LOG_DIR}/cloudflared.log"
-fi
-
-ok "tunnel token rotated"
+# Ask the new cloudflared itself. The one it replaces may answer for some seconds more.
+connections=0
+for _ in $(seq 1 "${TUNNEL_WAIT_SECS:-30}"); do
+  connections="$(tunnel_connections "${log_size}" || echo 0)"
+  [ "${connections}" -eq 0 ] || break
+  sleep 1
+done
+[ "${connections}" -gt 0 ] \
+  || die "the new token is saved, but the tunnel is not connected to Cloudflare — check the token, then ${POCKET_LOG_DIR}/cloudflared.log"
+ok "tunnel token rotated — live connections to Cloudflare: ${connections}"
