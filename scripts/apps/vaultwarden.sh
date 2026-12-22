@@ -49,6 +49,7 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/edge.sh"
 
 load_env
 require_var DOMAIN   "your public domain, e.g. example.com"
@@ -259,7 +260,10 @@ http://vault.${DOMAIN}:${CADDY_PORT} {
 
 	# Single reverse_proxy handles the API AND the notifications WebSocket (served
 	# on the main port since v1.31.0). Caddy auto-upgrades the WebSocket; no :3012.
-	reverse_proxy 127.0.0.1:${VW_PORT}
+	# Vaultwarden limits logins by X-Real-IP, so a client must not choose it.
+	reverse_proxy 127.0.0.1:${VW_PORT} {
+		header_up X-Real-IP {client_ip}
+	}
 }
 EOF
 then
@@ -303,6 +307,8 @@ else
   warn "Vaultwarden not yet answering on :${VW_PORT} — check ${POCKET_LOG_DIR}/vaultwarden.log (the supervisor keeps retrying)"
 fi
 
+restart_caddy_if_running
+
 # ── 8. Closing notes ─────────────────────────────────────────────────────────
 cat >&2 <<EOF
 
@@ -327,9 +333,6 @@ $(ok "Vaultwarden installed + supervised on 127.0.0.1:${VW_PORT} (data on ${DATA
   the binary sha256 AND the matched web-vault version, bump all pins together, then
   re-run. Migrations auto-run on first start and are one-way — BACK UP the DB first
   (admin panel → Backups, or scripts/ops/backup-db.sh). ENABLE_DB_WAL must stay set.
-
-  If the stack is ALREADY running, reload Caddy so the new vhost goes live:
-         bash ${POCKET_ROOT}/scripts/start-stack.sh --restart
 EOF
 
 ok "apps/vaultwarden.sh done (vault.${DOMAIN} once the Cloudflare hostname + service-token exemption are added)"

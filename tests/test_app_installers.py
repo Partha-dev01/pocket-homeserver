@@ -8,16 +8,19 @@ whatever its pool file says, so the tests see what another app would see.
 import hashlib
 import os
 import re
+import shutil
 import signal
 import socket
 import stat
 import subprocess
 import time
+import urllib.request
 from pathlib import Path
 
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+REAL_CADDY = shutil.which("caddy")
 APPS = {  # installer, service, vhost, socket
     "freshrss": ("apps/freshrss.sh", "freshrss", "freshrss", "freshrss"),
     "wallabag": ("apps/wallabag.sh", "wallabag", "wallabag", "wallabag"),
@@ -176,3 +179,65 @@ def test_a_rerun_on_a_running_stack_goes_live(phone, app):
     assert phone.pid(service) != before
     assert phone.pid("caddy") != caddy
     assert "sleep" not in (phone.state / f"{service}.cmd").read_text()
+
+
+# ── vault: whose address the login limit counts ──────────────────────────────
+
+VAULT = r"""#!/usr/bin/env python3
+import http.server, os, sys
+if "--version" in sys.argv: sys.exit("vaultwarden 1")
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = ",".join(self.headers.get_all("X-Real-IP", [])).encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *a): pass
+http.server.ThreadingHTTPServer(("127.0.0.1", int(os.environ["VAULTWARDEN_PORT"])), H).serve_forever()
+"""
+
+
+def free_port():
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        return s.getsockname()[1]
+
+
+@pytest.fixture
+def vault(phone):
+    opt = phone.root / "opt/vaultwarden"
+    (opt / "web-vault").mkdir(parents=True)
+    (opt / "web-vault/version.json").write_text("{}")
+    (opt / "vaultwarden").write_text(VAULT)
+    (opt / "vaultwarden").chmod(0o755)
+    phone.vault, phone.edge = free_port(), free_port()
+    phone.env.update(VAULTWARDEN_BIN_SHA256=hashlib.sha256(VAULT.encode()).hexdigest(),
+                     VAULTWARDEN_PORT=str(phone.vault), CADDY_PORT=str(phone.edge))
+    return phone
+
+
+def test_vault_rerun_puts_the_new_vhost_live(vault):
+    before = vault.start_caddy()
+    vault.install("apps/vaultwarden.sh")
+    assert vault.pid("caddy") != before
+    assert re.search(r"reverse_proxy 127\.0\.0\.1:\d+ \{\s*header_up X-Real-IP \{client_ip\}\s*\}",
+                     vault.vhost("vaultwarden"))
+
+
+def test_a_visitor_cannot_choose_the_address_the_vault_sees(vault, tmp_path):
+    if not REAL_CADDY:
+        pytest.skip("caddy not installed")
+    vault.install("apps/vaultwarden.sh")
+    options = re.search(r"^\{.*?^\}", (REPO_ROOT / "config/Caddyfile.tmpl").read_text(encoding="utf-8"), re.M | re.S)
+    (tmp_path / "Caddyfile").write_text(options[0] + "\n" + vault.vhost("vaultwarden"))
+    caddy = subprocess.Popen([REAL_CADDY, "run", "--config", str(tmp_path / "Caddyfile"), "--adapter", "caddyfile"],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(100):
+            with socket.socket() as s:
+                if s.connect_ex(("127.0.0.1", vault.edge)) == 0:
+                    break
+            time.sleep(0.05)
+        r = urllib.request.Request(f"http://127.0.0.1:{vault.edge}/", headers={
+            "Host": "vault.my.example.org", "Cf-Connecting-IP": "203.0.113.9", "X-Real-IP": "192.0.2.1"})
+        assert urllib.request.urlopen(r, timeout=5).read() == b"203.0.113.9"
+    finally:
+        caddy.kill()
