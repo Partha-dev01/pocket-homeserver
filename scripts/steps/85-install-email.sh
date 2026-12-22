@@ -72,7 +72,7 @@ MAIL_ADMIN_LOCALPART="${MAIL_ADMIN_LOCALPART:-admin}" # role/admin mail funnels 
 MADDY_DIR="/opt/maddy"                                # install dir INSIDE the userland
 MADDY_BIN="${MADDY_DIR}/maddy"
 MADDY_CONF="${MADDY_DIR}/maddy.conf"
-MADDY_STATE_HOST="${DATA_DIR}/mail/maddy-state"       # imapsql + credentials DBs on the large volume
+MADDY_STATE_HOST="${HOME}/.pocket/maddy"              # mailboxes + credentials — SQLite, so internal storage, not the card
 MADDY_STATE_USERLAND="${MADDY_DIR}/state"             # bind target inside the userland
 CONF_TMPL="${POCKET_ROOT}/scripts/email/maddy.conf.tmpl"
 DRAIN_SRC="${POCKET_ROOT}/scripts/email/mail-drain.py"
@@ -113,7 +113,7 @@ MADDY_SHA256="${MADDY_SHA256:-PLACEHOLDER_SET_REAL_SHA256_SEE_TODO_human_pin}"
 [ -f "${DRAIN_SRC}" ]  || die "mail-drain.py missing: ${DRAIN_SRC}"
 in_debian 'true' >/dev/null 2>&1 || die "proot-distro debian not reachable — run scripts/install.sh first"
 
-mkdir -p "${SECRETS_DIR}" "${MADDY_STATE_HOST}" "${DATA_DIR}/mail"
+mkdir -p "${SECRETS_DIR}" "${DATA_DIR}/mail"
 chmod 700 "${SECRETS_DIR}" 2>/dev/null || true
 
 # Operator-supplied secrets must exist (we can't generate these).
@@ -147,12 +147,15 @@ else
   ok "Maddy ${MADDY_VERSION} installed at ${MADDY_BIN}"
 fi
 
-# ── 2. State dir on the large volume (imapsql + credentials DBs) ─────────────
+# ── 2. State dir (imapsql + credentials DBs) ─────────────────────────────────
 # Maddy's state_dir is /opt/maddy/state (set in the config). We back it with a dir
-# on the large volume via a bind mount so the mailbox + creds DBs survive a rootfs
-# rebuild. Create both the in-userland mountpoint and the backing dir.
+# outside the rootfs via a bind mount so the mailbox + creds DBs survive a rootfs
+# rebuild. Every proot session that runs the Maddy CLI needs the same bind; without it
+# the CLI quietly opens an empty store in the rootfs.
 in_debian "mkdir -p '${MADDY_STATE_USERLAND}' '${MADDY_DIR}/run'" || die "failed to create ${MADDY_STATE_USERLAND} in the userland"
+bash "${POCKET_ROOT}/scripts/ops/migrate-mail.sh" || die "the mail store was not moved (see above); mail keeps running as before"
 mkdir -p "${MADDY_STATE_HOST}"
+chmod 700 "${MADDY_STATE_HOST}"
 ok "Maddy state backing dir ready: ${MADDY_STATE_HOST} (bind-mounted at ${MADDY_STATE_USERLAND})"
 
 # ── 3. Render maddy.conf from the template ───────────────────────────────────
@@ -233,9 +236,8 @@ fi
 # Create the inject credential + the inbox/admin mailboxes in Maddy's pass_table +
 # imapsql. We run BEFORE the server is supervised (so the CLI writes the state DBs
 # directly), inside the SAME proot with the state dir bind-mounted so the DBs land
-# on the large volume. Idempotent: the `creds list | grep -qxF || create` guard
-# makes a re-run (or a self-heal after a rootfs wipe, since the DBs survive on the
-# large volume) a no-op.
+# in the real store. Idempotent: the `creds list | grep -qxF || create` guard
+# makes a re-run (or a self-heal after a rootfs wipe, which the DBs survive) a no-op.
 #
 # Credential VALUES come from the 0600 env files sourced above and reach
 # `maddy creds create` on stdin, never on argv. Subcommand spelling matches recent Maddy
@@ -263,7 +265,7 @@ say "provisioning Maddy accounts (ingest credential + inbox + admin mailboxes; i
 maddy_provision "${INJECT_USER}" "${INJECT_PASS}" no    # inject identity: credential only, no mailbox
 maddy_provision "${INBOX_USER}"  "${INBOX_PASS}"  yes   # catch-all inbox mailbox
 maddy_provision "${ADMIN_USER}"  "${ADMIN_PASS}"  yes   # admin/role mailbox
-ok "Maddy accounts provisioned (verify with: proot-distro login debian -- bash -lc 'cd ${MADDY_DIR} && MADDY_CONFIG=${MADDY_CONF} ./maddy imap-acct list')"
+ok "Maddy accounts provisioned (verify with: proot-distro login debian --bind ${MADDY_STATE_HOST}:${MADDY_STATE_USERLAND} -- bash -lc 'cd ${MADDY_DIR} && MADDY_CONFIG=${MADDY_CONF} ./maddy imap-acct list')"
 
 # ── 6a. Maddy launcher (in-userland; sources the relay secret) ───────────────
 # Stage the operator's RESEND_API_KEY into a 0600 file INSIDE the userland and have
@@ -331,6 +333,7 @@ POLL_INTERVAL=${MAIL_POLL}
 DATA_DIR=${DATA_DIR}
 POCKET_STATE_DIR=${POCKET_STATE_DIR}
 MADDY_CONFIG=${MADDY_CONF}
+MADDY_STATE_HOST=${MADDY_STATE_HOST}
 PROOT_DISTRO=debian
 set +a
 exec python3 "${DRAIN_DST}"
@@ -380,6 +383,6 @@ say "  1. Deploy the Email Worker (scripts/email/worker/) with wrangler on YOUR 
 say "  2. Point an Email Routing catch-all *@${MAIL_DOMAIN} -> that Worker."
 say "  3. Create the R2 bucket + a bucket-scoped token (filled into ${R2_ENV})."
 say "  4. Add the Resend API key to ${RELAY_ENV} for outbound."
-say "Verify inbound:  python3 ${DATA_DIR}/mail/mail-drain.py  (ONESHOT=1 for one pass) — or check R2 with scripts/email/r2-check.py."
+say "Verify inbound:  ONESHOT=1 bash ${DRAIN_LAUNCHER}  (one pass) — or check R2 with scripts/email/r2-check.py."
 
 # Generalized from a working deployment; review before running.

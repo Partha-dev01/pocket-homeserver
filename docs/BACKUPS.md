@@ -25,7 +25,8 @@ Three kinds of data need three different backups:
   notes — lives in `$HOME/.pocket/<app>` on internal storage. That is outside the
   rootfs *and* outside `${DATA_DIR}`, so only `backup-apps.sh` captures it. It covers
   AdGuard Home, Audiobookshelf, FileBrowser, Forgejo, FreshRSS, Kavita, Linkding,
-  Memos, Navidrome, Radicale, Syncthing, Trilium, Vaultwarden, Vikunja and Wallabag.
+  Memos, Navidrome, Radicale, Syncthing, Trilium, Vaultwarden, Vikunja, Wallabag and
+  the mailboxes (`maddy`).
 - **Bulk files** — Matrix media, music, books, shared files — live on the large volume
   under `${DATA_DIR}`. No script archives them; copy the volume yourself.
 - **Everything else** is in the rootfs. That includes Pingvin's SQLite database, your

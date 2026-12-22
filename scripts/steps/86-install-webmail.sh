@@ -84,6 +84,7 @@ SMTP_PORT="${MAIL_SUBMISSION_PORT:-9587}"
 # Fixed userland paths (steps/85 installs Maddy here), not .env-configurable.
 MADDY_DIR="/opt/maddy"
 MADDY_CONFIG="/opt/maddy/maddy.conf"
+MADDY_STATE_HOST="${HOME}/.pocket/maddy"            # the server's mailbox store (steps/85)
 
 # Asset sources (this repo).
 ASSET_DIR="${POCKET_ROOT}/scripts/email/snappymail"
@@ -324,6 +325,7 @@ in_debian 'true' >/dev/null 2>&1 || die "proot-distro debian not reachable — r
 for f in include.php php-fpm.conf.tmpl mail-domain.json.tmpl webmail.caddy.tmpl webmail-admin.caddy.tmpl; do
   [ -f "${ASSET_DIR}/${f}" ] || die "missing asset ${ASSET_DIR}/${f}"
 done
+[ -d "${MADDY_STATE_HOST}" ] || die "no mail store at ${MADDY_STATE_HOST} — run scripts/steps/85-install-email.sh first"
 mkdir -p "${SM_DATA_HOST}"
 chmod 700 "${SM_DATA_HOST}" 2>/dev/null || true
 mkdir -p "${SECRETS_HOST}"
@@ -420,11 +422,13 @@ LAUNCH
 in_debian "chmod +x '${SM_WEBROOT}/run-fpm.sh'" || die "failed to make ${SM_WEBROOT}/run-fpm.sh executable"
 
 # Supervise php-fpm with the large-volume data dir bind-mounted in (so the
-# SnappyMail data folder lands on ${DATA_DIR}).
+# SnappyMail data folder lands on ${DATA_DIR}), and with Maddy's store, where the SSO
+# plugin creates a member's mailbox on the first sign-in.
 stop_fpm snappymail-fpm "${SM_FPM_CONF}"
 supervise snappymail-fpm -- \
   proot-distro login debian \
   --bind "${SM_DATA_HOST}:${SM_DATA_USERLAND}" \
+  --bind "${MADDY_STATE_HOST}:${MADDY_DIR}/state" \
   -- bash "${SM_WEBROOT}/run-fpm.sh"
 
 if wait_for_fpm snappymail; then ok "php-fpm answers on ${SM_SOCK}"

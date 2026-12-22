@@ -124,7 +124,7 @@ message is lost, and only one that was being delivered at that moment can arrive
 4. Deploy the Email Worker + wire the Email Routing catch-all (Worker README).
 5. Verify: send a test mail to any address at your mail domain; it should appear in
    R2 `pending/`, then drain into Maddy. `scripts/email/r2-check.py` lists the
-   bucket; `ONESHOT=1 python3 ${DATA_DIR}/mail/mail-drain.py` runs a single pass.
+   bucket; `ONESHOT=1 bash ${DATA_DIR}/mail/run-drain.sh` runs a single pass.
 
 ## Security notes
 
@@ -150,7 +150,11 @@ message is lost, and only one that was being delivered at that moment can arrive
   alert (optional `MAIL_ALERT_CMD`) well before that, so silent loss is visible.
 - Back up the Maddy `imapsql.db` + `credentials.db` together with the drain ledger
   (a ledger newer than its DB snapshot would re-inject still-pending mail on
-  restore). They live under `${DATA_DIR}/mail/maddy-state` and `${POCKET_STATE_DIR}`.
+  restore). They live under `$HOME/.pocket/maddy` and `${POCKET_STATE_DIR}`.
+  `scripts/ops/backup-apps.sh maddy` saves the mail; the backup daemon does too.
+- Up to v1.1.0 the mail was in `${DATA_DIR}/mail/maddy-state`. Re-running
+  `scripts/steps/85-install-email.sh` moves it to internal storage once and leaves the
+  old copy for you to delete.
 - **Auditing what talks to Maddy:** with `ENABLE_SITES_FORMS_EMAIL=true`, the
   Pocket Pages forms feature ([SITES.md](SITES.md#forms)) is a second consumer
   of the loopback **submission** listener (alongside outbound mail) — it

@@ -11,7 +11,7 @@ _POCKET_BACKUP_LIB_LOADED=1
 # tests/test_backup_apps.py fails if an install script adds a directory there
 # that is missing from this list.
 POCKET_DATA_APPS=(adguard audiobookshelf filebrowser forgejo freshrss kavita
-  linkding memos navidrome radicale syncthing trilium vaultwarden vikunja wallabag)
+  linkding maddy memos navidrome radicale syncthing trilium vaultwarden vikunja wallabag)
 
 is_data_app() {
   local a
@@ -36,6 +36,7 @@ app_services() {
   case "$1" in
     freshrss) printf '%s\n' freshrss freshrss-refresh ;;
     linkding) printf '%s\n' linkding linkding-tasks ;;
+    maddy)    printf '%s\n' maddy mail-drain ;;
     *)        printf '%s\n' "$1" ;;
   esac
 }

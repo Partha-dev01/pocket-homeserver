@@ -23,7 +23,8 @@ Config (env; the installer's launcher exports these from 0600 secrets/config fil
   INJECT_HOST(127.0.0.1) INJECT_PORT(9125) INJECT_USER INJECT_PASS
   INJECT_MAIL_FROM(ingest@${MAIL_DOMAIN}) INJECT_RCPT(inbox@${MAIL_DOMAIN})
   MAIL_DOMAIN MAIL_USERS_FILE MAIL_ADMIN_LOCALPART(admin)
-  MADDY_DIR(/opt/maddy) MADDY_CONFIG(/opt/maddy/maddy.conf) PROOT_DISTRO(debian)
+  MADDY_DIR(/opt/maddy) MADDY_CONFIG(/opt/maddy/maddy.conf) MADDY_STATE_HOST(~/.pocket/maddy)
+  PROOT_DISTRO(debian)
   LEDGER_DB LOCKFILE POLL_INTERVAL(180) ALERT_DAYS(3) MAIL_ALERT_CMD(optional)
   USER_AGENT(pocket-mail-drain/1)
   ONESHOT(set to drain once and exit; default loop forever)
@@ -68,6 +69,8 @@ USERS_FILE  = os.environ.get("MAIL_USERS_FILE", os.path.join(STATE_DIR, "mail-us
 # no file to keep in sync. Best-effort: any failure falls back to file + catch-all.
 MADDY_DIR    = os.environ.get("MADDY_DIR", "/opt/maddy")
 MADDY_CONFIG = os.environ.get("MADDY_CONFIG", "/opt/maddy/maddy.conf")
+# Without this bind the CLI opens an empty store in the rootfs and reports no mailboxes.
+MADDY_STATE_HOST = os.environ.get("MADDY_STATE_HOST", os.path.expanduser("~/.pocket/maddy"))
 PROOT_DISTRO = os.environ.get("PROOT_DISTRO", "debian")
 LEDGER_DB   = os.environ.get("LEDGER_DB", os.path.join(STATE_DIR, "mail-drain-ledger.db"))
 # flock() is ENOSYS on an exFAT SD card -> the single-instance lock MUST live on an
@@ -243,7 +246,8 @@ def maddy_users():
     slow/absent, maddy down, timeout) returns an empty set and routing falls back to
     USERS_FILE + the catch-all."""
     try:
-        cmd = ["proot-distro", "login", PROOT_DISTRO, "--", "bash", "-lc",
+        cmd = ["proot-distro", "login", PROOT_DISTRO,
+               "--bind", f"{MADDY_STATE_HOST}:{MADDY_DIR}/state", "--", "bash", "-lc",
                f"cd {MADDY_DIR} && MADDY_CONFIG={MADDY_CONFIG} ./maddy imap-acct list 2>/dev/null"]
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=30).stdout
     except Exception as e:

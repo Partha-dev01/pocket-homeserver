@@ -39,6 +39,7 @@ def inside(text):
     return re.sub(r"(?<![\w./-])/(opt|etc|run)/", root + r"/\1/", text)
 with open(root + "/argv.log", "a") as f:
     f.write(repr(args) + "\n")
+os.environ["FAKE_STATE"] = dict(b[::-1] for b in binds).get("/opt/maddy/state", root + "/opt/maddy/state")
 cmd = ["-c" if a == "-lc" else inside(a) for a in args[cut + 1:]]   # no login profile: faster
 if cmd[0] == "bash" and cmd[1].endswith(".sh"):      # a launcher that an installer wrote
     cmd = ["bash", "-c", inside(open(cmd[1]).read())]
@@ -57,7 +58,8 @@ conf = open(path).read()
 get = lambda k: (re.search(r"^%s = (.*)$" % re.escape(k), conf, re.M) or [None, None])[1]
 where = get("listen")
 if where.startswith("/"):
-    where = os.environ["FAKE_ROOT"] + where
+    os.chdir(os.environ["FAKE_ROOT"] + os.path.dirname(where))      # the full path can be too long for a socket
+    where = os.path.basename(where)
     if os.path.exists(where): os.unlink(where)
     os.umask(0o777 ^ int(get("listen.mode") or "660", 8))
     s = socket.socket(socket.AF_UNIX); s.bind(where)
@@ -71,7 +73,8 @@ PHP = r"""#!/usr/bin/env -S python3 -IS
 import json, os, socket, sys
 open(os.environ["FAKE_ROOT"] + "/php.log", "a").write(json.dumps(sys.argv[1:]) + "\n")
 if len(sys.argv) > 3 and sys.argv[3].endswith(".sock"):
-    s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[3])
+    os.chdir(os.path.dirname(sys.argv[3]))
+    s = socket.socket(socket.AF_UNIX); s.connect(os.path.basename(sys.argv[3]))
 print("ok")
 """
 
@@ -131,6 +134,7 @@ class Phone:
         ini = self.data / "snappymail/_data_/_default_/configs/application.ini"
         ini.parent.mkdir(parents=True)
         ini.write_text("")
+        (self.home / ".pocket/maddy").mkdir(parents=True)
         for step in ("freshrss-apt", "wallabag-apt", "webmail-apt"):
             (self.state / f"{step}.done").write_text("")
 
