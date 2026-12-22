@@ -24,7 +24,8 @@ backend's `api/upload-sticker`, `api/giphy-search`, `api/giphy-pick` and
 The backend holds the **server-side** Giphy key and the **Matrix service token** (a
 browser can't keep a secret), uploads media to your own homeserver so it renders
 even with federation off, and writes per-user packs
-under `${DATA_DIR}/sticker/packs/`.
+under `/var/www/stickerpicker/packs/` in the Debian userland, from where Caddy
+serves them.
 
 ## Licensing (read this)
 
@@ -54,8 +55,8 @@ STICKER_ADMIN_TOKEN=
 STICKER_ADMIN_MXID=@admin:${MATRIX_SERVER_NAME}
 # Identity check for pack changes: enforce (default) | log (accepts unsigned callers).
 STICKER_IDENTITY_MODE=enforce
-# Pin the upstream picker ref (bump to upgrade, then re-run --force).
-STICKERPICKER_REF=master
+# The upstream commit to install, as a full 40-character ID (or a branch or tag).
+STICKERPICKER_REF=c4ac072dd33ae5c89144d0222103786c8d8c1ba4
 ```
 
 Secrets are written to a 0600 `${DATA_DIR}/secrets/sticker.env` by the install
@@ -90,12 +91,14 @@ while you move a custom picker to signed URLs.
 
 > **Upgrading from v1.1.0 or older:** the setup wizard wrote
 > `STICKER_IDENTITY_MODE=log` into `.env`. Change it to `enforce` and re-run
-> `bash scripts/steps/82-install-stickers.sh`.
+> `bash scripts/steps/82-install-stickers.sh`. That also repairs the backend, which
+> did not start on those versions, and copies packs from `${DATA_DIR}/sticker/packs`.
 
 ## Pack model
 
-Per-user packs live at `${DATA_DIR}/sticker/packs/users/<mxid>/`, with thumbnails
-under `packs/thumbnails/`. Every user's packs are listed in the global
+Per-user packs live in the userland at `/var/www/stickerpicker/packs/users/<mxid>/`,
+with thumbnails under `packs/thumbnails/`. They are on internal storage because an
+SD card (exFAT) allows no `:` in names. The full backup includes them. Every user's packs are listed in the global
 `packs/index.json`, so on a multi-user server they are visible to every picker
 user. That is acceptable for a small invite-only server; do not run this on a
 public homeserver without per-user pack isolation.
@@ -109,4 +112,5 @@ dashboard steps the installer cannot do for you.
 ## Upgrading
 
 Bump `STICKERPICKER_REF` and re-run `scripts/install.sh --force` (or just the
-step). Re-verify the widget renders in a real Element client afterward.
+step). Members' packs are kept. Re-verify the widget renders in a real Element
+client afterward.

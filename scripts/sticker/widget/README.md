@@ -9,14 +9,14 @@ serves it behind Caddy.
 
 This directory contains only **OUR thin config** plus this README. With no
 upstream checkout present, there is no picker to serve — `scripts/install.sh`
-(via `scripts/steps/82-install-stickers.sh`, gated on `ENABLE_STICKERS`) clones
-the pinned upstream tag and copies its `web/` assets into the userland.
+(via `scripts/steps/82-install-stickers.sh`, gated on `ENABLE_STICKERS`) fetches
+the pinned upstream commit and copies its `web/` assets into the userland.
 
 ## What the installer fetches (upstream, AGPL)
 
 `scripts/steps/82-install-stickers.sh`:
 
-1. clones `https://github.com/maunium/stickerpicker` at the pinned tag
+1. fetches `https://github.com/maunium/stickerpicker` at the pinned commit
    (`STICKERPICKER_REF`, env-overridable) into `${DATA_DIR}/stickerpicker-src`,
 2. copies the upstream `web/` static assets into the userland at
    `/var/www/stickerpicker` (the picker is a static SPA — no build step for the
@@ -41,7 +41,7 @@ The upstream picker does not: it only reads the pack files the backend writes.
 Caddy maps `…/api/*` on the sticker vhost to the loopback `sticker-backend.py`
 (default `127.0.0.1:8451`) for the importer bot and custom picker builds. It holds
 the server-side Giphy key + the Matrix service token and writes per-user packs under
-`${DATA_DIR}/sticker/packs/`. See `docs/STICKERS.md`.
+`/var/www/stickerpicker/packs/` in the userland. See `docs/STICKERS.md`.
 
 ## Upgrading the picker
 

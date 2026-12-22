@@ -19,15 +19,15 @@
 #     !delete). Native because it only talks to the loopback CS API + backend.
 #
 # LICENSING: the Maunium stickerpicker is third-party (AGPL v3). We do NOT vendor
-# its source; this step CLONES it (pinned ref) and copies its web/ assets into
+# its source; this step FETCHES it (pinned commit) and copies its web/ assets into
 # the userland. Only OUR thin config lives in scripts/sticker/widget/. See that
 # directory's README + docs/STICKERS.md.
 #
 # What it does (idempotent — safe to re-run):
 #   1. fetches/refreshes the upstream picker at the pinned ref under
 #      ${DATA_DIR}/stickerpicker-src,
-#   2. copies its web/ assets into the userland at /var/www/stickerpicker, seeds
-#      packs/index.json if absent, makes the packs/ dir live on the large volume,
+#   2. copies its web/ assets into the userland at /var/www/stickerpicker, keeps
+#      the packs/ folder there and seeds packs/index.json if absent,
 #   3. seeds a 0600 ${DATA_DIR}/secrets/sticker.env (Giphy key + service/bot
 #      tokens + the URL-signing secret) — secrets stay in the file, off argv,
 #   4. installs the backend's optional Pillow dep (best effort),
@@ -65,20 +65,22 @@ in_debian() { proot-distro login debian -- bash -lc "$1"; }
 
 # ── Pinned upstream picker ────────────────────────────────────────────────────
 # Pin an EXACT upstream ref (env-overridable) rather than tracking the default
-# branch, so an upgrade is a deliberate bump. Upstream ships no release tarball +
-# no published sha256 for the web assets (it is a source SPA), so there is no
-# fetch_verified pin here; integrity is the pinned ref fetched over HTTPS from
-# the canonical repo. (Do NOT invent a sha256.) Bump STICKERPICKER_REF + re-run
-# with --force to upgrade, then re-verify the widget in a real Element client.
+# branch, so an upgrade is a deliberate bump. Upstream has no releases, so the pin
+# is a commit ID, which git checks against the content it fetches. Bump
+# STICKERPICKER_REF + re-run to upgrade, then re-verify the widget in a real
+# Element client.
 SP_REPO="${STICKERPICKER_REPO:-https://github.com/maunium/stickerpicker.git}"
-SP_REF="${STICKERPICKER_REF:-master}"
+SP_REF="${STICKERPICKER_REF:-c4ac072dd33ae5c89144d0222103786c8d8c1ba4}"
 SP_SRC_HOST="${DATA_DIR}/stickerpicker-src"           # upstream checkout (large volume)
 
 # ── Service-local config ──────────────────────────────────────────────────────
 SP_HOST="stickers.${DOMAIN}"                          # public hostname for the widget
 SP_WWW_USERLAND="/var/www/stickerpicker"              # served by Caddy (in userland)
-SP_PACKS_HOST="${DATA_DIR}/sticker/packs"             # per-user packs (large volume)
-SP_PACKS_USERLAND="${SP_WWW_USERLAND}/packs"          # bind target (the picker's fixed path)
+# Caddy reads the packs inside the userland; the native backend and bot reach the
+# same folder through the rootfs. They cannot be on the large volume: pack folders
+# are named @user:server, and exFAT allows no ":" in names.
+SP_PACKS_USERLAND="${SP_WWW_USERLAND}/packs"          # the picker's fixed path
+SP_PACKS_OLD="${DATA_DIR}/sticker/packs"              # where v1.1.0 and older put them
 SECRETS_FILE="${DATA_DIR}/secrets/sticker.env"
 URL_SECRET_FILE="${DATA_DIR}/secrets/sticker-url.secret"
 BACKEND_SRC="${POCKET_ROOT}/scripts/sticker/sticker-backend.py"
@@ -95,56 +97,54 @@ python3 -c "import ast,sys; ast.parse(open('${IMPORTER_SRC}').read())" \
   || die "importer-bot.py failed to parse under python3"
 in_debian 'true' >/dev/null 2>&1 || die "proot-distro debian not reachable — run scripts/install.sh first"
 
-mkdir -p "${DATA_DIR}/secrets" "${SP_PACKS_HOST}/thumbnails" "${SP_PACKS_HOST}/users"
+mkdir -p "${DATA_DIR}/secrets"
 chmod 700 "${DATA_DIR}/secrets" 2>/dev/null || true
 
 # ── 1. Fetch / refresh the upstream picker (AGPL — fetched, NOT vendored) ─────
-# Idempotent: clone-or-fetch to the pinned ref. The picker's own LICENSE travels
-# with the checkout (we never strip it).
+# The picker's own LICENSE travels with the checkout (we never strip it).
+# safe.directory: files on an SD card do not belong to the Termux user.
+sp_git() { git -c safe.directory='*' -C "${SP_SRC_HOST}" "$@"; }
 say "fetching the upstream Maunium stickerpicker (${SP_REF}) — third-party AGPL, not vendored"
-if [ -d "${SP_SRC_HOST}/.git" ]; then
-  git -C "${SP_SRC_HOST}" fetch --depth 1 origin "${SP_REF}" \
-    || die "could not fetch the upstream picker ref '${SP_REF}'"
-  git -C "${SP_SRC_HOST}" checkout -q FETCH_HEAD \
-    || git -C "${SP_SRC_HOST}" checkout -q "${SP_REF}" \
-    || die "could not check out '${SP_REF}'"
-else
+if [ ! -d "${SP_SRC_HOST}/.git" ]; then
   rm -rf "${SP_SRC_HOST}"
-  git clone --depth 1 --branch "${SP_REF}" "${SP_REPO}" "${SP_SRC_HOST}" 2>/dev/null \
-    || git clone "${SP_REPO}" "${SP_SRC_HOST}" \
-    || die "could not clone the upstream picker from ${SP_REPO}"
-  git -C "${SP_SRC_HOST}" checkout -q "${SP_REF}" 2>/dev/null || true
+  git init -q "${SP_SRC_HOST}" || die "could not create ${SP_SRC_HOST}"
 fi
+sp_git fetch -q --depth 1 "${SP_REPO}" "${SP_REF}" \
+  || die "could not fetch '${SP_REF}' from ${SP_REPO} (a commit needs its full 40-character ID)"
+sp_git checkout -q --force FETCH_HEAD || die "could not check out '${SP_REF}'"
 [ -d "${SP_SRC_HOST}/web" ] || die "upstream picker has no web/ dir at ${SP_SRC_HOST}/web — wrong ref?"
 ok "upstream picker checked out at ${SP_SRC_HOST} (web/ present)"
 
-# ── 2. Copy the static assets into the userland + put packs on the volume ─────
+# ── 2. Copy the static assets into the userland, next to the packs ────────────
 # The picker is a static SPA — the reference deployment serves web/ as-is (no
-# build). Copy the tree into the userland; exclude packaging-only files. The
-# packs/ dir lives on the large volume and is bind-mounted at the picker's fixed
-# path at supervise time (so user packs + thumbnails survive a rootfs rebuild).
+# build). Copy the tree into the userland; exclude packaging-only files. packs/
+# holds the members' stickers, so a re-run leaves it alone.
 say "installing picker assets into the userland (${SP_WWW_USERLAND})"
-in_debian "rm -rf '${SP_WWW_USERLAND}' && mkdir -p '${SP_WWW_USERLAND}'" \
+in_debian "mkdir -p '${SP_PACKS_USERLAND}/thumbnails' '${SP_PACKS_USERLAND}/users' && find '${SP_WWW_USERLAND}/' -mindepth 1 -maxdepth 1 ! -name packs -exec rm -rf {} +" \
   || die "could not prepare ${SP_WWW_USERLAND} in the userland"
 # Stream web/ over a tar pipe so we never hardcode the rootfs path on the host.
 ( cd "${SP_SRC_HOST}/web" && tar -cf - \
     --exclude=package.json --exclude=yarn.lock --exclude=esinstall.js \
-    --exclude=node_modules . ) \
+    --exclude=node_modules --exclude=./packs . ) \
   | proot-distro login debian -- bash -lc "tar -xf - -C '${SP_WWW_USERLAND}'" \
   || die "failed to copy picker web assets into the userland"
 in_debian "chmod -R a+rX '${SP_WWW_USERLAND}'" || true
 in_debian "[ -f '${SP_WWW_USERLAND}/index.html' ]" \
   || die "picker install looks incomplete (index.html missing in ${SP_WWW_USERLAND})"
 
-# packs/ on the large volume; seed an empty index.json from OUR template if the
-# picker didn't ship one. Substitute the server_name placeholder.
-mkdir -p "${SP_PACKS_HOST}/thumbnails" "${SP_PACKS_HOST}/users"
+SP_PACKS_HOST="$(debian_rootfs)${SP_PACKS_USERLAND}"
+[ -d "${SP_PACKS_HOST}" ] || die "cannot reach the userland's ${SP_PACKS_USERLAND} at ${SP_PACKS_HOST}"
+if [ ! -f "${SP_PACKS_HOST}/index.json" ] && [ -f "${SP_PACKS_OLD}/index.json" ]; then
+  say "copying the packs from ${SP_PACKS_OLD}"
+  cp -R "${SP_PACKS_OLD}/." "${SP_PACKS_HOST}/" || die "could not copy the packs from ${SP_PACKS_OLD}"
+fi
+# Seed an empty index.json from OUR template on the first run.
 if [ ! -f "${SP_PACKS_HOST}/index.json" ]; then
   sed "s|__MATRIX_SERVER_NAME__|${MATRIX_SERVER_NAME}|g" \
     "${WIDGET_DIR}/index.json.tmpl" > "${SP_PACKS_HOST}/index.json"
   say "seeded an empty packs/index.json (the backend grows it as users upload)"
 fi
-ok "picker assets installed; packs on the large volume at ${SP_PACKS_HOST}"
+ok "picker assets installed; packs in ${SP_PACKS_HOST}"
 
 # ── 3. Seed the 0600 secrets file (Giphy key + tokens + URL-signing secret) ───
 # Secrets live in this file (sourced by the launcher), NEVER on argv. The values
@@ -177,7 +177,6 @@ umask 077
   echo "# steps/82-install-stickers.sh. 0600. Keep private; sourced by the launchers."
   echo "STICKER_BIND_HOST=127.0.0.1"
   echo "STICKER_BIND_PORT=${BACKEND_PORT}"
-  echo "STICKER_PACKS_DIR=${SP_PACKS_USERLAND}"
   echo "HS_LOCAL=http://127.0.0.1:8448"
   echo "HS_URL=http://127.0.0.1:8448"
   echo "STICKER_BACKEND_URL=http://127.0.0.1:${BACKEND_PORT}"
@@ -263,24 +262,25 @@ ok "Caddyfile still valid with the stickers vhost added"
 # (env file sourced inside it) — never passed on argv.
 say "writing the native launchers under ${DATA_DIR}/sticker"
 mkdir -p "${DATA_DIR}/sticker"
-cat > "${DATA_DIR}/sticker/run-backend.sh" <<LAUNCH
+write_launcher() {  # NAME SCRIPT
+  cat > "${DATA_DIR}/sticker/$1" <<LAUNCH
 #!/usr/bin/env bash
 # Runs TERMUX-NATIVE; started + kept alive by steps/82-install-stickers.sh.
 # Sources the 0600 secrets file so STICKER_SERVICE_TOKEN/GIPHY_API_KEY/etc. reach
-# the backend via the environment, never via argv.
+# the program via the environment, never via argv.
 set -a; . "${SECRETS_FILE}"; set +a
-exec python3 "${BACKEND_SRC}"
+# Looked up at every start, because a proot-distro update can move the rootfs.
+STICKER_PACKS_DIR="\$(. "${POCKET_ROOT}/scripts/lib/common.sh"; debian_rootfs)${SP_PACKS_USERLAND}"
+export STICKER_PACKS_DIR
+exec python3 "$2"
 LAUNCH
-chmod 700 "${DATA_DIR}/sticker/run-backend.sh"
+  chmod 700 "${DATA_DIR}/sticker/$1"
+}
+write_launcher run-backend.sh "${BACKEND_SRC}"
+write_launcher run-importer.sh "${IMPORTER_SRC}"
 
-cat > "${DATA_DIR}/sticker/run-importer.sh" <<LAUNCH
-#!/usr/bin/env bash
-# Runs TERMUX-NATIVE; started + kept alive by steps/82-install-stickers.sh.
-set -a; . "${SECRETS_FILE}"; set +a
-exec python3 "${IMPORTER_SRC}"
-LAUNCH
-chmod 700 "${DATA_DIR}/sticker/run-importer.sh"
-
+# Stopped first, so that a re-run applies new settings to a running service.
+unsupervise sticker-backend
 supervise sticker-backend -- bash "${DATA_DIR}/sticker/run-backend.sh"
 
 # Confirm the backend health endpoint comes up on loopback.
@@ -297,6 +297,7 @@ done
 
 # The importer bot only runs if its creds are present (optional capability).
 if [ -n "${STICKER_BOT_TOKEN:-}" ] && [ -n "${STICKER_BOT_MXID:-}" ]; then
+  unsupervise sticker-importer
   supervise sticker-importer -- bash "${DATA_DIR}/sticker/run-importer.sh"
   ok "importer bot supervised (DM ${STICKER_BOT_MXID} an image to import it)"
 else
