@@ -9,7 +9,7 @@
 #      sha256, fail-closed supply-chain check) into ${DATA_DIR}/binaries,
 #   2. extracts the self-contained .NET build into the userland at /opt/Kavita
 #      (the tarball ships a top-level Kavita/ dir → /opt/Kavita/Kavita + wwwroot/),
-#      and installs system ICU (libicu72) which the self-contained build needs,
+#      and installs the system ICU libraries which the self-contained build needs,
 #   3. PRE-SEEDS a hardened 0600 config/appsettings.json BEFORE first start
 #      (IpAddresses=127.0.0.1, Port=9124, BaseUrl="/", a strong off-argv TokenKey)
 #      because Kavita's first run otherwise auto-generates one bound to "0.0.0.0,::"
@@ -80,8 +80,8 @@ in_debian() { proot-distro login debian -- bash -lc "$1"; }
 #   sha256sum kavita-linux-arm64.tar.gz
 # ), then re-run. Kavita's data (DB + covers + settings) persists across upgrades
 # because it lives on ext4 at $HOME/.pocket/kavita.
-KAVITA_VER="${KAVITA_VER:-0.9.0.2}"
-KAVITA_SHA256="${KAVITA_SHA256:-8c80a35765d35b82018938084050f8057318bbbf840e0b3d80d2a72dc5ba136e}"
+KAVITA_VER="${KAVITA_VER:-0.9.2}"
+KAVITA_SHA256="${KAVITA_SHA256:-4b5f4f8b385865f9655e5be07e3765807f2e5745930ef179257b160d9415040b}"
 KAVITA_TARBALL="kavita-linux-arm64.tar.gz"
 KAVITA_URL="${KAVITA_URL:-https://github.com/Kareadita/Kavita/releases/download/v${KAVITA_VER}/${KAVITA_TARBALL}}"
 
@@ -138,18 +138,30 @@ proot-distro login debian -- bash -lc "tar -xzf - -C ${INSTALL_PARENT} && chmod 
 in_debian "[ -x ${BIN} ]" || die "Kavita binary missing after extract at ${BIN}"
 ok "Kavita extracted to ${INSTALL_DIR} (binary ${BIN})"
 
-# ── 3. Runtime dependency: system ICU (libicu72) ─────────────────────────────
+# ── 3. Runtime dependency: system ICU ────────────────────────────────────────
 # Kavita ships a self-contained .NET build that still needs the system ICU
-# libraries to start (globalization); without libicu72 the process exits at boot.
-say "ensuring libicu72 is installed in the userland (the self-contained .NET build needs system ICU)"
-in_debian "command -v dpkg-query >/dev/null 2>&1 && dpkg-query -W -f='\${Status}' libicu72 2>/dev/null | grep -q 'install ok installed'" \
-  || in_debian "export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y --no-install-recommends libicu72" \
-  || die "failed to install libicu72 in the userland — Kavita will not start without system ICU"
-ok "libicu72 present in the userland"
+# libraries to start (globalization); without them the process exits at boot. Each
+# Debian release has exactly one: libicu72 in 12, libicu76 in 13.
+say "ensuring the ICU libraries are installed in the userland (the self-contained .NET build needs them)"
+in_debian "dpkg-query -W -f='\${db:Status-Abbrev}\n' 'libicu[0-9]*' 2>/dev/null | grep -q '^ii'" \
+  || in_debian "export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get install -y --no-install-recommends \"\$(apt-cache pkgnames libicu | grep -xE 'libicu[0-9]+' | sort -V | tail -1)\"" \
+  || die "failed to install the ICU libraries in the userland — Kavita will not start without them"
+ok "ICU libraries present in the userland"
 
 # ── 4. Config dir bind target + read-only library mountpoint in the userland ─
 in_debian "mkdir -p '${CONFIG_MOUNT}' '${LIBRARY_MOUNT}'" \
   || die "failed to create the ${CONFIG_MOUNT} / ${LIBRARY_MOUNT} mountpoints in the userland"
+# For everything on the bind. A login without it writes into the folder that the bind
+# hides later, and Kavita then makes its own settings, which listen on
+# every address.
+in_data() { proot-distro login debian --bind "${DATA_BACKING}:${CONFIG_MOUNT}" -- bash -lc "$1"; }
+
+# ── 4b. Stop a running Kavita ────────────────────────────────────────────────
+# It would keep its old binary and settings. One started by v1.1.0 made its own
+# settings and listens on every address.
+unsupervise kavita
+for _ in $(seq 1 20); do pgrep -f '^\./Kavita' >/dev/null 2>&1 || break; sleep 0.5; done
+pkill -KILL -f '^\./Kavita' 2>/dev/null || true
 
 # ── 5. PRE-SEED a hardened 0600 appsettings.json (loopback bind, strong key) ──
 # ┌── SECURITY-LOAD-BEARING ───────────────────────────────────────────────────
@@ -170,14 +182,14 @@ in_debian "mkdir -p '${CONFIG_MOUNT}' '${LIBRARY_MOUNT}'" \
 # │ exists (a prior run / your edits), we KEEP it — never clobber a key you rotated
 # │ or settings Kavita rewrote — and only re-assert the bind below.
 # └────────────────────────────────────────────────────────────────────────────
-if in_debian "[ -f '${APPSETTINGS}' ]" \
-   && in_debian "grep -Eq '\"IpAddresses\"[[:space:]]*:[[:space:]]*\"127\.0\.0\.1\"' '${APPSETTINGS}'"; then
+if in_data "[ -f '${APPSETTINGS}' ]" \
+   && in_data "grep -Eq '\"IpAddresses\"[[:space:]]*:[[:space:]]*\"127\.0\.0\.1\"' '${APPSETTINGS}'"; then
   ok "existing hardened appsettings.json found (loopback bind) — keeping it"
 else
   say "pre-seeding the hardened ${APPSETTINGS} (chmod 600; loopback bind; off-argv TokenKey)"
   # The TokenKey is generated INSIDE the userland and written straight to the file
   # under umask 077 — it is never expanded by the host shell and never on argv.
-  proot-distro login debian -- bash -lc '
+  proot-distro login debian --bind "${DATA_BACKING}:${CONFIG_MOUNT}" -- bash -lc '
     set -e
     f="$1"
     port="$2"
@@ -206,9 +218,9 @@ fi
 # 0.0.0.0 / :: defaults outright. proot shares the phone's network namespace, so
 # 0.0.0.0 here = reachable on the phone's real interfaces.
 say "asserting the Kavita bind is loopback (guards against the 0.0.0.0,:: default)"
-in_debian "grep -Eq '\"IpAddresses\"[[:space:]]*:[[:space:]]*\"127\.0\.0\.1\"' '${APPSETTINGS}'" \
+in_data "grep -Eq '\"IpAddresses\"[[:space:]]*:[[:space:]]*\"127\.0\.0\.1\"' '${APPSETTINGS}'" \
   || die "IpAddresses is NOT 127.0.0.1 — refusing to start a LAN-exposed Kavita (check ${APPSETTINGS})"
-in_debian "grep -Eq '\"IpAddresses\"[[:space:]]*:[[:space:]]*\"(0\.0\.0\.0|::|)\"' '${APPSETTINGS}'" \
+in_data "grep -Eq '\"IpAddresses\"[[:space:]]*:[[:space:]]*\"(0\.0\.0\.0|::|)\"' '${APPSETTINGS}'" \
   && die "Kavita appsettings.json binds 0.0.0.0/::/empty — refusing to start (check ${APPSETTINGS})" || true
 ok "Kavita bind confirmed loopback (127.0.0.1)"
 

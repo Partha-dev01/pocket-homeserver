@@ -1,4 +1,4 @@
-"""tests/test_app_installs.py — apps install, and run with the config they were given.
+"""tests/test_app_installs.py — Forgejo, Kavita, AdGuard, Trilium and Audiobookshelf install, and run with the config they were given.
 
 The real install scripts run with small stand-ins for the apps. A mount exists only
 during the command that asks for it, as on the phone: a config written without the
@@ -47,6 +47,30 @@ def install(u, app):
     return r
 
 
+@pytest.fixture()
+def kavita(box):
+    cached(box, "KAVITA", "kavita-linux-arm64.tar.gz", tarball({"Kavita/Kavita": "#!/bin/sh\n"}))
+    script = box.repo / "scripts/apps/kavita.sh"
+    script.write_text(script.read_text().replace("LIBRARY_MOUNT=/library", "LIBRARY_MOUNT=/opt/library"))    # the stub maps /opt
+    return box
+
+
+def test_kavita_gets_its_settings(kavita):
+    install(kavita, "kavita")
+    assert '"IpAddresses": "127.0.0.1"' in (kavita.home / ".pocket/kavita/appsettings.json").read_text()
+
+
+def test_kavita_settings_open_to_the_network_are_replaced(kavita):
+    settings = kavita.home / ".pocket/kavita/appsettings.json"
+    settings.parent.mkdir(parents=True)
+    settings.write_text('{\n  "TokenKey": "old",\n  "Port": 5000,\n  "IpAddresses": "0.0.0.0,::"\n}\n')
+    install(kavita, "kavita")
+    assert '"IpAddresses": "127.0.0.1"' in settings.read_text()
+    key = settings.read_text()
+    install(kavita, "kavita")
+    assert settings.read_text() == key                    # a good file stays, or every session would end
+
+
 FORGEJO = """#!/bin/bash
 case "$*" in *"generate secret"*) echo "new-$3" ;; esac
 """
@@ -89,9 +113,9 @@ def test_forgejo_set_up_by_a_stranger_is_reported_and_kept(forgejo):
     assert "old-key" in (forgejo.ini.parent / "app.ini.replaced").read_text()
 
 
-@pytest.mark.parametrize("app, process", [("forgejo", "/opt/forgejo/forgejo web --config x")])
+@pytest.mark.parametrize("app, process", [("forgejo", "/opt/forgejo/forgejo web --config x"), ("kavita", "./Kavita")])
 def test_an_old_one_is_stopped_first(request, app, process):
-    """v1.1.0 left it running without its config, open to the network."""
+    """v1.1.0 left both running without their config, open to the network."""
     box = request.getfixturevalue(app)
     old = subprocess.Popen(["bash", "-c", f"exec -a '{process}' sleep 60"], start_new_session=True)
     try:

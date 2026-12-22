@@ -8,7 +8,7 @@ are **OFF by default** — enable each with its `ENABLE_<APP>` flag (the
 | App | Hostname | What it is | Install path | Native (non-browser) clients |
 |---|---|---|---|---|
 | **Navidrome** | `music.${DOMAIN}` | music streaming | pinned static Go binary | Subsonic apps (`/rest/*`) |
-| **Kavita** | `books.${DOMAIN}` | manga / comics / ebooks | pinned .NET tarball (+`libicu72`) | OPDS readers (`/api/opds/*`) |
+| **Kavita** | `books.${DOMAIN}` | manga / comics / ebooks | pinned .NET tarball (+ system ICU) | OPDS readers (`/api/opds/*`) |
 | **Audiobookshelf** | `audiobooks.${DOMAIN}` | audiobooks / podcasts | **built from source** (Node) | mobile apps (`/api/*`, `/feed/*`) |
 | ~~Photoview~~ | — | photo gallery | **roadmap** (loopback-bind blocker — see below) | — |
 | ~~Jellyfin~~ | — | movies / TV | **docs-only** (see the bottom of this page) | — |
@@ -103,7 +103,7 @@ A reader/server for comics, manga, and ebooks (CBZ/CBR/EPUB/PDF), with an OPDS f
 for native readers (Panels, Tachiyomi, Chunky). A self-contained .NET build
 (`scripts/apps/kavita.sh`) supervised on `127.0.0.1:9124`.
 
-- **Runtime dep:** `libicu72` (the .NET runtime needs system ICU or it won't start) —
+- **Runtime dep:** `libicu72` on Debian 12, `libicu76` on 13 (the .NET runtime needs system ICU or it won't start) —
   installed automatically. **Never set `DOTNET_RUNNING_IN_CONTAINER`** — it would make
   Kestrel ignore the loopback bind and listen on all interfaces.
 - **Bind:** Kavita **defaults to `0.0.0.0,::`**. The installer **pre-seeds**
@@ -208,7 +208,7 @@ so than hand you a footgun:
 **If you insist anyway** (LAN-only, direct-play, small library), the manual path is the
 generic one used by every other app: fetch the **version-pinned arm64 tarball** from
 `repo.jellyfin.org` (it ships **no upstream checksum** — `sha256sum` it yourself and
-pin it), extract to `/opt` on **ext4**, install `libicu72`/`libfontconfig1`/`libfreetype6`/
+pin it), extract to `/opt` on **ext4**, install ICU/`libfontconfig1`/`libfreetype6`/
 `libssl3` + `jellyfin-ffmpeg`, keep `config`/`data`/cache/transcode-temp on ext4 (only
 the read-only media library on the SD), set `network.xml`
 `LocalNetworkAddresses=127.0.0.1` (but treat the loopback Caddy edge as the *real*
