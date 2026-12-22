@@ -136,7 +136,9 @@ SP_PACKS_HOST="$(debian_rootfs)${SP_PACKS_USERLAND}"
 [ -d "${SP_PACKS_HOST}" ] || die "cannot reach the userland's ${SP_PACKS_USERLAND} at ${SP_PACKS_HOST}"
 if [ ! -f "${SP_PACKS_HOST}/index.json" ] && [ -f "${SP_PACKS_OLD}/index.json" ]; then
   say "copying the packs from ${SP_PACKS_OLD}"
-  cp -R "${SP_PACKS_OLD}/." "${SP_PACKS_HOST}/" || die "could not copy the packs from ${SP_PACKS_OLD}"
+  # index.json last: once it is there, a re-run takes the copy as complete.
+  { find "${SP_PACKS_OLD}/" -mindepth 1 -maxdepth 1 ! -name index.json -exec cp -R -t "${SP_PACKS_HOST}/" {} + \
+      && cp "${SP_PACKS_OLD}/index.json" "${SP_PACKS_HOST}/"; } || die "could not copy the packs from ${SP_PACKS_OLD}"
 fi
 # Seed an empty index.json from OUR template on the first run.
 if [ ! -f "${SP_PACKS_HOST}/index.json" ]; then

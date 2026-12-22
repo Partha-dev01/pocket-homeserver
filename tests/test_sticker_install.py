@@ -173,6 +173,20 @@ def test_packs_from_the_old_location_are_copied(phone):
     assert "users/bob/a.json" in (p.packs / "index.json").read_text()
 
 
+def test_an_interrupted_copy_of_old_packs_is_finished_by_the_next_run(phone):
+    p = phone()
+    old = p.data / "sticker/packs"
+    (old / "users/bob").mkdir(parents=True)
+    pack = old / "users/bob/a.json"
+    pack.write_text("{}")
+    (old / "index.json").write_text('{"packs": ["users/bob/a.json"]}')
+    pack.chmod(0)
+    assert p.install().returncode != 0
+    pack.chmod(0o600)
+    assert p.install().returncode == 0
+    assert (p.packs / "users/bob/a.json").exists()
+
+
 def test_the_picker_comes_from_the_pinned_commit_or_not_at_all(phone):
     p = phone()
     first = git(p.upstream, "rev-parse", "HEAD")
