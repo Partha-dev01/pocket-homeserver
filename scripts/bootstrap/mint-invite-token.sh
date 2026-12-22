@@ -1,78 +1,76 @@
 #!/usr/bin/env bash
 #
-# bootstrap/mint-invite-token.sh — mint N single-use Matrix registration (invite)
-# tokens via the homeserver admin API, and append them (one per line, with their
-# expiry) to a 0600 file you can hand out.
+# bootstrap/mint-invite-token.sh [N] — make N invites (default 1, at most 99). Each
+# lets one person make one chat account, once.
 #
-# Runs TERMUX-NATIVE: it talks to the homeserver over the loopback admin API
-# (http://127.0.0.1:8448/_synapse/admin/v1/registration_tokens/new), the same API
-# continuwuity/conduwuit exposes for token management. It does NOT enter the proot
-# userland.
+# The server has no web address for this, only a command in its admin room, so it
+# needs the administrator's access token from bootstrap/create-admin.sh.
 #
-# Usage:  scripts/bootstrap/mint-invite-token.sh [N]      (default N=1)
-#         INVITE_TOKEN_DAYS=7 scripts/bootstrap/mint-invite-token.sh 5
+# The server looks at invites only while its config allows registration. With
+# registration closed, this switches it to "invites only": whoever has no unused
+# invite is still refused. The server reads the new setting without a restart, so
+# this never starts a server that a panic stopped.
 #
-# Each token is one-use and self-expires after INVITE_TOKEN_DAYS days. The admin
-# access token is read from the 0600 credentials file written by create-admin.sh
-# and is NEVER passed on argv.
+# Closing registration cancels the invites nobody has used. Those are deleted here
+# before invites work again, otherwise a new one would bring the old ones back.
+#
+# An invite has no expiry date: the server can limit the uses of a token or its age,
+# not both. It stays valid until it is used or registration is closed.
+#
+# The invites are printed, and added to ${DATA_DIR}/secrets/invite-tokens.txt (0600).
+# They also appear in the history of the admin room.
 #
 # Generalized from a working deployment; review before running on a fresh phone.
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/registration.sh"
 
 load_env
 require_var DATA_DIR "folder on your large volume / SD card"
+require_cmd proot-distro
 require_cmd curl
-require_cmd jq
-require_cmd openssl
+require_cmd python3
 
 N="${1:-1}"
-[ "${N}" -gt 0 ] 2>/dev/null || die "usage: $(basename "$0") <N>  (positive integer)"
-DAYS="${INVITE_TOKEN_DAYS:-7}"
+[[ "${N}" =~ ^[1-9][0-9]?$ ]] || die "usage: $(basename "$0") [N]   (a number from 1 to 99)"
 
-HS="${MATRIX_HS_API:-http://127.0.0.1:8448}"
 SECRETS_DIR="${DATA_DIR}/secrets"
-CREDS_FILE="${SECRETS_DIR}/admin-credentials.env"
 OUT="${SECRETS_DIR}/invite-tokens.txt"
+[ -s "${SECRETS_DIR}/admin-credentials.env" ] \
+  || die "the administrator's chat account is not set up here yet. Do that once: bash scripts/bootstrap/create-admin.sh"
+[ "$(register_answer)" != "000" ] || die "the homeserver is not running, so it can't make an invite"
 
-# ── Read the admin token from the 0600 creds file (NEVER from argv) ──────────
-# OPERATOR NOTE: the value sourced here (ADMIN_TOKEN) is a privileged homeserver
-# access token — it can create accounts and read the admin API. Confirm the file
-# is 0600, owned by you, and that you are comfortable that any process able to
-# read ${CREDS_FILE} can mint signup tokens.
-[ -s "${CREDS_FILE}" ] || die "admin credentials missing at ${CREDS_FILE} — run scripts/bootstrap/create-admin.sh first"
-# shellcheck disable=SC1090
-ADMIN_TOKEN="$(set -a; . "${CREDS_FILE}"; printf '%s' "${ADMIN_TOKEN:-}")"
-[ -n "${ADMIN_TOKEN}" ] || die "ADMIN_TOKEN empty in ${CREDS_FILE}"
+reload() {
+  local answer
+  answer="$(matrix_admin server reload-config 2>&1)" && grep -q "Successfully reconfigured" <<<"${answer}" \
+    || die "the homeserver did not read its new config: ${answer##*$'\n'}"
+}
 
-EXPIRY_MS=$(( ($(date +%s) + DAYS * 86400) * 1000 ))
+state="$(registration_state)"
+[ -n "${state}" ] || die "Matrix is not installed yet (${MATRIX_TOML} is missing in the userland)"
+if [ "${state}" = "closed" ]; then
+  old="$(matrix_admin token list)" || die "the admin room does not list the old invites, so nothing was changed"
+  for token in $(sed -n 's/^- `\([^` ]*\)` --- Token created by .*/\1/p' <<<"${old}"); do
+    matrix_admin token revoke "${token}" >/dev/null || die "could not cancel an old invite, so nothing was changed"
+  done
+  say "registration was closed — allowing invites, and nothing else"
+  set_registration invites
+fi
+# 401 means that the running server accepts tokens.
+[ "$(register_answer)" = "401" ] || reload
 
-mkdir -p "${SECRETS_DIR}"
-chmod 700 "${SECRETS_DIR}" 2>/dev/null || true
+answer="$(matrix_admin --times "${N}" token issue --once)" || die "the server made no invite: ${answer}"
+mapfile -t tokens < <(sed -n 's/.*New registration token issued: `\([A-Za-z0-9]*\)`.*/\1/p' <<<"${answer}")
+[ "${#tokens[@]}" -eq "${N}" ] || die "asked for ${N} invite(s) and got ${#tokens[@]}. The server said: ${answer}"
+[ "$(register_answer)" = "401" ] \
+  || die "the server made the invite but refuses new accounts — restart it, then the invite works: bash scripts/ops/restart.sh matrix"
+
 umask 077
-touch "${OUT}"; chmod 600 "${OUT}" 2>/dev/null || true
+printf "%s  # made $(date -u +%FT%TZ), works once\n" "${tokens[@]}" >> "${OUT}"
+chmod 600 "${OUT}" 2>/dev/null || true
 
-say "minting ${N} invite token(s) (${DAYS}-day expiry, 1 use each)"
-minted=0
-for _ in $(seq 1 "${N}"); do
-  TOK="$(openssl rand -hex 16)"
-  RESP="$(curl -sS -X POST "${HS}/_synapse/admin/v1/registration_tokens/new" \
-      -H "Authorization: Bearer ${ADMIN_TOKEN}" \
-      -H 'Content-Type: application/json' \
-      --data-binary @<(T="${TOK}" jq -n --argjson exp "${EXPIRY_MS}" \
-        '{token:$ENV.T, uses_allowed:1, expiry_time:$exp}') )"
-  GOT="$(echo "${RESP}" | jq -r '.token // empty')"
-  if [ -n "${GOT}" ]; then
-    printf '%s  # expires %s\n' "${GOT}" "$(date -ud "@$((EXPIRY_MS/1000))" +%FT%TZ)" >> "${OUT}"
-    minted=$((minted+1))
-    printf '.' >&2
-  else
-    echo >&2; warn "mint failed: ${RESP}"
-  fi
-done
-echo >&2
-
-[ "${minted}" -gt 0 ] || die "no tokens minted — check the admin token and that the homeserver admin API is reachable"
-ok "minted ${minted} token(s) -> ${OUT} (0600)"
-say "Share one line per invited user over a private channel; each self-expires after a single use or ${DAYS} days."
+ok "made ${N} invite(s), each for one person. Also saved in ${OUT}"
+printf '%s\n' "${tokens[@]}"
+say "send each person one of them, privately, and tell them: open https://chat.${DOMAIN}, choose"
+say "\"Create an account\", pick a name and a password, and enter this as the registration token."

@@ -33,10 +33,9 @@ max_request_size   = 52428800            # 50 MB
 #   # deliberately on an already-broken DB (or just restore.sh the last backup).
 #   # rocksdb_repair = false
 
-# Registration is closed; create accounts with single-use invite tokens minted
-# by the admin. Set a strong token out-of-band — never commit it here.
+# Closed. Don't edit this by hand: ops/user-invite.sh allows invites that work once,
+# ops/rotate-registration-token.sh a shared token, ops/close-registration.sh neither.
 allow_registration = false
-# registration_token = "<strong-random-value>"
 
 # Federation OFF — the single most important hardening line for a private server.
 allow_federation        = false

@@ -11,9 +11,9 @@ does exactly that, robustly:
   2. resolve the admin room (alias #admins: then #admin:, or $ADMIN_ROOM_ID);
   3. make sure the operator's account has JOINED it (idempotent);
   4. send the command as a message;
-  5. capture the bot's reply (the first non-operator message after ours) and print
-     it VERBATIM, so this keeps working even as continuwuity's exact wording or the
-     set of subcommands changes — we never parse the reply, we relay it.
+  5. capture the server's reply to that message and print it VERBATIM, so this keeps
+     working even as continuwuity's exact wording or the set of subcommands changes.
+     The one thing we look for is its "Command failed with error:".
 
 Command prefix: continuwuity issues admin commands as `!admin <args>` (the default
 here). If your build expects bare `<args>` in the admin room, set
@@ -23,17 +23,18 @@ Usage:
     matrix_admin.py users list-users
     matrix_admin.py users create-user alice
     matrix_admin.py users deactivate @alice:example.org
-(every argument after argv[0] becomes the command, joined by spaces).
+    matrix_admin.py --times 5 token issue --once
+(every other argument becomes the command, joined by spaces).
 
 IMPORTANT: anything the bot prints (e.g. a generated password) lands in the admin
 room's history. Treat that room as sensitive. See docs/USERS.md.
 
-Exit codes: 0 = sent and got a reply · 4 = sent but no reply within the timeout
-· 2 = setup/usage error. Live verification is operator-owed (it needs the running
-homeserver). Generalized from a working deployment; review before running.
+Exit codes: 0 = sent and got a reply · 1 = the server says the command failed
+· 4 = sent but no reply within the timeout · 2 = setup/usage error. Generalized from a working deployment; review before running.
 """
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -126,59 +127,59 @@ def _ensure_joined(room_id):
                  f"account a member/admin? {ex.reason}", code=2)
 
 
-def _send_and_reply(room_id, command):
-    txn = str(int(time.time() * 1000))
+def _send(room_id, command, number):
+    room = urllib.parse.quote(room_id, safe="")
     msg = (f"{PREFIX} {command}" if PREFIX else command)
     try:
-        _, ev = _req("PUT", f"/_matrix/client/v3/rooms/"
-                     f"{urllib.parse.quote(room_id, safe='')}"
-                     f"/send/m.room.message/{txn}",
+        _, ev = _req("PUT", f"/_matrix/client/v3/rooms/{room}/send/m.room.message/"
+                     f"{int(time.time() * 1000)}.{os.getpid()}.{number}",
                      body={"msgtype": "m.text", "body": msg})
     except urllib.error.HTTPError as ex:
         _die(f"could not post the command ({ex.code}): {ex.reason}", code=2)
-    our_id = ev.get("event_id")
+    return ev.get("event_id")
+
+
+def _replies(room_id, sent):
+    """The server's answers to our messages, in the order we sent them. Other people
+    and the server itself write into this room too, so only a reply to ours counts."""
+    room = urllib.parse.quote(room_id, safe="")
+    found = {}
     deadline = time.time() + REPLY_TIMEOUT
-    while time.time() < deadline:
-        time.sleep(1.5)
+    while time.time() < deadline and len(found) < len(sent):
+        time.sleep(0.5)
         try:
-            _, data = _req("GET", f"/_matrix/client/v3/rooms/"
-                           f"{urllib.parse.quote(room_id, safe='')}"
-                           f"/messages?dir=b&limit=50")
+            _, data = _req("GET", f"/_matrix/client/v3/rooms/{room}"
+                           f"/messages?dir=b&limit={max(50, 3 * len(sent))}")
         except urllib.error.HTTPError:
             continue
-        replies = []
-        for ev2 in data.get("chunk", []):  # newest-first
-            if ev2.get("event_id") == our_id:
-                break
-            if ev2.get("type") != "m.room.message":
-                continue
-            if ev2.get("sender") == MXID:
-                continue
-            body = (ev2.get("content") or {}).get("body") or ""
-            if body:
-                replies.append(body)
-        if replies:
-            replies.reverse()  # oldest first = the order the bot answered
-            return "\n".join(replies)
-    return None
+        for ev in data.get("chunk", []):
+            content = ev.get("content") or {}
+            to = ((content.get("m.relates_to") or {}).get("m.in_reply_to") or {}).get("event_id")
+            if to in sent and ev.get("sender") != MXID and content.get("body"):
+                found[to] = content["body"]
+    return [found[event] for event in sent if event in found]
 
 
 def main(argv):
-    if len(argv) < 2:
-        _die("usage: matrix_admin.py <command words...>   e.g. users list-users")
-    command = " ".join(argv[1:]).strip()
+    args, times = argv[1:], 1
+    if args[:1] == ["--times"]:
+        if len(args) < 2 or not args[1].isdigit() or not 1 <= int(args[1]) <= 99:
+            _die("--times needs a number from 1 to 99")
+        times, args = int(args[1]), args[2:]
+    command = " ".join(args).strip()
     if not command:
-        _die("empty command")
+        _die("usage: matrix_admin.py [--times N] <command words...>   e.g. users list-users")
     room = _resolve_room()
     _ensure_joined(room)
-    reply = _send_and_reply(room, command)
-    if reply is None:
-        print(f"(command sent to the admin room, but no reply within "
-              f"{REPLY_TIMEOUT}s — open the admin room in Element to check)",
+    replies = _replies(room, [_send(room, command, n) for n in range(times)])
+    if replies:
+        print("\n".join(replies))
+    if len(replies) < times:
+        print(f"(command sent to the admin room, but {'no reply' if times == 1 else f'only {len(replies)} of {times} replies'} "
+              f"within {REPLY_TIMEOUT}s — open the admin room in Element to check)",
               file=sys.stderr)
         return 4
-    print(reply)
-    return 0
+    return 1 if any(re.search(r"^Command failed with error:", r, re.M) for r in replies) else 0
 
 
 if __name__ == "__main__":

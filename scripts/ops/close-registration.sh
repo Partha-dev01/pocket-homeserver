@@ -7,8 +7,8 @@
 # deployed homeserver config, restarts the homeserver (tens of seconds of chat
 # downtime) and then asks the server whether it still accepts registrations.
 #
-# Existing accounts are not affected. Invite tokens stop working too: the server
-# only looks at tokens while registration is open.
+# Existing accounts are not affected. Invites that nobody has used stop working too,
+# for good: the next bootstrap/mint-invite-token.sh cancels them.
 #
 # Generalized from a working deployment; review before running on a fresh phone.
 
@@ -20,13 +20,6 @@ load_env
 require_var DATA_DIR "folder on your large volume / SD card"
 require_cmd proot-distro
 require_cmd curl
-
-HS="${MATRIX_HS_API:-http://127.0.0.1:8448}"
-# 403 = no new accounts, 401 = asks for a token, 000 = no answer.
-register_answer() {
-  curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
-    -d '{}' "$HS/_matrix/client/v3/register" || true
-}
 
 set_registration closed
 # The token opens nothing any more; a copy would only be handed out by mistake.
@@ -52,4 +45,4 @@ if [ "$(register_answer)" != "403" ]; then
     *)   die "the homeserver still accepts a registration (HTTP $answer). A server without any account always accepts the first one; otherwise see ${POCKET_LOG_DIR}/matrix.log" ;;
   esac
 fi
-ok "the homeserver refuses new accounts. Open it again with: bash scripts/ops/rotate-registration-token.sh"
+ok "the homeserver refuses new accounts. To let one person in: bash scripts/ops/user-invite.sh"

@@ -3,8 +3,11 @@
 # ops/rotate-registration-token.sh [-q] [--if-open] — mint a fresh Matrix
 # registration token and OPEN token-gated signup.
 #
-# Matrix accounts are created with a single shared registration token. This mints
-# a new random token, writes it into the DEPLOYED conduwuit config inside the
+# One token that any number of people can use. For one person at a time, use
+# ops/user-invite.sh instead: that works once and leaves registration closed to
+# everybody else. It can't make the first account; bootstrap/create-admin.sh does.
+#
+# This mints a new random token, writes it into the DEPLOYED conduwuit config inside the
 # userland (/etc/conduwuit/conduwuit.toml) with `allow_registration = true`, then
 # restarts the homeserver so it takes effect. The new token is persisted (0600) to
 # ${DATA_DIR}/secrets/registration-token.txt and printed once.
@@ -26,6 +29,8 @@ load_env
 require_var DATA_DIR "folder on your large volume / SD card"
 require_cmd proot-distro
 require_cmd openssl
+require_cmd curl
+require_cmd python3
 
 QUIET=false IF_OPEN=false
 for arg in "$@"; do
@@ -38,6 +43,9 @@ done
 if [ "${IF_OPEN}" = "true" ] && [ "$(registration_state)" != "open" ]; then
   ok "registration is closed, so there is no token to rotate"
   exit 0
+fi
+if [ "${IF_OPEN}" != "true" ] && first_account_token >/dev/null; then
+  die "there is no chat account yet, and until then the server accepts no token of ours. Make the first account: bash scripts/bootstrap/create-admin.sh"
 fi
 
 SECRETS_DIR="${DATA_DIR}/secrets"

@@ -15,22 +15,20 @@
 #
 # What it does (idempotent — safe to re-run):
 #   1. waits for the homeserver to answer on the loopback API,
-#   2. create-admin.sh        — register @${ADMIN_MATRIX_USER}:${MATRIX_SERVER_NAME}
-#                               (or log in if it already exists); saves a 0600
-#                               credentials file the rest of the helpers read,
+#   2. create-admin.sh        — make the first account, @${ADMIN_MATRIX_USER}:${MATRIX_SERVER_NAME}
+#                               (or sign in if there are accounts already); saves a
+#                               0600 credentials file the rest of the helpers read,
 #   3. create-spaces.sh       — create the hub Space + default rooms (detects + reuses existing),
 #   4. create-announcements.sh— create the admin-only announcements room + link it,
 #   5. (optional) avatars     — make-avatars.py + set-avatars.py when BOOTSTRAP_AVATARS=true
 #                               and Pillow is available.
 #
-# SECRETS: the admin password and the registration token are read from 0600 files
-# under ${DATA_DIR}/secrets (or env), NEVER passed on argv. The admin access token
+# SECRETS: the admin password is read from the 0600 credentials file under
+# ${DATA_DIR}/secrets (or env), NEVER passed on argv. The admin access token
 # the helpers mint is the privileged credential they reuse — see the OPERATOR
 # NOTE markers in the helpers.
 #
-# PREREQS: the homeserver must be running, and registration must be OPEN with a
-# token. Mint/enable one first with:  scripts/ops/rotate-registration-token.sh
-# (it writes ${DATA_DIR}/secrets/registration-token.txt, 0600).
+# PREREQS: the homeserver must be running. Registration stays closed.
 #
 # Generalized from a working deployment; review before running on a fresh phone.
 
@@ -74,7 +72,8 @@ done
 
 # ── Run the helpers in order (each is idempotent) ────────────────────────────
 say "=== create-admin ==="
-bash "${CREATE_ADMIN}" || die "create-admin.sh failed"
+# No questions in the middle of an install: without a terminal it makes a password.
+bash "${CREATE_ADMIN}" </dev/null || die "create-admin.sh failed"
 
 say "=== create-spaces ==="
 bash "${CREATE_SPACES}" || die "create-spaces.sh failed"
@@ -102,6 +101,6 @@ fi
 
 echo
 ok "Matrix bootstrap complete (admin + hub Space + announcements)."
-say "Mint invite tokens for your users with:  scripts/bootstrap/mint-invite-token.sh <N>"
+say "Let other people in with:  bash scripts/ops/user-invite.sh"
 
 # Generalized from a working deployment; review before running.
