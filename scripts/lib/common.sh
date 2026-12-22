@@ -39,15 +39,17 @@ load_env() {
   set -a
   # shellcheck disable=SC1090
   . "$envf"
+  set +a
   # Central version/checksum manifest (config/versions.env): sourced AFTER .env so
   # an explicit .env pin still wins, and BEFORE any install step runs so every
   # step/app reads its pin from one place. Absent is fine — each step keeps an
   # inline ${VAR:-default} fallback. See docs/UPDATING.md + scripts/ops/update.sh.
+  # Not exported: a service keeps the environment it was started with, and an
+  # installer started from it would put the old version back.
   if [ -f "$POCKET_ROOT/config/versions.env" ]; then
     # shellcheck disable=SC1091
     . "$POCKET_ROOT/config/versions.env"
   fi
-  set +a
   _apply_env_defaults
 }
 
