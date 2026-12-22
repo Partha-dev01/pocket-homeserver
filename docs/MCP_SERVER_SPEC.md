@@ -244,7 +244,7 @@ enabled, so a client never sees a tool it cannot call.
 | `pocket_backup_all` | `ops/backup-all.sh` | full rootfs tar; returns artifact metadata; **synchronous** (SPEC-MCP-COMPLETION AD-2/OQ-1) |
 | `pocket_mint_invite_token` | `bootstrap/mint-invite-token.sh` | returns a one-time invite token (its purpose is to be shared); also the "invite" user-mgmt op — no separate `pocket_user_invite` exists (AD-6) |
 | `pocket_rotate_registration_token` | `ops/rotate-registration-token.sh` | returns **metadata only**, never the token |
-| `pocket_restart_stack` (v1.1.0) | `start-stack.sh --restart` | matrix + Caddy + cloudflared, apps untouched; bounded + reversible, hence OPERATE not DANGER |
+| `pocket_restart_stack` (v1.1.0) | `start-stack.sh --restart` | matrix, Caddy, cloudflared, then every app; refused during a panic; ends with everything running, hence OPERATE not DANGER |
 | `pocket_rotate_backups` (v1.1.0) | `ops/rotate-backups.sh` | prune to retention; no-op when nothing is due |
 | `pocket_offsite_push` (v1.1.0) | `ops/offsite-push.sh` (only if `ENABLE_OFFSITE_BACKUP`) | **synchronous**, bounded by the ops timeout (AD-2/OQ-1); fail-closed if backups aren't age-encrypted |
 | `pocket_user_create` (v1.1.0) | `ops/user-create.sh` (only if `ENABLE_USER_ADMIN`) | the generated password **is** the return payload (same accepted trade-off as invite-mint) |

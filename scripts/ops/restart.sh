@@ -29,8 +29,12 @@ svc="${1:-}"
 if is_held "$svc" || is_held _everything; then
   die "'$svc' is stopped while a backup or restore uses its files — it starts again when that finishes"
 fi
-# Starting the tunnel by hand is what ends a soft panic.
-if [ "$svc" = "cloudflared" ] && [ "$(panic_mode)" = "soft" ]; then panic_clear; fi
+# A restart must not bring back what a panic stopped.
+case "$(panic_mode):$svc" in
+  soft:cloudflared) refuse_during_panic ;;
+  hard:adminweb)    ;;
+  hard:*)           refuse_during_panic ;;
+esac
 
 cmdfile="${POCKET_STATE_DIR}/${svc}.cmd"
 

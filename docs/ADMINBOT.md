@@ -43,7 +43,7 @@ This is the whole trust boundary, so it is worth stating plainly:
 | `!invite-token` | reveal the current registration token | audited; shown only in the ops room |
 | `!private-list` / `!private-add <mxid>` / `!private-remove <mxid>` | manage the user-filter private list | see [FILTERS.md](FILTERS.md) |
 | `!backup-now` / `!full-backup` / `!rotate-backups` | run the backup ops scripts | audited |
-| `!restart-stack` | restart the core stack | **confirm-gated** (re-send within 60 s) |
+| `!restart-stack` | restart the core stack and every app; refused while a panic is active | **confirm-gated** (re-send within 60 s) |
 
 ## Setup
 

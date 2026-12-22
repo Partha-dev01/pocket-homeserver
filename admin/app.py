@@ -254,6 +254,7 @@ SCRIPTS_OK = {
     "rotate-admin-pass": {"argv": ["ops/rotate-admin-password.sh"],      "kind": "danger"},
     "panic-soft":        {"argv": ["ops/panic-soft.sh"],                "kind": "danger"},
     "panic-hard":        {"argv": ["ops/panic-hard.sh"],                "kind": "danger"},
+    "end-panic":         {"argv": ["start-stack.sh"],                   "kind": "danger"},
 }
 
 # ── App catalog (in-panel module manager) ────────────────────────────────────
@@ -324,7 +325,7 @@ DANGER_META = {
         "impact": [
             "Stops the Cloudflare Tunnel — the box is no longer reachable from the internet.",
             "All local/loopback services keep running; you can still administer locally.",
-            "Fully reversible: restart the stack to restore public access.",
+            "It stays off, across reboots too, until you end the panic here or run start-stack.sh.",
         ],
         "reversible": True,
     },
@@ -334,17 +335,26 @@ DANGER_META = {
         "impact": [
             "Stops cloudflared, Caddy, the homeserver, the auth gateway, and all apps.",
             "The admin panel itself is preserved so you can recover from loopback.",
-            "Reversible: restart the stack, then your app scripts.",
+            "It stays that way, across reboots too, until you end the panic here or run start-stack.sh.",
+        ],
+        "reversible": True,
+    },
+    "end-panic": {
+        "title": "End the panic",
+        "phrase": "end panic",
+        "impact": [
+            "Starts everything the panic stopped, the public tunnel included.",
+            "The server is reachable from the internet again.",
         ],
         "reversible": True,
     },
     "restart-stack": {
-        "title": "Restart the core stack",
+        "title": "Restart the whole stack",
         "phrase": "restart stack",
         "impact": [
-            "Restarts matrix + Caddy + cloudflared in order.",
-            "Brief ingress outage while the tunnel reconnects (tens of seconds).",
-            "Apps are not touched.",
+            "Restarts matrix + Caddy + cloudflared in order, then every installed app.",
+            "Everything is unreachable while it runs; this panel keeps running.",
+            "Refused while a panic is active.",
         ],
         "reversible": True,
     },
@@ -4556,7 +4566,8 @@ def users_op():
 @app.route("/danger")
 @login_required
 def danger_page():
-    panic_keys = ("panic-soft", "panic-hard")
+    panic = read_file(os.path.join(STATE, "panic")).strip()
+    panic_keys = ("panic-soft", "panic-hard") if not panic else ("end-panic",) + (("panic-hard",) if panic == "soft" else ())
     other_keys = ("rotate-reg-token", "rotate-admin-pass", "restart-stack")
 
     def _card(key):

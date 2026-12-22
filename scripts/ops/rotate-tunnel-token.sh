@@ -117,6 +117,10 @@ ok "CF_TUNNEL_TOKEN updated in .env"
 # ops/restart.sh re-supervises cloudflared from its recorded launch command; but
 # the token is staged from .env by start-stack.sh's stage step, so prefer a full
 # start-stack run (idempotent — only restarts what is down + re-stages the token).
+if [ -n "$(panic_mode)" ]; then
+  ok "the new token is saved; the tunnel stays off until you end the panic: bash ${POCKET_ROOT}/scripts/start-stack.sh"
+  exit 0
+fi
 say "restarting the tunnel with the new token"
 bash "${POCKET_ROOT}/scripts/start-stack.sh" --restart >/dev/null 2>&1 \
   || bash "${POCKET_ROOT}/scripts/ops/restart.sh" cloudflared >/dev/null 2>&1 \

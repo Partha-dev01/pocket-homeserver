@@ -195,8 +195,8 @@ design).
 
 | Tool | What it does |
 |---|---|
-| `pocket_restart_service` | `ops/restart.sh <svc>` — `<svc>` validated against the supervised set |
-| `pocket_restart_stack` | `start-stack.sh --restart` — matrix + Caddy + cloudflared in order, apps untouched (brief ingress blip, fully reversible) |
+| `pocket_restart_service` | `ops/restart.sh <svc>` — `<svc>` validated against the supervised set; refused for anything a panic stopped |
+| `pocket_restart_stack` | `start-stack.sh --restart` — matrix, Caddy, cloudflared, then every app; refused while a panic is active |
 | `pocket_backup_db` | `ops/backup-db.sh` — stop-matrix → tar → restart; returns artifact metadata |
 | `pocket_backup_all` | `ops/backup-all.sh` — full rootfs tar; returns artifact metadata (synchronous, bounded) |
 | `pocket_rotate_backups` | `ops/rotate-backups.sh` — prune snapshots to the configured retention; no-op when nothing is due |

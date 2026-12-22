@@ -214,3 +214,13 @@ def test_sign_in_link_keeps_the_page_and_its_query():
     page = "/search?q=a%26b&lang=en"
     value = urllib.parse.parse_qs("next=" + urllib.parse.quote(page))["next"][0]
     assert _safe_next()(value) == page
+
+
+def test_the_panel_offers_to_end_a_panic_only_during_one(tmp_path, monkeypatch):
+    c, _ = signed_in()
+    monkeypatch.setattr(A, "STATE", str(tmp_path))
+    assert "/confirm/end-panic" not in c.get("/danger").get_data(as_text=True)
+    (tmp_path / "panic").write_text("soft\n")
+    page = c.get("/danger").get_data(as_text=True)
+    assert "/confirm/end-panic" in page
+    assert A.SCRIPTS_OK["end-panic"]["argv"] == ["start-stack.sh"]      # the only command that ends a panic

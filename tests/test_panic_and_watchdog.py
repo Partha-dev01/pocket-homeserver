@@ -10,6 +10,7 @@ The real scripts run as subprocesses. `proot-distro` is a stub: services become
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -55,6 +56,12 @@ class Stack:
 ALL = {*CORE, "adminweb", "vaultwarden"}
 
 
+def wait_for(ready, seconds=10):
+    end = time.time() + seconds
+    while time.time() < end and not ready():
+        time.sleep(0.1)
+
+
 @pytest.fixture()
 def stack(tmp_path):
     s = Stack(tmp_path)
@@ -77,22 +84,56 @@ def test_hard_panic_survives_the_watchdog(stack):
     assert stack.running() == {"adminweb"}
 
 
-@pytest.mark.parametrize("args", [(), ("--restart",)])
-def test_a_deliberate_start_ends_the_panic(stack, args):
+def test_a_deliberate_start_ends_the_panic(stack):
     stack.run("ops/panic-hard.sh")
-    assert stack.run("start-stack.sh", *args).returncode == 0
+    assert stack.run("start-stack.sh").returncode == 0
     assert stack.running() == ALL
     stack.lib("unsupervise cloudflared")
     stack.run("watchdog.sh")
     assert "cloudflared" in stack.running()
 
 
-def test_restarting_the_tunnel_ends_a_soft_panic(stack):
+@pytest.mark.parametrize("level,cmd", [
+    ("soft", ("start-stack.sh", "--restart")),
+    ("soft", ("ops/restart.sh", "cloudflared")),
+    ("hard", ("start-stack.sh", "--restart")),
+    ("hard", ("ops/restart.sh", "vaultwarden")),
+])
+def test_a_restart_does_not_end_a_panic(stack, level, cmd):
+    """Restart is offered to the chat bot and to MCP clients; ending a panic is not."""
+    stack.run(f"ops/panic-{level}.sh")
+    before = stack.running()
+    r = stack.run(*cmd)
+    assert r.returncode != 0 and "panic" in r.stderr
+    assert stack.running() == before
+    assert stack.lib("panic_mode").stdout.strip() == level
+
+
+def test_what_a_panic_leaves_running_can_be_restarted(stack):
     stack.run("ops/panic-soft.sh")
-    assert stack.run("ops/restart.sh", "cloudflared").returncode == 0
-    stack.lib("unsupervise cloudflared")
-    stack.run("watchdog.sh")
-    assert "cloudflared" in stack.running()
+    assert stack.run("ops/restart.sh", "vaultwarden").returncode == 0
+    stack.run("ops/panic-hard.sh")
+    assert stack.run("ops/restart.sh", "adminweb").returncode == 0
+    assert stack.running() == {"adminweb"}
+
+
+def test_a_stack_restart_from_the_panel_finishes(stack, tmp_path):
+    """The panel runs the script as its own child, so stopping the panel would stop the script."""
+    go, out = tmp_path / "go", tmp_path / "out"
+    panel = (f'while :; do if [ -e "{go}" ]; then rm "{go}"; '
+             f'bash "{REPO_ROOT}/scripts/start-stack.sh" --restart >"{out}" 2>&1; echo "rc=$?" >>"{out}"; fi; sleep 0.1; done')
+    (stack.state / "adminweb.cmd").write_text(f"bash\n-c\n{panel}\n")
+    assert stack.run("ops/restart.sh", "adminweb").returncode == 0
+    wait_for(lambda: stack.running() == ALL)
+    old = {n: (stack.state / f"{n}.pid").read_text() for n in ("matrix", "adminweb", "vaultwarden")}
+    go.touch()
+    wait_for(lambda: out.exists() and "rc=" in out.read_text())
+    assert "rc=0" in out.read_text()
+    wait_for(lambda: stack.running() == ALL)
+    assert stack.running() == ALL
+    new = {n: (stack.state / f"{n}.pid").read_text() for n in old}
+    assert new["adminweb"] == old["adminweb"]
+    assert new["matrix"] != old["matrix"] and new["vaultwarden"] != old["vaultwarden"]
 
 
 def test_a_soft_panic_does_not_weaken_a_hard_one(stack):

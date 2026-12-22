@@ -1232,14 +1232,12 @@ if MCP_ALLOW_OPERATE:
 
     @mcp.tool()
     def pocket_restart_stack() -> str:
-        """Restart matrix + Caddy + cloudflared in order (apps untouched). Brief
-        (tens of seconds) ingress outage while the tunnel reconnects; fully
-        reversible. Wraps start-stack.sh --restart — the SAME script the panel's
-        danger-zone 'restart stack' card runs, but classified OPERATE here
-        rather than DANGER: its impact (bounded, reversible, apps untouched) is
-        the whole-stack analogue of the already-OPERATE pocket_restart_service,
-        not of panic-soft/hard's blast radius. The panel's own two-page confirm
-        is a touchscreen fat-finger guard, not a statement about severity."""
+        """Restart matrix, Caddy, cloudflared and every installed app. Everything
+        is unreachable while it runs. Refused while a panic stop is active: only
+        the owner can end one, from the panel or by running start-stack.sh.
+
+        Wraps start-stack.sh --restart. OPERATE rather than DANGER because it ends
+        with everything running again, like pocket_restart_service."""
         _audit("pocket_restart_stack")
         rc, out = _run_ops("start-stack.sh", "--restart", timeout=120)
         if rc != 0:

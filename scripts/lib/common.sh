@@ -255,6 +255,9 @@ unsupervise() {
 # It holds until somebody starts the stack deliberately.
 panic_mode()  { cat "$POCKET_STATE_DIR/panic" 2>/dev/null || true; }
 panic_clear() { rm -f "$POCKET_STATE_DIR/panic"; }
+refuse_during_panic() {
+  [ -z "$(panic_mode)" ] || die "a $(panic_mode) panic is active, so nothing was restarted — end it first: bash ${POCKET_ROOT}/scripts/start-stack.sh"
+}
 panic_set() {
   mkdir -p "$POCKET_STATE_DIR"
   if [ "$1" = "soft" ] && [ "$(panic_mode)" = "hard" ]; then return 0; fi

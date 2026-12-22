@@ -63,7 +63,7 @@ user input ever reaches a shell. The backing scripts live in
 
 - **restarts** — `ops/restart.sh <service>` re-supervises a single service from the
   exact command the supervisor recorded at start time; `start-stack.sh --restart`
-  cycles the core stack.
+  cycles the core stack and every app (the panel itself keeps running).
 - **backups** — `ops/backup-db.sh`, `ops/backup-apps.sh`, `ops/backup-all.sh`,
   `ops/rotate-backups.sh`
   (see [BACKUPS.md](BACKUPS.md)).
@@ -81,9 +81,9 @@ audit-logged (timestamp + IP + user-agent) to `${DATA_DIR}/logs/admin-audit.log`
   still works) — fully reversible with `start-stack.sh`.
 - **Hard panic** stops the whole stack *except the panel itself*, so you can
   recover from the loopback PWA.
-- Both panics hold until you end them. The watchdog and a reboot leave them in
-  place; running `scripts/start-stack.sh` yourself, or restarting the stack from the
-  panel, brings everything back.
+- Both panics hold until you end them: run `scripts/start-stack.sh` without options,
+  or use **End the panic**, which appears on this page during one. The watchdog, a
+  reboot, a restart button, the admin bot and MCP clients cannot end a panic.
 - **Rotate admin password** mints a new panel password, shown once.
 - **Rotate registration token** mints a new Matrix invite token and restarts the
   homeserver. (Rotating a *Matrix admin user's* password is a future addition.)

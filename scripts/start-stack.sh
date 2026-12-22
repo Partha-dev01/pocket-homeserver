@@ -22,9 +22,11 @@
 # Idempotent: `supervise` no-ops if a service is already running. Pass --restart to
 # stop then re-start every service (a brief ingress outage while cloudflared cycles).
 #
-# --auto is for unattended runs (watchdog, boot, backups): it respects a panic stop.
-# Without it, this is a deliberate start and ends the panic. Neither starts a
-# service whose files a running backup is copying.
+# Run without options, this is a deliberate start: the one thing that ends a panic
+# stop. --restart refuses during a panic, because the admin bot and MCP clients can
+# ask for it. --auto is for unattended runs (watchdog, boot, backups) and leaves
+# stopped what a panic stopped. None of them starts a service whose files a running
+# backup is copying.
 #
 # The Cloudflare Tunnel token is passed to cloudflared via the TUNNEL_TOKEN
 # environment variable — NEVER on argv (it would otherwise show in /proc/*/cmdline).
@@ -51,6 +53,7 @@ if is_held _everything; then
   if [ "${AUTO}" -eq 1 ]; then say "a restore is running — starting nothing"; exit 0; fi
   die "a restore is running — wait for it to finish"
 fi
+if [ "${RESTART}" -eq 1 ]; then refuse_during_panic; fi
 [ "${AUTO}" -eq 1 ] || panic_clear
 PANIC="$(panic_mode)"
 [ -z "${PANIC}" ] || warn "${PANIC} panic is active — end it with: bash ${POCKET_ROOT}/scripts/start-stack.sh"
@@ -142,6 +145,9 @@ fi
 # on the next bring-up automatically.
 say "== bringing up installed apps =="
 extras=0
+# The panel and the MCP server run --restart as their own child, in the process
+# group that stopping them would kill. Whichever one asked keeps running.
+own_group="$(awk '{print $5}' "/proc/$$/stat" 2>/dev/null || true)"
 shopt -s nullglob
 for cmdfile in "${POCKET_STATE_DIR}"/*.cmd; do
   name="$(basename "${cmdfile}" .cmd)"
@@ -152,7 +158,12 @@ for cmdfile in "${POCKET_STATE_DIR}"/*.cmd; do
   mapfile -t _cmd < "${cmdfile}"
   [ "${#_cmd[@]}" -gt 0 ] || { warn "empty launch command for '${name}' (${cmdfile}) — skipping"; continue; }
   if ! may_start "${name}"; then extras=1; continue; fi
-  [ "${RESTART}" -eq 1 ] && unsupervise "${name}"
+  if [ "${RESTART}" -eq 1 ]; then
+    if [ -n "${own_group}" ] && [ "$(cat "${POCKET_STATE_DIR}/${name}.pid" 2>/dev/null)" = "${own_group}" ]; then
+      say "leaving ${name} running — this restart was started from it"; extras=1; continue
+    fi
+    unsupervise "${name}"
+  fi
   supervise "${name}" -- "${_cmd[@]}"
   extras=1
 done
