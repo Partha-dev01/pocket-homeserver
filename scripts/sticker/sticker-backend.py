@@ -2,15 +2,15 @@
 """Sticker picker backend for pocket-homeserver.
 
 Runs TERMUX-NATIVE on a loopback port (default 127.0.0.1:8451); Caddy fronts it.
-It backs the (third-party, upstream-fetched) Maunium sticker picker widget with
-three things the static widget can't do on its own:
+It does three things the (third-party, upstream-fetched) Maunium sticker picker, a
+static page, can't do. The upstream picker only reads the pack files this backend
+writes; the importer bot and custom picker builds are what call the endpoints:
 
   1. Uploading user stickers — Element widgets have no upload capability, so we
      proxy: the widget POSTs the binary, we use a Matrix service token to
      /_matrix/media/v3/upload, then append the result to the user's pack JSON.
   2. Giphy SEARCH — keep the API key server-side instead of shipping it in the JS
-     bundle (a browser cannot keep a secret; this also keeps the rate-limit from
-     being drained by anyone with curl).
+     bundle (a browser cannot keep a secret). Limited per visitor.
   3. Giphy PICK — same upload-to-homeserver path so the resulting m.sticker event
      references our OWN mxc:// (with federation off, a foreign mxc never renders).
 
@@ -31,20 +31,21 @@ Config (all from the environment; the launcher sources a 0600 secrets file):
                            on this homeserver, e.g. the admin/bot account)
   GIPHY_API_KEY          — free Giphy key; empty disables the Giphy tab (503)
   STICKER_URL_SECRET     — HMAC secret for the signed widget-URL identity scheme
-  STICKER_IDENTITY_MODE  — log | enforce (rollout safety; see _verify_identity)
+  STICKER_IDENTITY_MODE  — enforce (default) | log (accepts unsigned callers)
   STICKER_PACKS_DIR      — absolute path to the picker's packs/ root (writable)
   MATRIX_SERVER_NAME     — this homeserver's server_name (mxc validation + index)
   STICKER_WIDGET_ORIGIN  — public https origin the widget is served from (CORS)
   HS_LOCAL               — loopback Matrix client-server API (default 127.0.0.1:8448)
   STICKER_BIND_HOST / STICKER_BIND_PORT — loopback bind (default 127.0.0.1:8451)
 
-Trust model: the picker forwards the widget URL's `matrix_user_id` (substituted
-by Element from the authenticated session) as `user_id`. A DIRECT API caller
-could otherwise pass any mxid, so the widget URL carries a signed `<mxid>|<hmac>`
-(see the install step) that this server verifies. Per-user rate limiting bounds
-abuse. Generalized from a working deployment; review before exposing.
+Trust model: `user_id` must be a signed `<mxid>|<hmac>` for a member of this
+homeserver. The importer bot signs the sender of the message it handles; a custom
+picker forwards the signed value from its per-user widget URL, which
+`sticker-backend.py --widget-url <mxid>` prints. Writes that a browser sends from
+another site are refused, and every caller is rate-limited.
 """
 import io
+import ipaddress
 import json
 import hashlib
 import hmac
@@ -83,29 +84,28 @@ WIDGET_ORIGIN = os.environ.get(
 USER_AGENT = os.environ.get("STICKER_USER_AGENT", "pocket-homeserver-stickerpicker/1.0")
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB per sticker — generous for animated webp
+MAX_JSON_BYTES = 64 * 1024
+MAX_IMAGE_PIXELS = 25_000_000       # decoding takes 4 bytes per pixel, twice
+if _HAS_PIL:
+    Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
 ALLOWED_MIMES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
-MXID_RE = re.compile(r"^@[a-z0-9._=\-/+]+:[a-z0-9.-]+$", re.I)
+MXID_RE = re.compile(r"@[a-z0-9._=\-/+]+:([a-z0-9.-]+(?::\d+)?)", re.I)
+# What the Matrix spec allows in a media ID.
+MEDIA_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,255}")
 SHORT_TEXT = re.compile(r"^[\w\s\-_:,.!?'()]{1,64}$")
 
-# ── Caller-identity verification (signed widget URLs) ────────────────────────
-# The picker forwards the widget URL's `matrix_user_id` as `user_id`; a DIRECT
-# API caller could otherwise pass any mxid -> cross-user pack write / rate-limit
-# drain. The install step bakes <mxid>|<hmac> into each per-user widget URL,
-# signed with STICKER_URL_SECRET; here we split it and require the HMAC to match.
-# With federation off, the Matrix widget OpenID-token path is unavailable, so
-# this signed-URL scheme is the federation-independent equivalent (a secret in
-# the public JS bundle would be worthless). The picker never builds paths from
-# the value (it only forwards it), so no JS rebuild is needed. Rollout is
-# log->enforce (STICKER_IDENTITY_MODE) so a stale cached widget URL can't break
-# the picker mid-migration. '|' is excluded from MXID_RE -> safe delimiter.
+# ── Caller identity ──────────────────────────────────────────────────────────
+# `user_id` is <mxid>|<hmac>, signed with STICKER_URL_SECRET, which
+# steps/82-install-stickers.sh generates. With federation off the Matrix widget
+# OpenID token is not available, so the signature is what proves who is asking.
+# '|' cannot occur in a user ID.
 #
-# Signed-identity scheme: each per-user widget URL carries `<mxid>|<hmac>`, the
-# HMAC keyed by STICKER_URL_SECRET (a per-deployment secret generated 0600 by
-# steps/82-install-stickers.sh). The signing here MUST stay byte-identical to the
-# importer bot's _signed() AND to the openssl HMAC in steps/82 §7 — all three use
-# HMAC-SHA256(secret, mxid) hex; verified equal openssl⇄python before shipping.
+# The signature must stay byte-identical to the importer bot's _signed() and to
+# the openssl HMAC in steps/82 §7: HMAC-SHA256(secret, mxid) as hex.
 STICKER_URL_SECRET = os.environ.get("STICKER_URL_SECRET", "")
-STICKER_IDENTITY_MODE = os.environ.get("STICKER_IDENTITY_MODE", "log").strip().lower()
+# Anything but an explicit "log" enforces.
+STICKER_IDENTITY_MODE = ("log" if os.environ.get("STICKER_IDENTITY_MODE", "").strip().lower() == "log"
+                         else "enforce")
 
 
 def _sign_mxid(mxid):
@@ -115,45 +115,61 @@ def _sign_mxid(mxid):
 
 
 def _verify_identity(raw, client_ip="?"):
-    """Return the verified mxid from a `user_id` value of the form <mxid>|<sig>,
-    else None (the caller should respond 403). In `log` mode an unsigned/bad-sig
-    value is allowed but logged (migration safety); in `enforce` mode a valid
-    HMAC signature is required.
-
-    Constant-time compare (hmac.compare_digest) avoids a timing leak. In `enforce`
-    mode this fails CLOSED: an empty STICKER_URL_SECRET makes the guard below False
-    for every input, so all signatures are rejected (steps/82 always generates a
-    secret, so a correctly-installed deployment never hits that).
+    """Return the mxid from a signed `user_id` value, else None (the caller answers
+    403). In `log` mode an unsigned or badly signed member is let through and logged.
+    A user of another server is always refused: `log` mode would otherwise accept an
+    endless supply of names, each with its own rate limit and pack folder.
     """
-    raw = (raw or "").strip()
+    raw = raw.strip() if isinstance(raw, str) else ""
     mxid, sep, sig = raw.rpartition("|")
-    if not sep:                                   # unsigned (legacy / direct caller)
-        mxid = raw
-        if not MXID_RE.match(mxid):
-            return None
-        if STICKER_IDENTITY_MODE == "enforce":
-            sys.stderr.write(f"sticker-identity REJECT unsigned mxid={mxid} ip={client_ip}\n")
-            return None
-        sys.stderr.write(f"sticker-identity unsigned-allowed (log mode) mxid={mxid} ip={client_ip}\n")
+    if not sep:
+        mxid, sig = raw, ""
+    m = MXID_RE.fullmatch(mxid)
+    if not m or not SERVER_NAME or m.group(1) != SERVER_NAME:
+        return None
+    # An empty secret verifies nothing.
+    if STICKER_URL_SECRET and hmac.compare_digest(sig.encode(), _sign_mxid(mxid).encode()):
         return mxid
-    if not MXID_RE.match(mxid):
-        return None
-    # Require a non-empty secret AND a constant-time signature match. Empty secret
-    # ⇒ False ⇒ fall through to the mode gate below (reject in enforce).
-    if STICKER_URL_SECRET and hmac.compare_digest(sig, _sign_mxid(mxid)):
-        return mxid                               # signature verified
+    problem = "bad-sig" if sep else "unsigned"
     if STICKER_IDENTITY_MODE == "enforce":
-        sys.stderr.write(f"sticker-identity REJECT bad-sig mxid={mxid} ip={client_ip}\n")
+        sys.stderr.write(f"sticker-identity REJECT {problem} mxid={mxid} ip={client_ip}\n")
         return None
-    sys.stderr.write(f"sticker-identity bad-sig-allowed (log mode) mxid={mxid} ip={client_ip}\n")
+    sys.stderr.write(f"sticker-identity {problem}-allowed (log mode) mxid={mxid} ip={client_ip}\n")
     return mxid
 
 
-# Per-user rate limiter — N writes per window
-_RATE_LOCK = threading.Lock()
-_RATE = {}
-RATE_LIMIT_N = 30
-RATE_LIMIT_WINDOW_S = 600
+class RateLimit:
+    """At most `limit` calls per key in ten minutes. A full table refuses new keys."""
+    WINDOW_S = 600
+    MAX_KEYS = 5000
+
+    def __init__(self, limit):
+        self.limit = limit
+        self.calls = {}
+        self.lock = threading.Lock()
+
+    def allow(self, key):
+        now = time.time()
+        cutoff = now - self.WINDOW_S
+        with self.lock:
+            if key not in self.calls and len(self.calls) >= self.MAX_KEYS:
+                self.calls = {k: c for k, c in self.calls.items() if c[-1] > cutoff}
+                if len(self.calls) >= self.MAX_KEYS:
+                    return False
+            recent = [t for t in self.calls.get(key, ()) if t > cutoff]
+            if len(recent) >= self.limit:
+                return False
+            self.calls[key] = recent + [now]
+            return True
+
+
+_WRITES = RateLimit(30)      # per member
+_SEARCHES = RateLimit(60)    # per visitor
+
+# Packs and their indexes are read, changed and written back, by one thread per request.
+_PACK_LOCK = threading.Lock()
+# Decoding an image needs far more memory than the file, so one at a time.
+_DECODE_LOCK = threading.Lock()
 
 # Giphy id -> mxc cache; survives across requests (in memory)
 _GIPHY_CACHE_LOCK = threading.Lock()
@@ -162,17 +178,6 @@ _GIPHY_CACHE = {}
 
 def _now():
     return time.time()
-
-
-def _allow(user_id):
-    with _RATE_LOCK:
-        bucket = _RATE.setdefault(user_id, [])
-        cutoff = _now() - RATE_LIMIT_WINDOW_S
-        bucket[:] = [t for t in bucket if t > cutoff]
-        if len(bucket) >= RATE_LIMIT_N:
-            return False
-        bucket.append(_now())
-        return True
 
 
 def _encode_mxid(mxid):
@@ -204,6 +209,13 @@ def _write_atomic(path: Path, content: str):
     tmp.replace(path)
 
 
+def _media_id(mxc):
+    """The media ID of an mxc:// address on this homeserver, else None. It becomes a
+    file name, and part of a URL that is requested with the service token."""
+    server, _, media_id = mxc[len("mxc://"):].partition("/") if mxc.startswith("mxc://") else ("", "", "")
+    return media_id if server and server == SERVER_NAME and MEDIA_ID_RE.fullmatch(media_id) else None
+
+
 def _hs_upload(content: bytes, mimetype: str, filename: str) -> str:
     """Upload bytes to our homeserver, return the mxc:// URL.
 
@@ -229,8 +241,8 @@ def _hs_upload(content: bytes, mimetype: str, filename: str) -> str:
     with urllib.request.urlopen(req, timeout=30) as resp:
         body = resp.read()
         j = json.loads(body)
-        if "content_uri" not in j:
-            raise RuntimeError(f"upload missing content_uri: {body[:200]!r}")
+        if not _media_id(str(j.get("content_uri", ""))):
+            raise RuntimeError(f"upload returned no usable content_uri: {body[:200]!r}")
         return j["content_uri"]
 
 
@@ -240,16 +252,42 @@ def _hs_download(mxc: str) -> bytes:
     Authenticated download via /_matrix/client/v1/media (recent homeserver
     versions require the auth header — anonymous /_matrix/media/v3/download
     refuses for new uploads)."""
-    if not mxc.startswith("mxc://"):
-        raise ValueError("not an mxc url")
-    server, media_id = mxc[len("mxc://"):].split("/", 1)
-    url = f"{HS_LOCAL}/_matrix/client/v1/media/download/{server}/{media_id}"
+    media_id = _media_id(mxc)
+    if not media_id:
+        raise ValueError("not a media address on this server")
+    url = f"{HS_LOCAL}/_matrix/client/v1/media/download/{SERVER_NAME}/{media_id}"
     req = urllib.request.Request(
         url,
         headers={"Authorization": f"Bearer {SERVICE_TOKEN}"},
     )
     with urllib.request.urlopen(req, timeout=30) as resp:
-        return resp.read()
+        return resp.read(MAX_UPLOAD_BYTES + 1)     # one more, so that _check_image sees it is too big
+
+
+def _image_type(data):
+    """The MIME type the first bytes of `data` stand for, or None if not allowed."""
+    for magic, mime in ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"), (b"GIF8", "image/gif")):
+        if data.startswith(magic):
+            return mime
+    return "image/webp" if data[:4] == b"RIFF" and data[8:12] == b"WEBP" else None
+
+
+def _check_image(data):
+    """Why `data` cannot become a sticker, or None. A file of a few KB can decode to
+    gigabytes, so the size in its header is checked before anything decodes it."""
+    if len(data) > MAX_UPLOAD_BYTES:
+        return "image larger than 5 MB"
+    if not _image_type(data):
+        return "not a PNG, JPEG, WebP or GIF image"
+    if _HAS_PIL:
+        try:
+            with Image.open(io.BytesIO(data), formats=("PNG", "JPEG", "WEBP", "GIF")) as im:
+                width, height = im.size
+        except Exception:
+            return "unreadable image"
+        if width * height > MAX_IMAGE_PIXELS:
+            return "image has too many pixels"
+    return None
 
 
 def _save_thumbnail(content: bytes, mxc_id: str, mimetype: str = "image/png") -> bool:
@@ -274,7 +312,7 @@ def _save_thumbnail(content: bytes, mxc_id: str, mimetype: str = "image/png") ->
             return False
 
     try:
-        with Image.open(io.BytesIO(content)) as im:
+        with _DECODE_LOCK, Image.open(io.BytesIO(content)) as im:
             im = ImageOps.exif_transpose(im)
             # Animated images: drop frames except the first to keep the picker
             # render cheap. Static stickers use the source frame.
@@ -314,12 +352,11 @@ def _giphy_download(giphy_id: str):
     url = f"https://i.giphy.com/{giphy_id}.webp"
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=15) as resp:
-        data = resp.read()
-        mime = resp.headers.get("Content-Type", "image/webp")
-    if len(data) > MAX_UPLOAD_BYTES:
-        raise RuntimeError(f"giphy item too large: {len(data)} bytes")
-    # Width/height come from the API result, not from the bytes — keeps deps zero.
-    return data, mime
+        data = resp.read(MAX_UPLOAD_BYTES + 1)
+    problem = _check_image(data)
+    if problem:
+        raise RuntimeError(problem)
+    return data, _image_type(data)
 
 
 def _append_global_index(rel_path: str) -> None:
@@ -344,6 +381,11 @@ def _append_global_index(rel_path: str) -> None:
 def _append_user_pack(mxid: str, pack_id: str, pack_title: str, sticker: dict) -> None:
     """Add a sticker to <user>/<pack_id>.json; create if absent. Update the
     per-user + global indexes."""
+    with _PACK_LOCK:
+        _append_user_pack_locked(mxid, pack_id, pack_title, sticker)
+
+
+def _append_user_pack_locked(mxid, pack_id, pack_title, sticker):
     user_dir = _user_pack_dir(mxid)
     pack_path = user_dir / f"{pack_id}.json"
     user_idx_path = user_dir / "index.json"
@@ -373,11 +415,28 @@ def _append_user_pack(mxid: str, pack_id: str, pack_title: str, sticker: dict) -
     _append_global_index(rel)
 
 
+def _remove_pack(mxid: str, pack_file: str) -> None:
+    """Take a pack out of both indexes, then delete it. The picker fails for every
+    user on a listed pack that is missing or has no stickers."""
+    for idx_path, entry in ((PACKS_DIR / "index.json", f"users/{_encode_mxid(mxid)}/{pack_file}"),
+                            (_user_pack_dir(mxid) / "index.json", pack_file)):
+        idx = _read_pack(idx_path)
+        if idx and entry in idx.get("packs", []):
+            idx["packs"].remove(entry)
+            _write_atomic(idx_path, json.dumps(idx, indent=2))
+    (_user_pack_dir(mxid) / pack_file).unlink()
+
+
 def _delete_user_sticker(mxid: str, sticker_id: str) -> dict:
     """Remove a sticker (by id) from every pack of a single user. Returns
     {"removed": <count>, "packs_affected": [...]}. Cleans up the thumbnail file
     on the way out (best-effort).
     """
+    with _PACK_LOCK:
+        return _delete_user_sticker_locked(mxid, sticker_id)
+
+
+def _delete_user_sticker_locked(mxid, sticker_id):
     user_dir = _user_pack_dir(mxid)
     if not user_dir.exists():
         return {"removed": 0, "packs_affected": []}
@@ -394,7 +453,10 @@ def _delete_user_sticker(mxid: str, sticker_id: str) -> dict:
         if len(pack["stickers"]) != before:
             removed += before - len(pack["stickers"])
             affected.append(pack_path.name)
-            _write_atomic(pack_path, json.dumps(pack, indent=2))
+            if pack["stickers"]:
+                _write_atomic(pack_path, json.dumps(pack, indent=2))
+            else:
+                _remove_pack(mxid, pack_path.name)
     if removed:
         # Drop the cached thumbnail. Don't drop the mxc itself — other users /
         # message timelines may still reference it.
@@ -443,12 +505,51 @@ def _err(handler, status, msg):
     _json(handler, status, {"error": msg})
 
 
+def _body_length(handler, limit):
+    """Content-Length if it is a number from 1 to `limit`, else None."""
+    try:
+        length = int(handler.headers.get("Content-Length") or 0)
+    except ValueError:
+        return None
+    return length if 0 < length <= limit else None
+
+
+def _read_json(handler):
+    """The request body as a dict, or None if it is anything else or too large."""
+    length = _body_length(handler, MAX_JSON_BYTES)
+    if not length:
+        return None
+    try:
+        obj = json.loads(handler.rfile.read(length))
+    except (ValueError, RecursionError):
+        return None
+    return obj if isinstance(obj, dict) else None
+
+
+def _text(payload, key):
+    value = payload.get(key)
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _number(payload, key, default):
+    try:
+        return max(0, min(int(payload.get(key) or default), 1 << 31))
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _pack_id(raw, default):
+    """A pack's file name without .json, or None for the reserved name `index`."""
+    pack_id = re.sub(r"[^a-z0-9_\-]+", "-", raw.lower())[:48] or default
+    return None if pack_id == "index" else pack_id
+
+
 def _parse_multipart(handler):
     ct = handler.headers.get("Content-Type", "")
     if "multipart/form-data" not in ct:
         return None, "expected multipart/form-data"
-    length = int(handler.headers.get("Content-Length", "0"))
-    if length <= 0 or length > MAX_UPLOAD_BYTES + 8192:
+    length = _body_length(handler, MAX_UPLOAD_BYTES + 8192)
+    if not length:
         return None, "missing or oversized payload"
     raw = handler.rfile.read(length)
     # email.parser handles RFC 2046 multipart cleanly
@@ -476,6 +577,7 @@ def _parse_multipart(handler):
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "stickerbackend/1.0"
+    timeout = 60        # per read, so that an unfinished request does not hold a thread
 
     def log_message(self, fmt, *args):
         sys.stderr.write(f"[{time.strftime('%H:%M:%SZ', time.gmtime())}] {fmt % args}\n")
@@ -496,6 +598,21 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
             self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.end_headers()
+
+    def _foreign_origin(self):
+        """True if a browser sent this request from a page that is not the picker.
+        Browsers put Origin on every POST; the importer bot sends none."""
+        origin = self.headers.get("Origin")
+        return origin is not None and origin.lower() != WIDGET_ORIGIN.lower()
+
+    def _visitor(self):
+        """The caller's address from Caddy; one IPv6 household has a whole /64."""
+        ip = self.headers.get("X-Real-IP") or self.client_address[0]
+        try:
+            addr = ipaddress.ip_address(ip.strip())
+        except ValueError:
+            return self.client_address[0]
+        return str(ipaddress.ip_network((addr, 64), strict=False)) if addr.version == 6 else str(addr)
 
     def _path(self):
         return urllib.parse.urlparse(self.path)
@@ -522,7 +639,9 @@ class Handler(BaseHTTPRequestHandler):
         term = (q.get("q") or "").strip()
         if not term or len(term) > 64:
             return _err(self, 400, "missing or invalid q")
-        limit = max(1, min(50, int(q.get("limit", "25"))))
+        limit = max(1, min(50, _number(q, "limit", 25)))
+        if not _SEARCHES.allow(self._visitor()):
+            return _err(self, 429, "rate limit")
         try:
             data = _giphy_get("stickers/search", {"q": term, "limit": limit, "rating": "g"})
         except urllib.error.HTTPError as e:
@@ -560,6 +679,8 @@ class Handler(BaseHTTPRequestHandler):
 
     # POST -----------------------------------------------------------------
     def do_POST(self):
+        if self._foreign_origin():
+            return _err(self, 403, "foreign origin")
         p = self._path().path
         if p == "/api/upload-sticker":
             return self._upload_sticker()
@@ -576,19 +697,16 @@ class Handler(BaseHTTPRequestHandler):
 
         Body (JSON): {user_id, sticker_id}
         """
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-            payload = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
-        except Exception:
-            return _err(self, 400, "bad json")
+        payload = _read_json(self)
+        if payload is None:
+            return _err(self, 400, "bad or oversized json")
         mxid = _verify_identity(payload.get("user_id"), self.client_address[0])
-        sticker_id = (payload.get("sticker_id") or "").strip()
+        sticker_id = _text(payload, "sticker_id")
         if not mxid:
             return _err(self, 403, "identity not verified")
-        # Sticker IDs are usually mxc media-ids — alnum + - + _ + ., 4-128 chars.
-        if not re.match(r"^[A-Za-z0-9._\-]{4,128}$", sticker_id):
+        if not MEDIA_ID_RE.fullmatch(sticker_id):        # a sticker's ID is its media ID
             return _err(self, 400, "invalid sticker_id")
-        if not _allow(mxid):
+        if not _WRITES.allow(mxid):
             return _err(self, 429, "rate limit")
         try:
             res = _delete_user_sticker(mxid, sticker_id)
@@ -607,47 +725,46 @@ class Handler(BaseHTTPRequestHandler):
         Body (JSON): {user_id, mxc, label, pack_id?, pack_title?,
                       mimetype?, w?, h?, size?}
         """
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-            payload = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
-        except Exception:
-            return _err(self, 400, "bad json")
+        payload = _read_json(self)
+        if payload is None:
+            return _err(self, 400, "bad or oversized json")
         mxid = _verify_identity(payload.get("user_id"), self.client_address[0])
-        mxc = (payload.get("mxc") or "").strip()
-        label = (payload.get("label") or "sticker").strip()[:64] or "sticker"
+        mxc = _text(payload, "mxc")
+        label = _text(payload, "label")[:64] or "sticker"
         if not mxid:
             return _err(self, 403, "identity not verified")
-        if not mxc.startswith("mxc://"):
-            return _err(self, 400, "invalid mxc")
-        # Pin to our own homeserver — refuse a foreign mxc (federation is off
-        # anyway, but defence in depth in case the bot is fed a poisoned event).
-        rest = mxc[len("mxc://"):]
-        srv = rest.split("/", 1)[0]
-        if SERVER_NAME and srv != SERVER_NAME:
-            return _err(self, 400, f"foreign mxc server: {srv}")
-        if not _allow(mxid):
+        new_id = _media_id(mxc)
+        if not new_id:
+            return _err(self, 400, "not a media address on this server")
+        pack_id = _pack_id(_text(payload, "pack_id"), "mobile-imports")
+        if not pack_id:
+            return _err(self, 400, "reserved pack name")
+        if not _WRITES.allow(mxid):
             return _err(self, 429, "rate limit")
-        pack_id = (payload.get("pack_id") or "mobile-imports").strip().lower()
-        pack_id = re.sub(r"[^a-z0-9_\-]+", "-", pack_id)[:48] or "mobile-imports"
-        pack_title = (payload.get("pack_title") or "Mobile imports").strip()[:48] or "Mobile imports"
-        mime = (payload.get("mimetype") or "image/png")
-        w = int(payload.get("w") or 256)
-        h = int(payload.get("h") or 256)
-        size = int(payload.get("size") or 0)
-        new_id = mxc.split("/", 3)[-1]
+        pack_title = _text(payload, "pack_title")[:48] or "Mobile imports"
+        mime = _text(payload, "mimetype")
+        if mime not in ALLOWED_MIMES:
+            mime = "image/png"
+        w, h, size = _number(payload, "w", 256), _number(payload, "h", 256), _number(payload, "size", 0)
+        # The bot only sent the address; the picker's thumbnail needs the image.
+        # Without it the sticker still works, only its preview is missing.
+        src_bytes = None
+        try:
+            src_bytes = _hs_download(mxc)
+        except Exception as e:
+            sys.stderr.write(f"download for the thumbnail of {new_id} failed: {e}\n")
+        if src_bytes is not None:
+            problem = _check_image(src_bytes)
+            if problem:
+                return _err(self, 415, problem)
+            mime = _image_type(src_bytes)
         sticker = _make_sticker_event(mxc, label, mime, w, h, size, new_id)
         try:
             _append_user_pack(mxid, pack_id, pack_title, sticker)
         except Exception as e:
             return _err(self, 500, f"pack write: {e}")
-        # Generate the picker thumbnail. We need the source bytes; the bot only
-        # sent us the mxc, so download from our homeserver first. Failure is
-        # non-fatal — the sticker JSON still works, only its preview won't render.
-        try:
-            src_bytes = _hs_download(mxc)
+        if src_bytes is not None:
             _save_thumbnail(src_bytes, new_id, mimetype=mime)
-        except Exception as e:
-            sys.stderr.write(f"thumbnail backfill failed for {new_id}: {e}\n")
         _json(self, 200, {"sticker": sticker, "pack_id": pack_id})
 
     def _upload_sticker(self):
@@ -661,27 +778,28 @@ class Handler(BaseHTTPRequestHandler):
             return _err(self, 400, "empty file")
         if len(data) > MAX_UPLOAD_BYTES:
             return _err(self, 413, "too large")
-        if mime not in ALLOWED_MIMES:
-            return _err(self, 415, f"mime not allowed: {mime}")
+        problem = _check_image(data)
+        if problem:
+            return _err(self, 415, problem)
+        mime = _image_type(data)
         mxid = _verify_identity(parts["user_id"], self.client_address[0])
         if not mxid:
             return _err(self, 403, "identity not verified")
+        # The single-pack form sends no pack_id; a pack import names its own pack.
+        pack_id = _pack_id(parts["pack_id"], "my-stickers")
+        if not pack_id:
+            return _err(self, 400, "reserved pack name")
         body_text = parts["body"] or "sticker"
         if not SHORT_TEXT.match(body_text):
             return _err(self, 400, "invalid body")
-        if not _allow(mxid):
+        if not _WRITES.allow(mxid):
             return _err(self, 429, "rate limit")
-        # Pack target — defaults to "my-stickers" for the legacy single-pack
-        # upload form. The pack-import flow passes a sanitised pack_id +
-        # pack_title to land all stickers from a batch into one named pack.
-        pack_id = (parts.get("pack_id") or "my-stickers").strip().lower()
-        pack_id = re.sub(r"[^a-z0-9_\-]+", "-", pack_id)[:48] or "my-stickers"
         pack_title = (parts.get("pack_title") or "My stickers").strip()[:48] or "My stickers"
         try:
             mxc = _hs_upload(data, mime, f"{int(_now())}.{mime.split('/')[-1]}")
         except Exception as e:
             return _err(self, 502, f"hs upload: {e}")
-        new_id = mxc.split("/", 3)[-1]
+        new_id = _media_id(mxc)
         sticker = _make_sticker_event(mxc, body_text, mime, 256, 256, len(data), new_id)
         try:
             _append_user_pack(mxid, pack_id, pack_title, sticker)
@@ -693,21 +811,18 @@ class Handler(BaseHTTPRequestHandler):
     def _giphy_pick(self):
         if not GIPHY_API_KEY:
             return _err(self, 503, "giphy not configured")
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-            payload = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
-        except Exception:
-            return _err(self, 400, "bad json")
-        gid = (payload.get("giphy_id") or "").strip()
+        payload = _read_json(self)
+        if payload is None:
+            return _err(self, 400, "bad or oversized json")
+        gid = _text(payload, "giphy_id")
         mxid = _verify_identity(payload.get("user_id"), self.client_address[0])
-        body_text = (payload.get("body") or "").strip()[:64] or "Giphy sticker"
-        w = int(payload.get("w") or 256)
-        h = int(payload.get("h") or 256)
-        if not re.match(r"^[a-zA-Z0-9_\-]+$", gid):
+        body_text = _text(payload, "body")[:64] or "Giphy sticker"
+        w, h = _number(payload, "w", 256), _number(payload, "h", 256)
+        if not MEDIA_ID_RE.fullmatch(gid):
             return _err(self, 400, "bad giphy_id")
         if not mxid:
             return _err(self, 403, "identity not verified")
-        if not _allow(mxid):
+        if not _WRITES.allow(mxid):
             return _err(self, 429, "rate limit")
 
         with _GIPHY_CACHE_LOCK:
@@ -726,7 +841,7 @@ class Handler(BaseHTTPRequestHandler):
             with _GIPHY_CACHE_LOCK:
                 _GIPHY_CACHE[gid] = (mxc, mime, len(data))
             size = len(data)
-        new_id = mxc.split("/", 3)[-1]
+        new_id = _media_id(mxc)
         sticker = _make_sticker_event(mxc, body_text, mime, w, h, size, new_id)
         try:
             _append_user_pack(mxid, "giphy-favorites", "Giphy favorites", sticker)
@@ -744,7 +859,20 @@ class Handler(BaseHTTPRequestHandler):
         _json(self, 200, {"sticker": sticker, "pack_id": "giphy-favorites"})
 
 
+def _print_widget_url(mxid):
+    m = MXID_RE.fullmatch(mxid)
+    if not (STICKER_URL_SECRET and WIDGET_ORIGIN and m and m.group(1) == SERVER_NAME):
+        sys.exit(f"need STICKER_URL_SECRET, STICKER_WIDGET_ORIGIN and a user ID on {SERVER_NAME or 'MATRIX_SERVER_NAME'}")
+    signed = urllib.parse.quote(f"{mxid}|{_sign_mxid(mxid)}", safe="")
+    print(f"{WIDGET_ORIGIN}/?theme=$theme&matrix_user_id={signed}&matrix_room_id=$matrix_room_id")
+
+
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--widget-url":
+        return _print_widget_url(sys.argv[2])
+    if not SERVER_NAME:
+        print("FATAL: MATRIX_SERVER_NAME unset", file=sys.stderr)
+        sys.exit(1)
     if not SERVICE_TOKEN:
         print("FATAL: STICKER_SERVICE_TOKEN unset", file=sys.stderr)
         sys.exit(1)

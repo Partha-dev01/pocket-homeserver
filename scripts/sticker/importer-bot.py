@@ -77,12 +77,7 @@ if not _URL_SECRET:
 
 def _signed(mxid):
     """Return <mxid>|<hmac> for the backend's identity check, or the bare mxid if
-    no secret is available (the backend tolerates that in log mode).
-
-    The HMAC is byte-identical to sticker-backend.py:_sign_mxid() (same secret,
-    message bytes, and digest) — required, or the backend rejects every import in
-    enforce mode.
-    """
+    no secret is available (the backend accepts that only in log mode)."""
     if not _URL_SECRET:
         return mxid
     sig = hmac.new(_URL_SECRET.encode(), mxid.encode(), hashlib.sha256).hexdigest()
@@ -200,6 +195,24 @@ def pick_random_sticker(mxid, pack_filter=None):
         return None, packs
     return random.choice(pool), packs
 
+def _write_index(path, idx):
+    tmp = path.with_suffix(".json.bot-tmp")
+    tmp.write_text(json.dumps(idx, indent=2))
+    tmp.replace(path)
+
+def _unlist_pack(mxid, fn):
+    """Take a pack out of the index all users share. The picker stops loading packs
+    for everybody at a listed pack that is missing."""
+    path = PACKS_DIR / "index.json"
+    rel = f"users/{_encode_mxid(mxid)}/{fn}"
+    try:
+        idx = json.loads(path.read_text())
+        if rel in idx.get("packs", []):
+            idx["packs"].remove(rel)
+            _write_index(path, idx)
+    except Exception as e:
+        log(f"could not update the shared pack index: {e}")
+
 def delete_user_pack(mxid, pack_match):
     d = user_pack_dir(mxid)
     idx_path = d / "index.json"
@@ -219,6 +232,7 @@ def delete_user_pack(mxid, pack_match):
         ptitle = (pdata.get("title") or "").lower()
         if pm == pid or pm in ptitle or pm in pid or pm == fn.lower():
             removed = pdata.get("title", fn)
+            _unlist_pack(mxid, fn)
             try:
                 (d / fn).unlink()
             except Exception:
@@ -226,7 +240,7 @@ def delete_user_pack(mxid, pack_match):
             continue
         keep.append(fn)
     idx["packs"] = keep
-    idx_path.write_text(json.dumps(idx, indent=2))
+    _write_index(idx_path, idx)
     return removed
 
 # ---------------------------------------------------------------- Commands

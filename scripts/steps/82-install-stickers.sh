@@ -183,7 +183,7 @@ umask 077
   echo "STICKER_BACKEND_URL=http://127.0.0.1:${BACKEND_PORT}"
   echo "MATRIX_SERVER_NAME=${MATRIX_SERVER_NAME}"
   echo "STICKER_WIDGET_ORIGIN=https://${SP_HOST}"
-  echo "STICKER_IDENTITY_MODE=${STICKER_IDENTITY_MODE:-log}"
+  echo "STICKER_IDENTITY_MODE=${STICKER_IDENTITY_MODE:-enforce}"
   echo "STICKER_URL_SECRET=$(cat "${URL_SECRET_FILE}")"
   echo "STICKER_SERVICE_TOKEN=${STICKER_SERVICE_TOKEN}"
   # Giphy is optional — empty key disables the Giphy tab (503), not the picker.
@@ -307,8 +307,8 @@ fi
 # ── 7. Register the picker as a personal widget on the admin account ─────────
 # Mirrors the reference 49e step: writes an m.widgets entry to the admin user's
 # account_data so Element shows the sticker icon in the room composer. The widget
-# URL carries a signed identity (<mxid>|<hmac>) so the backend can verify the
-# caller's mxid (the picker only FORWARDS this value; no JS rebuild needed).
+# URL carries a signed identity (<mxid>|<hmac>). The upstream picker ignores it; a
+# custom picker build that calls the backend forwards it as proof of who is asking.
 # Needs an admin access token + mxid (user-supplied via .env / setup.sh).
 #
 # The HMAC signature computed below matches sticker-backend.py:_sign_mxid()
@@ -371,7 +371,9 @@ say "  If the core stack is already running, pick up the new vhost with:"
 say "       bash ${POCKET_ROOT}/scripts/start-stack.sh --restart"
 say "  (brief ingress outage while cloudflared cycles)."
 echo
-say "Identity mode is '${STICKER_IDENTITY_MODE:-log}'. Start in 'log', mint widget URLs for"
-say "every user, then flip STICKER_IDENTITY_MODE=enforce (re-run --force). See docs/STICKERS.md."
+if [ "${STICKER_IDENTITY_MODE:-enforce}" = "log" ]; then
+  warn "STICKER_IDENTITY_MODE=log lets anyone who reaches ${SP_HOST} change any member's packs."
+  warn "Set it to enforce in .env and re-run this step, unless a custom picker still needs log. See docs/STICKERS.md."
+fi
 
 # Generalized from a working deployment; review before running.

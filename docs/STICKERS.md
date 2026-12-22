@@ -1,9 +1,8 @@
 # Sticker picker (optional)
 
 A Matrix sticker picker for your Element clients: the third-party **Maunium
-stickerpicker** widget, plus a small native backend that lets users **upload**
-their own stickers and search **Giphy**, plus an **importer bot** for mobile
-clients whose widget WebView can't open a file chooser.
+stickerpicker** widget, an **importer bot** that turns an image you send it into a
+sticker, and a small native backend that stores the packs.
 
 Off by default. Enable with `ENABLE_STICKERS=true` and supply a Matrix service
 token (and optionally a free Giphy key + bot creds). See `docs/SETUP.md`.
@@ -13,15 +12,18 @@ token (and optionally a free Giphy key + bot creds). See `docs/SETUP.md`.
 | Piece | Where it runs | What it does |
 |------|----------------|--------------|
 | Picker widget (Maunium, **AGPL**) | static SPA in the userland, served by Caddy on `stickers.${DOMAIN}` | the in-Element sticker UI |
-| `sticker-backend.py` | **Termux-native**, loopback `127.0.0.1:8451` | upload→Matrix media, Giphy search/pick proxy, per-user packs |
+| `sticker-backend.py` | **Termux-native**, loopback `127.0.0.1:8451` | writes the per-user packs; upload and Giphy endpoints for custom pickers |
 | `importer-bot.py` | **Termux-native** Matrix bot (optional) | DM it an image to import it; `!help/!list/!random/!delete` |
 
-The widget runs inside Element's iframe but fetches its data (`api/giphy-search`,
-`api/giphy-pick`, `api/upload-sticker`, `api/user-packs`) **relative** to where
-it is served, so Caddy maps `…/api/*` on the sticker vhost to the loopback
-backend. The backend holds the **server-side** Giphy key and the **Matrix
-service token** (a browser can't keep a secret), uploads media to your own
-homeserver so it renders even with federation off, and writes per-user packs
+The upstream widget is a static page that reads the packs and sends stickers. It
+does not upload images or call the backend: **members add stickers by sending the
+importer bot an image**. A custom picker (`STICKERPICKER_REPO`) can use the
+backend's `api/upload-sticker`, `api/giphy-search`, `api/giphy-pick` and
+`api/user-packs`, which Caddy serves on the sticker vhost.
+
+The backend holds the **server-side** Giphy key and the **Matrix service token** (a
+browser can't keep a secret), uploads media to your own homeserver so it renders
+even with federation off, and writes per-user packs
 under `${DATA_DIR}/sticker/packs/`.
 
 ## Licensing (read this)
@@ -41,17 +43,17 @@ In `.env` (the setup wizard prompts for these):
 ENABLE_STICKERS=true
 # A Matrix access token for an account on THIS homeserver that may upload media.
 STICKER_SERVICE_TOKEN=        # required
-# Free Giphy API key (https://developers.giphy.com). Empty disables the Giphy tab.
+# Free Giphy API key (https://developers.giphy.com), for custom pickers only.
 GIPHY_API_KEY=                # optional
-# Optional DM-import bot (a second Matrix account):
+# The DM-import bot (a second Matrix account); without it nobody can add stickers:
 STICKER_BOT_TOKEN=
 STICKER_BOT_MXID=@sticker-importer:${MATRIX_SERVER_NAME}
 STICKER_BOT_NAME=sticker-importer
 # Optional auto-registration of the widget on an admin account:
 STICKER_ADMIN_TOKEN=
 STICKER_ADMIN_MXID=@admin:${MATRIX_SERVER_NAME}
-# Identity-verification mode: log (default, migration-safe) | enforce.
-STICKER_IDENTITY_MODE=log
+# Identity check for pack changes: enforce (default) | log (accepts unsigned callers).
+STICKER_IDENTITY_MODE=enforce
 # Pin the upstream picker ref (bump to upgrade, then re-run --force).
 STICKERPICKER_REF=master
 ```
@@ -59,19 +61,36 @@ STICKERPICKER_REF=master
 Secrets are written to a 0600 `${DATA_DIR}/secrets/sticker.env` by the install
 step and sourced by the launchers — they never appear on a command line.
 
-## Signed widget URLs (identity)
+## Who may change a pack
 
-The picker forwards the widget URL's `matrix_user_id` (substituted by Element
-from the authenticated session) to the backend. With federation off the Matrix
-widget OpenID path is unavailable, so each per-user widget URL carries a signed
-`<mxid>|<hmac>` (HMAC-SHA256 keyed by a per-deployment secret in
-`${DATA_DIR}/secrets/sticker-url.secret`). The backend verifies it before any
-pack write.
+Every request that reads or changes a member's packs must carry `<mxid>|<hmac>`: a
+user ID on this homeserver, signed with the secret in
+`${DATA_DIR}/secrets/sticker-url.secret`. The importer bot signs for the member who
+sent the image, so the default setup needs nothing else.
 
-Roll it out **`log` → `enforce`**: start in `log` (unsigned/legacy URLs are
-allowed but logged) so a stale cached widget URL can't break the picker
-mid-migration; mint fresh widget URLs for every user; then set
-`STICKER_IDENTITY_MODE=enforce` and re-run the step with `--force`.
+The backend also refuses writes that a browser sends from another site, files that
+are not PNG, JPEG, WebP or GIF, files over 5 MB and, with Pillow installed, images
+over 25 megapixels. A member can make 30 changes and a visitor 60 Giphy searches in
+ten minutes.
+
+**Custom pickers** get the signed value from the widget URL's `matrix_user_id`. The
+install step registers such a URL for `STICKER_ADMIN_MXID`. Print one for another
+member with:
+
+```sh
+( set -a; . "$DATA_DIR/secrets/sticker.env"
+  python3 scripts/sticker/sticker-backend.py --widget-url @alice:example.org )
+```
+
+The URL lets its holder change that member's packs, so send it only to them.
+
+`STICKER_IDENTITY_MODE=log` accepts unsigned requests and logs them. **Anyone who
+can open the sticker hostname can then change any member's packs.** Use it only
+while you move a custom picker to signed URLs.
+
+> **Upgrading from v1.1.0 or older:** the setup wizard wrote
+> `STICKER_IDENTITY_MODE=log` into `.env`. Change it to `enforce` and re-run
+> `bash scripts/steps/82-install-stickers.sh`.
 
 ## Pack model
 

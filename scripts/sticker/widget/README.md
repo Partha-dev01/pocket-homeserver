@@ -37,11 +37,10 @@ installer never strips it.
 
 ## How the widget talks to our backend
 
-The upstream picker fetches `api/giphy-search`, `api/giphy-pick`,
-`api/upload-sticker`, `api/user-packs` **relative** to wherever it is served, so
-no JS edit is needed. Caddy maps `…/api/*` on the sticker vhost to the loopback
-`sticker-backend.py` (default `127.0.0.1:8451`), which holds the server-side
-Giphy key + the Matrix service token and writes per-user packs under
+The upstream picker does not: it only reads the pack files the backend writes.
+Caddy maps `…/api/*` on the sticker vhost to the loopback `sticker-backend.py`
+(default `127.0.0.1:8451`) for the importer bot and custom picker builds. It holds
+the server-side Giphy key + the Matrix service token and writes per-user packs under
 `${DATA_DIR}/sticker/packs/`. See `docs/STICKERS.md`.
 
 ## Upgrading the picker
