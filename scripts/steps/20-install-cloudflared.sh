@@ -33,8 +33,8 @@ in_debian() { proot-distro login debian -- bash -lc "$1"; }
 # release's checksums, or by hashing the downloaded binary once you trust it:
 #   sha256sum cloudflared-linux-arm64
 # Both can also be overridden from the environment without editing this file.
-CF_VER="${CF_VER:-2026.3.0}"
-CF_SHA256="${CF_SHA256:-0755ba4cbab59980e6148367fcf53a8f3ec85a97deefd63c2420cf7850769bee}"
+CF_VER="${CF_VER:-2026.12.2}"
+CF_SHA256="${CF_SHA256:-4dcab96c353485a9b7f3919c2762f2875560553469460c821a696b6f16e2d947}"
 CF_URL="https://github.com/cloudflare/cloudflared/releases/download/${CF_VER}/cloudflared-linux-arm64"
 
 CACHE_DIR="${DATA_DIR}/binaries"
