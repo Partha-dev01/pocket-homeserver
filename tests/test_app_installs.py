@@ -92,7 +92,7 @@ def test_trilium_installs_when_the_unpacking_says_nothing(box):
 
 
 FORGEJO = """#!/bin/bash
-case "$*" in *"generate secret"*) echo "new-$3" ;; esac
+case "$*" in *"generate secret"*) echo "new-$3" ;; --version) echo "forgejo version 9.9.9" ;; esac
 """
 # What the server does as its own user. Everything else it is asked for is the service itself.
 AS_USER = """case "$FAKE_CMD" in
