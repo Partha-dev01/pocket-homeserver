@@ -65,6 +65,7 @@ reg navidrome       NAVIDROME_VER      NAVIDROME_SHA256    apps/navidrome.sh    
 reg kavita          KAVITA_VER         KAVITA_SHA256       apps/kavita.sh                  kavita                      app    ENABLE_KAVITA         -
 reg forgejo         FORGEJO_VER        FORGEJO_SHA256      apps/forgejo.sh                 forgejo                     app    ENABLE_FORGEJO        "/opt/forgejo/forgejo --version"
 reg adguard         AGH_VER            AGH_SHA256          apps/adguard.sh                 adguard                     app    ENABLE_ADGUARD        "/opt/adguard/AdGuardHome --version"
+reg hugo            HUGO_VERSION       HUGO_SHA256         sites/install-hugo.sh           -                           static ENABLE_SITES          "cat /opt/hugo/.version"
 reg syncthing       SYNCTHING_VER      SYNCTHING_SHA256    steps/89-install-syncthing.sh   syncthing                   app    ENABLE_SYNCTHING      "/usr/local/bin/syncthing --version"
 reg tailscale       TS_VER             TS_SHA256           steps/90-install-tailscale.sh   tailscaled                  binary ENABLE_TAILSCALE      "/opt/tailscale/tailscale version"
 reg snappymail      SNAPPYMAIL_VERSION SNAPPYMAIL_SHA256   steps/86-install-webmail.sh     snappymail-fpm              app    ENABLE_EMAIL          "grep VERSION /opt/snappymail/index.php"

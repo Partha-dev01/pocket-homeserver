@@ -151,53 +151,16 @@ trap cleanup_on_exit EXIT
 # reconciled into "the release root IS the output" before this function
 # returns.
 build_hugo() {
-  local src="$1" userland_src out
-  local hugo_dir hugo_bin ver_file cache_dir url tarball tmp_extract
+  local src="$1" userland_src out msg
   sites_build_lock_acquire
   if ! command -v proot-distro >/dev/null 2>&1 || ! proot-distro login debian -- true >/dev/null 2>&1; then
     sites_build_lock_release
     fail "proot-distro userland not available on this host — hugo builds run *in the userland* against the pinned binary (config/versions.env HUGO_VERSION/HUGO_SHA256, fetched via fetch_verified per AD-3) and cannot execute here. Expected on a laptop/dev box; this tier is exercised by the arm64-qemu E2E harness (§12), not the laptop test suite."
   fi
 
-  # Never install an unpinned binary (§11.2) — both halves of the pin must be
-  # set in config/versions.env before this tier can do anything.
-  if [ -z "${HUGO_VERSION:-}" ] || [ -z "${HUGO_SHA256:-}" ]; then
-    sites_build_lock_release
-    fail "HUGO_VERSION/HUGO_SHA256 are unset — pin the Hugo release in config/versions.env before deploying with --build hugo (fetch_verified refuses to fetch anything unpinned)"
-  fi
-
-  # Lazy install (AD-3): the pinned binary + a version stamp live host-side
-  # under the userland rootfs (AD-2 — plain file I/O, no proot round-trip for
-  # placement); only EXECUTING it, below, goes through proot-distro. Re-installs
-  # whenever the binary is missing or the stamp doesn't match HUGO_VERSION
-  # exactly (e.g. after a version bump in config/versions.env).
-  hugo_dir="${DEBIAN_ROOTFS}/opt/hugo"
-  hugo_bin="${hugo_dir}/hugo"
-  ver_file="${hugo_dir}/.version"
-  if [ -x "${hugo_bin}" ] && [ "$(cat "${ver_file}" 2>/dev/null || true)" = "${HUGO_VERSION}" ]; then
-    job_log "${JOB_ID}" "hugo: pinned binary ${HUGO_VERSION} already installed at ${hugo_bin}"
-  else
-    job_log "${JOB_ID}" "hugo: installing pinned hugo ${HUGO_VERSION} into the userland"
-    url="https://github.com/gohugoio/hugo/releases/download/v${HUGO_VERSION}/hugo_${HUGO_VERSION}_linux-arm64.tar.gz"
-    cache_dir="${hugo_dir}/.cache"
-    tarball="${cache_dir}/hugo_${HUGO_VERSION}_linux-arm64.tar.gz"
-    mkdir -p "${cache_dir}"
-    fetch_verified "${url}" "${tarball}" "${HUGO_SHA256}" \
-      || { sites_build_lock_release; fail "hugo download/sha256-verify failed (${url})"; }
-    # Extract JUST the `hugo` binary (the release tarball's only other members
-    # are LICENSE/README) — never trust a bare `tar -x` of the whole archive
-    # into a shared dir.
-    tmp_extract="${cache_dir}/extract.$$"
-    rm -rf "${tmp_extract}"
-    mkdir -p "${tmp_extract}"
-    tar -xzf "${tarball}" -C "${tmp_extract}" hugo \
-      || { rm -rf "${tmp_extract}"; sites_build_lock_release; fail "could not extract the hugo binary out of ${tarball}"; }
-    mv -f "${tmp_extract}/hugo" "${hugo_bin}"
-    rm -rf "${tmp_extract}"
-    chmod 0755 "${hugo_bin}"
-    printf '%s\n' "${HUGO_VERSION}" > "${ver_file}"
-    job_log "${JOB_ID}" "hugo: installed ${HUGO_VERSION} at ${hugo_bin}"
-  fi
+  # Installed on the first use and again after the pin has changed (AD-3).
+  msg="$(install_hugo)" || { sites_build_lock_release; fail "hugo: ${msg:-the pinned version could not be installed (see above)}"; }
+  job_log "${JOB_ID}" "hugo: ${msg}"
 
   userland_src="$(host_to_userland "${src}")"
   job_log "${JOB_ID}" "hugo: building ${userland_src} in the userland (timeout ${SITES_BUILD_TIMEOUT:-900}s, nice -n 10)"

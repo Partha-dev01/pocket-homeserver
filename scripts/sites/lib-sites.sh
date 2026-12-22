@@ -719,3 +719,33 @@ with open(tmp, "w") as f:
 os.replace(tmp, registry_path)
 PY
 }
+
+# ── the pinned Hugo binary ───────────────────────────────────────────────────
+# install_hugo — put the Hugo that config/versions.env pins into the userland, unless
+# it is there. Prints one line about what it did, or why it could not (rc 1). The
+# files are written from the host (AD-2); only running Hugo needs proot-distro.
+# Call it in $( ): fetch_verified ends the shell it runs in when a checksum is wrong.
+install_hugo() {
+  local dir="${DEBIAN_ROOTFS}/opt/hugo" tarball tmp
+  # Never install an unpinned binary (§11.2).
+  if [ -z "${HUGO_VERSION:-}" ] || [ -z "${HUGO_SHA256:-}" ]; then
+    echo "HUGO_VERSION/HUGO_SHA256 are unset — pin the Hugo release in config/versions.env"; return 1
+  fi
+  if [ -x "${dir}/hugo" ] && [ "$(cat "${dir}/.version" 2>/dev/null || true)" = "${HUGO_VERSION}" ]; then
+    echo "${HUGO_VERSION} is already installed"; return 0
+  fi
+  tarball="${dir}/.cache/hugo_${HUGO_VERSION}_linux-arm64.tar.gz"
+  tmp="${dir}/.cache/extract.$$"
+  mkdir -p "${dir}/.cache"
+  fetch_verified "https://github.com/gohugoio/hugo/releases/download/v${HUGO_VERSION}/hugo_${HUGO_VERSION}_linux-arm64.tar.gz" \
+    "${tarball}" "${HUGO_SHA256}"
+  # Only the binary: the other members of the archive are LICENSE and README.
+  rm -rf "${tmp}"; mkdir -p "${tmp}"
+  if ! tar -xzf "${tarball}" -C "${tmp}" hugo || ! chmod 0755 "${tmp}/hugo" || ! mv -f "${tmp}/hugo" "${dir}/hugo"; then
+    rm -rf "${tmp}"; echo "could not unpack ${tarball}"; return 1
+  fi
+  rm -rf "${tmp}"
+  find "${dir}/.cache" -name 'hugo_*.tar.gz' ! -path "${tarball}" -exec rm -f {} +
+  printf '%s\n' "${HUGO_VERSION}" > "${dir}/.version"
+  echo "installed ${HUGO_VERSION}"
+}

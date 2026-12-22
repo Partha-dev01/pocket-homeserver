@@ -3,7 +3,10 @@
 Runs the real update.sh, restart.sh and supervisor against a stand-in installer
 for one app, with the supervisor's timings shortened.
 """
+import hashlib
+import io
 import re
+import tarfile
 
 import pytest
 
@@ -141,6 +144,35 @@ def test_a_rollback_does_not_restart_what_the_step_has_started(box):
     assert "exited" not in log                                    # no second server tried to take the port
 
 
+def hugo(version):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as t:
+        for name, text in (("hugo", f"#!/bin/sh\necho hugo {version}\n"), ("LICENSE", "")):
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(text), 0o755
+            t.addfile(info, io.BytesIO(text.encode()))
+    return buf.getvalue()
+
+
+def test_hugo_is_checked_and_installed_at_once(tmp_path):
+    """It used to be installed by the next site build, so a wrong checksum showed up there."""
+    files = {v: hugo(v) for v in ("1.0.0", "2.0.0")}
+    sums = {v: hashlib.sha256(data).hexdigest() for v, data in files.items()}
+    u = Userland(tmp_path, f'HUGO_VERSION="${{HUGO_VERSION:-1.0.0}}"\nHUGO_SHA256="${{HUGO_SHA256:-{sums["1.0.0"]}}}"\n', "ENABLE_SITES=true\n")
+    for v, data in files.items():
+        (tmp_path / f"hugo_{v}_linux-arm64.tar.gz").write_bytes(data)
+    u.stub("curl", f'#!/bin/bash\nurl="${{@: -1}}"\nwhile [ "$1" != -o ]; do shift; done\ncp "{tmp_path}/${{url##*/}}" "$2"\n')
+    binary = u.root / "opt/hugo/hugo"
+    assert u.run("sites/install-hugo.sh").returncode == 0 and "1.0.0" in binary.read_text()
+    r = u.run("ops/update.sh", "hugo", "--to", "2.0.0", "--sha256", "0" * 64, "--confirm")
+    assert r.returncode != 0 and "1.0.0 is back" in r.stderr and "1.0.0" in binary.read_text()
+    r = u.run("ops/update.sh", "hugo", "--to", "2.0.0", "--sha256", sums["2.0.0"], "--confirm")
+    assert r.returncode == 0, r.stderr
+    assert "2.0.0" in binary.read_text() and binary.stat().st_mode & 0o111
+    assert [f.name for f in (u.root / "opt/hugo/.cache").iterdir()] == ["hugo_2.0.0_linux-arm64.tar.gz"]
+    assert not (u.state / "site-build.lock").exists()
+
+
 def test_every_component_matches_the_repo():
     """A typo in the table would only show on a phone, in the middle of an update."""
     update = (REPO_ROOT / "scripts/ops/update.sh").read_text(encoding="utf-8")
@@ -152,9 +184,11 @@ def test_every_component_matches_the_repo():
         problems += [f"{name}: no {v} in versions.env" for v in (ver, sha) if v != "-" and v not in names]
         script = REPO_ROOT / "scripts" / step
         text = script.read_text(encoding="utf-8") if script.is_file() else ""
+        if name == "hugo":                                        # shared with site-deploy.sh
+            text += (REPO_ROOT / "scripts/sites/lib-sites.sh").read_text(encoding="utf-8")
         problems += [f"{name}: {step} does not use {v}" for v in (ver, sha) if v != "-" and v not in text]
         if name not in ("cloudflared", "matrix"):                 # start-stack.sh starts these
             problems += [f"{name}: {step} does not start {s}" for s in services.split(",") if s != "-" and f"supervise {s} " not in text]
         if flag != "-" and f"{flag}=" not in env_example:
             problems.append(f"{name}: no {flag} in .env.example")
-    assert len(rows) == 24 and problems == []
+    assert len(rows) == 25 and problems == []
