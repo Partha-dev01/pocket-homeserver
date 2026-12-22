@@ -38,6 +38,7 @@
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
 . "${POCKET_ROOT}/scripts/lib/source-build.sh"
+. "${POCKET_ROOT}/scripts/lib/env-file.sh"
 
 load_env
 require_var DOMAIN         "your public domain, e.g. example.com"
@@ -173,7 +174,7 @@ in_stage "
   npx prisma generate || { echo 'FAIL: prisma generate'; exit 5; }
   if [ ! -f dist/src/main.js ]; then npm run build || { echo 'FAIL: backend build'; exit 6; }; fi
   npx tsc prisma/seed/config.seed.ts --outDir dist/prisma/seed --rootDir prisma/seed || echo 'WARN: seed tsc non-zero (often ok)'
-" "${PV}" 2>&1 | grep -v 'proot warning' || die "Pingvin build failed inside the userland (see output above)"
+" "${PV}" 2>&1 | { grep -v 'proot warning' || true; } || die "Pingvin build failed inside the userland (see output above)"
 
 # Fail closed: both build outputs must exist.
 in_stage "${PV_BUILT}" "${PV}" \
@@ -242,9 +243,9 @@ s3:
   enabled: "false"
 initUser:
   enabled: ${INIT_USER_ENABLED}
-  username: "${PV_ADMIN_USER}"
-  email: "${PV_ADMIN_EMAIL}"
-  password: "${ADMIN_PASSWORD}"
+  username: $(yaml_quote "${PV_ADMIN_USER}")
+  email: $(yaml_quote "${PV_ADMIN_EMAIL}")
+  password: $(yaml_quote "${ADMIN_PASSWORD}")
   isAdmin: true
 EOF
 in_debian "chmod 600 '${PV}/config.yaml'" || true

@@ -58,6 +58,7 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/env-file.sh"
 
 load_env
 require_var DOMAIN   "your public domain, e.g. example.com"
@@ -157,6 +158,7 @@ ok "dufs content backing dir ready: ${DATA_BACKING} (bind-mounted at ${DATA_MOUN
 # └────────────────────────────────────────────────────────────────────────────
 ADMIN_USER="${ADMIN_USER:-admin}"
 if [ -f "${SECRETS_FILE}" ]; then
+  repair_quotes "${SECRETS_FILE}" || die "could not repair ${SECRETS_FILE}"
   # shellcheck disable=SC1090
   . "${SECRETS_FILE}"
   say "reusing dufs Basic-auth credential from ${SECRETS_FILE}"
@@ -165,7 +167,7 @@ else
   DUFS_PASSWORD="$(openssl rand -base64 18 | tr -d '/+=' | cut -c1-24)"
   # $6$ = SHA-512 crypt. Note: this hash legitimately contains '$' — keep it
   # SINGLE-QUOTED everywhere it is written so the shell never expands it.
-  DUFS_PASS_HASH="$(openssl passwd -6 "${DUFS_PASSWORD}")"
+  DUFS_PASS_HASH="$(openssl passwd -6 -stdin <<<"${DUFS_PASSWORD}")"
   [ -n "${DUFS_PASS_HASH}" ] || die "openssl passwd -6 produced no hash — cannot set up dufs auth"
   umask 077
   # Persist BOTH the cleartext (for WebDAV clients) and the hash (for the config).
@@ -177,9 +179,9 @@ else
 # Deleting this file regenerates a new password on the next run.
 SECRETS
   {
-    printf 'DUFS_USER=%s\n' "${DUFS_USER}"
-    printf 'DUFS_PASSWORD=%s\n' "${DUFS_PASSWORD}"
-    printf 'DUFS_PASS_HASH=%s\n' "${DUFS_PASS_HASH}"
+    printf 'DUFS_USER=%s\n' "$(sh_quote "${DUFS_USER}")"
+    printf 'DUFS_PASSWORD=%s\n' "$(sh_quote "${DUFS_PASSWORD}")"
+    printf 'DUFS_PASS_HASH=%s\n' "$(sh_quote "${DUFS_PASS_HASH}")"
   } >> "${SECRETS_FILE}"
   chmod 600 "${SECRETS_FILE}"
   ok "generated dufs Basic-auth credential → ${SECRETS_FILE} (chmod 600, user '${DUFS_USER}')"
@@ -194,7 +196,8 @@ DUFS_PASS_HASH="${DUFS_PASS_HASH:-}"
 # tree is the bind-mounted SD content dir (${DATA_MOUNT}).
 #
 # This heredoc is UNQUOTED so the shell expands ${DATA_MOUNT}, ${DUFS_PORT},
-# ${DUFS_USER}, and ${DUFS_PASS_HASH}. The auth value is wrapped in SINGLE quotes
+# ${DUFS_USER}, and ${DUFS_PASS_HASH}; every other $ in it, also in a comment,
+# needs a backslash. The auth value is wrapped in SINGLE quotes
 # inside the YAML so dufs (not the shell — the shell already expanded our vars)
 # treats the literal '$6$...' hash correctly.
 say "writing hardened ${CONFIG}"
@@ -213,10 +216,10 @@ serve-path: '${DATA_MOUNT}'
 bind: 127.0.0.1
 port: ${DUFS_PORT}
 
-# ┌── SECURITY-LOAD-BEARING: auth (HTTP Basic, $6$ SHA-512 hashed) ─────────────
+# ┌── SECURITY-LOAD-BEARING: auth (HTTP Basic, \$6\$ SHA-512 hashed) ─────────────
 # │ One rule, no anonymous '@/' rule → the WHOLE server requires login. ':ro' =
 # │ read-only (no upload/delete via the credential either). The password is the
-# │ $6$ hash from ${SECRETS_FILE}; cleartext is NOT stored here. Because dufs
+# │ \$6\$ hash from ${SECRETS_FILE}; cleartext is NOT stored here. Because dufs
 # │ Digest auth is broken with hashed passwords, clients authenticate with Basic.
 # └────────────────────────────────────────────────────────────────────────────
 auth:

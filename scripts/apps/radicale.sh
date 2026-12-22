@@ -48,6 +48,8 @@ require_cmd proot-distro
 # ENABLE_RADICALE=true), so this script does not re-check the flag.
 
 in_debian() { proot-distro login debian -- bash -lc "$1"; }
+# The same with the config + htpasswd dir mounted; without it they are not there.
+in_debian_var() { proot-distro login debian --bind "${VAR_BACKING}:${VAR_MOUNT}" -- bash -lc "$1"; }
 
 # ── Pinned release ───────────────────────────────────────────────────────────
 # Radicale is a pure-Python wheel on PyPI (per-file sha256 published there); its
@@ -110,7 +112,7 @@ else
     '${VENV}/bin/pip' install --quiet --only-binary=:all: 'bcrypt' \
       || { echo 'FATAL: no prebuilt bcrypt aarch64 wheel resolved — refusing to compile Rust on the phone. See docs/DAV.md (argon2 fallback).'; exit 3; }
     '${VENV}/bin/pip' install --quiet 'radicale==${RADICALE_VERSION}'
-  " 2>&1 | grep -v 'proot warning' || die "Radicale venv install failed (bcrypt wheel missing, or pip error — see above)"
+  " 2>&1 | { grep -v 'proot warning' || true; } || die "Radicale venv install failed (bcrypt wheel missing, or pip error — see above)"
   in_debian "[ -x '${RAD_BIN}' ]" || die "radicale missing in the venv after install at ${RAD_BIN}"
   ok "Radicale ${RADICALE_VERSION} + bcrypt installed in ${VENV}"
 fi
@@ -122,16 +124,17 @@ proot-distro login debian --bind "${VAR_BACKING}:${VAR_MOUNT}" -- bash -lc "mkdi
 
 # ── 4. Seed the initial user (bcrypt) — OFF-ARGV ─────────────────────────────
 # Only on a FRESH htpasswd (so a re-run never resets a password you changed). The
-# plaintext reaches Python ONLY via the environment (RAD_SEED_PASSWORD), never on
+# plaintext goes in on stdin and reaches Python as an environment variable, never on
 # argv; Python (the venv's bcrypt) writes "user:$2b$..." to a 0600 htpasswd.
 if [ -f "${HTPASSWD_HOST}" ]; then
   ok "Radicale htpasswd already present at ${HTPASSWD_HOST} — NOT re-seeding (idempotent)"
 else
-  say "seeding the initial Radicale user '${RAD_USER}' (bcrypt, off-argv via env)"
-  proot-distro login debian \
+  say "seeding the initial Radicale user '${RAD_USER}' (bcrypt, password via stdin)"
+  printf '%s\n' "${RAD_USER}" "${ADMIN_PASSWORD}" | proot-distro login debian \
     --bind "${VAR_BACKING}:${VAR_MOUNT}" \
-    -- env RAD_SEED_PASSWORD="${ADMIN_PASSWORD}" RAD_SEED_USER="${RAD_USER}" \
-       bash -lc "umask 077; '${VENV}/bin/python' - '${HTPASSWD}' <<'PY'
+    -- bash -lc "umask 077; IFS= read -r RAD_SEED_USER; IFS= read -r RAD_SEED_PASSWORD
+export RAD_SEED_USER RAD_SEED_PASSWORD
+'${VENV}/bin/python' - '${HTPASSWD}' <<'PY'
 import os, sys
 pw = os.environ['RAD_SEED_PASSWORD'].encode()   # plaintext from env, NEVER argv
 user = os.environ['RAD_SEED_USER']
@@ -142,8 +145,8 @@ fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
 with os.fdopen(fd, 'w') as f:
     f.write('%s:%s\n' % (user, h))
 print('htpasswd seeded for user', user)
-PY" 2>&1 | grep -v 'proot warning' || die "Radicale htpasswd seed failed"
-  in_debian "chmod 600 '${HTPASSWD}'" 2>/dev/null || true
+PY" 2>&1 | { grep -v 'proot warning' || true; } || die "Radicale htpasswd seed failed"
+  in_debian_var "chmod 600 '${HTPASSWD}'" 2>/dev/null || true
   ok "seeded Radicale user '${RAD_USER}' (password from .env ADMIN_PASSWORD)"
 fi
 
@@ -179,14 +182,14 @@ type = owner_only
 [logging]
 mask_passwords = True
 EOF
-in_debian "chmod 600 '${CONFIG}'" 2>/dev/null || true
+in_debian_var "chmod 600 '${CONFIG}'" 2>/dev/null || true
 ok "wrote ${CONFIG} (chmod 600)"
 
 # ── 6. FAIL-CLOSED loopback assert ───────────────────────────────────────────
 say "asserting the Radicale bind is loopback"
-in_debian "grep -Eq '^[[:space:]]*hosts[[:space:]]*=[[:space:]]*127\.0\.0\.1:${RADICALE_PORT}[[:space:]]*\$' '${CONFIG}'" \
+in_debian_var "grep -Eq '^[[:space:]]*hosts[[:space:]]*=[[:space:]]*127\.0\.0\.1:${RADICALE_PORT}[[:space:]]*\$' '${CONFIG}'" \
   || die "Radicale hosts is NOT 127.0.0.1:${RADICALE_PORT} — refusing to start a LAN-exposed DAV server (check ${CONFIG})"
-in_debian "grep -Eq '^[[:space:]]*hosts[[:space:]]*=[[:space:]]*(0\.0\.0\.0|\[::\])' '${CONFIG}'" \
+in_debian_var "grep -Eq '^[[:space:]]*hosts[[:space:]]*=[[:space:]]*(0\.0\.0\.0|\[::\])' '${CONFIG}'" \
   && die "Radicale still binds a public address — refusing to start (check ${CONFIG})" || true
 ok "Radicale bind confirmed loopback (127.0.0.1:${RADICALE_PORT})"
 

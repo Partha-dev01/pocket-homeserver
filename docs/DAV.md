@@ -38,7 +38,7 @@ to `127.0.0.1:5232` and **asserted** fail-closed (it refuses to start on a publi
 bind).
 
 The initial user is seeded from `ADMIN_USER`/`ADMIN_PASSWORD` (bcrypt hash; the
-plaintext is fed **off-argv** via the environment, never on a command line) into a
+plaintext is fed **off-argv** on stdin, never on a command line) into a
 `0600` htpasswd. Add more users with bcrypt entries (`htpasswd -B`) or via the admin
 panel.
 

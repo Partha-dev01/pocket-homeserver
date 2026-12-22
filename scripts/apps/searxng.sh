@@ -127,7 +127,7 @@ else
     # Build prerequisites per the official build template, then editable install.
     '${SX_VENV}/bin/pip' install -U pip setuptools wheel pyyaml msgspec typing-extensions pybind11 >/dev/null
     cd '${SX_DIR}' && '${SX_VENV}/bin/pip' install --use-pep517 --no-build-isolation -e .
-  " "${SX_DIR}" "${SX_VENV}" 2>&1 | grep -v 'proot warning' || die "SearXNG build failed inside the userland (see output above)"
+  " "${SX_DIR}" "${SX_VENV}" 2>&1 | { grep -v 'proot warning' || true; } || die "SearXNG build failed inside the userland (see output above)"
   in_stage "${SX_BUILT}" "${SX_DIR}" "${SX_VENV}" \
     || die "SearXNG build incomplete (need searx/webapp.py + an importable searx in the venv)"
   # The venv first: until the source tree is swapped too, a re-run builds again.

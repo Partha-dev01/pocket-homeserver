@@ -162,7 +162,7 @@ proot-distro login debian \
       --auth.method=json \
       --signup=false \
       --branding.disableExternal
-  " 2>&1 | grep -v 'proot warning' || die "File Browser config init/set failed inside the userland"
+  " 2>&1 | { grep -v 'proot warning' || true; } || die "File Browser config init/set failed inside the userland"
 ok "File Browser config applied (auth.method=json, signup off, external links off)"
 
 # ── 4. Deterministic admin seed — SECURITY-LOAD-BEARING ──────────────────────
@@ -173,9 +173,9 @@ ok "File Browser config applied (auth.method=json, signup off, external links of
 #
 # OFF-ARGV: classic File Browser v2 has NO stdin/env password input on `users add`
 # or `hash` — the password is a positional argv, which would leak via
-# /proc/<pid>/cmdline. So we mirror linkding's env-not-argv approach by hand:
-#   - the plaintext ${ADMIN_PASSWORD} reaches Python ONLY via an environment var
-#     (FB_SEED_PASSWORD), never on any command line;
+# /proc/<pid>/cmdline. So we do it by hand:
+#   - the plaintext ${ADMIN_PASSWORD} goes in on stdin and reaches Python as an
+#     environment variable (`env NAME=value` would be on a command line);
 #   - Python computes a bcrypt hash (Go's bcrypt accepts the $2b$ prefix);
 #   - we write a 0600 `users import` JSON whose `password` field is that HASH (the
 #     import does NOT re-hash — it stores the field verbatim), then import it.
@@ -188,18 +188,21 @@ if [ "${db_existed}" -eq 1 ]; then
 else
   FB_ADMIN_USER="${ADMIN_USER:-admin}"
   SEED_JSON="${DB_MOUNT}/.users-seed.json"   # written inside the bind-mounted ext4 db dir
+  run_once filebrowser-apt -- in_debian \
+    "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3 python3-bcrypt" \
+    || die "could not install python3-bcrypt inside the userland (it hashes the admin password)"
   say "seeding the initial File Browser admin '${FB_ADMIN_USER}' (off-argv via a 0600 import file)"
 
-  # Pass the plaintext to the userland ONLY through the environment (FB_SEED_PASSWORD),
-  # never on argv. Python bcrypt-hashes it and writes the import JSON (0600). The
+  # Python bcrypt-hashes it and writes the import JSON (0600). The
   # import file is removed immediately afterward (and again in a trap-free explicit
   # cleanup below). `users import` reads `password` as a pre-computed bcrypt hash.
-  proot-distro login debian \
+  printf '%s\n' "${FB_ADMIN_USER}" "${ADMIN_PASSWORD}" | proot-distro login debian \
     --bind "${DB_BACKING}:${DB_MOUNT}" \
-    -- env FB_SEED_PASSWORD="${ADMIN_PASSWORD}" FB_SEED_USER="${FB_ADMIN_USER}" \
-       bash -lc '
+    -- bash -lc '
       set -e
       umask 077
+      IFS= read -r FB_SEED_USER; IFS= read -r FB_SEED_PASSWORD
+      export FB_SEED_USER FB_SEED_PASSWORD
       # Need a bcrypt implementation. Prefer python3-bcrypt; fall back to passlib.
       python3 - "'"${SEED_JSON}"'" <<'"'"'PY'"'"'
 import json, os, sys
@@ -230,8 +233,8 @@ PY
       chmod 600 "'"${SEED_JSON}"'"
       "'"${BIN}"'" -d "'"${DB_FILE}"'" users import "'"${SEED_JSON}"'"
       rm -f "'"${SEED_JSON}"'"
-    ' 2>&1 | grep -v 'proot warning' \
-    || { rm -f "${DB_BACKING}/.users-seed.json" 2>/dev/null || true; die "File Browser admin seed failed (need python3 + python3-bcrypt or python3-passlib inside the userland; see docs/FILES.md)"; }
+    ' 2>&1 | { grep -v 'proot warning' || true; } \
+    || { rm -f "${DB_BACKING}/.users-seed.json" 2>/dev/null || true; die "File Browser admin seed failed (see the output above)"; }
 
   # Belt-and-braces: ensure the import file is gone from the host-visible ext4 dir.
   rm -f "${DB_BACKING}/.users-seed.json" 2>/dev/null || true
