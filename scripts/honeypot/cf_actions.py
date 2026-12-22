@@ -24,6 +24,7 @@ Configuration (set by the importer BEFORE calling, e.g. the watcher does
 stdlib only (native Termux python3; not in the proot, because the watcher tails the
 host-side Caddy access log and calls the Cloudflare API directly).
 """
+import ipaddress
 import os
 import json
 import time
@@ -83,14 +84,10 @@ def cf_token_scope_ok(tok, acct):
          blocking. (CF answers 200 with an EMPTY list for a correctly-scoped token
          that lacks Zone:Read, so an empty result == correctly scoped, NOT broad.)
 
-    Returns (ok, reason):
-      ok=True  → token verified AND the over-scope tripwire did NOT fire — safe to block.
-      ok=False → token broader than expected, or invalid → caller stays alert-only.
-    Best-effort: if the verify endpoint itself is unreachable (network/CF down), we
-    DO NOT hard-fail — return (True, "verify-unreachable") and let the caller log a
-    WARN, because killing alerting over a transient API blip would be worse. The
-    over-scope tripwire only downgrades to alert-only when it AFFIRMATIVELY proves
-    breadth (a successful broad read), never on a transport error."""
+    It notices extra zone permissions only; it cannot see other extra scopes.
+
+    Returns (ok, reason). ok=True only if both probes gave a clear answer; on an
+    outage or an odd answer the caller stays alert-only and asks again later."""
     hdr = {"Authorization": f"Bearer {tok}",
            "User-Agent": USER_AGENT,
            "Content-Type": "application/json"}
@@ -108,11 +105,9 @@ def cf_token_scope_ok(tok, acct):
         # An explicit auth failure (401/403) is a real, decisive problem.
         if e.code in (401, 403):
             return (False, f"token verify rejected HTTP {e.code}")
-        log(f"cf token verify: HTTP {e.code} — treating as unreachable (best-effort)")
-        return (True, "verify-unreachable")
+        return (False, f"could not verify the token (HTTP {e.code})")
     except Exception as e:
-        log(f"cf token verify unreachable ({e}) — best-effort, NOT hard-failing")
-        return (True, "verify-unreachable")
+        return (False, f"could not verify the token ({e})")
     # 2. NEGATIVE over-scope tripwire — a Firewall-Access-Rules-only token must not
     #    be able to actually SEE any zones. Cloudflare returns HTTP 200 with an
     #    EMPTY result list (NOT a 403) for a correctly-scoped token lacking
@@ -126,16 +121,17 @@ def cf_token_scope_ok(tok, acct):
             method="GET", headers=hdr)
         with urllib.request.urlopen(req, timeout=12) as r:
             zresp = json.load(r)
-        if zresp.get("success") and (zresp.get("result") or []):
+        if not zresp.get("success"):
+            return (False, "could not check the token's scope")
+        if zresp.get("result"):
             return (False, "token can list zones — broader than "
                            "'Firewall Access Rules: Edit' (refusing to block)")
     except urllib.error.HTTPError as e:
-        # 403/9109-style = correctly DENIED the broad read → exactly what we want.
-        return (True, "scoped-ok")
+        if e.code in (401, 403):     # denied the broad read → exactly what we want
+            return (True, "scoped-ok")
+        return (False, f"could not check the token's scope (HTTP {e.code})")
     except Exception as e:
-        # Transport blip on the negative probe → don't claim breadth; allow.
-        log(f"cf token over-scope probe inconclusive ({e}) — allowing (best-effort)")
-        return (True, "probe-inconclusive")
+        return (False, f"could not check the token's scope ({e})")
     return (True, "scoped-ok")
 
 
@@ -145,8 +141,9 @@ def cf_block(ip, tier):
     token + account id, so mode=alert is provably side-effect-free at the edge.
         tier 'challenge' -> managed_challenge   (humans pass, bots fail; CGNAT-safe)
         tier 'block'     -> block
-    A duplicate (IP already actioned) is treated as success. Returns a short
-    action tag stored in the ledger (`cf-<mode>:<rule-id|dup>` or `cf-error`)."""
+    Cloudflare keeps one rule per IP. If there is one already, a challenge counts as
+    done and a block replaces our own challenge. Returns a short action tag stored in
+    the ledger (`cf-<mode>:<rule-id|dup>`, `cf-error` or `skipped-…`)."""
     cfg = _load_cf_env()
     tok, acct = cfg.get("CF_API_TOKEN"), cfg.get("CF_ACCOUNT_ID")
     if not (tok and acct):
@@ -176,7 +173,7 @@ def cf_block(ip, tier):
     except urllib.error.HTTPError as e:
         body = e.read().decode()[:200].lower()
         if e.code == 409 or "duplicate" in body or "already" in body:
-            return f"cf-{mode}:dup"
+            return "cf-managed_challenge:dup" if tier == "challenge" else _raise_to_block(tok, acct, ip)
         log(f"cf {mode} {ip}: HTTP {e.code} {body}")
         return "cf-error"
     except Exception as e:
@@ -184,9 +181,47 @@ def cf_block(ip, tier):
         return "cf-error"
 
 
+def _same_ip(a, b):
+    try:
+        return ipaddress.ip_address(a) == ipaddress.ip_address(b)
+    except ValueError:
+        return False
+
+
+def _raise_to_block(tok, acct, ip):
+    """Turn the challenge rule we created for `ip` into a block. A rule the operator
+    made stays as it is, and the tag says so."""
+    rule = next((r for r in cf_list_rules(tok, acct) if _same_ip(r["ip"], ip)), None)
+    if rule is None:
+        log(f"cf block {ip}: another Cloudflare rule already covers this IP — left alone")
+        return "skipped-other-rule"
+    if rule["mode"] == "block":
+        return "cf-block:dup"
+    data = json.dumps({
+        "mode": "block",
+        "configuration": {"target": "ip6" if ":" in ip else "ip", "value": ip},
+        "notes": f"honeypot-auto {time.strftime('%FT%TZ', time.gmtime())}",
+    }).encode()
+    req = urllib.request.Request(
+        f"https://api.cloudflare.com/client/v4/accounts/{acct}"
+        f"/firewall/access_rules/rules/{urllib.parse.quote(rule['id'])}",
+        data=data, method="PATCH", headers={
+            "Authorization": f"Bearer {tok}",
+            "User-Agent": USER_AGENT,
+            "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=12) as r:
+            if json.load(r).get("success"):
+                return f"cf-block:{rule['id']}"
+        log(f"cf block {ip}: could not change the existing rule")
+    except Exception as e:
+        log(f"cf block {ip}: could not change the existing rule: {e}")
+    return "cf-error"
+
+
 def cf_list_rules(tok, acct):
     """List the CF IP Access Rules WE created (notes start 'honeypot-auto'), across
-    all pages. Returns a list of {id, ip, notes} dicts. Read-only (GET). Used by
+    all pages. Returns a list of {id, ip, mode, notes} dicts. Read-only (GET). Used by
     --reap. The same token scope (Account Firewall Access Rules: Edit) covers GET.
     Returns [] on error (logged) — --reap then reaps nothing rather than guessing."""
     out = []
@@ -221,6 +256,7 @@ def cf_list_rules(tok, acct):
             cfg = it.get("configuration") or {}
             out.append({"id": it.get("id", ""),
                         "ip": cfg.get("value", ""),
+                        "mode": it.get("mode", ""),
                         "notes": notes})
         info = resp.get("result_info") or {}
         total_pages = info.get("total_pages") or 1

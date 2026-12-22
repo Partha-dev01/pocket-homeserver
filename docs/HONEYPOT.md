@@ -77,7 +77,8 @@ addresses — one IPv4/IPv6 address or CIDR per line, `#` comments allowed:
 ```
 
 You can also add an IP to the safelist from the admin console (the **safelist**
-action on a per-IP page), which appends an annotated line here.
+action on a per-IP page), which appends an annotated line here. The watcher picks up
+changes within seconds.
 
 ## Optional: Matrix alerts
 
@@ -132,10 +133,28 @@ be true before the watcher will challenge or block a source IP:
    exists (any content). This means a tampered mode file *alone* can never enable
    mass-blocking — an attacker with write access to your secrets would *also*
    have to create this marker.
-3. **Token-scope self-check.** The Cloudflare API token in
-   `${DATA_DIR}/secrets/cf-honeypot.env` passes the watcher's over-scope
-   tripwire: it must be scoped to **only** `Account → Firewall Access Rules →
-   Edit` and nothing more. An over-privileged token is refused.
+3. **Token check.** The Cloudflare API token in
+   `${DATA_DIR}/secrets/cf-honeypot.env` is active and cannot list your zones. If
+   Cloudflare cannot be reached, blocking stays off and the watcher checks again
+   every five minutes. A changed token is checked again at once.
+
+### What never leads to a rule
+
+A rule covers your whole Cloudflare account, so a visitor must not get one because
+of a page or a link they opened. These hits are recorded, and the action column says
+why nothing else happened:
+
+| Action in the ledger | Meaning |
+|---|---|
+| `skipped-browser` | A browser sent the request (it carries `Sec-Fetch-Site`). An image or link on any page can make a visitor's browser ask for `/.env`. Scanners do not send this header. |
+| `skipped-http` | The request came over plain `http`, where browsers do not send that header. Turn on **Always Use HTTPS** in Cloudflare so that scanners on `http` count too. |
+| `skipped-matrix` | The address is under `/_matrix/`, where other members choose room and user names. File names there are not checked at all. |
+| `skipped-other-rule` | One of your own Cloudflare rules already covers the IP. |
+| `cf-error` | Cloudflare did not accept the rule. The next hit after a minute tries again. |
+
+Browsers older than 2023 (Safari before 16.4) do not send `Sec-Fetch-Site`. In
+`challenge` mode the worst a page can do to such a visitor is a challenge. Prefer it
+to `block`.
 
 ### Provisioning the Cloudflare credentials
 
@@ -159,14 +178,13 @@ In the Cloudflare dashboard:
    `Account` · `Account Firewall Access Rules` · `Edit`.
 3. Under **Account Resources**, scope it to the single account you use.
 4. Add nothing else — no Zone permissions, no DNS, no other account permissions.
-   The watcher's self-check **refuses** a token that carries any extra scope.
+   The watcher **refuses** a token that can list your zones. It cannot see other
+   extra permissions, so check the list yourself.
 5. Create the token, copy it into `cf-honeypot.env`, and put your account ID in
    the same file.
 
-The over-scope self-check is deliberate defence-in-depth: even if the secrets
-directory were compromised, a correctly-scoped token can do nothing beyond
-adding/removing IP Access Rules, and a stolen *broad* token would be rejected by
-the watcher rather than used.
+Scope it tightly because of what happens if the secrets directory leaks: a
+correctly-scoped token can do nothing beyond adding/removing IP Access Rules.
 
 ### Turning blocking on
 
@@ -184,6 +202,9 @@ bash scripts/ops/restart.sh honeypot-watcher
   can still pass an interstitial, automated scanners fail. CGNAT-safe.
 - `block` hard-refuses every request from the IP at the edge (heavier; a shared
   / CGNAT address would take collateral).
+
+In `challenge` mode probes never add up to a block. Only a login posted to one of
+your decoy hosts (`HONEYPOT_DECOY_HOSTS`) is blocked outright.
 
 Both add exactly **one** rule per source IP, tagged `honeypot-auto` in its notes,
 on *your own* account edge. To keep the edge ruleset from growing without bound,
@@ -243,7 +264,8 @@ RATE_JAIL_MODE=off       # off | alert | enforce   (default off)
 
 It counts **only auth-failure responses** — HTTP `401` / `403` / `429`
 (`RATE_JAIL_STATUSES`) — from one IP within a sliding window. Normal browsing
-(`2xx`/`3xx`) is ignored entirely; it **never jails on raw request volume**. When an
+(`2xx`/`3xx`) is ignored entirely; it **never jails on raw request volume**. Requests
+that another page or plain `http` may have caused do not count. When an
 IP produces `RATE_JAIL_FAILS` such responses inside `RATE_JAIL_WINDOW` seconds, it
 trips once per `RATE_JAIL_COOLDOWN` (so a sustained burst ledgers/alerts once, not on
 every failing request). The safelist (loopback + Cloudflare edge + your own entries)

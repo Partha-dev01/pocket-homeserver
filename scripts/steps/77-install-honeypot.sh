@@ -118,7 +118,7 @@ fi
 
 # Blocking state (the triple gate: mode + marker + token-scope self-check).
 if [ -f "${ALLOW_BLOCK_MARKER}" ] && [ -f "${CF_ENV}" ]; then
-  warn "blocking opt-in PRESENT (${ALLOW_BLOCK_MARKER}) + ${CF_ENV} — challenge/block modes CAN take effect (subject to the watcher's CF token over-scope self-check)"
+  warn "blocking opt-in PRESENT (${ALLOW_BLOCK_MARKER}) + ${CF_ENV} — challenge/block modes take effect once the CF token passes the watcher's scope check"
 else
   say "edge blocking OFF (alert-only). To enable: create ${CF_ENV} (CF_API_TOKEN/CF_ACCOUNT_ID) AND the marker ${ALLOW_BLOCK_MARKER}, then set ${MODE_FILE} to challenge/block (see docs/HONEYPOT.md)"
 fi

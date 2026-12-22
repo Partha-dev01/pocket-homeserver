@@ -124,20 +124,13 @@ ALLOW_BLOCKING = (
     or os.path.isfile(ALLOW_BLOCK_MARKER)
 )
 
-# Set True only after the startup CF-token over-scope self-check passes (or the
-# verify endpoint was unreachable = best-effort allow). While False, the blocking
-# tiers are clamped to alert even if HP_ALLOW_BLOCKING is set, so an over-scoped
-# token can never be used to mass-block. None = check not run yet (e.g.
-# --scan-history / --digest, which never block anyway).
-_BLOCK_TOKEN_OK = None
-
-# Persistent per-IP state tuning. ESCALATE_HITS: an IP with >= this many lifetime
-# hits escalates a `challenge`-mode action to a hard `block` (see handle_hit).
-# IP_STATE_CAP: bound the ip-state file (evict oldest last_seen when exceeded).
-# REAP_DAYS: --reap deletes honeypot-auto CF rules older than this many days.
-ESCALATE_HITS = int(os.environ.get("HP_ESCALATE_HITS", "5"))
+# Persistent per-IP state tuning. IP_STATE_CAP: bound the ip-state file (evict
+# oldest last_seen when exceeded). REAP_DAYS: --reap deletes honeypot-auto CF rules
+# older than this many days.
 IP_STATE_CAP  = int(os.environ.get("HP_IP_STATE_CAP", "5000"))
 REAP_DAYS     = int(os.environ.get("HP_REAP_DAYS", "14"))
+CF_RETRY      = 60      # s before a failed edge action for an IP is tried again
+TOKEN_RECHECK = 300     # s before a token that failed the scope check is checked again
 
 # ---------------------------------------------------------------------------
 # fail2ban-style RATE JAIL (optional; OFF by default).
@@ -148,10 +141,9 @@ REAP_DAYS     = int(os.environ.get("HP_REAP_DAYS", "14"))
 #   off     (default) — the rate layer is INERT; the watcher behaves byte-identically
 #                       to before (no per-request rate tracking at all).
 #   alert             — detect + ledger (+ optional Matrix alert); NEVER cf-action.
-#   enforce           — additionally cf_block(ip, "challenge") — but ONLY through the
-#                       SAME triple-gate the scanner uses (the honeypot-allow-blocking
-#                       marker + a scope-checked CF token + cf env). Absent that opt-in
-#                       cf_block no-ops, so `enforce` safely DEGRADES to alert-only.
+#   enforce           — additionally a managed challenge, but only with the opt-in the
+#                       scanner rules need (the honeypot-allow-blocking marker and a
+#                       scope-checked CF token). Without it, `enforce` acts like alert.
 # Rate detection is materially more FALSE-POSITIVE-prone than the path fingerprints (a
 # shared CGNAT/mobile egress IP, a sync client polling, a PWA service worker). Hence:
 # OFF by default; ALERT before ENFORCE; the safelist is honoured; and ONLY auth-failure
@@ -245,7 +237,7 @@ SCANNER_RULES = [
     # cred-replay: classified only when METHOD==POST to a decoy auth path on a decoy
     # host (handled in classify_event, which sees the method). A GET to the decoy
     # login page is just a canary/page view; a POST of credentials to it is
-    # unambiguous malice → BLOCK_NOW_RULES → escalates to a hard block.
+    # unambiguous malice → BLOCK_NOW_RULES → a hard block.
     #   (built dynamically below from HP_DECOY_AUTH_PATHS via classify_event.)
     #
     # planted bait — paths that exist NOWHERE real, advertised only as honeytrap
@@ -292,11 +284,11 @@ def _path_matches_any(decoded_path, candidates):
 # (a planted bait FILE fetched on the decoy) joins this set for the same reason.
 ALERT_ONLY_RULES = {"honeytrap", "decoy-host", "canary-token"}
 
-# Rules that ALWAYS escalate to a hard `block` (in challenge/block mode), even on
-# the first hit and even if mode=="challenge" — unambiguous, intent-revealing
-# malice. `cred-replay` is the only member: it fires solely on a POST of credentials
-# to the decoy's fake login endpoint, which no benign crawler ever does (unfurlers
-# GET, never POST credentials). See handle_hit. NEVER intersect ALERT_ONLY_RULES.
+# Rules that lead to a hard `block` even if mode=="challenge", on the first hit.
+# `cred-replay` is the only one: a POST of credentials to the decoy's fake login,
+# which no crawler sends. Path hits never do, however many there are. A form on
+# another page can send that POST too; why_no_action() catches it by its headers.
+# NEVER intersect ALERT_ONLY_RULES.
 BLOCK_NOW_RULES = {"cred-replay"}
 
 # Decoy hosts: fake subdomains fronting no real service, advertised nowhere — so
@@ -321,8 +313,7 @@ def read_mode():
       (1) the mode file says challenge/block (this read), AND
       (2) the operator opt-in marker (honeypot-allow-blocking) exists, or the
           HP_ALLOW_BLOCKING env flag is set (ALLOW_BLOCKING), AND
-      (3) the CF-token over-scope self-check has passed (_BLOCK_TOKEN_OK is not
-          affirmatively False).
+      (3) the CF token has passed the over-scope self-check (token_ok()).
     So a tampered mode file ALONE — or an over-scoped CF token — can never enable
     mass-block. Re-read on a short interval by run_live (cheap hot-reload)."""
     try:
@@ -330,16 +321,30 @@ def read_mode():
         m = m if m in ("alert", "challenge", "block") else "alert"
     except OSError:
         m = "alert"
-    if m in ("challenge", "block"):
-        # gate #2: require the start-script opt-in flag.
-        if not ALLOW_BLOCKING:
-            return "alert"
-        # gate #3: require the CF-token over-scope self-check to have passed.
-        # _BLOCK_TOKEN_OK is False only when the check AFFIRMATIVELY proved the
-        # token is too broad / invalid; None (not yet run) or True both allow.
-        if _BLOCK_TOKEN_OK is False:
-            return "alert"
+    if m in ("challenge", "block") and not (ALLOW_BLOCKING and token_ok()):
+        return "alert"
     return m
+
+
+_TOKEN = {"creds": None, "ok": False, "reason": "", "next": 0.0}
+
+
+def token_ok():
+    """True while the token in cf-honeypot.env has passed the scope check. Checks a
+    changed file at once and a failed token every TOKEN_RECHECK seconds, so blocking
+    also starts when the phone was offline at boot."""
+    cfg = _load_cf_env()
+    creds = (cfg.get("CF_API_TOKEN"), cfg.get("CF_ACCOUNT_ID"))
+    if not all(creds):
+        return False
+    now = time.time()
+    if creds != _TOKEN["creds"] or (not _TOKEN["ok"] and now >= _TOKEN["next"]):
+        ok, reason = cf_token_scope_ok(*creds)
+        if creds != _TOKEN["creds"] or reason != _TOKEN["reason"]:
+            log(f"CF token check {'passed' if ok else 'FAILED'}: {reason} — "
+                f"blocking {'permitted' if ok else 'stays off (alert-only)'}")
+        _TOKEN.update(creds=creds, ok=ok, reason=reason, next=now + TOKEN_RECHECK)
+    return _TOKEN["ok"]
 
 
 # Always-safe networks: loopback + the published Cloudflare edge ranges. The real
@@ -383,6 +388,13 @@ def load_safelist():
     return nets
 
 
+def safelist_mtime():
+    try:
+        return os.stat(SAFELIST_F).st_mtime_ns
+    except OSError:
+        return 0
+
+
 def ip_safelisted(ip, nets):
     """True if ip is empty/unparseable (can't act on it) or inside a safe net."""
     if not ip:
@@ -401,6 +413,7 @@ def ip_safelisted(ip, nets):
 # the scan to the query cannot introduce a path-rule false-positive. The path-only
 # rules keep scanning the query-stripped path exactly as before (0-FP preserved).
 _FULL_URI_RULES = {"log4shell", "spring4shell", "path-traversal"}
+MATRIX_PREFIX = "/_matrix/"
 
 
 def classify(uri):
@@ -419,6 +432,8 @@ def classify(uri):
     for name, rx in SCANNER_RULES:
         if name in _FULL_URI_RULES:
             cands = (path, decoded_path, uri, decoded_uri)
+        elif path.startswith(MATRIX_PREFIX):
+            continue        # members choose the file names in media addresses
         else:
             cands = (path, decoded_path)
         for cand in cands:
@@ -504,7 +519,32 @@ def parse_line(line):
         "ua":     ua,
         "status": d.get("status", 0),
         "log_ts": d.get("ts", 0),
+        "fetch_site": _first("Sec-Fetch-Site").strip().lower(),
+        "proto":  _first("X-Forwarded-Proto").strip().lower(),
     }
+
+
+def sent_by_a_page(ev):
+    """Why this request may be the work of another page in a visitor's browser, or "".
+    A browser marks what a page makes it send with Sec-Fetch-Site, which no page can
+    remove, but only over https. So nothing is known about a plain http request."""
+    if ev.get("fetch_site") in ("cross-site", "same-site"):
+        return "skipped-browser"
+    return "skipped-http" if ev.get("proto") == "http" else ""
+
+
+def why_no_action(ev, rule):
+    """The ledger tag that says why this hit must not lead to a Cloudflare rule, or "".
+    An address alone never proves intent if a browser asked for it, since links in chats
+    and mails open there too. Scanners do not send Sec-Fetch-Site."""
+    if rule in ALERT_ONLY_RULES:
+        return "alerted"
+    if ev["uri"].startswith(MATRIX_PREFIX):
+        # Clients ask for room and user names that other members chose.
+        return "skipped-matrix"
+    if ev.get("fetch_site") and rule not in BLOCK_NOW_RULES:
+        return "skipped-browser"
+    return sent_by_a_page(ev)
 
 
 def ledger_write(rec):
@@ -695,13 +735,13 @@ def save_state(state):
 
 
 # ---------------------------------------------------------------------------
-# Persistent per-IP state: survives restarts, powers escalation +
-# session-correlation + the digest. Shape:
+# Persistent per-IP state: survives restarts, powers session-correlation + the
+# digest. Shape:
 #   {"<ip>": {"first_seen": iso, "last_seen": iso, "total_hits": int,
 #             "rules": [sorted unique rule names], "actioned": "",
 #             "action_ts": iso|""}}
 # Bounded at IP_STATE_CAP (evict oldest last_seen). Absent file ⇒ {} ⇒ the watcher
-# behaves exactly as before (escalation just never triggers).
+# starts counting afresh.
 def load_ip_state():
     try:
         d = json.load(open(IP_STATE_FILE))
@@ -741,14 +781,31 @@ def ip_state_update(ip_state, ip, rule, now_iso):
     return e
 
 
+TIERS = {"": 0, "challenge": 1, "block": 2}
+
+
+def edge_action(ip, tier, blocked):
+    """Apply `tier` to `ip` at Cloudflare and return the ledger tag. `blocked` remembers
+    per IP the strongest tier Cloudflare accepted in this run; a failure is not
+    remembered as done but tried again on a later hit."""
+    done = blocked.setdefault(ip, {"tier": "", "tag": "", "retry": 0.0})
+    if TIERS[done["tier"]] >= TIERS[tier]:
+        return done["tag"]
+    if time.time() < done["retry"]:
+        return "cf-error"
+    tag = str(cf_block(ip, tier))
+    if tag.startswith("cf-") and tag != "cf-error":
+        done.update(tier=tier, tag=tag)
+    else:
+        done["retry"] = time.time() + CF_RETRY
+    return tag
+
+
 def handle_hit(ev, mode, safelist, ip_counts, last_alert, blocked, live,
                ip_state=None):
     """Common path for a classified scanner hit. Returns True if it was a hit.
-    `blocked` is an ip->action map so we hit the CF API at most once per IP per
-    run (CF also rejects dupes; this just avoids the redundant calls).
-    `ip_state` (optional) is the persistent per-IP dict — when provided it is
-    updated and used for repeat-offender escalation + richer alerts. When omitted
-    behaviour is identical (no escalation, plain alert)."""
+    `blocked` is edge_action's memory. `ip_state` (optional) is the persistent
+    per-IP dict — when provided it is updated and used for richer alerts."""
     # Event-aware classification: decoy-host / cred-replay(POST) / canary-token /
     # the path+injection scanner fingerprints.
     rule = classify_event(ev)
@@ -760,31 +817,16 @@ def handle_hit(ev, mode, safelist, ip_counts, last_alert, blocked, live,
     ip_counts[ip] = ip_counts.get(ip, 0) + 1
     now_iso = time.strftime("%FT%TZ", time.gmtime())
 
-    # persistent per-IP bookkeeping (powers escalation + correlation + digest).
+    # persistent per-IP bookkeeping (powers correlation + digest).
     ent = ip_state_update(ip_state, ip, rule, now_iso) if ip_state is not None else None
 
     action = "alerted" if live else "historical"
-    if live and mode in ("challenge", "block") and rule not in ALERT_ONLY_RULES:
-        # Repeat-offender / cred-replay ESCALATION (challenge/block mode only):
-        #   * mode=="block"            -> always a hard block.
-        #   * rule in BLOCK_NOW_RULES  -> hard block even on the first hit (cred-replay
-        #     is unambiguous malice).
-        #   * lifetime total_hits >= HP_ESCALATE_HITS -> a persistent repeat offender;
-        #     escalate this IP's `challenge` to a hard `block`.
-        #   * otherwise                -> the configured tier (challenge).
-        # ALERT_ONLY_RULES are excluded above so they never escalate or block.
-        total_hits = ent["total_hits"] if ent is not None else ip_counts[ip]
-        escalate = (rule in BLOCK_NOW_RULES) or (total_hits >= ESCALATE_HITS)
-        tier = "block" if escalate else mode
-        if ip in blocked:
-            action = blocked[ip]
-        else:
-            action = cf_block(ip, tier)
-            blocked[ip] = action
-        if ent is not None and not str(action).startswith(("skipped", "alerted", "cf-error")):
-            # record the realized edge action in persistent state (for --reap + digest).
-            ent["actioned"] = "block" if tier == "block" else "challenge"
-            ent["action_ts"] = now_iso
+    if live and mode in ("challenge", "block"):
+        action = why_no_action(ev, rule) or edge_action(
+            ip, "block" if rule in BLOCK_NOW_RULES else mode, blocked)
+        realized = blocked.get(ip, {}).get("tier")
+        if ent is not None and realized and ent["actioned"] != realized:
+            ent["actioned"], ent["action_ts"] = realized, now_iso       # for --reap + the digest
     rec = {
         "ts":   now_iso,
         "ip":   ip, "host": ev["host"], "uri": ev["uri"],
@@ -806,13 +848,13 @@ def handle_hit(ev, mode, safelist, ip_counts, last_alert, blocked, live,
     return True
 
 
-def rate_track(ev, safelist, fails, jailed, mode, ip_state=None):
+def rate_track(ev, safelist, fails, jailed, mode, ip_state=None, blocked=None):
     """fail2ban-style auth-failure-burst detector (the optional RATE JAIL).
 
     Records an auth-failure timestamp for ev's IP, prunes that IP's sliding window,
     and when the count crosses RATE_JAIL_FAILS within RATE_JAIL_WINDOW it ledgers a
-    `rate-jail` hit (+ optional Matrix alert + — in `enforce` mode — an optional cf
-    managed-challenge via the SAME triple-gated cf_block the scanner rules use).
+    `rate-jail` hit (+ optional Matrix alert + — in `enforce` mode — a managed
+    challenge, with the same opt-in and token check the scanner rules need).
 
       `fails`  : {ip: [epoch,...]}  the bounded per-IP sliding window (in-memory)
       `jailed` : {ip: epoch}        the re-jail cooldown (so we don't re-ledger/alert
@@ -829,6 +871,8 @@ def rate_track(ev, safelist, fails, jailed, mode, ip_state=None):
     # ONLY auth-failure responses count (low false-positive). Normal browsing is 2xx/3xx
     # and is ignored entirely — we never jail on raw request volume.
     if str(status) not in RATE_JAIL_STATUSES:
+        return False
+    if sent_by_a_page(ev):      # any page can make its visitors fail logins here
         return False
     ip = ev.get("ip") or ""
     if ip_safelisted(ip, safelist):     # loopback + Cloudflare edge + operator safelist
@@ -858,14 +902,12 @@ def rate_track(ev, safelist, fails, jailed, mode, ip_state=None):
     now_iso = time.strftime("%FT%TZ", time.gmtime())
     ent = ip_state_update(ip_state, ip, "rate-jail", now_iso) if ip_state is not None else None
     action = "alerted"
-    if mode == "enforce":
-        # The SAME triple-gated cf path as the scanner rules: cf_block no-ops unless
-        # ALLOW_BLOCKING + a scope-checked token + cf env are ALL present, so `enforce`
-        # safely degrades to alert-only when the operator hasn't opted into blocking.
-        action = cf_block(ip, "challenge")
-        if ent is not None and not str(action).startswith(("skipped", "alerted", "cf-error")):
-            ent["actioned"] = "challenge"
-            ent["action_ts"] = now_iso
+    if mode == "enforce" and ALLOW_BLOCKING and token_ok():
+        blocked = {} if blocked is None else blocked
+        action = edge_action(ip, "challenge", blocked)
+        realized = blocked[ip]["tier"]
+        if ent is not None and realized and ent["actioned"] != realized:
+            ent["actioned"], ent["action_ts"] = realized, now_iso
     rec = {
         "ts": now_iso, "ip": ip, "host": ev.get("host", ""), "uri": ev.get("uri", ""),
         "method": ev.get("method", ""), "status": status, "ua": ev.get("ua", ""),
@@ -895,30 +937,16 @@ def rate_track(ev, safelist, fails, jailed, mode, ip_state=None):
 
 # ---------------------------------------------------------------------------
 def run_live():
-    global _BLOCK_TOKEN_OK
-    # Blocking-tier gating. Report the start-script opt-in flag, and — if a blocking
-    # tier is even potentially in play — run the CF-token over-scope self-check ONCE
-    # at startup. read_mode() consults both gates, so the watcher silently stays
-    # alert-only (never blocks) when either gate is closed.
-    if ALLOW_BLOCKING:
-        cfg = _load_cf_env()
-        tok, acct = cfg.get("CF_API_TOKEN"), cfg.get("CF_ACCOUNT_ID")
-        if tok and acct:
-            ok, reason = cf_token_scope_ok(tok, acct)
-            _BLOCK_TOKEN_OK = ok
-            if ok:
-                log(f"CF token scope self-check PASSED ({reason}) — blocking tiers permitted")
-            else:
-                log(f"CF token scope self-check FAILED: {reason} — "
-                    f"REFUSING blocking; clamped to alert-only")
-        else:
-            # No cf env yet → cf_block already no-ops; nothing to block with.
-            log("blocking opt-in present but cf-honeypot.env has no token/account — "
-                "blocking is inert (alert-only) until provisioned")
-    else:
+    # read_mode() and rate_track() check the opt-in and the token whenever they need
+    # them; this only tells the operator what is missing.
+    if not ALLOW_BLOCKING:
         log(f"blocking tiers DISABLED (no opt-in marker {ALLOW_BLOCK_MARKER}) — "
             "alert-only regardless of honeypot.mode")
+    elif not all(_load_cf_env().get(k) for k in ("CF_API_TOKEN", "CF_ACCOUNT_ID")):
+        log("blocking opt-in present but cf-honeypot.env has no token/account — "
+            "blocking is inert (alert-only) until provisioned")
     mode = read_mode()
+    safelist_seen = safelist_mtime()
     safelist = load_safelist()
     alerting = bool(_load_alert_env().get("HP_MATRIX_TOKEN")
                     and _load_alert_env().get("HP_MATRIX_ROOM")
@@ -930,7 +958,7 @@ def run_live():
     state = load_state()
     first_run = not state["files"]
     ip_counts, last_alert, blocked = {}, {}, {}
-    ip_state = load_ip_state()          # persistent per-IP (escalation + correlation)
+    ip_state = load_ip_state()          # persistent per-IP (correlation + digest)
     rate_fails, rate_jailed = {}, {}    # RATE JAIL: per-IP sliding window + re-jail cooldown
     ip_state_dirty = False
     last_flush = 0.0
@@ -941,6 +969,9 @@ def run_live():
         if now - last_mode_check > 5:
             mode = read_mode()
             last_mode_check = now
+            if safelist_mtime() != safelist_seen:
+                safelist_seen = safelist_mtime()
+                safelist = load_safelist()
         for path in sorted(glob.glob(LOG_GLOB)):
             try:
                 st = os.stat(path)
@@ -976,7 +1007,7 @@ def run_live():
                             # RATE JAIL (optional; no-op when RATE_JAIL_MODE=off): every
                             # parsed event feeds the auth-failure-burst detector too.
                             if rate_track(ev, safelist, rate_fails, rate_jailed,
-                                          RATE_JAIL_MODE, ip_state=ip_state):
+                                          RATE_JAIL_MODE, ip_state=ip_state, blocked=blocked):
                                 ip_state_dirty = True
             except OSError as e:
                 log(f"read {path}: {e}")
@@ -1092,7 +1123,7 @@ def run_reap():
                 reaped_ips.add(r["ip"])
         else:
             errors += 1
-    # clear the actioned flag for reaped IPs so escalation can re-evaluate fresh.
+    # clear the actioned flag for reaped IPs.
     if reaped_ips:
         ip_state = load_ip_state()
         changed = False
