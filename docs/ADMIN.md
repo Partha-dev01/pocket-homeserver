@@ -67,7 +67,8 @@ user input ever reaches a shell. The backing scripts live in
 - **backups** — `ops/backup-db.sh`, `ops/backup-apps.sh`, `ops/backup-all.sh`,
   `ops/rotate-backups.sh`
   (see [BACKUPS.md](BACKUPS.md)).
-- **danger** — `ops/rotate-registration-token.sh`, `ops/rotate-admin-password.sh`,
+- **danger** — `ops/rotate-registration-token.sh`, `ops/close-registration.sh`,
+  `ops/rotate-admin-password.sh`,
   `ops/panic-soft.sh`, `ops/panic-hard.sh`.
 
 ### The danger zone
@@ -88,6 +89,8 @@ audit-logged (timestamp + IP + user-agent) to `${DATA_DIR}/logs/admin-audit.log`
   out. What the panic stopped is shown as stopped, not as a failure; anything it
   should have stopped but that still runs is a problem.
 - **Rotate admin password** mints a new panel password, shown once.
+- **Close registration** stops new accounts on the chat server and restarts it. The
+  registration token and open invites stop working; rotating the token opens it again.
 - **Rotate registration token** mints a new Matrix invite token and restarts the
   homeserver. (Rotating a *Matrix admin user's* password is a future addition.)
 
