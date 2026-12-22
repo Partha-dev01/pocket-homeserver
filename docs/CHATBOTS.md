@@ -131,9 +131,9 @@ the answer and the chain of thought is one tap away. Bump `LLM_MAX_TOKENS` (e.g.
   placeholder and whose required keys are missing.
 - The bot **never logs the prompt text** — only a sha256 prefix, room id, and
   length, so the on-disk log doesn't leak conversation content.
-- Provider error bodies (which may contain auth diagnostics) are logged for the
-  operator but **never** posted back into the room; the user sees a generic,
-  actionable message.
+- Provider error bodies (which may contain auth diagnostics), including errors sent
+  with HTTP 200, are logged for the operator but **never** posted back into the
+  room; the user sees a generic, actionable message.
 
 ## Restart / status
 

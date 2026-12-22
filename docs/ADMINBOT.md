@@ -24,6 +24,8 @@ This is the whole trust boundary, so it is worth stating plainly:
   shell.**
 - **Destructive ops are confirm-gated.** `!restart-stack` must be re-sent within
   60 s to actually run.
+- **No replays.** The bot waits until the homeserver answers its first sync and acts
+  only on messages sent after that.
 - **Secrets off argv.** The bot token, room id, and your MXID live only in the
   `0600` `${DATA_DIR}/secrets/adminbot.env`, sourced in-process by the launcher —
   never in `.env`, never on a command line. The token is used only in an

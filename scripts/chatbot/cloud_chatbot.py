@@ -408,8 +408,13 @@ def llm_chat(messages):
     latency = time.time() - t0
     try:
         text = resp["choices"][0]["message"]["content"]
-    except (KeyError, IndexError):
-        text = f"(unexpected LLM response: {resp})"
+    except (KeyError, IndexError, TypeError):
+        text = None
+    if not isinstance(text, str):
+        # Some providers send errors with HTTP 200. The body can name the account or
+        # project, so it goes to the log and the room gets the generic message.
+        log(f"upstream_no_reply body={str(resp)[:300]!r}")
+        raise RuntimeError("no reply in the provider's answer")
     usage = resp.get("usage") or {}
     return text, latency, usage
 
@@ -592,12 +597,19 @@ def handle_message(room_id, event):
 # ------------------------------------------------------------------ sync loop
 
 def initial_sync():
-    try:
-        resp = _matrix("GET", "/_matrix/client/v3/sync?timeout=0", timeout=10)
-        return resp.get("next_batch", "")
-    except Exception as e:
-        log(f"initial sync failed: {e}")
-        return ""
+    """Return the token to start from. Retries until there is one: a sync without a
+    token returns old messages, and the bot would act on them again."""
+    backoff = 2
+    while True:
+        try:
+            token = _matrix("GET", "/_matrix/client/v3/sync?timeout=0", timeout=60).get("next_batch")
+            if token:
+                return token
+            log("initial sync returned no token; retrying")
+        except Exception as e:
+            log(f"initial sync failed: {e}; retrying")
+        time.sleep(backoff)
+        backoff = min(backoff * 2, 60)
 
 def process_sync(resp):
     invites = (resp.get("rooms") or {}).get("invite") or {}

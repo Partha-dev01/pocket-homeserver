@@ -537,6 +537,22 @@ def _audit(operator, cmd, args, body):
 
 
 # ---- main loop ---------------------------------------------------------------
+def initial_sync():
+    """Return the token to start from. Retries until there is one: a sync without a
+    token returns old messages, and the bot would act on them again."""
+    backoff = 2
+    while True:
+        try:
+            token = _req("GET", "/_matrix/client/v3/sync?timeout=0", timeout=60).get("next_batch")
+            if token:
+                return token
+            log("initial sync returned no token; retrying")
+        except Exception as e:
+            log(f"initial sync failed: {e}; retrying")
+        time.sleep(backoff)
+        backoff = min(backoff * 2, 60)
+
+
 def main():
     # Fail-closed on missing required config so a misconfigured bot can't run
     # wide-open. (The operator gate in handle() also fails closed.)
@@ -548,13 +564,8 @@ def main():
         sys.exit(1)
 
     log(f"booting; bot_token_len={len(BOT_TOKEN)}")
-    try:
-        init = _req("GET", "/_matrix/client/v3/sync?timeout=0", timeout=10)
-        since = init.get("next_batch", "")
-        log(f"initial sync got next_batch (len {len(since)})")
-    except Exception as e:
-        log(f"initial sync failed: {e}; will retry in main loop")
-        since = ""
+    since = initial_sync()
+    log(f"initial sync got next_batch (len {len(since)})")
 
     send(f"🤖 adminbot online at {time.strftime('%Y-%m-%d %H:%M:%SZ', time.gmtime())}. try !help")
 

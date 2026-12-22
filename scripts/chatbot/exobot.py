@@ -854,9 +854,10 @@ class LlamaServer:
             _LLM_INFLIGHT.release()
         try:
             msg = resp["choices"][0]["message"]
-        except (KeyError, IndexError):
-            return f"(unexpected response shape: {resp})"
-        content = msg.get("content") or ""
+            content = msg.get("content") or ""
+        except (KeyError, IndexError, TypeError, AttributeError):
+            log(f"llama-server answer without a reply: {str(resp)[:300]}")
+            raise RuntimeError("llama-server sent no reply") from None
         reasoning_sep = msg.get("reasoning_content") or ""
         if reasoning_sep and "<think>" not in content:
             content = f"<think>\n{reasoning_sep.strip()}\n</think>\n\n{content.strip()}"
@@ -1145,7 +1146,8 @@ def handle_message(room_id, event):
         post(room_id, "⏳ Busy with another reply — give me a few seconds and try again.")
         return
     except urllib.error.HTTPError as e:
-        reply = f"⚠ generate HTTP {e.code}: {e.read()[:200]}"
+        log(f"generate HTTP {e.code} body={e.read()[:200]!r}")
+        reply = f"⚠ generate HTTP {e.code}"
     except Exception as e:
         reply = f"⚠ generate failed: {e}"
 
@@ -1786,12 +1788,19 @@ def revive_watcher():
 # ------------------------------------------------------------------ sync loop
 
 def initial_sync():
-    try:
-        resp = _matrix("GET", "/_matrix/client/v3/sync?timeout=0", timeout=10)
-        return resp.get("next_batch", "")
-    except Exception as e:
-        log(f"initial sync failed: {e}")
-        return ""
+    """Return the token to start from. Retries until there is one: a sync without a
+    token returns old messages, and the bot would act on them again."""
+    backoff = 2
+    while True:
+        try:
+            token = _matrix("GET", "/_matrix/client/v3/sync?timeout=0", timeout=60).get("next_batch")
+            if token:
+                return token
+            log("initial sync returned no token; retrying")
+        except Exception as e:
+            log(f"initial sync failed: {e}; retrying")
+        time.sleep(backoff)
+        backoff = min(backoff * 2, 60)
 
 def process_sync(resp):
     # Only auto-accept invites to allowed rooms; reject everything else. Empty

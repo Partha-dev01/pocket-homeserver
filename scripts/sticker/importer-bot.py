@@ -437,12 +437,19 @@ def handle_message(room_id, ev, in_dm):
 # ---------------------------------------------------------------- Sync loop
 
 def initial_sync():
-    try:
-        resp = _matrix("GET", "/_matrix/client/v3/sync?timeout=0", timeout=15)
-        return resp.get("next_batch", "")
-    except Exception as e:
-        log(f"initial sync failed: {e}")
-        return ""
+    """Return the token to start from. Retries until there is one: a sync without a
+    token returns old messages, and the bot would act on them again."""
+    backoff = 2
+    while True:
+        try:
+            token = _matrix("GET", "/_matrix/client/v3/sync?timeout=0", timeout=60).get("next_batch")
+            if token:
+                return token
+            log("initial sync returned no token; retrying")
+        except Exception as e:
+            log(f"initial sync failed: {e}; retrying")
+        time.sleep(backoff)
+        backoff = min(backoff * 2, 60)
 
 def process_sync(resp):
     invites = (resp.get("rooms") or {}).get("invite") or {}
