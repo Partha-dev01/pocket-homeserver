@@ -31,7 +31,7 @@ On `--confirm` it:
 
 1. refuses to start if the app is off, a panic is active, or your `.env` pins the
    same component (a pin there wins, so the new one would never be used),
-2. snapshots the Matrix database, or the app's own data if it has any,
+2. copies the Matrix database, or the app's own data if it has any,
 3. writes the new pin (the old `config/versions.env` is kept as `….bak-<UTC>`),
 4. re-runs the component's install step. `fetch_verified` checks the download
    **fail-closed**, so a wrong `--sha256` stops here,
@@ -41,8 +41,9 @@ On `--confirm` it:
    show.
 
 If a step fails, it puts the old pin and version back, checks that this one runs,
-and exits with an error that says how it ended. IT-Tools, Kavita and SnappyMail
-can't report their version; for them step 5 prints a note instead.
+and exits with an error that says how it ended. If the old version does not run
+either, it prints the command that puts the copy of the data back. IT-Tools and
+Kavita can't report their version; for them step 5 prints a note instead.
 
 > **v1.1.0 and older:** the tool reinstalled the version you already had and still
 > said "updated". If you used it before, compare `--list` with what the app itself
@@ -56,7 +57,23 @@ SearXNG and Radicale have no `sha256` — they pin a git tag or a PyPI version, 
 omit `--sha256`. SearXNG has no releases: `--to master` fetches the newest commit,
 `--to <full commit SHA>` a fixed one.
 
-Vaultwarden has four pins that belong together; see [VAULT.md](VAULT.md).
+Hugo builds your sites, so there is no service to watch. The update downloads and
+checks it at once; before, a wrong checksum only showed at the next site build.
+
+### Matrix is one-way
+
+A new Matrix server converts the database on its first start, and the older server
+can't open it afterwards. So `update.sh matrix` copies the database first (chat is
+offline for the time of the copy). If the new server does not run, it reinstalls
+the old one. That one starts if the database was not converted yet. If it was, the
+tool stops and prints this command with the path of the copy:
+
+```sh
+bash scripts/ops/restore.sh --db-only --db=<copy> --confirm=ERASE-AND-RESTORE
+```
+
+It replaces only the Matrix database. Messages sent after the copy are not in it;
+the converted database is kept next to it as `db.before-restore-<UTC>`.
 
 ## Tiers (how a rollback behaves)
 
@@ -66,8 +83,9 @@ Vaultwarden has four pins that belong together; see [VAULT.md](VAULT.md).
 | app | memos, vikunja, freshrss, forgejo, adguard, … | same. The app's data is **snapshotted first**; if the old version can't read it any more, use `scripts/ops/restore-app.sh`. SnappyMail's data is only in the full backup (`scripts/ops/backup-all.sh`) |
 | source | pingvin, searxng | the new version is built while the old one keeps running, which needs room for a second copy. A rollback puts the old build back, with its database, in seconds |
 | source | linkding, gatus | rebuilt in place, and rebuilt again on a rollback |
-| static | element, it-tools | files re-deployed; no service to restart |
-| schema | Matrix (continuwuity) | the DB is **snapshotted first**. A downgrade after a schema migration is **not** auto-reversible — if the older build can't open the database, restore the snapshot with `scripts/ops/restore.sh` |
+| static | element, it-tools, hugo | files re-deployed; no service to restart |
+| schema | Matrix (continuwuity) | **one-way**, see [above](#matrix-is-one-way) |
+| by hand | vaultwarden, audiobookshelf, stickers, exobot-ui | no automatic rollback; back up first |
 
 ## After updating
 

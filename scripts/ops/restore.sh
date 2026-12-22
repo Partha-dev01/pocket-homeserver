@@ -19,6 +19,9 @@
 #     bash scripts/ops/restore.sh --confirm=ERASE-AND-RESTORE
 #   PICK SPECIFIC ARCHIVES:
 #     bash scripts/ops/restore.sh --rootfs=<path> --db=<path> --confirm=ERASE-AND-RESTORE
+#   ONLY THE MATRIX DATABASE (the userland and every other service stay as they are;
+#   the way back after a failed Matrix update). The current database is renamed aside:
+#     bash scripts/ops/restore.sh --db-only [--db=<path>] --confirm=ERASE-AND-RESTORE
 #
 # Safety:
 #   * The .sha256 sidecars are verified FAIL-CLOSED before extracting.
@@ -47,15 +50,57 @@ OLD_ROOTFS="$(debian_rootfs)"
 DRY=1
 ROOTFS_BAK=""
 DB_BAK=""
+DB_ONLY=0
 for arg in "$@"; do
   case "$arg" in
     --confirm=ERASE-AND-RESTORE) DRY=0 ;;
     --rootfs=*) ROOTFS_BAK="${arg#--rootfs=}" ;;
     --db=*)     DB_BAK="${arg#--db=}" ;;
-    --help|-h)  sed -n '2,40p' "$0"; exit 0 ;;
-    *)          warn "unknown arg: $arg" ;;
+    --db-only)  DB_ONLY=1 ;;
+    --help|-h)  sed -n '2,38p' "$0"; exit 0 ;;
+    *)          die "unknown arg: $arg" ;;
   esac
 done
+
+# ── Only the Matrix database ──────────────────────────────────────────────────
+restore_db_only() {
+  local dir="${OLD_ROOTFS}/var/lib/conduwuit" plain aside i pid
+  aside="${dir}/db.before-restore-$(date -u +%FT%H-%M-%SZ)"
+  [ -n "$DB_BAK" ] || DB_BAK="$(latest_archive "${BACKUP_DIR}/db")"
+  [ -n "$DB_BAK" ] && [ -f "$DB_BAK" ] || die "no db backup (looked in ${BACKUP_DIR}/db/*.tar.zst[.age]) — pass --db=<path>"
+  [ -d "$dir" ] || die "no Matrix server in the userland (${dir} is missing) — use the full restore"
+  say "db backup : $DB_BAK"
+  verify_sidecar "$DB_BAK"
+  if [ "$DRY" = "1" ]; then
+    say "DRY RUN — would stop Matrix, rename its database to $(basename "$aside"), extract the backup and start Matrix"
+    say "re-run with --confirm=ERASE-AND-RESTORE to do it"
+    return 0
+  fi
+  plain="$(maybe_decrypt "$DB_BAK")" || exit 1
+  # shellcheck disable=SC2064
+  [ "$plain" = "$DB_BAK" ] || trap "rm -f $(printf '%q' "$plain")" EXIT
+  assert_tar_safe "$plain" || die "db tarball failed its safety scan — nothing was changed"
+  hold_service matrix
+  pid="$(cat "${POCKET_STATE_DIR}/matrix.pid" 2>/dev/null || true)"
+  unsupervise matrix
+  for i in $(seq 1 60); do
+    [ -n "$pid" ] && pgrep -g "$pid" >/dev/null 2>&1 || break
+    [ "$i" -lt 60 ] || die "the homeserver does not stop — nothing was changed"
+    sleep 0.5
+  done
+  [ ! -d "${dir}/db" ] || mv "${dir}/db" "$aside" || die "could not rename the current database — nothing was changed"
+  if ! ( cd "$dir" && tar --zstd --no-same-owner -xf "$plain" ) || [ ! -f "${dir}/db/CURRENT" ]; then
+    rm -rf "${dir:?}/db"
+    [ ! -d "$aside" ] || mv "$aside" "${dir}/db"
+    release_service matrix
+    bash "${POCKET_ROOT}/scripts/ops/restart.sh" matrix || true
+    die "the backup could not be extracted — the database is as it was before"
+  fi
+  release_service matrix
+  bash "${POCKET_ROOT}/scripts/ops/restart.sh" matrix || warn "Matrix was not started — run scripts/start-stack.sh"
+  ok "database restored. The previous one is kept as ${aside} — delete it when Matrix works"
+}
+if [ "$DB_ONLY" = "1" ]; then restore_db_only; exit $?; fi
 
 # ── Resolve the archives ──────────────────────────────────────────────────────
 [ -n "$ROOTFS_BAK" ] || ROOTFS_BAK="$(latest_archive "${BACKUP_DIR}/rootfs")"

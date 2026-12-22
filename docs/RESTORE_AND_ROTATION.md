@@ -19,6 +19,9 @@ Rebuilds the Debian userland rootfs and the conduwuit DB from the snapshots that
 
 - Picks the **latest** rootfs + DB archive by ISO-8601 filename sort (not
   `ls -t`); override with `--rootfs=<path> --db=<path>`.
+- **Only the Matrix database:** add `--db-only`. The userland and the other services
+  stay as they are. The current database is renamed to `db.before-restore-<UTC>`.
+  This is the way back after a failed Matrix update ([UPDATING.md](UPDATING.md)).
 - Verifies the `.sha256` sidecars **fail-closed**, scans each archive for
   zip-slip (rejects any member with a `..` component or an absolute path), and
   extracts `--no-same-owner`.

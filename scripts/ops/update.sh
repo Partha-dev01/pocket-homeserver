@@ -21,10 +21,13 @@
 #   source            — built next to the running version; a rollback swaps the
 #                       previous build back. Linkding is rebuilt in place instead.
 #   static            — served by Caddy, no service to restart.
-#   schema (Matrix)   — a DB-schema migration is NOT auto-reversible. We
-#                       snapshot the DB first; on failure we restore the PIN
-#                       but you must run scripts/ops/restore.sh to recover the
-#                       DB if the old binary can't open a migrated database.
+#   schema (Matrix)   — one-way. The new server converts the database on its first
+#                       start, and the old one can't open it afterwards. The
+#                       database is copied first. If the new server fails, the old
+#                       one is reinstalled and tried; if it can't start, the command
+#                       that puts the copy back is printed. That is not done
+#                       automatically, because it drops the messages sent since.
+#   by hand           — listed, but changed as its own document describes.
 #
 # Generalized from a working deployment; review before running on a fresh phone.
 
@@ -155,7 +158,7 @@ if [ "$CONFIRM" -ne 1 ] || [ -z "$TO" ]; then
   echo
   say "DRY RUN. To apply:"
   say "  scripts/ops/update.sh $name --to <ver>${shavar:+ $( [ "$shavar" != "-" ] && echo "--sha256 <hash>" )} --confirm"
-  [ "$tier" = "schema" ] && warn "tier=schema: the DB is snapshotted first; a downgrade after a schema migration needs scripts/ops/restore.sh."
+  [ "$tier" = "schema" ] && warn "ONE-WAY: the new server converts the database on its first start, and the old one can't open it afterwards. The database is copied first (scripts/ops/backup-db.sh). Going back means putting that copy back, without the messages sent since."
   if is_data_app "$name"; then
     warn "$name keeps its own data: it is snapshotted first (scripts/ops/backup-apps.sh $name)."
   elif [ "$tier" = "app" ]; then
@@ -252,38 +255,40 @@ rollback() {  # rollback "reason"
   warn "FAILED: $failed"
   say "going back to $name $cur_ver"
   cp -f "$backup" "$VERSIONS"
-  if [ "$tier" = "schema" ]; then
-    warn "Matrix DB may have been migrated by the newer build. If it won't start with the"
-    warn "restored binary, recover the snapshot: scripts/ops/restore.sh --confirm=ERASE-AND-RESTORE"
-  fi
-  if is_data_app "$name"; then
-    warn "If $name won't start, the newer build may have migrated its data. Recover the"
-    warn "snapshot: scripts/ops/restore-app.sh $name --confirm=RESTORE-APP"
-  fi
   WANT="$cur_ver" OTHER="$TO"
   if install_and_watch POCKET_ROLLBACK=1; then
     die "update of '$name' failed ($failed). $cur_ver is back and running."
   fi
-  die "update of '$name' failed ($failed), and $cur_ver is not running either ($why)."
+  warn "$cur_ver is not running either: $why"
+  if [ -n "$copy" ]; then
+    warn "The new version has probably converted the data, and $cur_ver can't read that. This puts"
+    warn "the copy from before the update back; what was written since then is set aside:"
+    warn "  $copy"
+  fi
+  die "update of '$name' failed ($failed), and $cur_ver is not running."
 }
 
 # schema tier: snapshot the DB before touching anything.
 if [ "$tier" = "schema" ]; then
-  say "snapshotting the Matrix DB first (tier=schema)"
+  say "copying the Matrix database first: this update is one-way"
   bash "${POCKET_ROOT}/scripts/ops/backup-db.sh" || die "DB snapshot failed — refusing to update without a restore point"
 fi
 
+copy=""     # the command that puts the data from before the update back
 # Same for an app with its own database: its migrations are one-way.
 if is_data_app "$name" && app_has_data "$name"; then
+# Step 40 sees this copy and makes no second one.
   say "snapshotting $name's data first"
   bash "${POCKET_ROOT}/scripts/ops/backup-apps.sh" "$name" || die "app snapshot failed — refusing to update without a restore point"
 fi
+  copy="bash scripts/ops/restore.sh --db-only --db=$(printf '%q' "$(latest_archive "${BACKUP_DIR}/db")") --confirm=ERASE-AND-RESTORE"
 
 cp -f "$VERSIONS" "$backup"
 ok "backed up versions.env -> $(basename "$backup")"
 set_pin "$VERSIONS" "$vervar" "$TO"
 [ "$shavar" != "-" ] && set_pin "$VERSIONS" "$shavar" "$SHA"
 [ "$(get_default "$VERSIONS" "$vervar")" = "$TO" ] || { cp -f "$backup" "$VERSIONS"; die "could not write the new pin to config/versions.env"; }
+  copy="bash scripts/ops/restore-app.sh $name --confirm=RESTORE-APP"
 ok "pin updated: $vervar -> $TO"
 
 say "re-running scripts/$step"
