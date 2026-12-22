@@ -282,6 +282,18 @@ def test_going_back_to_an_older_snappymail_serves_the_older_one(phone):
     assert "'1'" in index.read_text()
 
 
+def test_wallabag_addresses_reach_its_front_controller(phone):
+    """Caddy looks for each try_files entry of php_fastcgi as a file, so one with a query never matches."""
+    phone.install("apps/wallabag.sh")
+    block = re.search(r"php_fastcgi [^\n]*\{(.*?)\}\n", phone.vhost("wallabag"), re.S)[1]
+    assert block.split() == ["index", "app.php"]
+    if REAL_CADDY:
+        vhost = phone.root / "etc/caddy/apps/wallabag.caddy"
+        out = subprocess.run([REAL_CADDY, "adapt", "--config", str(vhost), "--adapter", "caddyfile"],
+                             capture_output=True, text=True, check=True).stdout
+        assert '"try_files":["{http.request.uri.path}","{http.request.uri.path}/app.php","app.php"]' in out
+
+
 # ── sign-in gateway ──────────────────────────────────────────────────────────
 
 def test_a_gateway_rerun_loads_the_new_code(phone):

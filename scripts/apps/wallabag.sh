@@ -317,8 +317,8 @@ LAUNCH
 in_debian "chmod +x '${WB_DIR}/run-fpm.sh'" || die "failed to make ${WB_DIR}/run-fpm.sh executable"
 
 # ── 9. Caddy vhost (self-contained; imported by the core Caddyfile) ──────────
-# Symfony front controller is web/app.php (not index.php), so php_fastcgi gets an
-# explicit try_files that rewrites non-file requests to /app.php. Listener style
+# Symfony front controller is web/app.php (not index.php), so php_fastcgi gets it as
+# its index: requests that are no real file go there. Listener style
 # matches the other vhosts exactly (explicit http://<host>:${CADDY_PORT} + bind).
 say "writing the Caddy vhost → /etc/caddy/apps/wallabag.caddy"
 in_debian "mkdir -p /etc/caddy/apps"
@@ -362,7 +362,7 @@ http://read.${DOMAIN}:${CADDY_PORT} {
 	# Symfony single front controller: rewrite anything that is not a real file to
 	# web/app.php (Wallabag has no index.php), then hand .php to the php-fpm pool.
 	php_fastcgi unix/${WB_SOCK} {
-		try_files {path} /app.php?{query}
+		index app.php
 	}
 	file_server
 }
