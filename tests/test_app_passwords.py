@@ -10,6 +10,7 @@ import json
 import re
 import subprocess
 import tarfile
+import time
 
 import pytest
 
@@ -109,13 +110,60 @@ chmod +x "$3"/bin/*
     assert key_file.read_text() == KEY + "\n"                       # nobody is signed out
 
 
-def test_filebrowser(box):
-    fake = ('#!/bin/sh\ncase "$*" in version) echo v2 ;; *"config init") : > "$2" ;;\n'
-            '*"users import"*) cp "$5" "$FAKE_ROOT/imported" ;; esac\n')
-    cached(box, "FILEBROWSER", "linux-arm64-filebrowser.tar.gz", tarball("filebrowser", fake))
-    run(box, "filebrowser")
-    user = json.loads((box.root / "imported").read_text())[0]
+# Like the real one: its answers were compared with File Browser 2.63.15 and 2.63.23. A
+# running server holds the database, and any other command then ends with "timeout".
+FILEBROWSER = """#!/bin/sh
+[ "$1" != version ] || { echo v2; exit; }
+[ ! -e "$FAKE_ROOT/server" ] || { echo "Error: timeout"; exit 1; }
+case "$*" in
+  *"config init") : > "$2" ;;
+  *"users ls") echo "ID  Username  Scope"; cat "$2" ;;
+  *"users import"*) cp "$5" "$FAKE_ROOT/imported"; echo "1   seeded    /" >> "$2" ;;
+esac
+"""
+
+
+@pytest.fixture()
+def files(box):
+    cached(box, "FILEBROWSER", "linux-arm64-filebrowser.tar.gz", tarball("filebrowser", FILEBROWSER))
+    box.env["FAKE_SERVICE"] = f'touch "{box.root}/server"; trap \'rm "{box.root}/server"; exit\' TERM; sleep 300 & wait'
+    box.db = box.home / ".pocket/filebrowser/filebrowser.db"
+    box.imported = box.root / "imported"
+    return box
+
+
+def test_filebrowser(files):
+    run(files, "filebrowser")
+    user = json.loads(files.imported.read_text())[0]
     assert (user["username"], user["password"]) == ("jo smith", "HASHED:" + PASSWORD)
+
+
+def test_filebrowser_gets_its_admin_after_the_install_of_v110(files):
+    """That one made the database, failed at the account and left it without any."""
+    files.db.parent.mkdir(parents=True)
+    files.db.write_text("")
+    run(files, "filebrowser")
+    assert json.loads(files.imported.read_text())[0]["username"] == "jo smith"
+
+
+def test_a_filebrowser_with_accounts_is_left_alone(files):
+    files.db.parent.mkdir(parents=True)
+    files.db.write_text("1   somebody  /\n")
+    run(files, "filebrowser")
+    assert files.db.read_text() == "1   somebody  /\n" and not files.imported.exists()
+
+
+def test_filebrowser_can_be_installed_again_while_it_runs(files):
+    run(files, "filebrowser")
+    for _ in range(50):
+        if (files.root / "server").exists():
+            break
+        time.sleep(0.1)
+    old = (files.state / "filebrowser.pid").read_text()
+    files.imported.unlink()
+    run(files, "filebrowser")
+    assert not files.imported.exists() and files.running("filebrowser")
+    assert (files.state / "filebrowser.pid").read_text() != old
 
 
 def test_radicale(box):

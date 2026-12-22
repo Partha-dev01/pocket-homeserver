@@ -16,7 +16,7 @@
 #      single `filebrowser` binary into the userland at /opt/filebrowser,
 #   2. initialises File Browser's BoltDB **on ext4** ($HOME/.pocket/filebrowser,
 #      bind-mounted to /opt/filebrowser-db) — never on the exFAT SD card — and on a
-#      FRESH db deterministically seeds the admin from ${ADMIN_USER}/${ADMIN_PASSWORD}
+#      db WITHOUT USERS deterministically seeds the admin from ${ADMIN_USER}/${ADMIN_PASSWORD}
 #      (off-argv via a bcrypt hash imported through a 0600 file; see step 4),
 #   3. writes a self-contained Caddy vhost to /etc/caddy/apps/filebrowser.caddy and
 #      validates the full Caddyfile fail-closed (it does NOT restart Caddy),
@@ -47,6 +47,7 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/source-build.sh"     # stop_and_wait
 
 load_env
 require_var DOMAIN         "your apex domain (DNS on Cloudflare)"
@@ -143,14 +144,9 @@ ver="$(in_debian "${BIN} version 2>&1 | head -1" || true)"
 #   --signup=false            → NO public self-registration (admin creates accounts)
 #   --branding.disableExternal→ hide outbound GitHub/docs links in the UI
 # Flag names verified against File Browser v2 `config set` docs (filebrowser.org/cli).
-# Check the db on the HOST path (it lives on ext4 at ${DB_BACKING}); the in-userland
-# ${DB_FILE} is only visible once the --bind mount below is active, so probing it
-# via a plain `in_debian` (no bind) would always read empty and wrongly re-seed.
-db_existed=0
-if [ -f "${DB_BACKING}/filebrowser.db" ]; then
-  db_existed=1
-fi
-
+# ${DB_FILE} is only visible in the userland while the --bind mount below is active.
+# A running File Browser holds the db, and these commands would end with "timeout".
+stop_and_wait filebrowser
 proot-distro login debian \
   --bind "${DB_BACKING}:${DB_MOUNT}" \
   -- bash -lc "
@@ -168,8 +164,9 @@ ok "File Browser config applied (auth.method=json, signup off, external links of
 # ── 4. Deterministic admin seed — SECURITY-LOAD-BEARING ──────────────────────
 # A fresh File Browser db otherwise prints a ONE-TIME random admin password to the
 # log and forgets it (the "first-user lockout" class). We instead seed a known
-# admin from ${ADMIN_USER}/${ADMIN_PASSWORD}, but ONLY on a fresh db (db_existed=0)
-# so a re-run never resets an account you may have changed.
+# admin from ${ADMIN_USER}/${ADMIN_PASSWORD}, but ONLY if the db has no user at all,
+# so a re-run never resets an account you may have changed. Not "only on a new db":
+# the installer of v1.1.0 made the db and then stopped before the account.
 #
 # OFF-ARGV: classic File Browser v2 has NO stdin/env password input on `users add`
 # or `hash` — the password is a positional argv, which would leak via
@@ -182,9 +179,12 @@ ok "File Browser config applied (auth.method=json, signup off, external links of
 # The only thing on argv is the JSON file PATH, which is not a secret. The 0600
 # import file holds a bcrypt hash (not the plaintext) and is deleted right after.
 # == Reviewers: verify (a) plaintext never on argv, (b) import file is 0600 +
-#    removed, (c) the seed is gated on a FRESH db. ==
-if [ "${db_existed}" -eq 1 ]; then
-  ok "File Browser db already present at ${DB_BACKING}/filebrowser.db — NOT re-seeding the admin (idempotent)"
+#    removed, (c) the seed is gated on a db WITHOUT users. ==
+users="$(proot-distro login debian --bind "${DB_BACKING}:${DB_MOUNT}" \
+  -- bash -lc "'${BIN}' -d '${DB_FILE}' users ls 2>/dev/null")" \
+  || die "could not list the File Browser users — not touching ${DB_BACKING}/filebrowser.db"
+if grep -qE '^[0-9]+[[:space:]]' <<<"${users}"; then
+  ok "File Browser already has users — NOT seeding the admin (idempotent)"
 else
   FB_ADMIN_USER="${ADMIN_USER:-admin}"
   SEED_JSON="${DB_MOUNT}/.users-seed.json"   # written inside the bind-mounted ext4 db dir
@@ -355,7 +355,7 @@ cat >&2 <<EOF
 $(ok "File Browser installed + supervised on 127.0.0.1:${FB_PORT}" 2>&1)
 
   Initial admin: '${ADMIN_USER:-admin}' (password from .env ADMIN_PASSWORD) —
-  CHANGE IT after first login (it is only seeded on a fresh database).
+  CHANGE IT after first login (it is only created while there is no account).
 
   Manual steps to finish (in the Cloudflare dashboard — NOT done by this script):
     1. Public hostname: add a Public Hostname in your Cloudflare Tunnel:

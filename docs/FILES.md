@@ -242,12 +242,12 @@ only reach its GUI over the SSH tunnel.
 - **The WebDAV open-server foot-gun.** If you attach a service-token (or remove the
   Access policy) to make WebDAV work, **Dufs' own Basic auth becomes the only gate**
   — do not disable it, or you publish an open writable file server.
-- **FileBrowser seeds a deterministic admin on first run.** On a fresh database it
+- **FileBrowser seeds a deterministic admin on first run.** While it has no account it
   creates the admin from your `.env` `ADMIN_USER` / `ADMIN_PASSWORD` (passed
   off-argv as a pre-hashed bcrypt import, never on the process command line), so
   there is no "random password printed once to the log" lockout trap — log in with
   your `.env` admin password and change it. Re-running the installer never resets a
-  password you have changed (the seed is gated on a fresh DB).
+  password you have changed.
 - **Live behaviour is operator-verified.** The on-device WebDAV mount, FileBrowser's
   RAM under a large directory listing, and Syncthing's reboot survival + sync +
   inotify-fallback behaviour can only be fully exercised on the running phone — the
