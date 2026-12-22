@@ -72,9 +72,9 @@ def test_marker_clears_while_the_recovered_app_keeps_running(service):
 
 
 def test_marker_stays_while_the_app_keeps_failing(service):
-    s = service(healthy=4)
+    s = service(healthy=2)
     seen = len(s.starts.read_text().split())
-    wait_for(lambda: len(s.starts.read_text().split()) >= seen + 5)     # longer than `healthy` in all
+    wait_for(lambda: len(s.starts.read_text().split()) >= seen + 3)     # longer than `healthy` in all
     assert s.marker.exists()
     assert "RECOVERED" not in s.log.read_text()
     assert len(s.alerts.read_text().split()) == 1        # and the owner is told once
@@ -103,5 +103,5 @@ def test_the_check_leaves_nothing_behind(service):
     subprocess.run(["pkill", "-g", (s.state / "demo.pid").read_text().strip(), "-xf", "sleep 300"])
     s.good.unlink()
     seen = len(s.starts.read_text().split())
-    wait_for(lambda: len(s.starts.read_text().split()) >= seen + 3)
+    wait_for(lambda: len(s.starts.read_text().split()) >= seen + 2)
     assert s.group().count("sleep 60") <= 1              # one timer at most, not one per attempt

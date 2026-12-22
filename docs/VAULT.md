@@ -125,8 +125,8 @@ ENABLE_VAULTWARDEN=true
 
 Then `./pocket.sh` → Install (or `scripts/install.sh`), and in the Cloudflare
 dashboard add the public hostname **and** the service-token exemption for
-`vault.${DOMAIN}`. To disable: set `ENABLE_VAULTWARDEN=false` and stop it
-(`scripts/ops/restart.sh` / `start-stack.sh`).
+`vault.${DOMAIN}`. To disable: set `ENABLE_VAULTWARDEN=false`, then run
+`scripts/start-stack.sh --restart` ([details](APPS.md#enabling-disabling-and-upgrading)).
 
 ## See also
 

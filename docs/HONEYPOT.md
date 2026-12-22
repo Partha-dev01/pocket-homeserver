@@ -291,11 +291,10 @@ and the ledger like any other hit (`hit_rule: "rate-jail"`, `mode: "rate:<mode>"
 
 ## Disabling the honeypot
 
-Set `ENABLE_HONEYPOT=false` in `.env` and stop the watcher:
+Set `ENABLE_HONEYPOT=false` in `.env` and restart the stack:
 
 ```sh
-bash scripts/ops/restart.sh honeypot-watcher   # picks up nothing to start
-# or stop it directly via the panel's Security console
+bash scripts/start-stack.sh --restart
 ```
 
 The ledger, mode file, and safelist under `${DATA_DIR}/secrets` are left in place

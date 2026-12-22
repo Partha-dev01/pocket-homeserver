@@ -4,6 +4,7 @@ Each test failed before its fix. The panel is imported against a throwaway tree
 and never launches a script; cloudflared is a small HTTP server that answers
 `/ready` as cloudflared 2026.3.0 does.
 """
+import functools
 import hashlib
 import importlib.util
 import json
@@ -69,6 +70,7 @@ def panel(monkeypatch):
     return down
 
 
+@functools.lru_cache(None)
 def signed_in():
     c = A.app.test_client()
     c.get("/login")
@@ -107,7 +109,7 @@ class Cloudflared:
             def log_message(self, *a):
                 pass
         self.http = HTTPServer(("127.0.0.1", 0), Ready)
-        threading.Thread(target=self.http.serve_forever, daemon=True).start()
+        threading.Thread(target=self.http.serve_forever, args=(0.02,), daemon=True).start()
         with socket.socket() as s:                 # a port from an earlier run, now closed
             s.bind(("127.0.0.1", 0))
             old = s.getsockname()[1]
@@ -317,7 +319,7 @@ def test_an_address_caddy_does_not_know_is_not_healthy(monkeypatch):
         def log_message(self, *a):
             pass
     server = HTTPServer(("127.0.0.1", 0), Caddy)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
     monkeypatch.setattr(A, "CADDY_PORT", str(server.server_port))
     probe = {"path": "/ping", "expect": 200, "scheme": "loopback"}
     try:

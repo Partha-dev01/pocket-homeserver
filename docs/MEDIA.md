@@ -224,8 +224,8 @@ none of it on purpose.
   `./scripts/install.sh`. The app installs and its vhost loads on the next edge
   (re)start. Then add the Cloudflare **public hostname** and an **Access policy**
   (with the API-path exemption from the auth table, where applicable).
-- **Disable:** set the flag to `false`; remove `/etc/caddy/apps/<app>.caddy` and stop
-  its supervisor to take a live one down.
+- **Disable:** set the flag to `false`, then run `scripts/start-stack.sh --restart`
+  ([details](APPS.md#enabling-disabling-and-upgrading)).
 - **Upgrade:** bump the app's pin(s) in [`config/versions.env`](../config/versions.env)
   — for **Audiobookshelf** bump the git tag (and re-derive the nunicode sha if you bump
   it). **Back up `$HOME/.pocket/<app>` first** (the SQLite DBs migrate on first start),

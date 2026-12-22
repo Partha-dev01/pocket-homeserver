@@ -190,9 +190,19 @@ the userland behind the core Caddy.
 
 - **Enable:** set `ENABLE_<APP>=true` in `.env`, then `./scripts/install.sh`. The
   app installs and its vhost is loaded on the next edge (re)start.
-- **Disable:** set the flag to `false`. The installer simply won't (re)install or
-  start it; remove its `/etc/caddy/apps/<app>.caddy` and stop its supervisor to
-  take the live one down.
+- **Disable:** set the flag to `false`, then run `scripts/start-stack.sh --restart`
+  (everything is unreachable while it runs), or reboot the phone. This works for
+  every module with an `ENABLE_` flag, bots and the honeypot included:
+  - The service stops and stays off. Its data is kept.
+  - Its address goes too: `/etc/caddy/apps/<app>.caddy` is renamed to
+    `<app>.caddy.off`. Remove the public hostname in the Cloudflare dashboard
+    yourself.
+  - Set the flag back to `true` and restart the stack, and both return.
+  - A service runs when its flag is missing from `.env`: only `false` turns it off.
+  - The auth gateway, a chat filter or the panel stays on, with a warning, while
+    Caddy still sends other traffic through it. Take that route out first: the
+    `forward_auth` block of the app, the filter routes
+    ([FILTERS.md](FILTERS.md)), or the forms of [Pocket Pages](SITES.md).
 - **Upgrade:** bump the app's pinned version **and** its `sha256` in its installer
   (never invent a hash — see [SECURITY.md](SECURITY.md)), **back up its
   `${DATA_DIR}/<app>` data first**, then re-run the installer. Data persists on

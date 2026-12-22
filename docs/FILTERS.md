@@ -108,6 +108,7 @@ already-installed stack directly:
 
 ```sh
 scripts/render-config.sh        # re-injects (or removes) the routes from .env
+scripts/steps/30-install-caddy.sh     # gives the new configuration to Caddy
 scripts/start-stack.sh --restart
 ```
 
@@ -124,8 +125,7 @@ render — the injected `reverse_proxy` targets follow the configured ports.
 - They are supervised exactly like the rest of the stack (respawn on crash,
   identity-checked pidfile) and re-supervised on every `start-stack.sh` run, so
   they survive a reboot with the rest of the stack.
-- Disable by setting the flag back to `false` and re-running with `--force`:
-  render-config drops the injected route(s) automatically, so that traffic goes
-  straight to the homeserver again. (The supervised filter process is left
-  running until the next reboot or an explicit `ops/restart.sh`; with no route
-  pointing at it, it just sits idle on loopback.)
+- Disable by setting the flag back to `false` and running the three commands above:
+  that traffic goes straight to the homeserver again, and the filter stops. While
+  Caddy still has the route, `start-stack.sh` keeps the filter on and warns, because
+  search or media would fail without it.

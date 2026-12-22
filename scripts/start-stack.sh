@@ -28,6 +28,10 @@
 # stopped what a panic stopped. None of them starts a service whose files a running
 # backup is copying.
 #
+# A module whose switch in .env is off (ENABLE_X=false) is not started, and loses its
+# address when Caddy starts. --restart also stops it; the other two never stop a
+# running service.
+#
 # The Cloudflare Tunnel token is passed to cloudflared via the TUNNEL_TOKEN
 # environment variable — NEVER on argv (it would otherwise show in /proc/*/cmdline).
 #
@@ -36,6 +40,8 @@
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/common.sh"
 
+# Only .env decides what is on: the panel and the MCP server can pass on old switches.
+unset ${!ENABLE_@} EXOBOT_UI MCP_TRANSPORT
 load_env
 require_var DATA_DIR        "folder on your large volume / SD card"
 require_var CF_TUNNEL_TOKEN  "the Cloudflare Tunnel token"
@@ -64,6 +70,61 @@ may_start() {
     soft) [ "$1" != "cloudflared" ] ;;
     hard) [ "$1" = "adminweb" ] ;;
   esac
+}
+
+# ── Modules that are off ─────────────────────────────────────────────────────
+CADDY_DIR="$(debian_rootfs)/etc/caddy"
+
+# still_used NAME — rc 0 if Caddy sends traffic of something else through NAME: chat
+# through a filter, an app's sign-in through the gateway, site forms to the panel.
+# Without NAME that would answer with an error. Also rc 0 if the config can't be read.
+still_used() {
+  local target f files=("${CADDY_DIR}/Caddyfile")
+  case "$1" in
+    auth-gw)      target="forward_auth 127.0.0.1:${AUTHGW_PORT:-9095}" ;;
+    user-filter)  target="reverse_proxy 127.0.0.1:${USER_FILTER_PORT:-8449}" ;;
+    media-filter) target="reverse_proxy 127.0.0.1:${MEDIA_FILTER_PORT:-8450}" ;;
+    adminweb)     target="reverse_proxy 127.0.0.1:${ADMINWEB_PORT:-9000}" ;;
+    *) return 1 ;;
+  esac
+  [ -r "${files[0]}" ] || return 0
+  for f in "${CADDY_DIR}"/apps/*.caddy; do
+    [ ! -f "$f" ] || [ "$f" = "${CADDY_DIR}/apps/admin.caddy" ] || files+=("$f")
+  done
+  grep -Eqs "^[^#]*${target//./\\.}([^0-9]|\$)" "${files[@]}"
+}
+
+# Take away the address of every module that is off, and give it back when the module
+# is on again. Files are renamed, never deleted, because owners edit them: Caddy only
+# reads *.caddy, and only when it starts. Files that no installer wrote are left alone.
+sync_vhosts() {
+  local f name reason route back=()
+  shopt -s nullglob
+  for f in "${CADDY_DIR}"/apps/*.caddy; do
+    name="$(basename "$f" .caddy)"
+    reason="$(module_off "${name}")" || continue
+    grep -Eq 'scripts/(apps|steps)/|docs/[A-Z_]+\.md|pocket-homeserver' "$f" || continue
+    mv -f "$f" "$f.off" && say "unpublished ${name} (${reason})"
+  done
+  for f in "${CADDY_DIR}"/apps/*.caddy.off; do
+    name="$(basename "$f" .caddy.off)"
+    if module_off "${name}" >/dev/null; then continue; fi
+    # The installer has written a newer one since.
+    if [ -e "${f%.off}" ]; then mv -f "$f" "${f%.off}.old" || true; continue; fi
+    if [[ "${name}" = byo-* ]]; then
+      # The owner may have dropped this route from the list in the meantime.
+      route=""
+      for route in ${PROXY_ROUTES:-}; do [ "byo-${route%%=*}" != "${name}" ] || break; done
+      [ "byo-${route%%=*}" = "${name}" ] || continue
+    fi
+    mv "$f" "${f%.off}" && back+=("${f%.off}") && say "published ${name} again"
+  done
+  shopt -u nullglob
+  [ "${#back[@]}" -gt 0 ] || return 0
+  if ! proot-distro login debian -- bash -lc 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile' >/dev/null 2>&1; then
+    warn "Caddy rejects its configuration with these addresses, so they stay off: ${back[*]##*/} — run their installers again"
+    for f in "${back[@]}"; do mv -f "$f" "$f.off" || true; done
+  fi
 }
 
 # Acquire a wake-lock so Android doesn't doze the long-running stack (best effort).
@@ -120,7 +181,10 @@ fi
 # ── Start in dependency order (supervise no-ops if already running) ──────────
 say "== starting core stack =="
 if may_start matrix; then supervise matrix -- "${matrix_cmd[@]}"; fi
-if may_start caddy;  then supervise caddy  -- "${caddy_cmd[@]}"; fi
+if may_start caddy; then
+  _supervisor_alive "${POCKET_STATE_DIR}/caddy.pid" caddy || sync_vhosts
+  supervise caddy -- "${caddy_cmd[@]}"
+fi
 if may_start cloudflared; then
   say "staging cloudflared token (0600, kept off argv)"
   stage_cloudflared || die "failed to stage the cloudflared token in the userland"
@@ -154,16 +218,37 @@ for cmdfile in "${POCKET_STATE_DIR}"/*.cmd; do
   # Skip core (handled above) AND exobot-ui: the heavy Gradio UI is lazily
   # started + idle-stopped by exobot-waker, so pinning it up here on every
   # bring-up would defeat its on-demand design. The waker itself stays .cmd-driven.
-  case " matrix caddy cloudflared backup-daemon exobot-ui " in *" ${name} "*) continue ;; esac
+  # A UI that is switched off is stopped like everything else.
+  case " matrix caddy cloudflared backup-daemon " in *" ${name} "*) continue ;; esac
   mapfile -t _cmd < "${cmdfile}"
   [ "${#_cmd[@]}" -gt 0 ] || { warn "empty launch command for '${name}' (${cmdfile}) — skipping"; continue; }
-  if ! may_start "${name}"; then extras=1; continue; fi
+  off="$(module_off "${name}" || true)"
+  if [ "${name}" = "exobot-ui" ] && [ -z "${off}" ]; then continue; fi
+  if [ -n "${off}" ] && still_used "${name}"; then
+    warn "${name} is off (${off}), but Caddy still sends traffic through it — leaving it on; see 'Disable' in docs/APPS.md"
+    off=""
+  fi
+  if [ -z "${off}" ] && ! may_start "${name}"; then extras=1; continue; fi
   if [ "${RESTART}" -eq 1 ]; then
     if [ -n "${own_group}" ] && [ "$(cat "${POCKET_STATE_DIR}/${name}.pid" 2>/dev/null)" = "${own_group}" ]; then
       say "leaving ${name} running — this restart was started from it"; extras=1; continue
     fi
     unsupervise "${name}"
   fi
+  if [ -n "${off}" ]; then
+    extras=1
+    if _supervisor_alive "${POCKET_STATE_DIR}/${name}.pid" "${name}"; then
+      say "${name} is off (${off}) but still running — stop it with: bash ${POCKET_ROOT}/scripts/start-stack.sh --restart"
+    else
+      rm -f "${POCKET_STATE_DIR}/${name}.pid"     # otherwise the status below calls it DOWN
+      say "${name} is off (${off}) — not starting it"
+    fi
+    continue
+  fi
+  for var in $(module_switches "${name}"); do
+    [ -n "${!var:-}" ] || [ "${var}" = "ENABLE_ADMIN" ] \
+      || warn "${var} is not set in .env, so ${name} starts — set it to true, or to false to turn it off"
+  done
   supervise "${name}" -- "${_cmd[@]}"
   extras=1
 done

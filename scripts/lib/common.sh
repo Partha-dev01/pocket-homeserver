@@ -291,6 +291,48 @@ is_held() {
   [ ! -r "/proc/$pid/cmdline" ] || tr '\0' ' ' < "/proc/$pid/cmdline" | grep -q 'scripts/ops/'
 }
 
+# ── Modules that are switched off ────────────────────────────────────────────
+# module_switches NAME — the .env switches that a service (POCKET_STATE_DIR/NAME.cmd)
+# or a Caddy vhost (apps/NAME.caddy) depends on. Prints nothing for the core and for
+# names it doesn't know. A wrong switch here would silently stop somebody's app;
+# tests/test_modules_off.py compares this list with the installers.
+module_switches() {
+  case "$1" in
+    admin|adminweb)            echo ENABLE_ADMIN ;;
+    auth-gw)                   echo ENABLE_AUTH_GATEWAY ;;
+    backup-daemon)             echo ENABLE_BACKUP_DAEMON ;;
+    byo-*)                     echo ENABLE_PROXY_ROUTES ;;
+    cloud-bot-*)               echo ENABLE_CLOUD_BOTS ;;
+    exobot-ui|exobot-waker)    echo ENABLE_EXOBOT EXOBOT_UI ;;
+    freshrss-refresh)          echo ENABLE_FRESHRSS ;;
+    honeypot-watcher)          echo ENABLE_HONEYPOT ;;
+    linkding-tasks)            echo ENABLE_LINKDING ;;
+    maddy|mail-drain|snappymail-fpm|webmail) echo ENABLE_EMAIL ;;
+    mcp)                       echo ENABLE_MCP MCP_TRANSPORT ;;
+    media-filter)              echo ENABLE_MEDIA_FILTER ;;
+    metrics-sampler)           echo ENABLE_METRICS ;;
+    sticker-backend|sticker-importer|stickers) echo ENABLE_STICKERS ;;
+    tailscaled)                echo ENABLE_TAILSCALE ;;
+    user-filter)               echo ENABLE_USER_FILTER ;;
+    webmail-admin)             echo ENABLE_EMAIL ENABLE_WEBMAIL_ADMIN ;;
+    adguard|adminbot|audiobookshelf|dufs|exobot|filebrowser|forgejo|freshrss|gatus|ittools|kavita|\
+    landing|linkding|memos|navidrome|pingvin|radicale|searxng|sites|syncthing|trilium|vaultwarden|\
+    vikunja|wallabag)          echo "ENABLE_${1^^}" ;;
+  esac
+}
+# module_off NAME — rc 0, and the reason on stdout, if .env switches it off in so many
+# words. Unset, empty or misspelt is not "off": when in doubt a service runs.
+module_off() {
+  local var val
+  for var in $(module_switches "$1"); do
+    val="${!var:-}"
+    case "${val,,}" in
+      false|no|off|0|stdio) printf '%s=%s\n' "$var" "$val"; return 0 ;;   # stdio: MCP without a server
+    esac
+  done
+  return 1
+}
+
 # ── Crash-loop / DEGRADED state (raised by supervise's circuit breaker) ──────
 # is_degraded NAME    — rc 0 if the service is currently flagged crash-looping.
 # degraded_info NAME  — print the marker (service/rc/fails/since) if present.

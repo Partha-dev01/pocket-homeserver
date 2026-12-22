@@ -97,7 +97,8 @@ TRILIUM_NOAUTH=false
 
 Then `./pocket.sh` → Install, add the `wiki.${DOMAIN}` public hostname (and an
 Access policy) in the Cloudflare dashboard, and visit it to set your password. To
-disable: set `ENABLE_TRILIUM=false` and stop the service.
+disable: set `ENABLE_TRILIUM=false`, then run
+`scripts/start-stack.sh --restart` ([details](APPS.md#enabling-disabling-and-upgrading)).
 
 ## See also
 

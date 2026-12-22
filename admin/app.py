@@ -2915,8 +2915,9 @@ watch <a href="/logs/adminweb-async">the install log</a> (secrets are redacted t
 Re-enter your admin password to confirm each install. The installers are idempotent, so
 &ldquo;re-install&rdquo; is safe. When the log says that a module is installed, restart
 <strong>caddy</strong> on the <a href="/">dashboard</a>: until then its web address shows an
-empty page. <strong>Disabling</strong> a module and
-deleting its data are deliberately kept command-line only (out of the web blast radius).</p>
+empty page. <strong>Disabling</strong> a module (set its flag to <code>false</code> in
+<code>.env</code>, then <code>scripts/start-stack.sh --restart</code>) and deleting its data
+are deliberately kept command-line only (out of the web blast radius).</p>
 <table class=grid>
 <tr><th>module</th><th>state (.env)</th><th>flag</th><th>action</th></tr>
 {rows}

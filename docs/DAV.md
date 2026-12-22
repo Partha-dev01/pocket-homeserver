@@ -103,7 +103,8 @@ ENABLE_RADICALE=true
 
 Then `./pocket.sh` → Install, and in the Cloudflare dashboard add the public
 hostname **and** the service-token exemption for `dav.${DOMAIN}`. To disable: set
-`ENABLE_RADICALE=false` and stop the service.
+`ENABLE_RADICALE=false`, then run
+`scripts/start-stack.sh --restart` ([details](APPS.md#enabling-disabling-and-upgrading)).
 
 ## See also
 

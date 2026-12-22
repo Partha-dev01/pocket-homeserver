@@ -124,8 +124,8 @@ ENABLE_TAILSCALE=true
 
 Put your auth key in `${DATA_DIR}/secrets/tailscale.env` (`TS_AUTHKEY=tskey-auth-...`,
 0600), then `./pocket.sh` → Install (or `scripts/install.sh`). Lock down your tailnet
-ACL in the Tailscale admin console. To disable: set `ENABLE_TAILSCALE=false` and stop
-`tailscaled` (`scripts/ops/restart.sh` / `start-stack.sh`).
+ACL in the Tailscale admin console. To disable: set `ENABLE_TAILSCALE=false`, then run
+`scripts/start-stack.sh --restart` ([details](APPS.md#enabling-disabling-and-upgrading)).
 
 ## See also
 

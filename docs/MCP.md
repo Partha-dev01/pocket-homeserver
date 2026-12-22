@@ -393,10 +393,12 @@ tools), `ENABLE_METRICS` (`pocket_metrics` + `pocket://metrics`), and
 
 ## Disabling the MCP server
 
-Set `ENABLE_MCP=false` in `.env`. In HTTP mode also stop the service:
+Set `ENABLE_MCP=false` in `.env`. In HTTP mode also restart the stack, which stops
+the server and takes its address away. `MCP_TRANSPORT=stdio` does the same for the
+HTTP server only:
 
 ```bash
-bash scripts/ops/restart.sh mcp   # picks up nothing to start
+bash scripts/start-stack.sh --restart
 ```
 
 In stdio mode just remove the `pocket` entry from your client config. The venv and

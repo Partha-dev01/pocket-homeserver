@@ -85,7 +85,8 @@ ENABLE_WALLABAG=true
 
 Then `./pocket.sh` → Install, add the `read.${DOMAIN}` public hostname (and an
 Access policy) in the Cloudflare dashboard, and log in as `ADMIN_USER`. To disable:
-set `ENABLE_WALLABAG=false` and stop the service.
+set `ENABLE_WALLABAG=false`, then run
+`scripts/start-stack.sh --restart` ([details](APPS.md#enabling-disabling-and-upgrading)).
 
 ## See also
 
