@@ -257,10 +257,13 @@ def imap_password(localpart):
     string if MAIL_IMAP_SECRET is not configured (mail SSO then degrades to no
     imap_password — login simply fails rather than handing out a bad credential).
     The Maddy provisioning computes the byte-identical value so pass_table verifies
-    it."""
-    if not MAIL_IMAP_SECRET:
-        return ""
+    it.
+
+    Also empty unless the localpart is already canonical: @bob_ and @b=ob are other
+    people than @bob, and bob@ is @bob's mailbox."""
     canon = canonical_localpart(localpart)
+    if not MAIL_IMAP_SECRET or canon != localpart:
+        return ""
     return hmac.new(MAIL_IMAP_SECRET, canon.encode(), hashlib.sha256).hexdigest()
 
 
@@ -956,6 +959,9 @@ class Handler(BaseHTTPRequestHandler):
             if _ipw:
                 resp["email"] = mail_address(rec["localpart"])
                 resp["imap_password"] = _ipw
+            else:
+                self.log_message("no mailbox for %s (name not usable as a mail address, "
+                                 "or no mail secret)", rec["sub"])
         return self._send(200, json.dumps(resp), "application/json")
 
     def do_POST(self):

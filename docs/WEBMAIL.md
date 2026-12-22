@@ -62,6 +62,11 @@ response is extended** with two extra fields the plugin consumes:
   **only** over the loopback, client-secret-gated `/token` exchange, never to the
   browser.
 
+Both are sent only if the Matrix username can be used as a mail address unchanged:
+lowercase letters, digits, `_`, `-` and single dots, starting and ending with a letter
+or digit. `@bob_`, `@bob.` and `@b=ob` get no webmail through SSO, because their
+address would be `@bob`'s.
+
 The `IMAP_HMAC_KEY` is **owned by the auth gateway**: `scripts/steps/60-install-auth-gw.sh`
 generates `${DATA_DIR}/auth-gw/mail-imap-secret.key` (0600) and the gateway is its
 only reader — so there is exactly one key, with no cross-component duplication. The
