@@ -50,6 +50,7 @@ def _import_app():
 
 
 A = _import_app()
+PROBE = A._probe_http
 
 
 @pytest.fixture(autouse=True)
@@ -228,3 +229,101 @@ def test_the_panel_and_the_launcher_agree_on_what_a_panic_stops():
     assert 'soft) [ "$1" != "cloudflared" ]' in text and 'hard) [ "$1" = "adminweb" ]' in text
     for mode, stopped in (("soft", {"cloudflared"}), ("hard", {"cloudflared", "matrix", "memos"})):
         assert {n for n in ("cloudflared", "matrix", "memos", "adminweb") if A._stopped_by_panic(n, mode)} == stopped
+
+
+# ── which apps are switched on ───────────────────────────────────────────────
+
+@pytest.fixture()
+def env():
+    """Write .env and let the panel notice, as after a catalog install or an edit by hand."""
+    def write(*lines):
+        ENVFILE.write_text("\n".join(("DOMAIN=ci.example.org",) + lines) + "\n")
+    yield write
+    write()
+    page("/")
+
+
+def started(*names):
+    for n in names:
+        (STATE / f"{n}.cmd").write_text("sleep\n300\n")
+
+
+def test_an_app_shows_up_without_a_panel_restart(env):
+    assert "restart-wallabag" not in page("/")
+    env("ENABLE_WALLABAG=true")
+    started("wallabag")
+    assert "restart-wallabag" in page("/") and "wallabag/php-fpm" in page("/health")
+    env("ENABLE_WALLABAG=false")
+    assert "restart-wallabag" not in page("/")
+
+
+@pytest.mark.parametrize("line,on", [
+    ("ENABLE_TRILIUM=true     # notes / wiki -> wiki.example.org", True),      # as in .env.example
+    ('export ENABLE_TRILIUM="true"', True),
+    ("ENABLE_TRILIUM=false    # was true", False),
+    ("ENABLE_TRILIUM=true\nENABLE_TRILIUM=false", False),                      # bash takes the last one
+    ("#ENABLE_TRILIUM=true", False),
+])
+def test_the_catalog_reads_env_like_the_scripts_do(env, line, on):
+    env("ENABLE_APP_CATALOG=true", line)
+    started("trilium")
+    row = next(r for r in page("/catalog").split("<tr>") if "ENABLE_TRILIUM" in r)
+    assert ("pill ok" in row) is on
+
+
+def test_the_launcher_does_not_freeze_the_flags():
+    """An exported copy would be as old as the last run of the installer."""
+    text = (REPO_ROOT / "scripts/steps/70-install-admin.sh").read_text(encoding="utf-8")
+    launcher = text.split("<<LAUNCH", 1)[1].split("\nLAUNCH\n", 1)[0]
+    assert "export DATA_DIR=" in launcher
+    assert not [ln for ln in launcher.splitlines()
+                if ln.startswith(("export ENABLE_", "export EXOBOT_UI", "export MCP_TRANSPORT"))]
+
+
+def test_the_catalog_names_only_what_exists(env):
+    env("ENABLE_APP_CATALOG=true")
+    text = page("/catalog")
+    assert "restart adminweb" not in text and "panel restart" not in text
+    assert "<strong>caddy</strong> on the" in text and ">caddy</button>" in page("/")
+
+
+def test_an_app_that_is_still_installing_is_not_a_failure(env, panel):
+    env("ENABLE_APP_CATALOG=true", "ENABLE_AUDIOBOOKSHELF=true")
+    panel.add("audiobookshelf")
+    assert "audiobookshelf" not in page("/problems") and "not started yet" in page("/health")
+    assert "not started yet" in page("/catalog")
+    started("audiobookshelf")
+    assert "audiobookshelf" in page("/problems")
+
+
+def test_an_address_caddy_does_not_know_is_not_healthy(monkeypatch):
+    """Caddy answers an unknown host with an empty 200, which looked like a healthy app."""
+    class Caddy(BaseHTTPRequestHandler):
+        def do_GET(self):
+            known = self.headers["Host"] == "music.ci.example.org"
+            self.send_response(200)
+            if not known:
+                self.send_header("Server", "Caddy")
+            self.send_header("Content-Length", "1" if known else "0")
+            self.end_headers()
+            self.wfile.write(b"." if known else b"")
+
+        def version_string(self):
+            return "Caddy"
+
+        def send_response(self, code, message=None):
+            self.send_response_only(code, message)
+
+        def log_message(self, *a):
+            pass
+    server = HTTPServer(("127.0.0.1", 0), Caddy)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(A, "CADDY_PORT", str(server.server_port))
+    probe = {"path": "/ping", "expect": 200, "scheme": "loopback"}
+    try:
+        assert PROBE({**probe, "host": "music.ci.example.org"})["ok"]
+        r = PROBE({**probe, "host": "books.ci.example.org"})
+        assert not r["ok"] and "caddy" in r["error"].lower()
+    finally:
+        server.shutdown()
+        server.server_close()

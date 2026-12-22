@@ -120,6 +120,8 @@ fi
 # NO --preload (each worker re-imports app.py so it re-reads the persisted
 # counters on respawn). The launcher exports only what the panel reads — never the
 # Cloudflare Tunnel token. The ops scripts the panel runs re-read .env themselves.
+# No ENABLE_* here: the panel reads those from .env, so that an app installed later
+# from its catalog shows up.
 say "writing the launcher → ${ADMIN_DIR}/run.sh"
 cat > "${ADMIN_DIR}/run.sh" <<LAUNCH
 #!/data/data/com.termux/files/usr/bin/bash
@@ -139,34 +141,6 @@ export ADMINWEB_SECURE_COOKIE='${ADMINWEB_SECURE_COOKIE:-0}'
 export CADDY_BIND='${CADDY_BIND}'
 export CADDY_PORT='${CADDY_PORT}'
 export AUTHGW_PORT='${AUTHGW_PORT:-9095}'
-export ENABLE_AUTH_GATEWAY='${ENABLE_AUTH_GATEWAY:-false}'
-export ENABLE_LINKDING='${ENABLE_LINKDING:-false}'
-export ENABLE_PINGVIN='${ENABLE_PINGVIN:-false}'
-export ENABLE_FRESHRSS='${ENABLE_FRESHRSS:-false}'
-export ENABLE_MEMOS='${ENABLE_MEMOS:-false}'
-export ENABLE_VIKUNJA='${ENABLE_VIKUNJA:-false}'
-export ENABLE_SEARXNG='${ENABLE_SEARXNG:-false}'
-export ENABLE_ITTOOLS='${ENABLE_ITTOOLS:-false}'
-export ENABLE_GATUS='${ENABLE_GATUS:-false}'
-export ENABLE_HONEYPOT='${ENABLE_HONEYPOT:-false}'
-export ENABLE_BACKUP_DAEMON='${ENABLE_BACKUP_DAEMON:-false}'
-export ENABLE_CLOUD_BOTS='${ENABLE_CLOUD_BOTS:-false}'
-export ENABLE_EXOBOT='${ENABLE_EXOBOT:-false}'
-export EXOBOT_UI='${EXOBOT_UI:-false}'
-export ENABLE_STICKERS='${ENABLE_STICKERS:-false}'
-export ENABLE_ADMINBOT='${ENABLE_ADMINBOT:-false}'
-export ENABLE_EMAIL='${ENABLE_EMAIL:-false}'
-export ENABLE_MCP='${ENABLE_MCP:-false}'
-export MCP_TRANSPORT='${MCP_TRANSPORT:-stdio}'
-export ENABLE_USER_FILTER='${ENABLE_USER_FILTER:-false}'
-export ENABLE_MEDIA_FILTER='${ENABLE_MEDIA_FILTER:-false}'
-export ENABLE_METRICS='${ENABLE_METRICS:-false}'
-export ENABLE_USER_ADMIN='${ENABLE_USER_ADMIN:-false}'
-export ENABLE_OFFSITE_BACKUP='${ENABLE_OFFSITE_BACKUP:-false}'
-export ENABLE_WALLABAG='${ENABLE_WALLABAG:-false}'
-export ENABLE_RADICALE='${ENABLE_RADICALE:-false}'
-export ENABLE_TRILIUM='${ENABLE_TRILIUM:-false}'
-export ENABLE_VAULTWARDEN='${ENABLE_VAULTWARDEN:-false}'
 # Optional Cloudflare Access JWT validation (also reads \${DATA_DIR}/secrets/cf-access.env).
 export CF_ACCESS_MODE='${CF_ACCESS_MODE:-}'   # empty: cf-access.env decides, then 'log'
 export CF_ACCESS_TEAM_DOMAIN='${CF_ACCESS_TEAM_DOMAIN:-}'

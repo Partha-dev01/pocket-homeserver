@@ -118,9 +118,12 @@ by design, a remote-install surface — so it is built fail-closed:
   `ADMIN_PASSWORD`, …), **every served log is passed through `redact_secrets()` at a
   single chokepoint** — secret *values* from both the environment and the `.env` file,
   plus token-shaped strings, are scrubbed before any log is rendered.
-- The module's **health row appears after a panel restart** (the panel reads the
-  `ENABLE_*` set from its run-script-exported environment at startup, not live `.env`).
-  Data deletion / uninstall stays **CLI-only** — the catalog only enables + installs.
+- The panel reads the `ENABLE_*` switches from `.env` whenever that file changes, so
+  the module shows up at once: first as *not started yet*, then with its state.
+- **Restart caddy when the install is done** (dashboard, *quick restart*). Caddy
+  learns new addresses only when it starts; until then the module's web address
+  shows an empty page, and its health probe says so.
+- Data deletion / uninstall stays **CLI-only** — the catalog only enables + installs.
 
 ## Sites (Pocket Pages) section (optional)
 

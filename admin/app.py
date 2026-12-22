@@ -57,9 +57,6 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 def _env(name, default=""):
     return os.environ.get(name, default)
 
-def _flag(name):
-    return _env(name, "false").strip().lower() == "true"
-
 DATA_DIR    = _env("DATA_DIR")                       # large volume (required)
 POCKET_ROOT = _env("POCKET_ROOT")                    # repo root — where scripts/ lives (required)
 SCRIPTS     = os.path.join(POCKET_ROOT, "scripts")
@@ -150,53 +147,88 @@ AUTHGW_PORT = _env("AUTHGW_PORT", "9095")
 ENV_FILE    = _env("POCKET_ENV") or os.path.join(POCKET_ROOT, ".env")
 IDLE_SECONDS = int(_env("ADMIN_IDLE_MINUTES", "30") or "30") * 60
 
-# Which optional apps are enabled (drives the health checks + restart buttons so a
-# disabled app is never shown as a false DOWN).
-ENABLE = {
-    "auth-gw":  _flag("ENABLE_AUTH_GATEWAY"),
-    "linkding": _flag("ENABLE_LINKDING"),
-    "pingvin":  _flag("ENABLE_PINGVIN"),
-    "freshrss": _flag("ENABLE_FRESHRSS"),
-    "memos":    _flag("ENABLE_MEMOS"),
-    "vikunja":  _flag("ENABLE_VIKUNJA"),
-    "searxng":  _flag("ENABLE_SEARXNG"),
-    "ittools":  _flag("ENABLE_ITTOOLS"),
-    "gatus":    _flag("ENABLE_GATUS"),
-    "sites":    _flag("ENABLE_SITES"),
-    "sites-webhooks": _flag("ENABLE_SITES_WEBHOOKS"),
-    "sites-forms": _flag("ENABLE_SITES_FORMS"),
-    "sites-forms-email": _flag("ENABLE_SITES_FORMS_EMAIL"),
-    "sites-analytics": _flag("ENABLE_SITES_ANALYTICS"),
-    "wallabag":   _flag("ENABLE_WALLABAG"),
-    "radicale":   _flag("ENABLE_RADICALE"),
-    "trilium":    _flag("ENABLE_TRILIUM"),
-    "vaultwarden":_flag("ENABLE_VAULTWARDEN"),
-    "dufs":          _flag("ENABLE_DUFS"),
-    "filebrowser":   _flag("ENABLE_FILEBROWSER"),
-    "syncthing":     _flag("ENABLE_SYNCTHING"),
-    "navidrome":     _flag("ENABLE_NAVIDROME"),
-    "kavita":        _flag("ENABLE_KAVITA"),
-    "audiobookshelf":_flag("ENABLE_AUDIOBOOKSHELF"),
-    "forgejo":       _flag("ENABLE_FORGEJO"),
-    "adguard":       _flag("ENABLE_ADGUARD"),
-    "tailscale":     _flag("ENABLE_TAILSCALE"),
-    "proxy-routes":  _flag("ENABLE_PROXY_ROUTES"),
-    "app-catalog":   _flag("ENABLE_APP_CATALOG"),
-    "backup-daemon": _flag("ENABLE_BACKUP_DAEMON"),
-    "honeypot": _flag("ENABLE_HONEYPOT"),
-    "user-filter":  _flag("ENABLE_USER_FILTER"),
-    "media-filter": _flag("ENABLE_MEDIA_FILTER"),
-    "cloud-bots":   _flag("ENABLE_CLOUD_BOTS"),
-    "exobot":       _flag("ENABLE_EXOBOT"),
-    "exobot-ui":    _flag("EXOBOT_UI"),
-    "stickers":     _flag("ENABLE_STICKERS"),
-    "adminbot":     _flag("ENABLE_ADMINBOT"),
-    "email":        _flag("ENABLE_EMAIL"),
-    "mcp":          _flag("ENABLE_MCP"),
-    "metrics":      _flag("ENABLE_METRICS"),
-    "user-admin":   _flag("ENABLE_USER_ADMIN"),
-    "offsite":      _flag("ENABLE_OFFSITE_BACKUP"),
+# Which optional apps are on (drives the health checks and restart buttons, so that an
+# app that is off is never shown as DOWN). Read from .env itself, because an exported
+# copy would be as old as the last start of the panel. .env can also hold secrets; only
+# the switches are kept.
+_FLAGS = {
+    "auth-gw": "ENABLE_AUTH_GATEWAY",
+    "linkding": "ENABLE_LINKDING",
+    "pingvin": "ENABLE_PINGVIN",
+    "freshrss": "ENABLE_FRESHRSS",
+    "memos": "ENABLE_MEMOS",
+    "vikunja": "ENABLE_VIKUNJA",
+    "searxng": "ENABLE_SEARXNG",
+    "ittools": "ENABLE_ITTOOLS",
+    "gatus": "ENABLE_GATUS",
+    "sites": "ENABLE_SITES",
+    "sites-webhooks": "ENABLE_SITES_WEBHOOKS",
+    "sites-forms": "ENABLE_SITES_FORMS",
+    "sites-forms-email": "ENABLE_SITES_FORMS_EMAIL",
+    "sites-analytics": "ENABLE_SITES_ANALYTICS",
+    "wallabag": "ENABLE_WALLABAG",
+    "radicale": "ENABLE_RADICALE",
+    "trilium": "ENABLE_TRILIUM",
+    "vaultwarden": "ENABLE_VAULTWARDEN",
+    "dufs": "ENABLE_DUFS",
+    "filebrowser": "ENABLE_FILEBROWSER",
+    "syncthing": "ENABLE_SYNCTHING",
+    "navidrome": "ENABLE_NAVIDROME",
+    "kavita": "ENABLE_KAVITA",
+    "audiobookshelf": "ENABLE_AUDIOBOOKSHELF",
+    "forgejo": "ENABLE_FORGEJO",
+    "adguard": "ENABLE_ADGUARD",
+    "tailscale": "ENABLE_TAILSCALE",
+    "proxy-routes": "ENABLE_PROXY_ROUTES",
+    "app-catalog": "ENABLE_APP_CATALOG",
+    "backup-daemon": "ENABLE_BACKUP_DAEMON",
+    "honeypot": "ENABLE_HONEYPOT",
+    "user-filter": "ENABLE_USER_FILTER",
+    "media-filter": "ENABLE_MEDIA_FILTER",
+    "cloud-bots": "ENABLE_CLOUD_BOTS",
+    "exobot": "ENABLE_EXOBOT",
+    "exobot-ui": "EXOBOT_UI",
+    "stickers": "ENABLE_STICKERS",
+    "adminbot": "ENABLE_ADMINBOT",
+    "email": "ENABLE_EMAIL",
+    "mcp": "ENABLE_MCP",
+    "metrics": "ENABLE_METRICS",
+    "user-admin": "ENABLE_USER_ADMIN",
+    "offsite": "ENABLE_OFFSITE_BACKUP",
 }
+_SWITCH_RE = re.compile(r"""^\s*(?:export\s+)?(ENABLE_[A-Z0-9_]+|EXOBOT_UI|MCP_TRANSPORT)="""
+                        r"""(?:"([^"]*)"|'([^']*)'|([^\s#]*))""")
+_ENV_AT_START = dict(os.environ)      # for a switch that .env doesn't mention
+_SWITCHES = {}
+_ENV_STAMP = None
+ENABLE = {}
+
+
+def _switch(name, default="false"):
+    return (_SWITCHES.get(name) or _ENV_AT_START.get(name) or default).strip().lower()
+
+
+def refresh_switches():
+    """Read the switches again if .env has changed. Cheap: one stat() per request."""
+    global _ENV_STAMP, HEALTH_HTTP_PROBES, HEALTH_PROCS
+    try:
+        st = os.stat(ENV_FILE)
+        stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
+    except OSError:
+        stamp = ()
+    if stamp == _ENV_STAMP:
+        return
+    found = {}
+    for line in read_file(ENV_FILE).splitlines():
+        m = _SWITCH_RE.match(line)
+        if m:
+            found[m[1]] = m[2] or m[3] or m[4] or ""
+    _SWITCHES.clear()
+    _SWITCHES.update(found)
+    ENABLE.update({key: _switch(var) == "true" for key, var in _FLAGS.items()})
+    HEALTH_HTTP_PROBES = _build_http_probes()
+    HEALTH_PROCS = _build_health_procs()
+    _ENV_STAMP = stamp
 
 # Script allowlist — the ONLY scripts a click can run, relative to scripts/. No
 # shell=True; no user input ever reaches a shell (run_script joins fixed argv).
@@ -978,8 +1010,6 @@ def _build_http_probes():
     # check in _build_health_procs (same approach as memos/vikunja).
     return probes
 
-HEALTH_HTTP_PROBES = _build_http_probes()
-
 # Process aliveness — pgrep -f patterns. Built from the enabled apps. Patterns
 # match each service's real process argv (cross-checked against the install
 # scripts' supervise/exec lines).
@@ -1077,7 +1107,7 @@ def _build_health_procs():
         procs.append({"name": "snappymail-fpm", "pattern": "snappymail/php-fpm.conf"})
     if ENABLE["metrics"]:
         procs.append({"name": "metrics-sampler", "pattern": "metrics-sampler\\.py"})
-    if ENABLE["mcp"] and _env("MCP_TRANSPORT", "stdio") in ("http", "both"):
+    if ENABLE["mcp"] and _switch("MCP_TRANSPORT", "stdio") in ("http", "both"):
         # Only the HTTP transport is a supervised long-running service; stdio mode
         # is spawned on demand by the client over SSH (nothing to supervise). The
         # HTTP launcher (run-mcp-http.sh, from steps/87-install-mcp.sh) is
@@ -1087,7 +1117,12 @@ def _build_health_procs():
         procs.append({"name": "mcp", "pattern": "pocket-mcp\\.py"})
     return procs
 
-HEALTH_PROCS = _build_health_procs()
+refresh_switches()
+
+
+@app.before_request
+def _refresh_switches():
+    refresh_switches()
 
 
 def _probe_http(probe, timeout=5):
@@ -1115,15 +1150,23 @@ def _probe_http(probe, timeout=5):
         opener = urllib.request.build_opener(_NoFollow)
         _probe_http._opener = opener
     t0 = time.time()
+    unknown = False
     try:
         with opener.open(req, timeout=timeout) as r:
             code = r.status
+            # Caddy answers a host it has no page for with an empty 200. The project's
+            # own vhosts all remove the Server header.
+            unknown = (probe["scheme"] == "loopback" and r.headers.get("Server") == "Caddy"
+                       and not r.read(1))
     except urllib.error.HTTPError as ex:
         code = ex.code
     except Exception as ex:
         return {"code": 0, "latency_ms": int((time.time()-t0)*1000),
                 "ok": False, "error": str(ex)[:80]}
     latency = int((time.time() - t0) * 1000)
+    if unknown:
+        return {"code": code, "latency_ms": latency, "ok": False,
+                "error": "Caddy doesn't know this address yet: restart caddy"}
     ok = (code == probe["expect"])
     return {"code": code, "latency_ms": latency, "ok": ok, "error": ""}
 
@@ -1178,6 +1221,22 @@ def tunnel_status():
     if _proc_alive("cloudflared.*tunnel")[0]:
         return False, "running, but it doesn't say whether it is connected"
     return False, "not running"
+
+
+def _never_started(name):
+    """True until the supervisor has started this app once and recorded its command."""
+    if name in ("matrix", "caddy", "cloudflared", "adminweb"):
+        return False                    # the core is always meant to run
+    if name == "cloud-bots":
+        return not any(f.startswith("cloud-bot-") and f.endswith(".cmd") for f in _listdir(STATE))
+    return not os.path.exists(os.path.join(STATE, f"{name}.cmd"))
+
+
+def _listdir(path):
+    try:
+        return os.listdir(path)
+    except OSError:
+        return []
 
 
 def _port_open(port):
@@ -1252,21 +1311,24 @@ def gather_health():
                         "latency_ms": int((time.time() - t0) * 1000), "error": "" if up else note})
     for r in out["http"]:
         r["stopped"] = _stopped_by_panic(r["service"], mode) and not r["ok"]
+        r["pending"] = not (r["ok"] or r["stopped"]) and _never_started(r["service"])
     for proc in HEALTH_PROCS:
         alive, pid = _proc_alive(proc["pattern"])
         halted = _stopped_by_panic(proc["name"], mode)
         out["procs"].append({**proc, "alive": alive, "pid": pid,
                              "degraded": None if halted else _degraded_marker(proc["name"]),
-                             "stopped": halted and not alive, "survived": halted and alive})
-    http = [r for r in out["http"] if not r["stopped"]]
-    procs = [p for p in out["procs"] if not p["stopped"]]
+                             "stopped": halted and not alive, "survived": halted and alive,
+                             "pending": not (alive or halted) and _never_started(proc["name"])})
+    http = [r for r in out["http"] if not (r["stopped"] or r["pending"])]
+    procs = [p for p in out["procs"] if not (p["stopped"] or p["pending"])]
     # A crash-looping service is NOT healthy even if pgrep caught it mid-respawn.
     http_ok = sum(1 for r in http if r["ok"])
     proc_ok = sum(1 for p in procs if p["alive"] and not p["degraded"] and not p["survived"])
     out["summary"] = {
         "http_ok": http_ok, "http_total": len(http),
         "proc_ok": proc_ok, "proc_total": len(procs),
-        "stopped": len(out["procs"]) - len(procs),
+        "stopped": sum(p["stopped"] for p in out["procs"]),
+        "pending": sum(p["pending"] for p in out["procs"]),
         "all_green": http_ok == len(http) and proc_ok == len(procs),
     }
     return out
@@ -2204,9 +2266,10 @@ def health_page():
 
     http_rows = ""
     for r in h["http"]:
-        cls = "ok" if r["ok"] else "off" if r["stopped"] else "err"
+        cls = "ok" if r["ok"] else "off" if r["stopped"] or r["pending"] else "err"
         code_disp = r["code"] if r["code"] else "—"
-        err = "stopped by the panic" if r["stopped"] else e(r["error"]) if r["error"] else ""
+        err = ("stopped by the panic" if r["stopped"] else "not started yet" if r["pending"]
+               else e(r["error"]) if r["error"] else "")
         scheme_disp = "loop" if r["scheme"] == "loopback" else "http"
         http_rows += (
             f'<tr class="health-{cls}"><td>{e(r["name"])}</td>'
@@ -2224,6 +2287,8 @@ def health_page():
             status = "CRASH-LOOPING ⚠ (see logs)"
         elif r["stopped"]:
             cls = "off"; status = "stopped by the panic"
+        elif r["pending"]:
+            cls = "off"; status = "not started yet: still installing, or its installer failed"
         elif r["survived"]:
             cls = "err"; status = f"still running (pid {r['pid']}), although the panic should have stopped it"
         elif r["alive"]:
@@ -2242,7 +2307,7 @@ def health_page():
 <p class=small>probed {e(h['ts'])} · auto-refresh every 30s</p>
 <dl class=metrics style="margin-top:.4rem">
 <dt>HTTP probes</dt><dd>{s['http_ok']} / {s['http_total']} ok</dd>
-<dt>processes</dt><dd>{s['proc_ok']} / {s['proc_total']} alive{f", {s['stopped']} stopped by the panic" if s['stopped'] else ""}</dd>
+<dt>processes</dt><dd>{s['proc_ok']} / {s['proc_total']} alive{f", {s['stopped']} stopped by the panic" if s['stopped'] else ""}{f", {s['pending']} not started yet" if s['pending'] else ""}</dd>
 </dl>
 </div>
 <div class=box>
@@ -2814,21 +2879,6 @@ def logs_view(name):
 
 
 # ---------- app catalog (in-panel module manager) ----------
-def _enabled_in_envfile(var):
-    """True if `var` is set truthy in the .env FILE (the live, just-written value —
-    distinct from the panel's import-time env, which only refreshes on a restart)."""
-    try:
-        with open(ENV_FILE, errors="replace") as f:
-            for ln in f:
-                s = ln.strip()
-                if s.startswith(var + "=") or s.startswith(var + " "):
-                    v = s.split("=", 1)[1].strip().strip('"').strip("'").lower() if "=" in s else ""
-                    return v in ("1", "true", "yes", "on")
-    except OSError:
-        pass
-    return False
-
-
 @app.route("/catalog")
 @login_required
 def catalog():
@@ -2836,9 +2886,12 @@ def catalog():
         abort(404)
     rows = ""
     for key, (label, var, script) in APP_CATALOG.items():
-        on = _enabled_in_envfile(var)
-        state = ('<span class="pill ok">enabled</span>' if on
-                 else '<span class="pill">off</span>')
+        on = _switch(var) == "true"
+        # The last two run no service of their own.
+        name = {"tailscale": "tailscaled", "proxy-routes": None, "sites": None}.get(key, key)
+        state = ('<span class="pill">off</span>' if not on
+                 else '<span class="pill warn">enabled, not started yet</span>' if name and _never_started(name)
+                 else '<span class="pill ok">enabled</span>')
         rows += f"""
 <tr>
   <td>{e(label)}</td>
@@ -2860,8 +2913,9 @@ def catalog():
 <strong>detached</strong> (a source build — Audiobookshelf, Pingvin — can take 15–40 min);
 watch <a href="/logs/adminweb-async">the install log</a> (secrets are redacted there).
 Re-enter your admin password to confirm each install. The installers are idempotent, so
-&ldquo;re-install&rdquo; is safe. A newly-installed module gets its own health row after the
-next panel restart (Dashboard → restart adminweb). <strong>Disabling</strong> a module and
+&ldquo;re-install&rdquo; is safe. When the log says that a module is installed, restart
+<strong>caddy</strong> on the <a href="/">dashboard</a>: until then its web address shows an
+empty page. <strong>Disabling</strong> a module and
 deleting its data are deliberately kept command-line only (out of the web blast radius).</p>
 <table class=grid>
 <tr><th>module</th><th>state (.env)</th><th>flag</th><th>action</th></tr>
@@ -2902,7 +2956,7 @@ def catalog_install():
             f"installing {label} (detached) — watch the install log at "
             f"/logs/adminweb-async (secrets redacted). "
             f"{'Enabled in .env. ' if wrote else 'WARNING: could not write the .env flag — set it manually. '}"
-            f"Its health row appears after a panel restart.",
+            f"The health page shows it as not started until the installer has started it.",
             "ok" if wrote else "warn")
     else:
         flash_msg(f"could not start the {label} installer (see /logs/adminweb-async)", "err")
@@ -4444,9 +4498,9 @@ See docs/DAV.md.</p>
 def problems_page():
     h = gather_health()
     degraded = [p for p in h["procs"] if p.get("degraded")]
-    down = [p for p in h["procs"] if not p["alive"] and not p.get("degraded") and not p["stopped"]]
+    down = [p for p in h["procs"] if not (p["alive"] or p["degraded"] or p["stopped"] or p["pending"])]
     survived = [p for p in h["procs"] if p["survived"]]
-    http_fail = [r for r in h["http"] if not r["ok"] and not r["stopped"]]
+    http_fail = [r for r in h["http"] if not (r["ok"] or r["stopped"] or r["pending"])]
 
     if not (degraded or down or survived or http_fail):
         rest = " that the panic left on" if panic_mode() else ""
