@@ -2196,7 +2196,7 @@ CSS = (":root{" + _THEME_SHARED + _THEME_DARK + "}\n"
 /* ===== base ===== */
 *,*::before,*::after { box-sizing:border-box }
 html { -webkit-text-size-adjust:100%; text-size-adjust:100%; scroll-padding-top:calc(var(--nav-h) + var(--s-4));
-  -webkit-font-smoothing:antialiased; overflow-x:clip; background:var(--bg) }
+  -webkit-font-smoothing:antialiased; overflow-x:clip; scrollbar-gutter:stable; background:var(--bg) }
 body { margin:0; min-height:100svh; color:var(--text); font-family:var(--font-sans); font-size:var(--fs-sm); line-height:var(--lh) }
 body::before { content:""; position:fixed; inset:0; z-index:-1; pointer-events:none; background:
   radial-gradient(60rem 40rem at 78% -8%,var(--wash-1),transparent 60%),
@@ -2479,10 +2479,12 @@ details>summary.small { cursor:pointer; padding:var(--s-1) 0 }
 /* ===== between pages (Chrome 126, Safari 18.2, Firefox 162; others just load the page) ===== */
 @media (prefers-reduced-motion:no-preference) {
   @view-transition { navigation:auto }
-  .top { view-transition-name:top } .nav .at { view-transition-name:at } main { view-transition-name:page }
-  ::view-transition-group(at) { animation-duration:320ms; animation-timing-function:var(--ease) } ::view-transition-old(page) { animation:leave 110ms linear both } ::view-transition-new(page) { animation:arrive 300ms 60ms var(--ease) both }
-  @keyframes leave { to { opacity:0 } } @keyframes arrive { from { opacity:0; transform:translateY(6px) } }
-  .vt .pnode,.vt .pfail,.vt .fork { view-transition-name:var(--n) } ::view-transition-old(root),::view-transition-new(root) { animation-duration:260ms }
+  .top { view-transition-name:top } .nav .at { view-transition-name:at }
+  /* The new page is there at once and only the tab marker slides: every fade between two pages, filmed, had darker frames. */
+  ::view-transition-old(root),::view-transition-old(top) { display:none } ::view-transition-new(root),::view-transition-new(top) { animation:none }
+  ::view-transition-group(at) { animation-duration:320ms; animation-timing-function:var(--ease) }
+  /* A change inside the page: only these parts take part, the rest is not touched. */
+  .vt { view-transition-name:none } .vt #alerts { view-transition-name:alerts } .vt #path { view-transition-name:path } .vt .tiles { view-transition-name:tiles } .vt .duo { view-transition-name:duo } .vt .foot { view-transition-name:foot }
 }
 
 /* ===== narrower ===== */
@@ -2690,13 +2692,26 @@ D.addEventListener("submit", function (e) {
 var es = null, foot = $("#live"), tries = 0;
 function live(on, text) { if (foot) { foot.dataset.s = on ? "up" : "off"; $("span", foot).textContent = text; } }
 function text(id, t) { var el = D.getElementById(id); if (el && t != null && el.textContent !== t) el.textContent = t; }
-function swap(el, part, html, after) {
-  if (!el || el.dataset.sig === part.sig) return;
-  function go() { el.innerHTML = part.html; el.dataset.sig = part.sig; localTimes(el); $$("form.act", el).forEach(function (f) { paint(f.cmd.value); }); }
-  if (D.startViewTransition && !still()) {
-    el.classList.add("vt"); var v = D.startViewTransition(go);
-    v.finished.then(function () { el.classList.remove("vt"); if (after) after(); });
-  } else { go(); if (after) after(); }
+/* All changes of one moment in one transition: a second one would cancel the first. */
+function change(todo, after) {
+  function end() { H.classList.remove("vt"); if (after) after(); }
+  function go() { todo.forEach(function (f) { f(); }); }
+  if (!todo.length) return after && after();
+  if (!D.startViewTransition || still()) { go(); return end(); }
+  H.classList.add("vt"); var v = D.startViewTransition(go), no = function () {};
+  v.ready.catch(no); v.updateCallbackDone.catch(no); v.finished.then(end, end);
+}
+function news(el, part) { return el && part && el.dataset.sig !== part.sig; }
+function put(el, part) {
+  el.innerHTML = part.html; el.dataset.sig = part.sig; localTimes(el); $$("form.act", el).forEach(function (f) { paint(f.cmd.value); });
+}
+/* Rows or buttons that this page doesn't have: fetch the card, don't reload the page. */
+function renew() {
+  fetch("/", {credentials: "same-origin"}).then(function (r) { return r.text(); }).then(function (t) {
+    var n = new DOMParser().parseFromString(t, "text/html").getElementById("svc"), el = $("#svc");
+    if (!n) { location.href = "/login"; return; }
+    put(el, {html: n.innerHTML, sig: n.dataset.sig});
+  }).catch(function () {});
 }
 function services(svc) {
   var again = $$(".svc").length !== Object.keys(svc).length;
@@ -2709,7 +2724,7 @@ function services(svc) {
     if (change && !still()) words.animate([{opacity: 0, transform: "translateY(5px)"}, {opacity: 1, transform: "none"}], {duration: 320, easing: "ease-out"});
     if (state["restart-" + k] === "wait" && x[0] === "up") { set("restart-" + k, "ok"); setTimeout(function () { set("restart-" + k, ""); }, 6000); }
   });
-  if (again) location.reload();                            // other rows or buttons than on this page
+  if (again) renew();
 }
 function message(e) {
   var d; try { d = JSON.parse(e.data); } catch (_) { return; }
@@ -2723,13 +2738,14 @@ function message(e) {
   if (d.svc) { $("#svc").dataset.sig = d.svc.sig; services(d.svc.all); }
   Object.keys(state).forEach(function (c) { if (state[c] === "wait" && !d.svc) { var r = D.getElementById("s-" + c.replace("restart-", ""));
     if (r && r.dataset.s === "up") { set(c, "ok"); setTimeout(function () { set(c, ""); }, 6000); } } });
-  if (d.alerts) swap($("#alerts"), d.alerts);
-  if (d.path && $("#path").dataset.sig !== d.path.sig) swap($("#path"), d.path, 0, light); else light();
+  var todo = [];
+  [["#alerts", d.alerts], ["#path", d.path], [".nav", d.nav]].forEach(function (x) { var el = $(x[0]); if (news(el, x[1])) todo.push(function () { put(el, x[1]); }); });
+  change(todo, light);
   var fill = $(".cells.fill"); if (fill) { fill.removeChild(fill.firstChild); fill.appendChild(D.createElement("i")).className = d.bad ? "b" : "g"; }
 }
 function open() {
   if (es || D.hidden || !window.EventSource) return;
-  es = new EventSource("/events?" + ["alerts", "path", "svc"].map(function (k) { return k + "=" + D.getElementById(k).dataset.sig; }).join("&"));
+  es = new EventSource("/events?" + ["alerts", "path", "svc"].map(function (k) { return k + "=" + D.getElementById(k).dataset.sig; }).join("&") + "&nav=" + $(".nav").dataset.sig);
   es.onmessage = message;
   /* One stream per session. After a quick reload the server still holds the last one for a second. */
   es.addEventListener("toomany", function () {
@@ -2764,7 +2780,8 @@ if (theme && window.fetch) theme.addEventListener("submit", function (e) {
       body = new URLSearchParams(new FormData(theme)); body.set("to", to === sys ? "auto" : to);
   fetch("/theme", {method: "POST", body: body, credentials: "same-origin", redirect: "manual"});
   function go() { if (to === sys) delete H.dataset.theme; else H.dataset.theme = to; }
-  if (D.startViewTransition && !still()) D.startViewTransition(go); else go();
+  if (!D.startViewTransition || still()) return go();
+  var v = D.startViewTransition(go), no = function () {}; v.ready.catch(no); v.finished.catch(no);
 });
 })();
 """
@@ -2816,9 +2833,9 @@ def _nav_html(cur):
             cls = "tab" + ("" if href in on_phone else " wide") + (" bad" if count else "") + (" on" if here else "")
             out += f'<a class="{cls}" href="{href}"{here}>{"<i class=at></i>" if here else ""}{_ico(icon)}{label}{count}</a>'
     inside = next((p[1] for p in menu if on(p[0])), "")
-    return (f'<nav class=nav aria-label="Pages">{out}<details class=more><summary{" class=on" if inside else ""}>'
+    return (f'{out}<details class=more><summary{" class=on" if inside else ""}>'
             f'{"<i class=at></i>" if inside else ""}{_ico("dots", "dots")}{inside or "More"}{_ico("chevron", "chev")}</summary>'
-            f'<div class=menu>{item}</div></details></nav>')
+            f'<div class=menu>{item}</div></details>')
 
 
 def render(title, body_html, hide_nav=False):
@@ -2829,6 +2846,7 @@ def render(title, body_html, hide_nav=False):
     nav = actions = ""
     if not hide_nav and session.get("auth"):
         nav = _nav_html(request.path)
+        nav = f'<nav class=nav aria-label="Pages" data-sig={_signed(nav)["sig"]}>{nav}</nav>'
         hidden = f'<input type=hidden name=_csrf value="{e(new_csrf())}">'
         actions = ('<div class=acts>'
                    f'<form class=theme method=post action=/theme>{hidden}<button class=bare title="Light or dark" aria-label="Light or dark">{_ico("theme")}</button></form>'
@@ -6901,7 +6919,7 @@ def sse_events():
                         b = s.get("battery") or {}
                         msg.update(check=1, bad=sum(r["state"] in _BAD for r in rows), batt=html.unescape(_battery_words(b)),
                                    temp=s.get("max_temp") or b.get("temp"), net=_net_html(s.get("net")))
-                        parts = {"alerts": _signed(_alerts_html(rows)), "path": _signed(_path_html(rows, csrf)), "svc": _states(rows)}
+                        parts = {"nav": _signed(_nav_html("/")), "alerts": _signed(_alerts_html(rows)), "path": _signed(_path_html(rows, csrf)), "svc": _states(rows)}
                         msg.update({k: v for k, v in parts.items() if sent.get(k) != v and v["sig"] != have.get(k)})
                         have, sent = {}, parts
                     payload = json.dumps(msg)

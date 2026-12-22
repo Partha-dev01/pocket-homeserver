@@ -123,14 +123,17 @@ def first_message(query=""):
 def test_the_stream_sends_only_what_the_page_does_not_have(env, cloudflared):
     env("ENABLE_MEMOS=true")
     started("memos")
-    sig = dict(re.findall(r'id=(alerts|path|svc)(?: class="[^"]*")? data-sig=(\w+)', page("/")))
-    assert set(sig) == {"alerts", "path", "svc"}
+    text = page("/")
+    sig = dict(re.findall(r'id=(alerts|path|svc)(?: class="[^"]*")? data-sig=(\w+)', text))
+    sig["nav"] = re.search(r'<nav [^>]*data-sig=(\w+)', text)[1]
+    assert set(sig) == {"alerts", "path", "svc", "nav"}
     query = "?" + "&".join(f"{k}={v}" for k, v in sig.items())
     quiet = first_message(query)
-    assert quiet["check"] and not {"alerts", "path", "svc"} & set(quiet)
+    assert quiet["check"] and not set(sig) & set(quiet)
     (T.STATE / "memos.degraded").write_text("service=memos\trc=1\tfails=5\tsince=2026-12-22T03:12:00Z\n")
     loud = first_message(query)
     assert loud["svc"]["all"]["memos"][0] == "crash" and "keeps crashing" in loud["alerts"]["html"] and loud["bad"] == 1
+    assert "Problems" in loud["nav"]["html"] and "Problems" not in text      # the tab comes without a reload
 
 
 # ── charts ───────────────────────────────────────────────────────────────────
