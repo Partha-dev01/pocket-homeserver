@@ -110,8 +110,8 @@ The Worker stores each message's original recipient in R2 metadata
 4. injects over the loopback inject endpoint (SMTP AUTH), then moves the R2 object
    to `processed/`.
 
-The ledger-before-inject + content-addressed move make the whole pass crash-safe and
-exactly-once.
+The ledger and the content-addressed move make a pass safe to interrupt at any point: no
+message is lost, and only one that was being delivered at that moment can arrive twice.
 
 ## Enabling it
 

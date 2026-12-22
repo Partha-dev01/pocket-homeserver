@@ -8,8 +8,9 @@ and deletes the pending one.
 
 Correctness (see docs/EMAIL.md):
   * flock around each pass            -> no two drainers run at once.
-  * ledger row inserted BEFORE inject -> a crash mid-inject can't re-inject a dup;
-    INSERT OR IGNORE on a UNIQUE sha is the dedupe gate.
+  * ledger row per sha               -> 'done' once Maddy accepted the message, which
+    is the dedupe gate. A row left at 'injecting' means the drain was killed: the
+    message is injected again, because a rare duplicate beats a lost mail.
   * Copy(processed/)+Delete(pending/) -> a crash between them is safe: the object
     is re-pulled, the ledger already has it 'done', so inject is skipped and the
     move just finishes (content-addressed key = idempotent).
@@ -216,12 +217,13 @@ def ledger():
     return db
 
 def claim(db, sha):
-    """Insert <sha> as 'injecting' iff absent. Return True if WE claimed it (must
-    inject), False if it already exists in any state (skip inject, just finish move)."""
-    cur = db.execute("INSERT OR IGNORE INTO seen(sha,status,ts) VALUES(?, 'injecting', ?)",
-                     (sha, int(time.time())))
+    """Record <sha> as 'injecting'. Return False if it was already delivered (skip the
+    inject, just finish the move). The pass holds the lock, so an 'injecting' row from
+    before belongs to a drain that was killed."""
+    db.execute("INSERT OR IGNORE INTO seen(sha,status,ts) VALUES(?, 'injecting', ?)",
+               (sha, int(time.time())))
     db.commit()
-    return cur.rowcount == 1
+    return db.execute("SELECT status FROM seen WHERE sha=?", (sha,)).fetchone()[0] != "done"
 
 def mark_done(db, sha):
     db.execute("UPDATE seen SET status='done', ts=? WHERE sha=?", (int(time.time()), sha))
