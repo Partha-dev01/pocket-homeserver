@@ -162,15 +162,24 @@ supervise() {
   local pidfile="$POCKET_STATE_DIR/$name.pid"
   local log="$POCKET_LOG_DIR/$name.log"
   mkdir -p "$POCKET_STATE_DIR" "$POCKET_LOG_DIR"
-  if _supervisor_alive "$pidfile" "$name"; then ok "already running: $name"; return 0; fi
+  # Record the launch argv (one element per line), so that ops/restart.sh and
+  # start-stack.sh can start this exact command again. Also for a running service: an
+  # upgrade may have changed the command. Written only if it changed, and in one step,
+  # because the watchdog comes by every 15 minutes. Best-effort; never fatal.
+  local cmd="$POCKET_STATE_DIR/$name.cmd" changed=0
+  if [ "$(cat "$cmd" 2>/dev/null)" != "$(printf '%s\n' "$@")" ]; then
+    changed=1
+    { printf '%s\n' "$@" > "$cmd.tmp" && mv -f "$cmd.tmp" "$cmd"; } 2>/dev/null || true
+  fi
+  if _supervisor_alive "$pidfile" "$name"; then
+    if [ "$changed" = 1 ]; then ok "already running: $name (its new launch command is used from the next restart on)"
+    else ok "already running: $name"; fi
+    return 0
+  fi
   rm -f "$pidfile"
   # A fresh (re)start clears any stale DEGRADED marker — give the service a clean
   # slate; the loop below re-raises it if it crash-loops again.
   rm -f "$POCKET_STATE_DIR/$name.degraded" 2>/dev/null
-  # Record the launch argv (one element per line) so a targeted restart can
-  # re-supervise this exact command without each caller having to re-specify it
-  # (used by scripts/ops/restart.sh). Best-effort; never fatal.
-  printf '%s\n' "$@" > "$POCKET_STATE_DIR/$name.cmd" 2>/dev/null || true
   # Prefer setsid so the supervisor leads its own process group; stopping it can
   # then take down the child too. Fall back to nohup where setsid is absent.
   local launcher=nohup
