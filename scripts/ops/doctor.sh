@@ -111,9 +111,12 @@ if on_termux; then
   command -v termux-wake-lock >/dev/null 2>&1 \
     && _p "termux-wake-lock available" \
     || _w "termux-wake-lock missing — install Termux:API so the server holds a wake-lock"
-  command -v termux-job-scheduler >/dev/null 2>&1 \
-    && _p "termux-job-scheduler available (watchdog)" \
-    || _w "termux-job-scheduler missing — the watchdog can't be registered (needs Termux:API)"
+  # The command alone proves nothing: without the Termux:API app it never returns.
+  if grep -q 4242 <<<"$(timeout -k 5 "${TERMUX_API_WAIT_SECS:-15}" termux-job-scheduler --pending 2>/dev/null </dev/null || true)"; then
+    _p "the 15-minute watchdog is registered"
+  else
+    _w "no watchdog: a service that Android stops stays down until a reboot. Install the Termux:API app (F-Droid), open it once, then: bash scripts/steps/75-install-boot.sh"
+  fi
 else
   _w "not running under Termux — skipping phone-integration checks"
 fi

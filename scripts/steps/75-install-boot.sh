@@ -14,9 +14,9 @@
 #   2. A JobScheduler **watchdog** (scripts/watchdog.sh, ~15 min, persisted) that
 #      re-runs the same idempotent bring-up, so a supervisor reaped by Android's
 #      low-memory killer is respawned without waiting for a reboot. Requires the
-#      **Termux:API** addon app + `pkg install termux-api` (provides
-#      termux-job-scheduler). If absent, reboot survival still works; only the
-#      watchdog is skipped.
+#      **Termux:API** addon app and the package `termux-api`, which 00-prereqs
+#      installs. Without the app, reboot survival still works; only the watchdog is
+#      skipped.
 #
 # Self-gates on ENABLE_BOOT (default true). Idempotent — safe to re-run.
 #
@@ -76,12 +76,22 @@ fi
 WATCHDOG="${POCKET_ROOT}/scripts/watchdog.sh"
 [ -f "$WATCHDOG" ] || die "missing $WATCHDOG (it ships with the repo) — cannot register the watchdog"
 
-if ! command -v termux-job-scheduler >/dev/null 2>&1; then
-  warn "termux-job-scheduler not found — skipping the self-heal watchdog."
-  say  "To enable it: install the Termux:API addon app (F-Droid) + 'pkg install termux-api', then re-run."
-  ok   "boot setup complete (reboot survival installed; watchdog deferred until Termux:API is present)"
+no_watchdog() {   # no_watchdog "what is wrong"
+  warn "$1, so the self-heal watchdog is NOT set up."
+  warn "Without it, a service that Android has stopped stays down until the phone restarts"
+  warn "or you run scripts/start-stack.sh. With it, that is checked every 15 minutes."
+  say  "To add it later:"
+  say  "  1. install the Termux:API app from F-Droid and open it once (the package"
+  say  "     'termux-api' inside Termux is not the app)"
+  say  "  2. run: pkg install termux-api"
+  say  "  3. run: bash ${POCKET_ROOT}/scripts/steps/75-install-boot.sh"
+  ok   "boot setup complete (launcher for reboots written; no watchdog)"
   exit 0
-fi
+}
+command -v termux-job-scheduler >/dev/null 2>&1 || no_watchdog "termux-job-scheduler is missing"
+
+# Without the app, a termux-api command waits for an answer that never comes.
+scheduler() { timeout -k 5 "${TERMUX_API_WAIT_SECS:-30}" termux-job-scheduler "$@" </dev/null; }
 
 # termux-job-scheduler --script must point at an EXECUTABLE file. The SD card is
 # often FAT/exFAT, which does NOT honor the exec bit, so a launcher there is
@@ -105,22 +115,26 @@ chmod 700 "$LAUNCHER"
 say "registering the watchdog with JobScheduler (job-id $JOB_ID, every ${PERIOD_MS}ms, persisted)"
 # --battery-not-low false: heal even on low battery (the default true would
 # suppress the watchdog exactly when a struggling phone most needs it).
-termux-job-scheduler \
+rc=0
+scheduler \
   --script "$LAUNCHER" \
   --job-id "$JOB_ID" \
   --period-ms "$PERIOD_MS" \
   --persisted true \
-  --battery-not-low false \
-  || warn "termux-job-scheduler registration call returned an error (verifying below)"
+  --battery-not-low false || rc=$?
+case "$rc" in
+  0) ;;
+  124|137) no_watchdog "the Termux:API app does not answer" ;;
+  *) warn "termux-job-scheduler registration call returned an error (verifying below)" ;;
+esac
 
 # termux-job-scheduler can exit 0 even when it didn't register, so do a REAL
 # post-check: the job id must actually appear in --pending.
-if termux-job-scheduler --pending 2>/dev/null | grep -q "$JOB_ID"; then
+pending="$(scheduler --pending 2>/dev/null || true)"
+if grep -q "$JOB_ID" <<<"$pending"; then
   ok "watchdog registered — Android re-runs start-stack every ~15 min (survives app-kill + reboot)"
   say "  verify any time:  termux-job-scheduler --pending   |   tail -f ${POCKET_LOG_DIR}/watchdog.log"
+  ok "boot setup complete (reboot survival + self-heal watchdog)"
 else
-  warn "watchdog registration did NOT take (job-id $JOB_ID absent from --pending) — check that the"
-  warn "Termux:API app is installed and $LAUNCHER is executable, then re-run this step."
+  no_watchdog "Android did not accept the job (id $JOB_ID is not in termux-job-scheduler --pending)"
 fi
-
-ok "boot setup complete (reboot survival + self-heal watchdog)"

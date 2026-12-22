@@ -269,8 +269,9 @@ Three layers keep the stack up, all installed for you when `ENABLE_BOOT=true`
    `pkg install termux-api`.
 
 The install step is **fail-soft**: if an addon isn't present yet it tells you what
-to install and carries on — reboot survival works without the watchdog, and you
-can re-run the installer once Termux:API is in place to add it.
+to install and carries on — reboot survival works without the watchdog. To add it
+once the Termux:API app is installed, run `bash scripts/steps/75-install-boot.sh`
+(the installer itself skips steps that are done).
 
 > **Android FBE note:** Termux:Boot scripts only run after the *first unlock*
 > following a reboot (file-based encryption). That one unlock is the only manual

@@ -77,10 +77,11 @@ _report() {
   local kind="$1" msg="$2" title="Pocket Pages deploy"
   [ "${kind}" = failure ] && title="Pocket Pages deploy FAILED"
   printf '%s: %s\n' "${title}" "${msg}" >&2
+  # Without the Termux:API app these never return, hence the time limit.
   command -v termux-notification >/dev/null 2>&1 \
-    && { termux-notification --title "${title}" --content "${msg}" >/dev/null 2>&1 || true; }
+    && { timeout "${TERMUX_API_WAIT_SECS:-10}" termux-notification --title "${title}" --content "${msg}" >/dev/null 2>&1 || true; }
   command -v termux-toast >/dev/null 2>&1 \
-    && { termux-toast "${msg}" >/dev/null 2>&1 || true; }
+    && { timeout "${TERMUX_API_WAIT_SECS:-10}" termux-toast "${msg}" >/dev/null 2>&1 || true; }
   # Explicit return 0: under `set -e`, a FUNCTION's own exit status is the
   # status of its last command, and calling a function bare (as every caller
   # here does) is NOT exempt the way `cmdA && cmdB` is inline (cmdA failing
@@ -129,14 +130,7 @@ if command -v termux-dialog >/dev/null 2>&1; then
   # design (SPEC-DIFFERENTIATORS.md §7.3/§16-EXT-4/7) confirmed the primitive
   # but not this exact invocation string, so this uses termux-dialog's actual
   # documented syntax rather than guessing.
-  if command -v timeout >/dev/null 2>&1; then
-    DIALOG_JSON="$(timeout 60 termux-dialog text -t "Deploy site name" 2>/dev/null || true)"
-  else
-    # `timeout` (coreutils) is not independently verified as guaranteed in
-    # Termux's minimal bootstrap, unlike sed/grep — degrade gracefully rather
-    # than assume it.
-    DIALOG_JSON="$(termux-dialog text -t "Deploy site name" 2>/dev/null || true)"
-  fi
+  DIALOG_JSON="$(timeout 60 termux-dialog text -t "Deploy site name" 2>/dev/null || true)"
   SITE="$(_dialog_text_field "${DIALOG_JSON}")"
 else
   # The hook runs in a real interactive Termux session (header above), so a

@@ -51,10 +51,11 @@ _report() {
   local kind="$1" msg="$2" title="Pocket Pages deploy"
   [ "${kind}" = failure ] && title="Pocket Pages deploy FAILED"
   printf '%s: %s\n' "${title}" "${msg}" >&2
+  # Without the Termux:API app these never return, hence the time limit.
   command -v termux-notification >/dev/null 2>&1 \
-    && { termux-notification --title "${title}" --content "${msg}" >/dev/null 2>&1 || true; }
+    && { timeout "${TERMUX_API_WAIT_SECS:-10}" termux-notification --title "${title}" --content "${msg}" >/dev/null 2>&1 || true; }
   command -v termux-toast >/dev/null 2>&1 \
-    && { termux-toast "${msg}" >/dev/null 2>&1 || true; }
+    && { timeout "${TERMUX_API_WAIT_SECS:-10}" termux-toast "${msg}" >/dev/null 2>&1 || true; }
   # Explicit return 0 -- see pocket-share-hook.sh's identical _report() for
   # why this is required under `set -e` (a bare function call is not exempt
   # from -e the way an inline `cmdA && cmdB` is when cmdA alone fails).
@@ -62,10 +63,16 @@ _report() {
 }
 
 # Guard FIRST (spec §7.5): fail fast, toast+exit, before any prompt/picker.
-if ! command -v termux-storage-get >/dev/null 2>&1; then
+# The package can be there without the Android app; then a command never returns.
+rc=0
+if command -v termux-storage-get >/dev/null 2>&1; then
   command -v termux-toast >/dev/null 2>&1 \
-    && { termux-toast "Termux:API not installed" >/dev/null 2>&1 || true; }
-  echo "Termux:API not installed -- install it from F-Droid to use this widget (see docs/SITES.md)" >&2
+    && { timeout "${TERMUX_API_WAIT_SECS:-10}" termux-toast "Pocket Pages: deploy a site" >/dev/null 2>&1 || rc=$?; }
+else
+  rc=124
+fi
+if [ "${rc}" -eq 124 ]; then
+  echo "Termux:API not installed or not answering -- install the Termux:API app from F-Droid to use this widget (see docs/SITES.md)" >&2
   exit 1
 fi
 
@@ -82,11 +89,7 @@ _dialog_text_field() {
 # ── site-name prompt FIRST (fail fast on a bad name, before the picker) ─────
 SITE=""
 if command -v termux-dialog >/dev/null 2>&1; then
-  if command -v timeout >/dev/null 2>&1; then
-    DIALOG_JSON="$(timeout 60 termux-dialog text -t "Deploy site name" 2>/dev/null || true)"
-  else
-    DIALOG_JSON="$(termux-dialog text -t "Deploy site name" 2>/dev/null || true)"
-  fi
+  DIALOG_JSON="$(timeout 60 termux-dialog text -t "Deploy site name" 2>/dev/null || true)"
   SITE="$(_dialog_text_field "${DIALOG_JSON}")"
 else
   read -r -p "Deploy site name: " SITE || SITE=""
@@ -105,7 +108,7 @@ fi
 # Opens the system Storage Access Framework document picker; copies whatever
 # the operator chooses into TMP_ZIP. A directory pick isn't representable
 # through this picker -- a real, accepted limitation (SPEC §7.5), not hidden.
-if ! termux-storage-get "${TMP_ZIP}"; then
+if ! timeout 600 termux-storage-get "${TMP_ZIP}"; then
   _report failure "file picker cancelled or failed -- deploy not attempted"
   exit 1
 fi
