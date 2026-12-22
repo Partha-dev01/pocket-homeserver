@@ -27,6 +27,11 @@ require_cmd proot-distro
 in_debian() { proot-distro login debian -- bash -lc "$1"; }
 
 # ── 1. Install Caddy inside the userland (idempotent, version-floored) ───────
+# 2.11.9 is the oldest release without known ways around path and sign-in rules
+# (GHSA-r766-rf9f-588h, GHSA-f278-mgc7-46j3, GHSA-q34h-28rj-5hjm and others).
+# 2.11.8 breaks PHP apps on addresses that end in a slash. The step's name carries
+# the floor, so raising it upgrades existing installs on the next run.
+CADDY_MIN="2.11.9"
 # Whether Debian main HAS caddy is the wrong question — the question is whether
 # the packaged caddy is new enough for the rendered config. Trixie main ships a
 # fossilized 2.6.2, which apt-installs without complaint and then fails
@@ -36,10 +41,9 @@ in_debian() { proot-distro login debian -- bash -lc "$1"; }
 # official Cloudsmith caddy repo (current releases) when the packaged one is
 # missing OR too old. A future config change that outgrows a floor-passing
 # caddy still fails closed at the validate step — the floor only picks the repo.
-run_once caddy-apt -- in_debian '
+run_once "caddy-apt-${CADDY_MIN}" -- in_debian "CADDY_MIN='${CADDY_MIN}'"'
   set -e
   export DEBIAN_FRONTEND=noninteractive LC_ALL=C
-  CADDY_MIN="2.6.3"   # oldest release that accepts the rendered config (servers>trusted_proxies)
   caddy_ok() {
     command -v caddy >/dev/null 2>&1 || return 1
     v="$(caddy version 2>/dev/null | head -1 | sed -n "s/^v\{0,1\}\([0-9][0-9.]*\).*/\1/p")"
@@ -50,7 +54,9 @@ run_once caddy-apt -- in_debian '
     echo "caddy already present: $(caddy version | head -1)"
   else
     apt-get update -qq
-    apt-get install -y --no-install-recommends caddy 2>/dev/null || true
+    # On an upgrade, keep our own Caddyfile instead of asking about the packaged one.
+    keep="-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
+    apt-get install -y --no-install-recommends $keep caddy 2>/dev/null || true
     if ! caddy_ok; then
       echo "caddy missing from main, or older than ${CADDY_MIN} — adding the Cloudsmith caddy repo"
       apt-get install -y --no-install-recommends \
@@ -60,7 +66,7 @@ run_once caddy-apt -- in_debian '
       echo "deb [signed-by=/usr/share/keyrings/caddy-stable-archive-keyring.gpg] https://dl.cloudsmith.io/public/caddy/stable/deb/debian any-version main" \
         > /etc/apt/sources.list.d/caddy-stable.list
       apt-get update -qq
-      apt-get install -y --no-install-recommends caddy
+      apt-get install -y --no-install-recommends $keep caddy
       caddy_ok || { echo "caddy is still older than ${CADDY_MIN} after the Cloudsmith install — cannot continue" >&2; exit 1; }
     fi
     caddy version
