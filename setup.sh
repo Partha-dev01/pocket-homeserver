@@ -160,7 +160,13 @@ say "Idempotent. It needs registration opened first (rotate-registration-token.s
 ask_yn ENABLE_BOOTSTRAP "Seed a Matrix admin + default Space/rooms?" n
 ADMIN_MATRIX_USER="admin"; BOOTSTRAP_AVATARS="false"
 if [ "$ENABLE_BOOTSTRAP" = "true" ]; then
-  ask ADMIN_MATRIX_USER "Matrix admin username (localpart)" "admin"
+  while :; do
+    ask ADMIN_MATRIX_USER "Matrix admin username (localpart)" "admin"
+    case "$ADMIN_MATRIX_USER" in
+      *[!a-z0-9._=/+-]*) warn "use only lowercase letters, digits and . _ = - / +" ;;
+      *) break ;;
+    esac
+  done
   ask_yn BOOTSTRAP_AVATARS "Also generate + upload avatars (needs Pillow)?" n
 fi
 
@@ -409,11 +415,11 @@ ask _alert_kind "Alert channel [1-4]" "1"
 case "$_alert_kind" in
   2) ask _ntfy "ntfy topic URL (e.g. https://ntfy.sh/your-topic)"
      # Single-quote the part with $POCKET_ALERT_* so those stay LITERAL in .env and
-     # expand at alert time; concatenate the (setup-time) topic URL after it.
-     [ -n "$_ntfy" ] && POCKET_ALERT_CMD='curl -fsS -m10 -H "Title: pocket-homeserver DEGRADED" -d "service $POCKET_ALERT_SERVICE crash-looping (rc=$POCKET_ALERT_RC, fails=$POCKET_ALERT_FAILS)" '"$_ntfy" ;;
+     # expand at alert time; append the (setup-time) topic URL, quoted for sh -c.
+     [ -n "$_ntfy" ] && POCKET_ALERT_CMD='curl -fsS -m10 -H "Title: pocket-homeserver DEGRADED" -d "service $POCKET_ALERT_SERVICE crash-looping (rc=$POCKET_ALERT_RC, fails=$POCKET_ALERT_FAILS)" '"$(envq "$_ntfy")" ;;
   3) ask _hc "healthchecks.io ping URL (e.g. https://hc-ping.com/<uuid>)"
-     [ -n "$_hc" ] && POCKET_ALERT_CMD="curl -fsS -m10 \"${_hc%/}/fail\"" ;;
-  4) POCKET_ALERT_CMD="bash \"$POCKET_ROOT/scripts/ops/alert-matrix.sh\""
+     [ -n "$_hc" ] && POCKET_ALERT_CMD="curl -fsS -m10 $(envq "${_hc%/}/fail")" ;;
+  4) POCKET_ALERT_CMD="bash $(envq "$POCKET_ROOT/scripts/ops/alert-matrix.sh")"
      _want_matrix_alert=true ;;
   *) POCKET_ALERT_CMD="" ;;
 esac
@@ -423,7 +429,7 @@ esac
 # values (${DOMAIN}, ${DATA_DIR}, $HOME) as references, exactly like the template.
 Q_DOMAIN=$(envq "$DOMAIN");        Q_TZ=$(envq "$TZ");            Q_DATA=$(envq "$DATA_DIR")
 Q_TUN=$(envq "$CF_TUNNEL_TOKEN");  Q_AUSER=$(envq "$ADMIN_USER"); Q_APASS=$(envq "$ADMIN_PASSWORD")
-Q_GWADM=$(envq "$AUTHGW_ADMINS")
+Q_GWADM=$(envq "$AUTHGW_ADMINS"); Q_MXADM=$(envq "$ADMIN_MATRIX_USER")
 Q_XLOCAL=$(envq "$EXOBOT_LOCALPART"); Q_XBIN=$(envq "$LLAMA_SERVER_BIN"); Q_XMODEL=$(envq "$MODEL_PATH")
 Q_XROOMS=$(envq "$EXOBOT_ALLOWED_ROOMS"); Q_XUIHOST=$(envq "$EXOBOT_UI_HOST_PUBLIC")
 Q_LANDBRAND=$(envq "$LANDING_BRAND")
@@ -492,7 +498,7 @@ ENABLE_ADMINBOT=${ENABLE_ADMINBOT}
 # ─── Matrix bootstrap (optional, idempotent; off by default) ────────────────
 # Runs AFTER the stack is up; needs registration opened first. See docs/BOOTSTRAP.md.
 ENABLE_BOOTSTRAP=${ENABLE_BOOTSTRAP}
-ADMIN_MATRIX_USER=${ADMIN_MATRIX_USER}
+ADMIN_MATRIX_USER=${Q_MXADM}
 BOOTSTRAP_AVATARS=${BOOTSTRAP_AVATARS}
 # Matrix user management in the admin panel (drives the admin command room).
 ENABLE_USER_ADMIN=${ENABLE_USER_ADMIN}
@@ -600,9 +606,9 @@ ENABLE_CLOUD_BOTS=${ENABLE_CLOUD_BOTS}
 # stack is up and you have created the accounts. See docs/STICKERS.md.
 ENABLE_STICKERS=${ENABLE_STICKERS}
 STICKERPICKER_REPO=https://github.com/maunium/stickerpicker.git
-STICKERPICKER_REF=master
+STICKERPICKER_REF=c4ac072dd33ae5c89144d0222103786c8d8c1ba4
 STICKER_BACKEND_PORT=8451
-STICKER_IDENTITY_MODE=log
+STICKER_IDENTITY_MODE=enforce
 STICKER_SERVICE_TOKEN=
 GIPHY_API_KEY=
 STICKER_BOT_TOKEN=
@@ -649,7 +655,6 @@ MAIL_INJECT_PORT=9125
 MAIL_SUBMISSION_PORT=9587
 MAIL_POLL=180
 MAIL_ADMIN_LOCALPART=admin
-SNAPPYMAIL_FPM_PORT=9092
 ENABLE_WEBMAIL_ADMIN=${ENABLE_WEBMAIL_ADMIN}
 # Pinned Maddy release — set MADDY_SHA256 to the real checksum before enabling email
 # (the step fails closed until you do). MADDY_ARCH is arm64 on a phone, amd64 on PC.
@@ -776,6 +781,7 @@ say "    ./scripts/install.sh"
 say "to create your first (admin) account, AFTER the stack is up run"
 say "    bash scripts/ops/rotate-registration-token.sh"
 say "(it mints a token + opens token-gated signup), then register at chat.$DOMAIN."
+say "Close signup again when your accounts exist:  bash scripts/ops/close-registration.sh"
 say "See docs/SETUP.md step 8 / docs/ADMIN.md."
 
 printf '\n'
