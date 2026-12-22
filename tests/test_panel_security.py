@@ -153,7 +153,7 @@ def test_rotation_signs_out_other_sessions_only(monkeypatch):
 
 # ── danger zone ──────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("key", [k for k in A.DANGER_META if k in A.SCRIPTS_OK])
+@pytest.mark.parametrize("key", [k for k in A.DANGER_META if A._script_present(k)])
 def test_confirmed_danger_action_runs(fresh, key):
     """All of these answered 500 before running anything, panic stops included."""
     c, csrf = signed_in()

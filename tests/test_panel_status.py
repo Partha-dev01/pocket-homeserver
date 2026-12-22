@@ -329,3 +329,37 @@ def test_an_address_caddy_does_not_know_is_not_healthy(monkeypatch):
     finally:
         server.shutdown()
         server.server_close()
+
+
+# ── closing registration ─────────────────────────────────────────────────────
+
+@pytest.fixture()
+def scripts(monkeypatch, tmp_path):
+    (tmp_path / "ops").mkdir()
+    monkeypatch.setattr(A, "SCRIPTS", str(tmp_path))
+    for spec in A.SCRIPTS_OK.values():
+        f = tmp_path / spec["argv"][0]
+        f.parent.mkdir(exist_ok=True)
+        f.touch()
+    return tmp_path / "ops/close-registration.sh"
+
+
+def test_registration_can_be_closed_from_the_danger_page(scripts, monkeypatch):
+    ran = []
+    monkeypatch.setattr(A, "run_script", lambda key, timeout=600: (ran.append(key) or 0, "ok"))
+    assert "/confirm/close-registration" in page("/danger")
+    c = signed_in()
+    assert "No new accounts" in page("/confirm/close-registration")
+    page("/confirm/close-registration?stage=2")
+    with c.session_transaction() as s:
+        form = {"_csrf": s["csrf"], "phrase": "close registration", "yes": "yes", "password": PW}
+    c.post("/confirm/close-registration", data={**form, "phrase": "close"})
+    assert not ran
+    assert c.post("/confirm/close-registration", data=form).status_code == 200
+    assert ran == ["close-registration"]
+
+
+def test_a_missing_script_is_not_offered(scripts):
+    scripts.unlink()
+    assert "/confirm/close-registration" not in page("/danger") and "/confirm/rotate-reg-token" in page("/danger")
+    assert signed_in().get("/confirm/close-registration").status_code == 404

@@ -285,6 +285,7 @@ SCRIPTS_OK = {
     "restart-media-filter": {"argv": ["ops/restart.sh", "media-filter"], "kind": "restart"},
     # danger-tier (go through the two-page typed confirmation)
     "rotate-reg-token":  {"argv": ["ops/rotate-registration-token.sh"], "kind": "danger"},
+    "close-registration": {"argv": ["ops/close-registration.sh"],       "kind": "danger"},
     "rotate-admin-pass": {"argv": ["ops/rotate-admin-password.sh"],      "kind": "danger"},
     "panic-soft":        {"argv": ["ops/panic-soft.sh"],                "kind": "danger"},
     "panic-hard":        {"argv": ["ops/panic-hard.sh"],                "kind": "danger"},
@@ -341,6 +342,17 @@ DANGER_META = {
             "Anyone still mid-signup must be given the new token; already-registered users are unaffected.",
         ],
         "reversible": False,
+    },
+    "close-registration": {
+        "title": "Close registration",
+        "phrase": "close registration",
+        "impact": [
+            "No new accounts can be made on your chat server. Existing accounts are not affected.",
+            "The registration token and every open invite stop working.",
+            "The homeserver restarts → a brief (tens of seconds) chat interruption.",
+            "To open registration again, rotate the registration token.",
+        ],
+        "reversible": True,
     },
     "rotate-admin-pass": {
         "title": "Rotate admin password",
@@ -688,6 +700,11 @@ def run_script(key, timeout=600):
         return -1, f"timed out after {timeout}s"
     except Exception as ex:
         return -2, str(ex)
+
+
+def _script_present(key):
+    """False after a partial update; such an action is not offered."""
+    return key in SCRIPTS_OK and os.path.isfile(os.path.join(SCRIPTS, SCRIPTS_OK[key]["argv"][0]))
 
 
 def run_script_detached(key):
@@ -2507,7 +2524,7 @@ def confirm_action(action_key):
       POST: validate all three, then dispatch.
     """
     meta = DANGER_META.get(action_key)
-    if not meta or action_key not in SCRIPTS_OK:
+    if not meta or not _script_present(action_key):
         abort(404)
 
     if request.method == "POST":
@@ -2759,7 +2776,7 @@ def tokens_page():
     elif reg_full:
         reg_display = "•" * len(reg_full)
     else:
-        reg_display = "(no token set yet — rotate one from the danger zone)"
+        reg_display = "(no token — rotate one in the danger zone to open registration)"
 
     revealed = False
     msg_html = ""
@@ -4717,7 +4734,7 @@ def users_op():
 def danger_page():
     panic = panic_mode()
     panic_keys = ("panic-soft", "panic-hard") if not panic else ("end-panic",) + (("panic-hard",) if panic == "soft" else ())
-    other_keys = ("rotate-reg-token", "rotate-admin-pass", "restart-stack")
+    other_keys = ("rotate-reg-token", "close-registration", "rotate-admin-pass", "restart-stack")
 
     def _card(key):
         meta = DANGER_META[key]
@@ -4730,7 +4747,7 @@ def danger_page():
 </div>"""
 
     panic_html = "".join(_card(k) for k in panic_keys)
-    other_html = "".join(_card(k) for k in other_keys)
+    other_html = "".join(_card(k) for k in other_keys if _script_present(k))
 
     _hdr = "color:var(--muted);text-transform:uppercase;letter-spacing:.06em;font-size:.82rem;margin:1.4rem 0 .5rem"
     body = f"""
