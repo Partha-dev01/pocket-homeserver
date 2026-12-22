@@ -59,8 +59,8 @@ in_debian() { proot-distro login debian -- bash -lc "$1"; }
 # the downloaded tarball once you trust it:
 #   sha256sum syncthing-linux-arm64-vX.Y.Z.tar.gz
 # Both can also be overridden from the environment without editing this file.
-SYNCTHING_VER="${SYNCTHING_VER:-2.1.1}"
-SYNCTHING_SHA256="${SYNCTHING_SHA256:-2c831e27c73a5c9217bdbbfcdb695d41b027f9d8bf8303f55590881e7b907f7f}"
+SYNCTHING_VER="${SYNCTHING_VER:-2.2.0}"
+SYNCTHING_SHA256="${SYNCTHING_SHA256:-b318c3e4952685cc339587a5039a704e5f6c74fe39dd734b5623306f83ae4a36}"
 SYNCTHING_TGZ="syncthing-linux-arm64-v${SYNCTHING_VER}.tar.gz"
 SYNCTHING_URL="https://github.com/syncthing/syncthing/releases/download/v${SYNCTHING_VER}/${SYNCTHING_TGZ}"
 

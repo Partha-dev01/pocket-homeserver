@@ -82,8 +82,8 @@ in_debian 'true' >/dev/null 2>&1 || die "proot-distro debian not reachable — i
 # The tarball ships BOTH statically-linked binaries (tailscaled + tailscale). To
 # upgrade: bump TS_VER + TS_SHA256 *together* and re-run. Get the new hash by
 # hashing a tarball you trust:  sha256sum tailscale_<ver>_arm64.tgz
-TS_VER="${TS_VER:-1.98.4}"
-TS_SHA256="${TS_SHA256:-3cb068eb1368b6bb218d0ef0aa0a7a679a7156b7c979e2279cc2c2321b5f05c7}"
+TS_VER="${TS_VER:-1.106.6}"
+TS_SHA256="${TS_SHA256:-76acc25127c51ea02241030e996e986144d8b9e1097140bba84bd37853ed0c28}"
 TS_TARBALL="tailscale_${TS_VER}_arm64.tgz"
 TS_URL="${TS_URL:-https://pkgs.tailscale.com/stable/${TS_TARBALL}}"
 
