@@ -53,8 +53,8 @@ in_debian() { proot-distro login debian -- bash -lc "$1"; }
 #   sha256sum memos_<ver>_linux_arm64.tar.gz
 # ), then re-run this script. Memos' data (incl. any SSO config in its DB)
 # persists across upgrades because it lives on ${DATA_DIR}/memos.
-MEMOS_VER="${MEMOS_VER:-0.29.0}"
-MEMOS_SHA256="${MEMOS_SHA256:-ed8379f95250ecff330332d403182120e7498032006e1e73d91cf0f1831087be}"
+MEMOS_VER="${MEMOS_VER:-0.31.0}"
+MEMOS_SHA256="${MEMOS_SHA256:-97489ad1dd669cf63cda411f670ad0c5669148562a27364cb9e54e7ee79e9d4b}"
 MEMOS_ARCH="arm64"
 MEMOS_TARBALL="memos_${MEMOS_VER}_linux_${MEMOS_ARCH}.tar.gz"
 case "${MEMOS_VER}" in

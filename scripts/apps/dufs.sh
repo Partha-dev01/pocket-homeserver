@@ -88,8 +88,8 @@ in_debian() { proot-distro login debian -- bash -lc "$1"; }
 # served content on ${DATA_DIR}/dufs is untouched by an upgrade.
 #
 # The tarball is a static musl aarch64 build; it runs fine on glibc proot-Debian.
-DUFS_VER="${DUFS_VER:-0.46.0}"
-DUFS_SHA256="${DUFS_SHA256:-1472123ae3aa07e49404d16b20305c2dec90c59883ebda9308717f7205e6511b}"
+DUFS_VER="${DUFS_VER:-0.48.0}"
+DUFS_SHA256="${DUFS_SHA256:-582e522d84c0570b4f61b5eeeab6cbc85cedc08929c8209329db0bfc39aa59c8}"
 DUFS_TARBALL="dufs-v${DUFS_VER}-aarch64-unknown-linux-musl.tar.gz"
 DUFS_URL="${DUFS_URL:-https://github.com/sigoden/dufs/releases/download/v${DUFS_VER}/${DUFS_TARBALL}}"
 

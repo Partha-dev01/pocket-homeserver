@@ -58,7 +58,7 @@ in_debian_var() { proot-distro login debian --bind "${VAR_BACKING}:${VAR_MOUNT}"
 # between minors). To upgrade: bump RADICALE_VERSION, re-run; then re-run
 # `radicale --verify-storage`. bcrypt is left unpinned so pip picks the current
 # prebuilt wheel for the userland's Python/libc.
-RADICALE_VERSION="${RADICALE_VERSION:-3.7.5}"
+RADICALE_VERSION="${RADICALE_VERSION:-3.9.3}"
 RADICALE_PORT="${RADICALE_PORT:-5232}"
 RAD_HOST="dav.${DOMAIN}"
 RAD_USER="${ADMIN_USER:-admin}"
