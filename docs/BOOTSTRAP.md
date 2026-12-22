@@ -43,8 +43,8 @@ client-server API (`http://127.0.0.1:8448`). None of them enter the proot userla
 
    That writes `${DATA_DIR}/secrets/registration-token.txt` (`0600`) and turns on
    `allow_registration` in the deployed config. `create-admin.sh` reads that token
-   from the file (never from a command line). After bootstrap you can close
-   registration again — re-running `scripts/install.sh` resets it to closed.
+   from the file (never from a command line). After bootstrap, close registration
+   again with `bash scripts/ops/close-registration.sh`.
 
 ## Enabling it
 

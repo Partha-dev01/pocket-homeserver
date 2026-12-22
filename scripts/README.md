@@ -28,6 +28,8 @@ Config-driven bring-up for pocket-homeserver. Every script reads `../.env`
   - credential rotation — `rotate-admin-password.sh`,
     `rotate-registration-token.sh`, `rotate-tunnel-token.sh`,
     `rotate-authgw-rs.sh`, `rotate-adminbot-token.sh`, and `rotate-all.sh`;
+  - Matrix sign-up — `rotate-registration-token.sh` opens it,
+    `close-registration.sh` closes it;
   - break-glass — `panic-soft.sh` (tunnel only) / `panic-hard.sh` (whole stack).
 
 ## Library

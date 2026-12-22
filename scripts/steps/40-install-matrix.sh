@@ -12,13 +12,15 @@
 #   - ensures the rendered conduwuit.toml exists (runs render-config.sh if missing)
 #     and deploys it into the userland at /etc/conduwuit/conduwuit.toml.
 #
-# This step does NOT set the registration token. Registration stays closed in the
-# rendered config; mint single-use invite tokens out-of-band from the admin.
+# Registration is closed on a new install. A re-run keeps it as it is: only
+# ops/rotate-registration-token.sh opens it and only ops/close-registration.sh
+# closes it.
 #
 # Generalized from a working deployment; review before running on a fresh phone.
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/registration.sh"
 
 load_env
 require_var DATA_DIR "folder on your large volume / SD card"
@@ -59,7 +61,9 @@ ok "continuwuity v${CW_VER} ready at ${CW_LOCAL} ($(wc -c < "${CW_LOCAL}") bytes
 # don't hardcode the install location. Stream the binary in over stdin.
 say "installing continuwuity into the userland (/opt/conduwuit/conduwuit)"
 in_debian 'mkdir -p /opt/conduwuit'
-proot-distro login debian -- bash -lc 'cat > /opt/conduwuit/conduwuit && chmod +x /opt/conduwuit/conduwuit' \
+# Rename it into place: a running homeserver has the old file mapped, and writing
+# into that one could crash it in the middle of a database write.
+proot-distro login debian -- bash -lc 'cd /opt/conduwuit && cat > conduwuit.new && chmod +x conduwuit.new && mv -f conduwuit.new conduwuit' \
   < "${CW_LOCAL}" || die "failed to copy the continuwuity binary into the userland"
 ver="$(in_debian '/opt/conduwuit/conduwuit --version 2>&1 | head -1' || true)"
 [ -n "${ver}" ] && ok "continuwuity: ${ver}" || die "continuwuity binary did not run inside the userland"
@@ -83,9 +87,15 @@ if [ ! -f "${RENDERED}" ]; then
 fi
 [ -f "${RENDERED}" ] || die "rendered conduwuit.toml still missing at ${RENDERED}"
 
-say "deploying rendered conduwuit.toml into the userland (/etc/conduwuit/conduwuit.toml)"
-in_debian 'mkdir -p /etc/conduwuit'
-proot-distro login debian -- bash -lc 'cat > /etc/conduwuit/conduwuit.toml' < "${RENDERED}" \
+say "deploying rendered conduwuit.toml into the userland (${MATRIX_TOML})"
+registration="$(registration_state || true)"
+REG_LINE=""
+if [ "${registration}" = "open" ]; then
+  REG_LINE="$(matrix_config | grep -E '^[[:space:]]*registration_token[[:space:]]*=' | head -1 || true)"
+fi
+export REG_LINE
+with_registration "${registration:-closed}" < "${RENDERED}" | deploy_matrix_config \
   || die "failed to copy conduwuit.toml into the userland"
+unset REG_LINE
 
-ok "Matrix homeserver installed (registration stays closed; mint invite tokens from the admin)"
+ok "Matrix homeserver installed (registration: ${registration:-closed})"

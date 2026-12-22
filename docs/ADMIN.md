@@ -91,8 +91,9 @@ audit-logged (timestamp + IP + user-agent) to `${DATA_DIR}/logs/admin-audit.log`
 - **Rotate admin password** mints a new panel password, shown once.
 - **Close registration** stops new accounts on the chat server and restarts it. The
   registration token and open invites stop working; rotating the token opens it again.
-- **Rotate registration token** mints a new Matrix invite token and restarts the
-  homeserver. (Rotating a *Matrix admin user's* password is a future addition.)
+- **Rotate registration token** mints a new Matrix invite token, opens registration
+  for whoever has it and restarts the homeserver. (Rotating a *Matrix admin user's*
+  password is a future addition.)
 
 ## App catalog / module manager (optional)
 

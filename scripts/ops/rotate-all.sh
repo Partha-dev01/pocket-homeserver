@@ -5,7 +5,8 @@
 #
 # Always rotates:
 #   * the web admin panel password   (ops/rotate-admin-password.sh)
-#   * the Matrix registration token   (ops/rotate-registration-token.sh)
+#   * the Matrix registration token   (ops/rotate-registration-token.sh), if
+#     registration is open — a closed one stays closed
 # Additionally, when their subsystem is enabled (otherwise skipped):
 #   * the auth-gateway RS256 OIDC key (ops/rotate-authgw-rs.sh new)  — ENABLE_AUTH_GATEWAY
 #   * the Matrix admin-bot token       (ops/rotate-adminbot-token.sh) — ENABLE_ADMINBOT
@@ -54,7 +55,7 @@ say "=== rotate-all begin ==="
 
 # ── Always-available rotations ────────────────────────────────────────────────
 run_step "admin panel password"  -- bash "${OPS}/rotate-admin-password.sh"
-run_step "registration token"    -- bash "${OPS}/rotate-registration-token.sh"
+run_step "registration token"    -- bash "${OPS}/rotate-registration-token.sh" --if-open
 
 # ── Conditional rotations (each self-gates + fails soft when disabled) ────────
 # Both helpers no-op cleanly (exit 0) when their subsystem is not enabled, so we

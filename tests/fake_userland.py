@@ -2,7 +2,8 @@
 
 A copy of the repo with its own .env and versions.env, and a `proot-distro` stub
 that runs one-off commands for real, with /opt, /etc and /var mapped into a
-temporary directory. Supervised services become FAKE_SERVICE (default: sleep).
+temporary directory. Supervised services become FAKE_SERVICE (default: sleep),
+which finds the real command in FAKE_CMD.
 The stub logs its arguments, so a test can check that no secret is among them.
 """
 import os
@@ -35,7 +36,7 @@ case "$1 $2" in
   "env "*)    case " $* " in *" bash -lc "*) while [ "${args[0]}" != bash ]; do [ "${args[0]}" = env ] || export "${args[0]}"; args=("${args[@]:1}"); done
                 exec bash -c "${args[@]:2}" ;; esac ;;
 esac
-exec bash -c "$FAKE_SERVICE"
+FAKE_CMD="$*" exec bash -c "$FAKE_SERVICE"
 """
 
 
@@ -73,6 +74,11 @@ class Userland:
         (self.bin / name).write_text(text)
         (self.bin / name).chmod(0o755)
 
+    def log_argv_of(self, *names):
+        """Add these programs' arguments to the log too."""
+        for name in names:
+            self.stub(name, f'#!/bin/bash\nprintf "%s\\n" "{name} $*" >> "$FAKE_ARGV"\nexec {shutil.which(name)} "$@"\n')
+
     def run(self, script, *args, stdin="", timeout=60, **env):
         return subprocess.run(["bash", str(self.repo / "scripts" / script), *args], env={**self.env, **env}, input=stdin,
                               capture_output=True, text=True, timeout=timeout)
@@ -87,3 +93,5 @@ class Userland:
     def stop_all(self):
         for pidfile in self.state.glob("*.pid"):
             self.lib(f"unsupervise {pidfile.stem}")
+        # A service that was only just started may not have written its pidfile yet.
+        subprocess.run(["pkill", "-KILL", "-f", str(self.tmp)])

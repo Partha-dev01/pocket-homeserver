@@ -51,11 +51,11 @@ bash scripts/ops/restore-app.sh vaultwarden --confirm=RESTORE-APP   # restore
 | Script | Rotates | Requires |
 | --- | --- | --- |
 | `rotate-admin-password.sh` | web admin panel login password | always |
-| `rotate-registration-token.sh` | Matrix shared registration token | always |
+| `rotate-registration-token.sh` | Matrix shared registration token; **opens** registration (`close-registration.sh` closes it) | always |
 | `rotate-tunnel-token.sh` | Cloudflare Tunnel token (`CF_TUNNEL_TOKEN`) | manual CF-dashboard step first |
 | `rotate-authgw-rs.sh` | auth-gateway RS256 OIDC signing key (kid-overlap) | `ENABLE_AUTH_GATEWAY=true` |
 | `rotate-adminbot-token.sh` | optional Matrix admin-bot access token | `ENABLE_ADMINBOT=true` |
-| `rotate-all.sh` | the first two always + the auth-gw/admin-bot ones when enabled | — |
+| `rotate-all.sh` | the admin password, the registration token if registration is open, + the auth-gw/admin-bot ones when enabled | — |
 
 ### Tunnel token — `rotate-tunnel-token.sh`
 

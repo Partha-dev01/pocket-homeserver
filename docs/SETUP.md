@@ -209,10 +209,23 @@ Then open `https://chat.${DOMAIN}`, choose to create an account on your server,
 and supply that token when prompted. **The first account you create becomes the
 server admin.**
 
-> **Heads-up:** re-running `./scripts/install.sh` re-renders the homeserver config
-> and **re-closes** registration. If you need to add more accounts later, just run
-> `scripts/ops/rotate-registration-token.sh` again to mint a new token and reopen
-> signup. See [ADMIN.md](ADMIN.md) for managing the token from the panel.
+**Close registration again** when the accounts you want exist. Until then, anyone
+who gets hold of the token can create one:
+
+```bash
+bash scripts/ops/close-registration.sh
+```
+
+(Menu: **Rotate credentials** → *Close Matrix registration*.) It restarts the
+homeserver and checks that new accounts are refused.
+
+> **Heads-up:** re-running `./scripts/install.sh`, with or without `--force`, keeps
+> registration as it is and reminds you while it is open. Up to v1.1.0 this page
+> said a re-run closes it. It did not: if you opened it back then, close it now.
+
+To add accounts later, run `scripts/ops/rotate-registration-token.sh` again. It
+mints a new token and reopens signup. See [ADMIN.md](ADMIN.md) for managing the
+token from the panel.
 
 ## 9. Enable the apps you want
 

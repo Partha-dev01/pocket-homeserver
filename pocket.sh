@@ -158,7 +158,7 @@ rotate_menu() {
     screen; banner
     printf '  Rotate credentials\n\n'
     printf '   1) Admin-panel password\n'
-    printf '   2) Matrix registration token        (brief chat restart)\n'
+    printf '   2) Matrix registration token        (opens sign-up; brief chat restart)\n'
     printf '   3) Cloudflare Tunnel token           (paste a freshly-minted token)\n'
     printf '   4) Rotate ALL of the above at once\n'
     if [ "${ENABLE_AUTH_GATEWAY:-false}" = "true" ]; then
@@ -167,12 +167,13 @@ rotate_menu() {
     if [ "${ENABLE_ADMINBOT:-false}" = "true" ]; then
       printf '   6) Admin-bot access token\n'
     fi
+    printf '   7) Close Matrix registration        (no new accounts; brief chat restart)\n'
     printf '    b) back\n\n'
     local c=""; read -r -p "  Choose: " c || c=""
     case "$c" in
       b|B|"") return ;;
       1) run_action bash "$POCKET_ROOT/scripts/ops/rotate-admin-password.sh" ;;
-      2) confirm "Rotate the registration token (invalidates the current one)?" && \
+      2) confirm "Make a new registration token and open sign-up for whoever has it?" && \
            run_action bash "$POCKET_ROOT/scripts/ops/rotate-registration-token.sh" ;;
       3) run_action bash "$POCKET_ROOT/scripts/ops/rotate-tunnel-token.sh" ;;
       4) confirm "Rotate every available credential now?" && \
@@ -187,6 +188,7 @@ rotate_menu() {
       6) if [ "${ENABLE_ADMINBOT:-false}" = "true" ]; then
            run_action bash "$POCKET_ROOT/scripts/ops/rotate-adminbot-token.sh"
          else warn "not a valid choice: $c"; pause; fi ;;
+      7) run_action bash "$POCKET_ROOT/scripts/ops/close-registration.sh" ;;
       *) warn "not a valid choice: $c"; pause ;;
     esac
   done

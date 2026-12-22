@@ -23,6 +23,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/lib/common.sh"
+. "$HERE/lib/registration.sh"
 
 CHECK=0 STATUS=0 FORCE=0 RESET=0
 case "${1:-}" in
@@ -211,6 +212,11 @@ if [ "$CHECK" -eq 0 ] && [ "${ENABLE_BOOTSTRAP:-false}" = "true" ] && [ -f "$HER
 fi
 
 ok "install plan complete (check=$CHECK force=$FORCE)"
+# A re-run leaves registration as you set it, so say so while it is open.
+if [ "$CHECK" -eq 0 ] && [ "$(registration_state 2>/dev/null || true)" = "open" ]; then
+  warn "Matrix registration is OPEN: anyone who has the token can create an account."
+  warn "Close it when your accounts exist: bash scripts/ops/close-registration.sh"
+fi
 # Note: keep this as an `if` (not `cond && cmd`) so the script always exits 0 on a
 # successful run — `--check` must return success for CI's smoke gate.
 if [ "$CHECK" -eq 0 ]; then

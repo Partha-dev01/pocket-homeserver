@@ -63,8 +63,9 @@ panel**.
 
 ### Matrix homeserver
 - `allow_federation = false` — the single most important setting.
-- `allow_registration = false`; account creation is gated by single-use,
-  expiring invite tokens minted by the admin.
+- `allow_registration = false` until you open it with
+  `scripts/ops/rotate-registration-token.sh`. Then anyone who has the token can
+  create an account, until you run `scripts/ops/close-registration.sh`.
 - Closed room directory (no anonymous enumeration).
 - Server-side rate limits on login, registration, upload, and messages.
 - Sensible upload size caps.
@@ -150,7 +151,8 @@ edge blocking are each separately opt-in. See [HONEYPOT.md](HONEYPOT.md).
 If you do nothing else, do these:
 
 1. **`allow_federation = false`.**
-2. **`allow_registration = false`** plus token-gated invites.
+2. **Close Matrix registration** (`scripts/ops/close-registration.sh`) once your
+   accounts exist.
 3. **All listeners on `127.0.0.1`**, all external traffic via the tunnel.
 
 Then:
