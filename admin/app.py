@@ -3202,7 +3202,7 @@ def health_page():
 
     body = f"""
 {_panic_banner()}<div class=box>
-<h2><span class=ico>\U0001FA7A</span> health <span class="health-banner health-{overall_class}">{overall_label}</span></h2>
+<h2><span class=chip>{_ico("pulse")}</span>Health <span class="health-banner health-{overall_class}">{overall_label}</span></h2>
 <p class=small>probed {e(h['ts'])} · auto-refresh every 30s</p>
 <dl class=metrics style="margin-top:.4rem">
 <dt>HTTP probes</dt><dd>{s['http_ok']} / {s['http_total']} ok{f", {s['http_stopped']} stopped by the panic" if s['http_stopped'] else ""}</dd>
@@ -3210,7 +3210,7 @@ def health_page():
 </dl>
 </div>
 <div class=box>
-<h2><span class=ico>\U0001F310</span> HTTP endpoints</h2>
+<h2><span class=chip>{_ico("globe")}</span>HTTP endpoints</h2>
 <p class=small>loopback probes hit <code>http://{e(CADDY_BIND)}:{e(CADDY_PORT)}</code> (Caddy is plain HTTP on-device; TLS terminates at the Cloudflare edge) with the public hostname in the Host header. A direct conduwuit probe verifies the upstream regardless of Caddy. cloudflared reports its own live connections to Cloudflare. Nothing here tests your public addresses from outside.</p>
 <div class=tablewrap><table>
 <thead><tr><th>name</th><th>endpoint</th><th>via</th><th>status</th><th>latency</th><th>error</th></tr></thead>
@@ -3218,7 +3218,7 @@ def health_page():
 </table></div>
 </div>
 <div class=box>
-<h2><span class=ico>⚙️</span> processes</h2>
+<h2><span class=chip>{_ico("gear")}</span>Processes</h2>
 <div class=tablewrap><table>
 <thead><tr><th>service</th><th>pgrep pattern</th><th>state</th></tr></thead>
 <tbody>{proc_rows}</tbody>
@@ -3236,7 +3236,7 @@ def stats_page():
     body = f"""
 <div class=cardgrid>
 <div class=box>
-<h2><span class=ico>\U0001F4F1</span> device</h2>
+<h2><span class=chip>{_ico("phone")}</span>Device</h2>
 <dl class=metrics style="margin-top:.4rem">
 <dt>model</dt><dd>{e(s.get('device','?'))}</dd>
 <dt>Android</dt><dd>{e(s.get('android','?'))}</dd>
@@ -3245,7 +3245,7 @@ def stats_page():
 </dl>
 </div>
 <div class=box>
-<h2><span class=ico>\U0001F9E0</span> CPU</h2>
+<h2><span class=chip>{_ico("gauge")}</span>CPU</h2>
 <dl class=metrics style="margin-top:.4rem">
 <dt>model</dt><dd>{e(s.get('cpu_model','?'))}</dd>
 <dt>cores</dt><dd>{s.get('cpu_cores','?')}</dd>
@@ -3254,11 +3254,7 @@ def stats_page():
 </dl>
 </div>
 <div class=box>
-<h2><span class=ico>\U0001F3AE</span> GPU</h2>
-<p style="margin-top:.4rem">{e(s.get('gpu_note','?'))}</p>
-</div>
-<div class=box>
-<h2><span class=ico>\U0001F4BE</span> memory</h2>
+<h2><span class=chip>{_ico("memory")}</span>Memory</h2>
 <dl class=metrics style="margin-top:.4rem">
 <dt>RAM</dt><dd>{human_bytes(s.get('mem_used',0))} / {human_bytes(s.get('mem_total',0))} ({s.get('mem_pct',0)}%){_bar(s.get('mem_pct',0))}</dd>
 <dt>swap</dt><dd>{human_bytes(s.get('swap_used',0))} / {human_bytes(s.get('swap_total',0))}</dd>
@@ -3266,13 +3262,13 @@ def stats_page():
 </div>
 </div>
 <div class=box>
-<h2><span class=ico>\U0001F321️</span> thermal zones</h2>
+<h2><span class=chip>{_ico("heat")}</span>Thermal zones</h2>
 <div class=tablewrap><table><thead><tr><th>zone</th><th>temp</th></tr></thead>
 <tbody>{''.join(f'<tr><td>{e(z["zone"])}</td><td>{z["temp"]:.1f}°C</td></tr>' for z in s.get('thermal', []))}</tbody>
 </table></div>
 </div>
 <div class=box>
-<h2><span class=ico>\U0001F4E1</span> network interfaces{' <span class=small>(via Shizuku)</span>' if s.get('net_source') == 'rish' else ''}</h2>
+<h2><span class=chip>{_ico("network")}</span>Network interfaces{' <span class=small>(via Shizuku)</span>' if s.get('net_source') == 'rish' else ''}</h2>
 <div class=tablewrap><table><thead><tr><th>interface</th><th>rx</th><th>tx</th><th>rate</th></tr></thead>
 <tbody>{('<tr><td colspan=4 class=small>restricted — the OS blocks /proc/net/dev for this app. Install Shizuku + its rish bridge to read it as shell uid (optional; see docs/ADMIN.md).</td></tr>' if s.get('net') is None else ''.join(f'<tr><td class=mono>{e(n["iface"])}</td><td>{human_bytes(n["rx"])}</td><td>{human_bytes(n["tx"])}</td><td class=small>{(human_bytes(n["rate_rx"])+"/s↓ "+human_bytes(n["rate_tx"])+"/s↑") if n.get("rate_rx") is not None else "—"}</td></tr>' for n in (s.get('net') or [])))}</tbody>
 </table></div>
@@ -3529,7 +3525,7 @@ def backups():
     table = "\n".join(rows_html) or '<tr><td colspan=5>no backups yet</td></tr>'
     body = f"""
 <div class=box>
-<h2><span class=ico>\U0001F5C4️</span> backups</h2>
+<h2><span class=chip>{_ico("archive")}</span>Backups</h2>
 <div class=tablewrap><table>
 <thead><tr><th>bucket</th><th>file</th><th>size</th><th>age</th><th>actions</th></tr></thead>
 <tbody>{table}</tbody>
@@ -3537,7 +3533,7 @@ def backups():
 <p class=small>Stored under <code>{e(BACKUP_DIR)}</code>. Copy them off-device for real durability. Retention keeps the newest few per bucket when <em>prune old</em> runs (see docs/BACKUPS.md).</p>
 </div>
 <div class=box>
-<h2><span class=ico>▶️</span> trigger backup</h2>
+<h2><span class=chip>{_ico("restart")}</span>Trigger backup</h2>
 {action_btn("full-backup", "FULL backup (whole userland rootfs)", "primary")}
 <p class=small><strong>full-backup</strong> tars the entire Debian rootfs (~1 GB) and runs in the background — new files appear above as it finishes. The homeserver stops briefly during the tar.</p>
 <hr>
@@ -3698,14 +3694,14 @@ def tokens_page():
 """
     body = f"""
 <div class=box>
-<h2>registration token (shared invite code)</h2>
+<h2>Registration token (shared invite code)</h2>
 <pre>{e(reg_display)}</pre>
 {msg_html}
 {action_html}
 <p class=small>Distribute privately to invited users; never post it publicly. Rotate it from the <a href="/danger">danger zone</a> if it leaks.</p>
 </div>
 <div class=box>
-<h2>admin user</h2>
+<h2>Admin user</h2>
 <ul>
 <li>Panel login user: <code>{e(ADMIN_USER)}</code></li>
 <li>Rotate the panel password from the <a href="/danger">danger zone</a>.</li>
@@ -3729,7 +3725,7 @@ def logs_index():
     table = "\n".join(rows) or '<tr><td colspan=2>no logs</td></tr>'
     body = f"""
 <div class=box>
-<h2>service logs</h2>
+<h2>Service logs</h2>
 <table><tr><th>service</th><th>size</th></tr>{table}</table>
 <p class=small>view shows the last 200 lines. Logs live under <code>{e(LOGS)}</code>.</p>
 </div>"""
@@ -3768,7 +3764,7 @@ def logs_view(name):
             f'<code>{e(grep)}</code>' if grep else f' · {total} lines')
     body = f"""
 <div class=box>
-<h2>log: {e(name)}</h2>
+<h2>Log: {e(name)}</h2>
 <form method=get action="/logs/{e(name)}" class=block>
   <input type=text name=grep value="{e(grep)}" placeholder="filter (substring, case-insensitive)" autocomplete=off>
   <input type=text name=n value="{n}" inputmode=numeric pattern="[0-9]*" style="min-width:5rem" title="lines to show (20–2000)">
@@ -4071,7 +4067,7 @@ def _site_card_html(name, site):
 
     return f"""
 <div class=box>
-<h2><span class=ico>\U0001F310</span> {e(name)}
+<h2><span class=chip>{_ico("globe")}</span>{e(name)}
 <span class=pill data-site-health="{e(name)}">checking…</span></h2>
 <p class=small><a href="{e(url)}" target=_blank rel=noopener>{e(url)}</a></p>
 <p class=small>release {e(active) or '—'} &middot; {n_rel} release{'s' if n_rel != 1 else ''}
@@ -4245,7 +4241,7 @@ def sites_page():
     csrf = e(new_csrf())
     body = f"""
 <div class=box>
-<h2><span class=ico>\U0001F680</span> deploy a new site</h2>
+<h2><span class=chip>{_ico("share")}</span>Deploy a new site</h2>
 <p class=small>Drop a .zip with <code>index.html</code> at its root (or use the CLI with
 <code>--build hugo|node</code> for a source deploy — see docs/SITES.md). Max
 {SITES_MAX_UPLOAD_MB} MB. Re-enter your admin password to confirm — the same
@@ -4265,7 +4261,7 @@ re-auth the app catalog uses.</p>
 <div class=cardgrid>{cards}</div>
 
 <div class=box>
-<h2>maintenance</h2>
+<h2>Maintenance</h2>
 <p class=small>The registry is derived state — if it and the on-disk release tree
 ever disagree, rebuild it from the tree. Reapply the wildcard vhost after changing
 <code>SITES_SPA_MODE</code> in <code>.env</code>.</p>
@@ -4523,7 +4519,7 @@ def sites_webhook_admin(name):
     csrf = e(new_csrf())
     body = f"""
 <div class=box>
-<h2><span class=ico>\U0001F517</span> git-push-to-deploy — {e(name)}</h2>
+<h2><span class=chip>{_ico("plug")}</span>Git-push-to-deploy — {e(name)}</h2>
 <p class=small>Webhook secret: {'<strong>configured</strong>' if has_secret else '<em>not configured yet</em>'}.</p>
 {_site_webhook_setup_html(name, webhook_url, provisioned=has_secret)}
 <form method=post>
@@ -4818,7 +4814,7 @@ def sites_forms_inbox(name):
         nav += f'<a href="?page={page + 1}{"&spam=1" if include_spam else ""}">older &rarr;</a>'
     body = f"""
 <div class=box>
-<h2><span class=ico>\U0001F4E8</span> forms — {e(name)}</h2>
+<h2><span class=chip>{_ico("mail")}</span>Forms — {e(name)}</h2>
 <p class=small>{total} submission(s){' incl. spam' if include_spam else ''} &middot; {spam_link} &middot; retention {SITES_FORMS_RETENTION_DAYS}d &middot; stored fields + a /24 (v4) / /48 (v6) truncated IP only — never the full address</p>
 <form method=post action="/sites/{e(name)}/forms/delete">
 <input type=hidden name=_csrf value="{csrf}">
@@ -4910,7 +4906,7 @@ def sites_analytics(name):
                   if agg.get("truncated") else "")
     body = f"""
 <div class=box>
-<h2><span class=ico>\U0001F4C8</span> analytics — {e(name)}</h2>
+<h2><span class=chip>{_ico("chart")}</span>Analytics — {e(name)}</h2>
 <p class=small>window: newest rotated logs within {SITES_ANALYTICS_RETENTION_DAYS} days — history depends on
 how much log-rotation headroom your traffic has used (rotation is by SIZE, not calendar), so a busy site
 may hold less than the full window. No client-side JS, no cookies; unique-visitor counts come from a
@@ -5281,7 +5277,7 @@ def metrics_page():
     if not ENABLE.get("metrics"):
         body = """
 <div class=box>
-<h2>metrics</h2>
+<h2>Metrics</h2>
 <p>The metrics sampler is not enabled. Set <code>ENABLE_METRICS=true</code> in
 <code>.env</code> and re-run <code>scripts/install.sh --force</code> (or pick it in
 <code>./setup.sh</code>). It records CPU/memory/disk/temperature/load once a minute
@@ -5293,7 +5289,7 @@ into a tiny capped file the panel charts here. See docs/OBSERVABILITY.md.</p>
     if not samples:
         body = f"""
 <div class=box>
-<h2>metrics</h2>
+<h2>Metrics</h2>
 <p>No samples yet — the sampler may have just started (it writes one sample every
 ~minute to <code>{e(METRICS_LOG)}</code>). Refresh shortly.</p>
 </div>"""
@@ -5328,7 +5324,7 @@ into a tiny capped file the panel charts here. See docs/OBSERVABILITY.md.</p>
     span_h = (last.get("ts", 0) - samples[0].get("ts", 0)) / 3600.0
     body = f"""
 <div class=box>
-<h2><span class=ico>\U0001F4C8</span> 24h service health</h2>
+<h2><span class=chip>{_ico("chart")}</span>24h service health</h2>
 <p class=small>green = all services healthy · red = a service was crash-looping (DEGRADED) · grey = no sample</p>
 {health}
 </div>
@@ -5356,7 +5352,7 @@ def dav_connect_page():
     if not ENABLE.get("radicale"):
         body = """
 <div class=box>
-<h2>calendar &amp; contacts</h2>
+<h2>Calendar &amp; contacts</h2>
 <p>Radicale (CalDAV/CardDAV) is not enabled. Set <code>ENABLE_RADICALE=true</code>
 in <code>.env</code> and re-run <code>scripts/install.sh --force</code> (or pick it
 in <code>./setup.sh</code>). See docs/DAV.md.</p>
@@ -5392,7 +5388,7 @@ in <code>./setup.sh</code>). See docs/DAV.md.</p>
 
     body = f"""
 <div class=box>
-<h2><span class=ico>\U0001F4C5</span> connect a calendar / contacts client</h2>
+<h2><span class=chip>{_ico("calendar")}</span>Connect a calendar / contacts client</h2>
 <p class=small>For DAVx5 (Android), Thunderbird, iOS/macOS Calendar &amp; Contacts.
 The QR and URL carry only the public service address and your username —
 <strong>never your password</strong>. You still type your password in the client.</p>
@@ -5521,7 +5517,7 @@ def users_page():
     if not ENABLE.get("user-admin"):
         body = """
 <div class=box>
-<h2>users</h2>
+<h2>Users</h2>
 <p>Matrix user management is not enabled. Set <code>ENABLE_USER_ADMIN=true</code>
 in <code>.env</code> and re-run <code>scripts/install.sh --force</code> (or pick it
 in <code>./setup.sh</code>). It drives the homeserver's admin command room. See
@@ -5551,7 +5547,7 @@ docs/USERS.md.</p>
 
     body = f"""
 <div class=box>
-<h2><span class=ico>\U0001F465</span> users</h2>
+<h2><span class=chip>{_ico("people")}</span>Users</h2>
 <p class=small>Drives continuwuity's admin command room (<code>#admins:{e(DOMAIN)}</code>).
 Generated passwords appear in that room's history — treat it as sensitive (docs/USERS.md).</p>
 <pre>{list_block}</pre>
@@ -5655,7 +5651,7 @@ def danger_page():
     _hdr = "color:var(--text-dim);text-transform:uppercase;letter-spacing:.06em;font-size:.82rem;margin:1.4rem 0 .5rem"
     body = f"""
 <div class="box danger-zone">
-<h2><span class=ico>⚠️</span> danger zone</h2>
+<h2><span class=chip>{_ico("alert")}</span>Danger zone</h2>
 <p>Every action below uses a <strong>two-page confirmation</strong>: an impact-review page first, then a final-confirm page that requires three independent inputs (typed phrase, the literal word <code>yes</code>, and your admin password). Designed to stop accidental clicks.</p>
 <p class=small>Every attempt is audit-logged with timestamp + IP + UA to <code>{e(AUDIT_LOG)}</code>.</p>
 </div>
@@ -5800,7 +5796,7 @@ def _hp_conn():
 
 
 def _hp_unavailable(msg="honeypot DB module not deployed"):
-    body = (f'<div class=box><h2><span class=ico>🍯</span> honeypot</h2>'
+    body = (f'<div class=box><h2><span class=chip>{_ico("shield")}</span>Honeypot</h2>'
             f'<p class=small>{e(msg)}. The <a href="/honeypot">ledger view</a> '
             f'still works. Deploy <code>cf_actions.py</code> + '
             f'<code>honeypot_db.py</code> to <code>{e(HP_SCRIPTS_DIR)}</code> and '
@@ -6002,7 +5998,7 @@ def honeypot_page():
                    else '<span class="pill down">stopped</span>')
     body = f"""
 <div class=box>
-<h2><span class=ico>🍯</span> honeypot — scanner detection &amp; deception
+<h2><span class=chip>{_ico("shield")}</span>Honeypot — scanner detection &amp; deception
  {status_pill} <span class="pill warn">mode: {e(mode)}</span></h2>
 <div class=statgrid style="margin-top:.7rem">
   <div class="stat accent"><div class=lbl>ledger hits</div><div class=val>{total}</div></div>
@@ -6018,19 +6014,19 @@ Cloudflare ranges + <code>{e(HP_SAFELIST)}</code> are safelisted.
 </div>
 
 <div class=box>
-<h2><span class=ico>🔎</span> breakdown</h2>
+<h2><span class=chip>{_ico("search")}</span>Breakdown</h2>
 <div class=facets>{facets_html}</div>
 {geo_note}
 </div>
 
 <div class=box>
-<h2><span class=ico>🛡️</span> currently actioned <span class=badge>{len(act_ips)} IPs</span></h2>
+<h2><span class=chip>{_ico("shield")}</span>Currently actioned <span class=badge>{len(act_ips)} IPs</span></h2>
 {actioned_html}
 {offenders_html}
 </div>
 
 <div class=box>
-<h2><span class=ico>🛰️</span> recent hits <span class=badge>newest first · last 150</span>
+<h2><span class=chip>{_ico("pulse")}</span>Recent hits <span class=badge>newest first · last 150</span>
  <a href="/honeypot/hits" style="font-size:.8rem;font-weight:400">browse &amp; filter all →</a></h2>
 {table}
 <p class=small style="margin-top:.5rem"><b>Tiers</b> via <code>{e(HP_MODE_FILE)}</code>
@@ -6139,7 +6135,7 @@ def honeypot_hits():
 
         body = f"""
 <div class=box>
-<h2><span class=ico>🍯</span> honeypot hits <span class=badge>{total} match</span>
+<h2><span class=chip>{_ico("shield")}</span>Honeypot hits <span class=badge>{total} match</span>
  <a href="/honeypot" style="font-size:.8rem;font-weight:400">‹ back to overview</a></h2>
 <form method=get action="/honeypot/hits" style="margin:.6rem 0">
   <input name=q value="{e(q)}" placeholder="search ip / path / host / UA / rule"
@@ -6231,7 +6227,7 @@ def honeypot_ip(ip):
                     cf_html = f'<span class=small>CF lookup failed: {e(str(ex))}</span>'
 
         if summ is None and not rows:
-            body = (f'<div class=box><h2><span class=ico>🔎</span> '
+            body = (f'<div class=box><h2><span class=chip>{_ico("search")}</span>'
                     f'<span class=mono>{e(ipn)}</span></h2>'
                     f'<p class=small>No honeypot hits recorded for this IP. '
                     f'<a href="/honeypot/hits">‹ back to hits</a></p></div>')
@@ -6277,7 +6273,7 @@ def honeypot_ip(ip):
         cur_esc = e(str(summ.get("escalation") or "") if summ else "")
         actions_box = f"""
 <div class=box>
-<h2><span class=ico>🛡️</span> operator actions
+<h2><span class=chip>{_ico("shield")}</span>Operator actions
  <span class=small style="font-weight:400">defensive · your own edge{safel}</span></h2>
 <p class=small>Each action opens a confirm flow (typed phrase + <code>yes</code> +
 password) and is written to the audit log. No traffic is ever sent to this host.</p>
@@ -6308,7 +6304,7 @@ password) and is written to the audit log. No traffic is ever sent to this host.
             f'<a class=btn href="https://www.virustotal.com/gui/ip-address/{e(ipn)}" target=_blank rel=noopener>VirusTotal ↗</a>')
         enrich_box = f"""
 <div class=box>
-<h2><span class=ico>🔬</span> enrichment
+<h2><span class=chip>{_ico("search")}</span>Enrichment
  <span class=small style="font-weight:400">passive only</span></h2>
 <p class=small><b>registry (RDAP):</b>
  <a href="/honeypot/rdap/{e(ipn)}">look up network owner + abuse contact →</a></p>
@@ -6323,7 +6319,7 @@ source host.</p>
 </div>"""
         body = f"""
 <div class=box>
-<h2><span class=ico>🔎</span> <span class=mono>{e(ipn)}</span> {_hp_action_pill(actioned)}
+<h2><span class=chip>{_ico("search")}</span><span class=mono>{e(ipn)}</span> {_hp_action_pill(actioned)}
  <a href="/honeypot/hits" style="font-size:.8rem;font-weight:400">‹ all hits</a></h2>
 <div class=statgrid style="margin-top:.7rem">
   <div class="stat accent"><div class=lbl>total hits</div><div class=val>{total_hits}</div></div>
@@ -6342,7 +6338,7 @@ source host.</p>
 {actions_box}
 {enrich_box}
 <div class=box>
-<h2><span class=ico>🛰️</span> hits <span class=badge>{total} · newest first</span></h2>
+<h2><span class=chip>{_ico("pulse")}</span>Hits <span class=badge>{total} · newest first</span></h2>
 {table}
 </div>
 """
@@ -6387,7 +6383,7 @@ def honeypot_lookup(ip):
                 geo_line += " · ⚠ hosting/DC"
     body = f"""
 <div class=box>
-<h2><span class=ico>🛰️</span> passive lookup · <span class=mono>{e(ipn)}</span>
+<h2><span class=chip>{_ico("pulse")}</span>Passive lookup · <span class=mono>{e(ipn)}</span>
  <a href="/honeypot/ip/{e(ipn)}" style="font-size:.8rem;font-weight:400">‹ back</a></h2>
 <p class=small style="margin-top:.5rem">Passive identification only — a single reverse-DNS PTR
 and the offline geo already collected in our own logs. No active scanning, probing, or
@@ -6785,7 +6781,7 @@ def honeypot_rdap(ip):
                 f'Registries rate-limit; try again shortly.</p>')
     body = f"""
 <div class=box>
-<h2><span class=ico>🏛️</span> RDAP · <span class=mono>{e(ipn)}</span>
+<h2><span class=chip>{_ico("globe")}</span>RDAP · <span class=mono>{e(ipn)}</span>
  <a href="/honeypot/ip/{e(ipn)}" style="font-size:.8rem;font-weight:400">‹ back</a></h2>
 <p class=small style="margin-top:.4rem">Passive registry lookup — this queries the
 regional internet registry (RIR), NOT the source host. It identifies the network
@@ -6854,7 +6850,7 @@ Thank you,
 """
     body = f"""
 <div class=box>
-<h2><span class=ico>✉️</span> abuse-report draft · <span class=mono>{e(ipn)}</span>
+<h2><span class=chip>{_ico("mail")}</span>Abuse-report draft · <span class=mono>{e(ipn)}</span>
  <a href="/honeypot/ip/{e(ipn)}" style="font-size:.8rem;font-weight:400">‹ back</a></h2>
 <p class=small style="margin-top:.4rem">A pre-filled draft built from your own logs
 (+ the RDAP abuse contact, if found). Review, then send it yourself to the network's
