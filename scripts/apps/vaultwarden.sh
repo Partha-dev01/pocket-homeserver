@@ -71,11 +71,11 @@ in_debian() { proot-distro login debian -- bash -lc "$1"; }
 # To upgrade: pull the new <ver>-alpine image, read its linux/arm64 manifest
 # digest, extract + sha256 the new binary, note the new web-vault version, and
 # bump ALL FOUR together. Do NOT invent a hash.
-VAULTWARDEN_TAG="${VAULTWARDEN_TAG:-1.36.0-alpine}"
+VAULTWARDEN_TAG="${VAULTWARDEN_TAG:-1.38.0-alpine}"
 VAULTWARDEN_REPO="${VAULTWARDEN_REPO:-vaultwarden/server}"
-VAULTWARDEN_MANIFEST_ARM64="${VAULTWARDEN_MANIFEST_ARM64:-sha256:a925c18b92e794fb199026003e9c22e4fa0e5d44cf53abc98dc15eb91e1ba2a4}"
-VAULTWARDEN_BIN_SHA256="${VAULTWARDEN_BIN_SHA256:-dfdf0b37bc6289cbd0fc082aa79451173b12256d396fb953137a3b857755bcbe}"
-VAULTWARDEN_WEBVAULT_VERSION="${VAULTWARDEN_WEBVAULT_VERSION:-2026.4.1}"
+VAULTWARDEN_MANIFEST_ARM64="${VAULTWARDEN_MANIFEST_ARM64:-sha256:ea623221a2db8f5c772a6e167a92bebe0e92c26d42ee045686807f368adee52f}"
+VAULTWARDEN_BIN_SHA256="${VAULTWARDEN_BIN_SHA256:-9193c881fb6aa4e883b89627278cd1ebfe79889917d82bab018c2d6eaf1cd362}"
+VAULTWARDEN_WEBVAULT_VERSION="${VAULTWARDEN_WEBVAULT_VERSION:-2026.11.5}"
 
 # ── Service coordinates ──────────────────────────────────────────────────────
 VW_PORT="${VAULTWARDEN_PORT:-9122}"             # loopback bind; only Caddy reaches it
