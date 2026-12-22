@@ -353,7 +353,8 @@ ok "php-fpm binary: ${SM_FPM_BIN}"
 SM_PHP_BIN="$(in_debian 'command -v php8.4 || command -v php8.3 || command -v php8.2 || command -v php8.1 || command -v php' 2>/dev/null | tr -d '\r')"
 
 # ── 2. Fetch the pinned source + extract (preserving the data dir on upgrade) ─
-if in_debian "[ -f '${SM_WEBROOT}/snappymail/v/${SM_VER}/include.php' ]"; then
+# index.php names the version that runs. After an upgrade both versions' code is there.
+if in_debian "[ -f '${SM_WEBROOT}/snappymail/v/${SM_VER}/include.php' ] && grep -qF \"'${SM_VER}'\" '${SM_WEBROOT}/index.php'"; then
   ok "SnappyMail ${SM_VER} already extracted at ${SM_WEBROOT}"
 else
   say "downloading + sha256-verifying + extracting SnappyMail ${SM_VER}"
@@ -367,7 +368,7 @@ else
     echo '${SM_SHA256}  sm.tar.gz' | sha256sum -c -
     tar -xzf sm.tar.gz -C '${SM_WEBROOT}'
     rm -f sm.tar.gz
-  " 2>&1 | grep -v 'proot warning' \
+  " 2>&1 | { grep -v 'proot warning' || true; } \
     || die "SnappyMail download/verify/extract failed (bad URL, or sha256 mismatch vs ${SM_SHA256})"
   ok "SnappyMail ${SM_VER} extracted to ${SM_WEBROOT}"
 fi
@@ -477,7 +478,7 @@ for a,b in [(r'default_domain = \"[^\"]*\"','default_domain = \"${MAIL_HOST}\"')
     s=re.sub(a,b,s,count=1)
 open(p,'w').write(s)
 print('application.ini: default_domain + admin panel set')
-PY" 2>&1 | grep -v 'proot warning' || warn "application.ini domain patch reported an issue — inspect ${SM_DDEF}/configs/application.ini"
+PY" 2>&1 | { grep -v 'proot warning' || true; } || warn "application.ini domain patch reported an issue — inspect ${SM_DDEF}/configs/application.ini"
   in_debian_data "rm -rf '${SM_DDEF}/cache/'* 2>/dev/null; true"
   ok "domain pinned to ${MAIL_HOST}; public providers removed"
 fi

@@ -139,7 +139,7 @@ else
     # Copy app CODE (NOT data/ — preserve the SQLite DB + feeds on upgrade).
     cp -a \"\$SRC\"/. '${FR_DIR}/'
     rm -rf /opt/freshrss-stage
-  " 2>&1 | grep -v 'proot warning' \
+  " 2>&1 | { grep -v 'proot warning' || true; } \
     || die "FreshRSS download/verify/extract failed (bad URL, or sha256 mismatch vs ${FRESHRSS_SHA256} — see the FRESHRSS_SHA256 note if GitHub re-archived the tag)"
   ok "FreshRSS ${FRESHRSS_VERSION} extracted to ${FR_DIR}"
 fi
@@ -211,7 +211,7 @@ proot-distro login debian \
         --title 'FreshRSS' \
         --db-type sqlite
     fi
-  " 2>&1 | grep -v 'proot warning' || die "FreshRSS do-install failed (see output above)"
+  " 2>&1 | { grep -v 'proot warning' || true; } || die "FreshRSS do-install failed (see output above)"
 ok "FreshRSS installed (SQLite under ${FR_DATA_HOST})"
 
 # Create the initial admin from .env (idempotent). cli/create-user.php errors if
@@ -232,7 +232,7 @@ printf '%s\n' "${ADMIN_PASSWORD}" | proot-distro login debian \
     else
       php cli/create-user.php --user '${ADMIN_USER:-admin}' --password \"\$pw\" --language en
     fi
-  " 2>&1 | grep -v 'proot warning' || die "FreshRSS admin user creation failed (see output above)"
+  " 2>&1 | { grep -v 'proot warning' || true; } || die "FreshRSS admin user creation failed (see output above)"
 ok "initial admin user '${ADMIN_USER:-admin}' present (password from .env ADMIN_PASSWORD)"
 
 # ── 6. Harden config.php: native form login + disable open registration ──────
@@ -254,7 +254,7 @@ proot-distro login debian \
     \$c[\"unsafe_autologin_enabled\"] = false;
     file_put_contents(\$p, \"<?php\n return \" . var_export(\$c, true) . \";\n\");
     echo \"config.php patched\n\";
-  '" 2>&1 | grep -v 'proot warning' || die "config.php patch failed"
+  '" 2>&1 | { grep -v 'proot warning' || true; } || die "config.php patch failed"
 
 # Permissions: FreshRSS ships cli/access-permissions.sh; the php-fpm user (root in
 # this single-user proot) must be able to write the data dir. Harden config.php.

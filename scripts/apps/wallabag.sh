@@ -150,13 +150,18 @@ else
     mkdir -p '${WB_DIR}' /opt/wallabag-stage
     cd /opt/wallabag-stage
     tar -xzf -
-    SRC=\$(find /opt/wallabag-stage -maxdepth 1 -type d -name 'wallabag-*' | head -1)
+    SRC=\$(find /opt/wallabag-stage -mindepth 1 -maxdepth 1 -type d -name 'wallabag-*' | head -1)
     [ -n \"\$SRC\" ] || { echo 'extract: no wallabag-* dir found'; exit 1; }
     # Copy app CODE; do NOT touch ${WB_DIR}/data (preserve the SQLite DB on upgrade).
-    rsync -a --delete --exclude '/data' \"\$SRC\"/ '${WB_DIR}/' 2>/dev/null || cp -a \"\$SRC\"/. '${WB_DIR}/'
+    # Old code has to go: upstream asks for that, and rsync is not always there.
+    rsync -a --delete --exclude '/data' \"\$SRC\"/ '${WB_DIR}/' 2>/dev/null || {
+      find '${WB_DIR}' -mindepth 1 -maxdepth 1 ! -name data -exec rm -rf {} +
+      rm -rf \"\$SRC/data\"
+      cp -a \"\$SRC\"/. '${WB_DIR}/'
+    }
     rm -rf /opt/wallabag-stage
     printf '%s\n' '${WALLABAG_VERSION}' > '${VERSION_STAMP}'
-  " < "${WALLABAG_LOCAL}" 2>&1 | grep -v 'proot warning' \
+  " < "${WALLABAG_LOCAL}" 2>&1 | { grep -v 'proot warning' || true; } \
     || die "Wallabag extract failed"
   ok "Wallabag ${WALLABAG_VERSION} code extracted to ${WB_DIR}"
   fresh_extract=1
@@ -208,7 +213,7 @@ printf '%s' "${WB_SECRET}" | proot-distro login debian \
        \$d[\"parameters\"][\"secret\"]             = \$secret;
        file_put_contents(\$f, \\Symfony\\Component\\Yaml\\Yaml::dump(\$d, 4));
        echo \"parameters.yml patched\n\";
-     '" 2>&1 | grep -v 'proot warning' || die "parameters.yml patch failed"
+     '" 2>&1 | { grep -v 'proot warning' || true; } || die "parameters.yml patch failed"
 
 # ── 6. Install (fresh) or migrate (upgrade) ──────────────────────────────────
 if [ "${db_existed}" -eq 0 ]; then
@@ -221,7 +226,7 @@ if [ "${db_existed}" -eq 0 ]; then
       mkdir -p data/db
       # Non-interactive install: builds the schema + a default 'wallabag' admin.
       php bin/console wallabag:install --no-interaction --env=prod
-    " 2>&1 | grep -v 'proot warning' || die "wallabag:install failed (see output above)"
+    " 2>&1 | { grep -v 'proot warning' || true; } || die "wallabag:install failed (see output above)"
 
   # Seed the real admin OFF-ARGV: the password is fed on STDIN (FOSUserBundle's
   # create/change-password prompt reads it from the input stream when the password
@@ -234,17 +239,17 @@ if [ "${db_existed}" -eq 0 ]; then
     printf '%s\n' "${ADMIN_PASSWORD}" | proot-distro login debian \
       --bind "${DB_BACKING}:${DB_MOUNT}" \
       -- bash -lc "cd '${WB_DIR}' && php bin/console fos:user:change-password wallabag --env=prod" \
-      2>&1 | grep -v 'proot warning' || die "setting the wallabag admin password failed"
+      2>&1 | { grep -v 'proot warning' || true; } || die "setting the wallabag admin password failed"
   else
     printf '%s\n' "${ADMIN_PASSWORD}" | proot-distro login debian \
       --bind "${DB_BACKING}:${DB_MOUNT}" \
       -- bash -lc "cd '${WB_DIR}' && php bin/console fos:user:create '${WB_ADMIN_USER}' '${WB_ADMIN_EMAIL}' --super-admin --env=prod" \
-      2>&1 | grep -v 'proot warning' || die "creating the Wallabag super-admin failed"
+      2>&1 | { grep -v 'proot warning' || true; } || die "creating the Wallabag super-admin failed"
     # Kill the default account's well-known credential.
     proot-distro login debian \
       --bind "${DB_BACKING}:${DB_MOUNT}" \
       -- bash -lc "cd '${WB_DIR}' && php bin/console fos:user:deactivate wallabag --env=prod" \
-      2>&1 | grep -v 'proot warning' || warn "could not deactivate the default 'wallabag' account — do it manually (fos:user:deactivate wallabag)"
+      2>&1 | { grep -v 'proot warning' || true; } || warn "could not deactivate the default 'wallabag' account — do it manually (fos:user:deactivate wallabag)"
   fi
   ok "Wallabag installed + admin '${WB_ADMIN_USER}' seeded (password from .env ADMIN_PASSWORD — change after first login)"
 else
@@ -259,7 +264,7 @@ else
   proot-distro login debian \
     --bind "${DB_BACKING}:${DB_MOUNT}" \
     -- bash -lc "cd '${WB_DIR}' && php bin/console doctrine:migrations:migrate --no-interaction --env=prod" \
-    2>&1 | grep -v 'proot warning' || die "doctrine migration failed — restore ${DB_BACKING}/db/wallabag.sqlite.bak-${ts} and investigate before retrying"
+    2>&1 | { grep -v 'proot warning' || true; } || die "doctrine migration failed — restore ${DB_BACKING}/db/wallabag.sqlite.bak-${ts} and investigate before retrying"
   ok "Wallabag DB migrated"
 fi
 
@@ -270,7 +275,7 @@ say "clearing + warming the Symfony prod cache"
 proot-distro login debian \
   --bind "${DB_BACKING}:${DB_MOUNT}" \
   -- bash -lc "cd '${WB_DIR}' && php bin/console cache:clear --env=prod --no-debug" \
-  2>&1 | grep -v 'proot warning' || die "cache:clear failed (Wallabag would 500 with a stale prod cache)"
+  2>&1 | { grep -v 'proot warning' || true; } || die "cache:clear failed (Wallabag would 500 with a stale prod cache)"
 # Tighten DB perms (defence in depth).
 chmod 600 "${SQLITE_HOST}" 2>/dev/null || true
 

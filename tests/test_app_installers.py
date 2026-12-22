@@ -6,6 +6,7 @@ temporary directory. PHP, php-fpm and Caddy are stand-ins. The php-fpm one opens
 whatever its pool file says, so the tests see what another app would see.
 """
 import hashlib
+import io
 import json
 import os
 import re
@@ -14,6 +15,7 @@ import signal
 import socket
 import stat
 import subprocess
+import tarfile
 import time
 import urllib.request
 from pathlib import Path
@@ -36,7 +38,7 @@ binds = [args[i + 1].rsplit(":", 1) for i, a in enumerate(args[:cut]) if a == "-
 def inside(text):
     for host, target in binds:
         text = text.replace(target, host)
-    return re.sub(r"(?<![\w./-])/(opt|etc|run)/", root + r"/\1/", text)
+    return re.sub(r"(?<![\w./-])/(opt|etc|run)(?=[/\s])", root + r"/\1", text)
 with open(root + "/argv.log", "a") as f:
     f.write(repr(args) + "\n")
 os.environ["FAKE_STATE"] = dict(b[::-1] for b in binds).get("/opt/maddy/state", root + "/opt/maddy/state")
@@ -68,14 +70,14 @@ else:
     s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind((host, int(port)))
 s.listen(); signal.pause()
 """
-# `php -r CODE SOCKET` is the readiness probe; the rest of the PHP work is not under test.
+# `php -r CODE SOCKET` is the readiness probe; the rest of the PHP work is not under test. It
+# prints nothing, like any command that has nothing to say, and that is not a failure.
 PHP = r"""#!/usr/bin/env -S python3 -IS
 import json, os, socket, sys
 open(os.environ["FAKE_ROOT"] + "/php.log", "a").write(json.dumps(sys.argv[1:]) + "\n")
 if len(sys.argv) > 3 and sys.argv[3].endswith(".sock"):
     os.chdir(os.path.dirname(sys.argv[3]))
     s = socket.socket(socket.AF_UNIX); s.connect(os.path.basename(sys.argv[3]))
-print("ok")
 """
 
 
@@ -95,6 +97,15 @@ for pid in filter(str.isdigit, os.listdir("/proc")):
         if sys.argv[0].endswith("pkill"): os.kill(int(pid), getattr(signal, "SIG" + a[0][1:]))
 sys.exit(found)
 """
+
+
+def pack(path, files):
+    with tarfile.open(path, "w:gz") as t:
+        for name, text in files.items():
+            i = tarfile.TarInfo(name)
+            i.size, i.mode = len(text), 0o755
+            t.addfile(i, io.BytesIO(text.encode()))
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 class Phone:
@@ -122,15 +133,12 @@ class Phone:
         """What earlier steps of the installers would have downloaded."""
         opt = self.root / "opt"
         for f, text in {"freshrss/constants.php": "define('FRESHRSS_VERSION', '1');", "freshrss/p/index.php": "",
-                        "wallabag/.pocket-installed-version": "1\n", "wallabag/web/app.php": "",
-                        "wallabag/bin/console": "", "snappymail/snappymail/v/1/include.php": "",
-                        "snappymail/index.php": ""}.items():
+                        "snappymail/snappymail/v/1/include.php": "",
+                        "snappymail/index.php": "define('APP_VERSION', '1');"}.items():
             (opt / f).parent.mkdir(parents=True, exist_ok=True)
             (opt / f).write_text(text)
-        (opt / "wallabag/bin/console").chmod(0o755)
-        tar = self.data / "binaries/wallabag-1.tar.gz"
-        tar.write_bytes(b"x")
-        self.wallabag_sha = hashlib.sha256(b"x").hexdigest()
+        self.wallabag_sha = pack(self.data / "binaries/wallabag-1.tar.gz", {
+            "wallabag-1/web/app.php": "", "wallabag-1/bin/console": "", "wallabag-1/data/db/empty": ""})
         ini = self.data / "snappymail/_data_/_default_/configs/application.ini"
         ini.parent.mkdir(parents=True)
         ini.write_text("")
@@ -217,6 +225,7 @@ def test_upgrading_a_running_v110_takes_php_off_the_network(phone, app):
     script, service, vhost, name = app
     caddy, port = phone.start_caddy(), free_port()
     d = phone.root / "opt" / name
+    d.mkdir(exist_ok=True)
     (d / "php-fpm.conf").write_text(f"listen = 127.0.0.1:{port}\n")
     (d / "run-fpm.sh").write_text(f"#!/bin/bash\nexec php-fpm8.4 -R -F -y '/opt/{name}/php-fpm.conf'\n")
     phone.bash(f"supervise {service} -- proot-distro login debian -- bash {d}/run-fpm.sh")
@@ -243,6 +252,34 @@ def test_a_fresh_install_and_a_stop(phone):
     assert running()
     phone.bash("unsupervise freshrss")
     assert wait_until(lambda: not running())
+
+
+@pytest.mark.parametrize("rsync", ["exit 1\n", 'exec /usr/bin/rsync "$@"\n'], ids=["cp", "rsync"])
+def test_a_wallabag_upgrade_leaves_no_old_code_and_keeps_the_data(phone, rsync):
+    """Upstream wants web/uploads/import and var/cache gone. rsync is not in the userland by default."""
+    if "exec" in rsync and not Path("/usr/bin/rsync").exists():
+        pytest.skip("rsync not installed")
+    (phone.root.parent / "bin/rsync").write_text("#!/bin/sh\n" + rsync)
+    (phone.root.parent / "bin/rsync").chmod(0o755)
+    app = phone.root / "opt/wallabag"
+    old = ["web/uploads/import/x.php", "var/cache/prod/old.php", ".hidden", "data/db/mine.sqlite"]
+    for f in old:
+        (app / f).parent.mkdir(parents=True, exist_ok=True)
+        (app / f).write_text("old")
+    phone.install("apps/wallabag.sh")
+    assert [f for f in old if (app / f).exists()] == ["data/db/mine.sqlite"]
+    assert (app / "web/app.php").exists()
+
+
+def test_going_back_to_an_older_snappymail_serves_the_older_one(phone):
+    """index.php decides which version runs; the older code may still be in its own folder."""
+    index = phone.root / "opt/snappymail/index.php"
+    index.write_text("define('APP_VERSION', '2');")
+    sha = pack(phone.data / "sm.tgz", {"index.php": "define('APP_VERSION', '1');",
+                                       "snappymail/v/1/include.php": ""})
+    phone.env.update(SNAPPYMAIL_URL=f"file://{phone.data}/sm.tgz", SNAPPYMAIL_SHA256=sha)
+    phone.install("steps/86-install-webmail.sh")
+    assert "'1'" in index.read_text()
 
 
 # ── vault: whose address the login limit counts ──────────────────────────────
