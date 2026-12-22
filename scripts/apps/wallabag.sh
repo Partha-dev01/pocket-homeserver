@@ -153,9 +153,10 @@ else
     SRC=\$(find /opt/wallabag-stage -mindepth 1 -maxdepth 1 -type d -name 'wallabag-*' | head -1)
     [ -n \"\$SRC\" ] || { echo 'extract: no wallabag-* dir found'; exit 1; }
     # Copy app CODE; do NOT touch ${WB_DIR}/data (preserve the SQLite DB on upgrade).
-    # Old code has to go: upstream asks for that, and rsync is not always there.
-    rsync -a --delete --exclude '/data' \"\$SRC\"/ '${WB_DIR}/' 2>/dev/null || {
-      find '${WB_DIR}' -mindepth 1 -maxdepth 1 ! -name data -exec rm -rf {} +
+    # Old code has to go: upstream asks for that, and rsync is not always there. Not
+    # data/ and not the pictures of saved articles.
+    rsync -a --delete --exclude '/data' --exclude '/web/assets/images' \"\$SRC\"/ '${WB_DIR}/' 2>/dev/null || {
+      find '${WB_DIR}' \\( -path '${WB_DIR}/data' -o -path '${WB_DIR}/web/assets/images' \\) -prune -o ! -type d -exec rm -f {} +
       rm -rf \"\$SRC/data\"
       cp -a \"\$SRC\"/. '${WB_DIR}/'
     }

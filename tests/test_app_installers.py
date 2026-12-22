@@ -262,12 +262,13 @@ def test_a_wallabag_upgrade_leaves_no_old_code_and_keeps_the_data(phone, rsync):
     (phone.root.parent / "bin/rsync").write_text("#!/bin/sh\n" + rsync)
     (phone.root.parent / "bin/rsync").chmod(0o755)
     app = phone.root / "opt/wallabag"
-    old = ["web/uploads/import/x.php", "var/cache/prod/old.php", ".hidden", "data/db/mine.sqlite"]
+    mine = ["data/db/mine.sqlite", "web/assets/images/a/photo.jpg"]      # it saves articles' pictures there
+    old = ["web/uploads/import/x.php", "var/cache/prod/old.php", ".hidden", *mine]
     for f in old:
         (app / f).parent.mkdir(parents=True, exist_ok=True)
         (app / f).write_text("old")
     phone.install("apps/wallabag.sh")
-    assert [f for f in old if (app / f).exists()] == ["data/db/mine.sqlite"]
+    assert [f for f in old if (app / f).exists()] == mine
     assert (app / "web/app.php").exists()
 
 
