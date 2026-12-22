@@ -8,7 +8,7 @@
 # package runs on any CPU). We install the pinned upstream "bundled" release
 # tarball (which already ships vendor/, so NO composer run on the phone) into
 # /opt/wallabag inside the Debian userland and serve it with php-fpm on a
-# DEDICATED loopback pool, fronted by Caddy's `php_fastcgi` (the same shape as
+# DEDICATED pool (a Unix socket, see lib/edge.sh), fronted by Caddy's `php_fastcgi` (the same shape as
 # FreshRSS). The Symfony front controller is web/app.php.
 #
 # What it does (idempotent — review before running):
@@ -26,8 +26,8 @@
 #      EXISTING db it BACKS UP the SQLite file, runs doctrine migrations, and
 #      clears+warms the Symfony prod cache (the Symfony upgrade discipline),
 #   6. writes a self-contained Caddy vhost + validates the full Caddyfile
-#      fail-closed (it does NOT restart Caddy),
-#   7. supervises php-fpm via the shared lib.
+#      fail-closed,
+#   7. (re)starts and supervises php-fpm via the shared lib.
 #
 # AUTH MODEL (default): Wallabag keeps its OWN native login; open self-
 # registration is OFF (an admin creates accounts). The browser UI is a classic
@@ -51,6 +51,7 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/edge.sh"
 
 load_env
 require_var DOMAIN         "your public domain, e.g. example.com"
@@ -81,7 +82,7 @@ WALLABAG_URL="${WALLABAG_URL:-https://github.com/wallabag/wallabag/releases/down
 # ── Service coordinates ──────────────────────────────────────────────────────
 WB_DIR="/opt/wallabag"                          # app root INSIDE the userland
 WB_WEBROOT="${WB_DIR}/web"                       # Symfony public webroot (app.php front controller)
-WB_FPM_PORT="${WALLABAG_FPM_PORT:-9119}"         # dedicated php-fpm pool; Caddy fronts the edge
+WB_SOCK="$(fpm_socket wallabag)"                 # dedicated php-fpm pool; Caddy fronts the edge
 WB_HOST="read.${DOMAIN}"                         # public hostname
 WB_ADMIN_USER="${ADMIN_USER:-admin}"
 WB_ADMIN_EMAIL="${ADMIN_EMAIL:-${WB_ADMIN_USER}@${DOMAIN}}"
@@ -271,12 +272,10 @@ proot-distro login debian \
 # Tighten DB perms (defence in depth).
 chmod 600 "${SQLITE_HOST}" 2>/dev/null || true
 
-# ── 8. Dedicated php-fpm pool (loopback :${WB_FPM_PORT}) ─────────────────────
-# Loopback-only by design — deliberately NOT following CADDY_BIND, so an operator
-# setting CADDY_BIND=0.0.0.0 to expose Caddy can never LAN-expose this no-edge-auth
-# FastCGI backend. pm.max_children kept small (Symfony boots the whole kernel per
+# ── 8. Dedicated php-fpm pool ────────────────────────────────────────────────
+# pm.max_children kept small (Symfony boots the whole kernel per
 # request, ~80-150MB each); memory_limit generous for export/import.
-say "writing the dedicated php-fpm pool → ${WB_FPM_CONF} (loopback :${WB_FPM_PORT})"
+say "writing the dedicated php-fpm pool → ${WB_FPM_CONF} (${WB_SOCK})"
 proot-distro login debian -- bash -lc "umask 077; cat > '${WB_FPM_CONF}'" <<POOL
 [global]
 pid = ${DB_MOUNT}/php-fpm.pid
@@ -286,8 +285,9 @@ daemonize = no
 [wallabag]
 user = root
 group = root
-; loopback-only (Caddy is the only front door); do NOT follow CADDY_BIND.
-listen = 127.0.0.1:${WB_FPM_PORT}
+; Not a TCP port: FastCGI has no login and every Android app can reach loopback.
+listen = ${WB_SOCK}
+listen.mode = 0600
 pm = ondemand
 pm.max_children = 3
 pm.process_idle_timeout = 30s
@@ -304,7 +304,8 @@ ok "wrote ${WB_FPM_CONF}"
 proot-distro login debian -- bash -lc "umask 077; cat > '${WB_DIR}/run-fpm.sh'" <<LAUNCH
 #!/bin/bash
 # Runs INSIDE the Debian userland; started + kept alive by apps/wallabag.sh.
-# Serves Wallabag on 127.0.0.1:${WB_FPM_PORT} (loopback-only); Caddy fronts TLS.
+# Serves Wallabag on ${WB_SOCK}; Caddy fronts TLS.
+mkdir -p -m 700 ${FPM_SOCK_DIR}
 exec ${WB_FPM_BIN} -R -F -y '${WB_FPM_CONF}'
 LAUNCH
 in_debian "chmod +x '${WB_DIR}/run-fpm.sh'" || die "failed to make ${WB_DIR}/run-fpm.sh executable"
@@ -354,7 +355,7 @@ http://read.${DOMAIN}:${CADDY_PORT} {
 
 	# Symfony single front controller: rewrite anything that is not a real file to
 	# web/app.php (Wallabag has no index.php), then hand .php to the php-fpm pool.
-	php_fastcgi 127.0.0.1:${WB_FPM_PORT} {
+	php_fastcgi unix/${WB_SOCK} {
 		try_files {path} /app.php?{query}
 	}
 	file_server
@@ -369,34 +370,22 @@ in_debian 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile' \
   || die "caddy validate FAILED — refusing to leave a broken vhost in /etc/caddy/apps/wallabag.caddy"
 ok "Wallabag vhost written + Caddyfile validates"
 
-# ── 10. Supervise php-fpm on loopback ────────────────────────────────────────
-say "supervising Wallabag php-fpm (bind 127.0.0.1:${WB_FPM_PORT}; data on ${DB_BACKING})"
-supervise wallabag -- \
+# ── 10. Supervise php-fpm ────────────────────────────────────────────────────
+say "supervising Wallabag php-fpm (${WB_SOCK}; data on ${DB_BACKING})"
+restart_supervised wallabag -- \
   proot-distro login debian \
   --bind "${DB_BACKING}:${DB_MOUNT}" \
   -- bash "${WB_DIR}/run-fpm.sh"
 
 # ── 11. Best-effort health check ──────────────────────────────────────────────
-say "waiting for Wallabag to answer on 127.0.0.1:${WB_FPM_PORT} (via a quick fcgi check is awkward; we poll the pool indirectly)"
-healthy=0
-for _ in $(seq 1 30); do
-  # php-fpm speaks FastCGI, not HTTP, so a plain curl won't 200; instead confirm
-  # the pool is listening on loopback from inside the userland.
-  if in_debian "(command -v ss >/dev/null && ss -ltn 2>/dev/null | grep -q ':${WB_FPM_PORT} ') || (command -v nc >/dev/null && nc -z 127.0.0.1 ${WB_FPM_PORT} 2>/dev/null)"; then
-    healthy=1; break
-  fi
-  sleep 1
-done
-if [ "${healthy}" -eq 1 ]; then
-  ok "Wallabag php-fpm listening on 127.0.0.1:${WB_FPM_PORT}"
-else
-  warn "Wallabag php-fpm not yet listening on :${WB_FPM_PORT} — check ${POCKET_LOG_DIR}/wallabag.log (the supervisor keeps retrying)"
-fi
+if wait_for_fpm wallabag; then ok "Wallabag php-fpm answers on ${WB_SOCK}"
+else warn "Wallabag php-fpm does not answer on ${WB_SOCK} yet — check ${POCKET_LOG_DIR}/wallabag.log (the supervisor keeps retrying)"; fi
+restart_caddy_if_running
 
 # ── 12. Closing notes ─────────────────────────────────────────────────────────
 cat >&2 <<EOF
 
-$(ok "Wallabag installed + supervised (php-fpm 127.0.0.1:${WB_FPM_PORT}; SQLite on ${DB_BACKING})" 2>&1)
+$(ok "Wallabag installed + supervised (php-fpm on ${WB_SOCK}; SQLite on ${DB_BACKING})" 2>&1)
 
   Initial admin: '${WB_ADMIN_USER}' (password from .env ADMIN_PASSWORD) —
   CHANGE IT after first login (it is only seeded on a fresh database).
@@ -418,8 +407,6 @@ $(ok "Wallabag installed + supervised (php-fpm 127.0.0.1:${WB_FPM_PORT}; SQLite 
   loopback/LAN. Article fetch is synchronous on save; some sites won't parse (a
   normal condition, not an install bug).
 
-  If the stack is ALREADY running, reload Caddy so the new vhost goes live:
-         bash ${POCKET_ROOT}/scripts/start-stack.sh --restart
   More detail: docs/READLATER.md + docs/APP_AUTH.md.
 EOF
 

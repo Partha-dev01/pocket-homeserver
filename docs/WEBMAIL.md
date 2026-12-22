@@ -2,7 +2,7 @@
 
 Optional, **off by default**. `ENABLE_EMAIL=true` turns on the email subsystem;
 this is the **UI half**: [SnappyMail](https://snappymail.eu/) served by php-fpm
-inside the Debian userland on a loopback FastCGI pool, fronted by Caddy at
+inside the Debian userland on a Unix socket, fronted by Caddy at
 `webmail.${DOMAIN}`. It is the front door to the mailbox (the Maddy mail server,
 the other half of `ENABLE_EMAIL`), reached over loopback IMAP/SMTP — nothing
 ever leaves the host in cleartext.
@@ -39,7 +39,6 @@ SPAs, the Pingvin/Linkding lesson). SSO, when enabled, is offered **in-app**
 
 ```sh
 ENABLE_EMAIL=false           # the whole email subsystem (mail server + this UI)
-SNAPPYMAIL_FPM_PORT=9092     # loopback php-fpm pool port
 MAIL_IMAP_PORT=9143          # the Maddy IMAP listener (loopback; set in the mail-server half)
 MAIL_SUBMISSION_PORT=9587    # the Maddy outbound submission listener (loopback)
 ENABLE_WEBMAIL_ADMIN=false   # SnappyMail native admin panel on webmail-admin.${DOMAIN}

@@ -10,8 +10,8 @@ Wallabag is a PHP/Symfony app (pure PHP — architecture-independent), so it reu
 the same **php-fpm** machinery as FreshRSS. `scripts/apps/wallabag.sh` downloads the
 official **bundled release tarball** (`wallabag-<ver>.tar.gz`), which already ships
 `vendor/` — so there is **no `composer install`** on the phone (the heavy step that
-helped rule out Nextcloud). It is served on a dedicated loopback php-fpm pool
-(`127.0.0.1:9119`) via Caddy's `php_fastcgi`, with the Symfony front controller at
+helped rule out Nextcloud). It is served by a dedicated php-fpm pool on a Unix socket
+(`/run/pocket/wallabag.sock` in the userland) via Caddy's `php_fastcgi`, with the Symfony front controller at
 `web/app.php`.
 
 ### Checksum note (load-bearing)

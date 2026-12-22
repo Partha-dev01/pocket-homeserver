@@ -2,7 +2,7 @@
 #
 # OPTIONAL, off by default. Only deployed by scripts/steps/86-install-webmail.sh
 # when ENABLE_WEBMAIL_ADMIN=true. Same SnappyMail backend (php-fpm
-# __CADDY_BIND__:__FPM_PORT__) as webmail.${DOMAIN}, but SnappyMail's native
+# pool) as webmail.${DOMAIN}, but SnappyMail's native
 # admin panel is HOST-LOCKED to this name ([admin_panel] host in
 # application.ini), so the admin login ONLY answers here and webmail.${DOMAIN}
 # no longer exposes it at all. `bind __CADDY_BIND__` is REQUIRED to share the
@@ -35,8 +35,6 @@ http://__ADMIN_HOST__:__CADDY_PORT__ {
 	@blocked path /data/* /.*
 	respond @blocked 403
 
-	# php-fpm is loopback-only by design (Caddy is the only front door); do not
-	# follow CADDY_BIND — it must match the pool's 127.0.0.1 listen address.
-	php_fastcgi 127.0.0.1:__FPM_PORT__
+	php_fastcgi unix/__FPM_SOCK__
 	file_server
 }

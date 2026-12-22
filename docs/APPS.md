@@ -120,7 +120,9 @@ backend.
 ## FreshRSS — RSS / Atom reader (`rss.${DOMAIN}`)
 
 A PHP feed reader. The pinned source tarball is installed to `/opt/freshrss` and
-served by a dedicated php-fpm pool via Caddy's `php_fastcgi`.
+served by a dedicated php-fpm pool via Caddy's `php_fastcgi`. The pool listens on a
+Unix socket that only the Termux user can open, not on a port: FastCGI has no login,
+and every Android app can reach a loopback port. Wallabag and webmail do the same.
 
 - **Login:** FreshRSS's native form login (`auth_type=form`); open registration
   and anonymous access are off. The installer creates an initial admin from

@@ -5,7 +5,7 @@
 #
 # FreshRSS is a PHP application (no single arm64 binary). We install the pinned
 # upstream source tarball into /opt/freshrss inside the Debian userland and serve
-# it with php-fpm on a DEDICATED pool (loopback ${CADDY_BIND}:${FRESHRSS_FPM_PORT}).
+# it with php-fpm on a DEDICATED pool (a Unix socket, see lib/edge.sh).
 # Caddy fronts it with the `php_fastcgi` directive (NOT reverse_proxy, the way the
 # Go/Python apps are fronted) pointing at that php-fpm listener, with `root *` at
 # FreshRSS's public webroot. The public hostname is rss.${DOMAIN}.
@@ -15,15 +15,14 @@
 #   2. downloads + sha256-verifies the pinned FreshRSS source tarball
 #      (v${FRESHRSS_VERSION}) and extracts it to /opt/freshrss WITHOUT clobbering an
 #      existing data/ dir (so an upgrade keeps the SQLite DB + feeds),
-#   3. writes a dedicated php-fpm pool config (loopback :${FRESHRSS_FPM_PORT}),
+#   3. writes a dedicated php-fpm pool config,
 #   4. runs the FreshRSS headless installer (cli/prepare.php + cli/do-install.php)
 #      for SQLite + native `form` login, then creates the initial admin from
 #      ${ADMIN_USER}/${ADMIN_PASSWORD} (idempotent — a no-op if it already exists);
 #      sets base_url to https://rss.${DOMAIN} and disables open registration,
 #   5. writes a self-contained Caddy vhost to /etc/caddy/apps/freshrss.caddy
-#      (the php_fastcgi shape) and validates the full Caddyfile fail-closed (it
-#      does NOT restart Caddy),
-#   6. supervises php-fpm (the web service) AND a feed-refresh loop via the shared
+#      (the php_fastcgi shape) and validates the full Caddyfile fail-closed,
+#   6. (re)starts and supervises php-fpm (the web service) AND a feed-refresh loop via the shared
 #      lib (respawn + identity-checked pidfile).
 #
 # AUTH MODEL (default): FreshRSS keeps its OWN native login (auth_type=form). Open
@@ -44,6 +43,7 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/edge.sh"
 
 load_env
 require_var DOMAIN         "your public domain, e.g. example.com"
@@ -72,7 +72,7 @@ FRESHRSS_SHA256="${FRESHRSS_SHA256:-b956aa4cd1f4d65eaad626a2648fecfdcbb7cdebf925
 # ── Service-local config ─────────────────────────────────────────────────────
 FR_DIR="/opt/freshrss"                       # app root INSIDE the userland (webroot = $FR_DIR/p)
 FR_WEBROOT="${FR_DIR}/p"                      # FreshRSS public webroot (index.php front controller)
-FR_FPM_PORT="${FRESHRSS_FPM_PORT:-9112}"      # dedicated php-fpm pool; Caddy fronts the TLS edge
+FR_SOCK="$(fpm_socket freshrss)"              # dedicated php-fpm pool; Caddy fronts the TLS edge
 FR_HOST="rss.${DOMAIN}"                       # public hostname
 FR_DATA_HOST="${HOME}/.pocket/freshrss"       # SQLite DB (+ -wal/-shm) + config + feed cache — ext4 (NEVER exFAT)
 FR_DATA_OLD="${DATA_DIR}/freshrss"            # pre-v1.0 location on the exFAT SD (auto-migrated below)
@@ -156,12 +156,12 @@ in_debian "mkdir -p '${FR_DATA_USERLAND}'" || die "failed to create ${FR_DATA_US
 mkdir -p "${FR_DATA_HOST}"
 ok "FreshRSS data backing dir ready: ${FR_DATA_HOST} (bind-mounted at ${FR_DATA_USERLAND})"
 
-# ── 4. Dedicated php-fpm pool (loopback :${FR_FPM_PORT}) ──────────────────────
+# ── 4. Dedicated php-fpm pool ─────────────────────────────────────────────────
 # A self-contained pool so FreshRSS never shares workers with anything else. proot
 # is single-user root, so the pool runs as root (the rest of the stack does too).
 # pid/log land under the data dir so they persist with the app. The generous
 # limits cover slow feed/favicon fetches over a phone uplink.
-say "writing the dedicated php-fpm pool → ${FR_FPM_CONF} (loopback :${FR_FPM_PORT})"
+say "writing the dedicated php-fpm pool → ${FR_FPM_CONF} (${FR_SOCK})"
 proot-distro login debian -- bash -lc "umask 077; cat > '${FR_FPM_CONF}'" <<POOL
 [global]
 pid = ${FR_DATA_USERLAND}/php-fpm.pid
@@ -171,10 +171,9 @@ daemonize = no
 [freshrss]
 user = root
 group = root
-; php-fpm is loopback-only by design (Caddy is the only front door); do not
-; follow CADDY_BIND. This no-auth backend must never be LAN-reachable even if an
-; operator sets CADDY_BIND=0.0.0.0 to expose Caddy itself.
-listen = 127.0.0.1:${FR_FPM_PORT}
+; Not a TCP port: FastCGI has no login and every Android app can reach loopback.
+listen = ${FR_SOCK}
+listen.mode = 0600
 pm = ondemand
 pm.max_children = 4
 pm.process_idle_timeout = 30s
@@ -274,7 +273,8 @@ say "writing ${FR_DIR}/run-fpm.sh + ${FR_DIR}/run-refresh.sh launchers"
 proot-distro login debian -- bash -lc "umask 077; cat > '${FR_DIR}/run-fpm.sh'" <<LAUNCH
 #!/bin/bash
 # Runs INSIDE the Debian userland; started + kept alive by apps/freshrss.sh.
-# Serves FreshRSS on 127.0.0.1:${FR_FPM_PORT} (loopback-only); Caddy fronts the public TLS edge.
+# Serves FreshRSS on ${FR_SOCK}; Caddy fronts the public TLS edge.
+mkdir -p -m 700 ${FPM_SOCK_DIR}
 exec ${FR_FPM_BIN} -R -F -y '${FR_FPM_CONF}'
 LAUNCH
 in_debian "chmod +x '${FR_DIR}/run-fpm.sh'" || die "failed to make ${FR_DIR}/run-fpm.sh executable"
@@ -348,15 +348,13 @@ http://${FR_HOST}:${CADDY_PORT} {
 	# 	copy_headers Remote-User
 	# }
 
-	php_fastcgi 127.0.0.1:${FR_FPM_PORT}
+	php_fastcgi unix/${FR_SOCK}
 	file_server
 }
 EOF
 ok "wrote /etc/caddy/apps/freshrss.caddy"
 
-# Validate the FULL Caddyfile inside the userland (fail closed). We do NOT restart
-# Caddy here — print the restart hint instead so an already-running stack picks up
-# the new vhost on the operator's schedule.
+# Validate the FULL Caddyfile inside the userland (fail closed).
 say "validating the Caddyfile inside the userland"
 in_debian 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile' \
   || die "caddy validate FAILED — refusing to leave a broken vhost in place (fix /etc/caddy/apps/freshrss.caddy)"
@@ -366,19 +364,23 @@ ok "Caddyfile still valid with the freshrss vhost added"
 # The shared supervisor (respawn loop + identity-checked pidfile) runs each
 # launcher inside the userland with the large-volume data dir bind-mounted in so
 # the SQLite DB + feed cache land on ${DATA_DIR}.
-supervise freshrss -- \
+restart_supervised freshrss -- \
   proot-distro login debian \
   --bind "${FR_DATA_HOST}:${FR_DATA_USERLAND}" \
   -- bash "${FR_DIR}/run-fpm.sh"
 
-supervise freshrss-refresh -- \
+restart_supervised freshrss-refresh -- \
   proot-distro login debian \
   --bind "${FR_DATA_HOST}:${FR_DATA_USERLAND}" \
   -- bash "${FR_DIR}/run-refresh.sh"
 
+if wait_for_fpm freshrss; then ok "php-fpm answers on ${FR_SOCK}"
+else warn "php-fpm does not answer on ${FR_SOCK} yet — check ${POCKET_LOG_DIR}/freshrss.log"; fi
+restart_caddy_if_running
+
 # ── Closing notes ─────────────────────────────────────────────────────────────
 echo
-ok "FreshRSS installed + supervised (php-fpm ${CADDY_BIND}:${FR_FPM_PORT}; data on ${FR_DATA_HOST})"
+ok "FreshRSS installed + supervised (php-fpm on ${FR_SOCK}; data on ${FR_DATA_HOST})"
 say "Feeds auto-refresh every ${FR_REFRESH_INTERVAL}s via the supervised freshrss-refresh loop."
 say "Initial admin: '${ADMIN_USER:-admin}' (password from .env ADMIN_PASSWORD) — change it after first login."
 echo
@@ -387,8 +389,5 @@ say "  1. In the Tunnel config, add a Public Hostname:"
 say "       ${FR_HOST}  ->  http://localhost:${CADDY_PORT}  (the local Caddy edge, plain HTTP)"
 say "  2. Add a Cloudflare Access policy (Zero Trust) protecting ${FR_HOST} so only"
 say "     your chosen identities can reach it (FreshRSS's own login is the inner gate)."
-say "  If the core stack is already running, pick up the new vhost with:"
-say "       bash ${POCKET_ROOT}/scripts/start-stack.sh --restart"
-say "  (brief ingress outage while cloudflared cycles)."
 
 # Generalized from a working deployment; review before running.

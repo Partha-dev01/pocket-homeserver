@@ -2,8 +2,8 @@
 #
 # steps/86-install-webmail.sh — install + supervise the OPTIONAL SnappyMail
 # WEBMAIL UI (the front door to the Maddy mailbox shipped by the email
-# subsystem). php-fpm runs INSIDE the Debian userland on a dedicated loopback
-# pool; Caddy fronts it with `php_fastcgi` at webmail.${DOMAIN}.
+# subsystem). php-fpm runs INSIDE the Debian userland on a dedicated pool (a
+# Unix socket, see lib/edge.sh); Caddy fronts it with `php_fastcgi` at webmail.${DOMAIN}.
 #
 # It is a core step that SELF-GATES on ENABLE_EMAIL (install.sh runs it
 # unconditionally; it no-ops unless you opt in), so a default install never
@@ -16,7 +16,7 @@
 #   2. downloads + sha256-verifies the pinned SnappyMail release tarball and
 #      extracts it to /opt/snappymail WITHOUT clobbering the data dir,
 #   3. moves the data folder OUTSIDE the webroot (include.php) + writes a
-#      dedicated php-fpm pool (loopback :${SNAPPYMAIL_FPM_PORT}),
+#      dedicated php-fpm pool,
 #   4. writes the webmail Caddy vhost (http://webmail.${DOMAIN}:${CADDY_PORT} +
 #      bind ${CADDY_BIND}) and validates the full Caddyfile fail-closed,
 #   5. supervises php-fpm, bootstraps the data dir, then pins the domain to
@@ -31,6 +31,7 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/edge.sh"
 
 load_env
 
@@ -66,7 +67,7 @@ SM_SHA256="${SNAPPYMAIL_SHA256:-71f1d8a9065cc9cf7ddd064f5c47cc7b255cb70e6a567136
 SM_WEBROOT="/opt/snappymail"                       # app root INSIDE the userland
 SM_DATA_USERLAND="/opt/snappymail-data"            # data dir OUTSIDE the webroot (include.php)
 SM_DDEF="${SM_DATA_USERLAND}/_data_/_default_"      # per-default-account dir (configs/plugins/cache)
-SM_FPM_PORT="${SNAPPYMAIL_FPM_PORT:-9092}"          # dedicated php-fpm pool
+SM_SOCK="$(fpm_socket snappymail)"                 # dedicated php-fpm pool
 SM_FPM_CONF="${SM_WEBROOT}/php-fpm.conf"            # pool config (in the userland)
 SM_DATA_HOST="${DATA_DIR}/snappymail"               # data backing dir (large volume)
 SM_HOST="webmail.${DOMAIN}"                         # public hostname (user webmail)
@@ -375,10 +376,7 @@ in_debian "[ -f '${SM_WEBROOT}/index.php' ]" \
 say "placing include.php (data dir outside webroot) + the php-fpm pool"
 proot-distro login debian -- bash -lc "umask 022; cat > '${SM_WEBROOT}/include.php'" < "${ASSET_DIR}/include.php" \
   || die "failed to write ${SM_WEBROOT}/include.php"
-# php-fpm pool: substitute the loopback bind + port into the template.
-sed -e "s|__CADDY_BIND__|${CADDY_BIND}|g" \
-    -e "s|__FPM_PORT__|${SM_FPM_PORT}|g" \
-    "${ASSET_DIR}/php-fpm.conf.tmpl" \
+sed -e "s|__FPM_SOCK__|${SM_SOCK}|g" "${ASSET_DIR}/php-fpm.conf.tmpl" \
   | proot-distro login debian -- bash -lc "umask 077; cat > '${SM_FPM_CONF}'" \
   || die "failed to write ${SM_FPM_CONF}"
 # Data dir backing on the large volume (bind-mounted into the userland at
@@ -392,7 +390,7 @@ say "writing the Caddy vhost → /etc/caddy/apps/webmail.caddy"
 sed -e "s|__HOST__|${SM_HOST}|g" \
     -e "s|__CADDY_BIND__|${CADDY_BIND}|g" \
     -e "s|__CADDY_PORT__|${CADDY_PORT}|g" \
-    -e "s|__FPM_PORT__|${SM_FPM_PORT}|g" \
+    -e "s|__FPM_SOCK__|${SM_SOCK}|g" \
     -e "s|__AUTHGW_PORT__|${AUTHGW_PORT:-9095}|g" \
     -e "s|\${DOMAIN}|${DOMAIN}|g" \
     "${ASSET_DIR}/webmail.caddy.tmpl" \
@@ -400,8 +398,7 @@ sed -e "s|__HOST__|${SM_HOST}|g" \
   || die "failed to write /etc/caddy/apps/webmail.caddy"
 ok "wrote /etc/caddy/apps/webmail.caddy"
 
-# Validate the FULL Caddyfile inside the userland (fail closed). We do NOT
-# restart Caddy here — print the restart hint instead.
+# Validate the FULL Caddyfile inside the userland (fail closed).
 say "validating the Caddyfile inside the userland"
 in_debian 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile' \
   || die "caddy validate FAILED — refusing to leave a broken vhost in place (fix /etc/caddy/apps/webmail.caddy)"
@@ -417,29 +414,22 @@ say "writing ${SM_WEBROOT}/run-fpm.sh launcher"
 proot-distro login debian -- bash -lc "umask 077; cat > '${SM_WEBROOT}/run-fpm.sh'" <<LAUNCH
 #!/bin/bash
 # Runs INSIDE the Debian userland; started + kept alive by steps/86-install-webmail.sh.
-# Serves SnappyMail on ${CADDY_BIND}:${SM_FPM_PORT}; Caddy fronts the public TLS edge.
+# Serves SnappyMail on ${SM_SOCK}; Caddy fronts the public TLS edge.
+mkdir -p -m 700 ${FPM_SOCK_DIR}
 exec ${SM_FPM_BIN} -R -F -y '${SM_FPM_CONF}'
 LAUNCH
 in_debian "chmod +x '${SM_WEBROOT}/run-fpm.sh'" || die "failed to make ${SM_WEBROOT}/run-fpm.sh executable"
 
 # Supervise php-fpm with the large-volume data dir bind-mounted in (so the
 # SnappyMail data folder lands on ${DATA_DIR}).
-supervise snappymail-fpm -- \
+restart_supervised snappymail-fpm -- \
   proot-distro login debian \
   --bind "${SM_DATA_HOST}:${SM_DATA_USERLAND}" \
   -- bash "${SM_WEBROOT}/run-fpm.sh"
 
-# Wait for the FastCGI port to accept (probe from inside the userland).
-say "waiting for php-fpm to listen on 127.0.0.1:${SM_FPM_PORT}"
-fpm_up=0
-for _ in $(seq 1 20); do
-  if in_debian "python3 -c 'import socket,sys; s=socket.socket(); s.settimeout(2); sys.exit(0 if s.connect_ex((\"127.0.0.1\",${SM_FPM_PORT}))==0 else 1)'" >/dev/null 2>&1; then
-    fpm_up=1; break
-  fi
-  sleep 1
-done
-[ "${fpm_up}" -eq 1 ] && ok "php-fpm listening on 127.0.0.1:${SM_FPM_PORT}" \
-  || warn "php-fpm not listening yet on ${CADDY_BIND}:${SM_FPM_PORT} — check ${POCKET_LOG_DIR}/snappymail-fpm.log"
+if wait_for_fpm snappymail; then ok "php-fpm answers on ${SM_SOCK}"
+else warn "php-fpm does not answer on ${SM_SOCK} yet — check ${POCKET_LOG_DIR}/snappymail-fpm.log"; fi
+restart_caddy_if_running
 
 # ── 6. Bootstrap the data dir (first request creates _data_/_default_) ────────
 # SnappyMail creates its data tree (incl. configs/application.ini) on the first
@@ -584,7 +574,7 @@ if [ "${ENABLE_WEBMAIL_ADMIN:-false}" = "true" ] && in_debian_data "[ -f '${SM_D
   sed -e "s|__ADMIN_HOST__|${SM_ADMIN_HOST}|g" \
       -e "s|__CADDY_BIND__|${CADDY_BIND}|g" \
       -e "s|__CADDY_PORT__|${CADDY_PORT}|g" \
-      -e "s|__FPM_PORT__|${SM_FPM_PORT}|g" \
+      -e "s|__FPM_SOCK__|${SM_SOCK}|g" \
       -e "s|\${DOMAIN}|${DOMAIN}|g" \
       "${ASSET_DIR}/webmail-admin.caddy.tmpl" \
     | proot-distro login debian -- bash -lc 'mkdir -p /etc/caddy/apps && cat > /etc/caddy/apps/webmail-admin.caddy' \
@@ -594,20 +584,18 @@ if [ "${ENABLE_WEBMAIL_ADMIN:-false}" = "true" ] && in_debian_data "[ -f '${SM_D
   _enable_admin_panel || die "admin panel enable failed — inspect ${SM_DDEF}/configs/application.ini"
   in_debian_data "rm -rf '${SM_DDEF}/cache/'* 2>/dev/null; true"
   bash "${POCKET_ROOT}/scripts/ops/restart.sh" snappymail-fpm >/dev/null 2>&1 || true
+  restart_caddy_if_running
   ok "native admin panel enabled (host-locked to ${SM_ADMIN_HOST})"
 fi
 
 # ── Closing notes ─────────────────────────────────────────────────────────────
 echo
-ok "SnappyMail webmail installed + supervised (php-fpm ${CADDY_BIND}:${SM_FPM_PORT}; data on ${SM_DATA_HOST})"
+ok "SnappyMail webmail installed + supervised (php-fpm on ${SM_SOCK}; data on ${SM_DATA_HOST})"
 say "Mailbox domain: ${MAIL_HOST} (loopback IMAP :${IMAP_PORT} / SMTP :${SMTP_PORT})."
 echo
 say "Manual Cloudflare steps (in the Cloudflare dashboard — NOT done by this script):"
 say "  1. In the Tunnel config, add a Public Hostname:"
 say "       ${SM_HOST}  ->  http://localhost:${CADDY_PORT}  (the local Caddy edge, plain HTTP)"
 say "  2. (optional) ${SM_ADMIN_HOST} -> http://localhost:${CADDY_PORT}, behind a Cloudflare Access policy."
-say "  If the core stack is already running, pick up the new vhost with:"
-say "       bash ${POCKET_ROOT}/scripts/start-stack.sh --restart"
-say "  (brief ingress outage while cloudflared cycles)."
 
 # Generalized from a working deployment; review before running.
