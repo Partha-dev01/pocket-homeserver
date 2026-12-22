@@ -303,8 +303,8 @@ OIDC_RS_OLD_KEYS = os.getenv("AUTHGW_OIDC_RS_OLD_KEYS", "")
 # MXID `@localpart:server` so it remains a stable match key for already-
 # provisioned accounts — many apps key on sub). Lowercased, restricted to
 # [a-z0-9._-], collapsed dots, trimmed separators. Clean localparts map
-# byte-identically; only exotic localparts (=, /, +) get sanitized into a valid
-# email / username instead of a malformed one.
+# byte-identically; exotic ones (=, /, +) get sanitized, so several localparts can
+# share one canonical form. Never treat it as an identity on its own.
 _CANON_DROP = re.compile(r"[^a-z0-9._-]+")
 
 
@@ -314,8 +314,21 @@ def canonical_localpart(localpart):
     return s or "user"
 
 
-def canonical_email(localpart):
-    return f"{canonical_localpart(localpart)}@{OIDC_EMAIL_DOMAIN}"
+# Some apps match accounts by email or username, so no two members may share one. A
+# localpart that is not canonical gets a suffix; so does one that ends like a suffix,
+# or somebody could register the name another member was given.
+_ID_SUFFIX = re.compile(r"-[0-9a-f]{16}$")
+
+
+def app_username(localpart):
+    canon = canonical_localpart(localpart)
+    if canon == localpart and not _ID_SUFFIX.search(localpart):
+        return canon
+    return f"{canon}-{hashlib.sha256(localpart.encode()).hexdigest()[:16]}"
+
+
+def app_email(localpart):
+    return f"{app_username(localpart)}@{OIDC_EMAIL_DOMAIN}"
 
 
 # Short-lived in-memory stores (single process, lock-guarded). A gateway
@@ -839,8 +852,8 @@ class Handler(BaseHTTPRequestHandler):
                 "client_id": client_id,
                 "localpart": localpart,
                 "sub": f"@{localpart}:{SERVER_NAME}",
-                "email": canonical_email(localpart),
-                "preferred_username": canonical_localpart(localpart),
+                "email": app_email(localpart),
+                "preferred_username": app_username(localpart),
                 "roles": ["user"] + (["admin"] if localpart in OIDC_ADMINS else []),
                 "nonce": nonce,
                 "redirect_uri": redirect_uri,

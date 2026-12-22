@@ -189,7 +189,9 @@ one bound at authorize time. Restart the gateway after editing the file
 directly — see *Operations*).
 
 Claims: `sub=@localpart:${MATRIX_SERVER_NAME}` (a stable key), `email` and
-`preferred_username` derived from a canonicalised localpart (`[a-z0-9._-]`),
+`preferred_username` derived from a canonicalised localpart (`[a-z0-9._-]`; a
+username that has to be changed for that, such as `@bob_`, also gets a suffix, because
+apps match accounts by these claims),
 `roles=["user"]` (plus `"admin"` for localparts in `AUTHGW_ADMINS`). The email is
 synthetic (`<localpart>@${DOMAIN}`) and never mailed.
 

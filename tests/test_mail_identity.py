@@ -83,3 +83,26 @@ def test_webmail_gets_the_members_own_mailbox(gw, localpart):
 def test_a_lookalike_name_gets_no_mailbox(gw, localpart):
     out = sign_in(gw, localpart)
     assert "email" not in out and "imap_password" not in out
+
+
+# ── other OIDC apps: they match accounts by email or username ────────────────
+
+def test_two_members_never_share_an_email_or_username(gw):
+    people = CLEAN + LOOKALIKES + ["B=ob", "bo=b", "___", "user", "user_"]
+    seen = [sign_in(gw, p, "app", "s2")["claims"] for p in people]
+    assert len({c["sub"] for c in seen}) == len(people)
+    for claim in ("email", "preferred_username", "name"):
+        assert len({c[claim].lower() for c in seen}) == len(people), claim
+
+
+@pytest.mark.parametrize("localpart", CLEAN)
+def test_ordinary_names_keep_their_identity(gw, localpart):
+    c = sign_in(gw, localpart, "app", "s2")["claims"]
+    assert (c["email"], c["preferred_username"]) == (localpart + "@example.org", localpart)
+
+
+def test_nobody_can_register_the_name_another_member_was_given(gw):
+    given = sign_in(gw, "bob_", "app", "s2")["claims"]
+    copycat = sign_in(gw, given["preferred_username"], "app", "s2")["claims"]
+    assert copycat["email"] != given["email"]
+    assert copycat["preferred_username"] != given["preferred_username"]
