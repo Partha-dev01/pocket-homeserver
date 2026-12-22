@@ -64,7 +64,8 @@ user input ever reaches a shell. The backing scripts live in
 - **restarts** — `ops/restart.sh <service>` re-supervises a single service from the
   exact command the supervisor recorded at start time; `start-stack.sh --restart`
   cycles the core stack.
-- **backups** — `ops/backup-db.sh`, `ops/backup-all.sh`, `ops/rotate-backups.sh`
+- **backups** — `ops/backup-db.sh`, `ops/backup-apps.sh`, `ops/backup-all.sh`,
+  `ops/rotate-backups.sh`
   (see [BACKUPS.md](BACKUPS.md)).
 - **danger** — `ops/rotate-registration-token.sh`, `ops/rotate-admin-password.sh`,
   `ops/panic-soft.sh`, `ops/panic-hard.sh`.

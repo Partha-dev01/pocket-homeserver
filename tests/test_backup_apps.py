@@ -1,0 +1,239 @@
+"""tests/test_backup_apps.py — app-data backup and restore, run as real scripts.
+
+The apps' databases live in $HOME/.pocket/<app>, which no backup covered up to
+v1.1.0. These tests run ops/backup-apps.sh and ops/restore-app.sh as subprocesses
+against a throwaway HOME, with a real supervised process standing in for the app.
+"""
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+OPS = REPO_ROOT / "scripts" / "ops"
+
+needs_zstd = pytest.mark.skipif(not shutil.which("zstd"), reason="zstd not installed")
+needs_age = pytest.mark.skipif(not shutil.which("age-keygen"), reason="age not installed")
+
+
+class Box:
+    def __init__(self, tmp):
+        self.home, self.data = tmp / "home", tmp / "data"
+        self.state, self.logs = tmp / "state", tmp / "logs"
+        for d in (self.home, self.data, self.state, self.logs):
+            d.mkdir()
+        self.apps = self.data / "backups" / "apps"
+        self.envf = tmp / "env"
+        self.conf()
+
+    def conf(self, **kw):
+        self.envf.write_text("".join(f'{k}="{v}"\n' for k, v in {"DATA_DIR": self.data, **kw}.items()))
+
+    def env(self):
+        keep = {k: v for k, v in os.environ.items() if not k.startswith(("BACKUP_", "POCKET_"))}
+        return {**keep, "HOME": str(self.home), "POCKET_ENV": str(self.envf),
+                "POCKET_STATE_DIR": str(self.state), "POCKET_LOG_DIR": str(self.logs)}
+
+    def ops(self, script, *args):
+        return subprocess.run(["bash", str(OPS / script), *args], env=self.env(), timeout=60,
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True)
+
+    def sh(self, code):
+        return subprocess.run(["bash", "-c", f'. "{REPO_ROOT}/scripts/lib/common.sh"; load_env; {code}'],
+                              env=self.env(), capture_output=True, text=True, timeout=30)
+
+    def seed(self, app, **files):
+        d = self.home / ".pocket" / app
+        d.mkdir(parents=True, exist_ok=True)
+        for name, text in files.items():
+            (d / name).write_text(text)
+        return d
+
+    def archives(self, app, ext="tar.zst"):
+        return sorted(self.apps.glob(f"{app}-*.{ext}")) if self.apps.is_dir() else []
+
+
+@pytest.fixture()
+def box(tmp_path):
+    b = Box(tmp_path)
+    yield b
+    for pidfile in b.state.glob("*.pid"):
+        b.sh(f"unsupervise {pidfile.stem}")
+
+
+def test_every_app_with_its_own_data_is_backed_up():
+    """A new install script that stores data in ~/.pocket must join the backup list."""
+    used = set()
+    scripts = list((REPO_ROOT / "scripts" / "apps").glob("*.sh")) + list((REPO_ROOT / "scripts" / "steps").glob("*.sh"))
+    for f in scripts:
+        for line in f.read_text(encoding="utf-8").splitlines():
+            if not line.lstrip().startswith("#"):
+                used.update(re.findall(r'=.*\$\{?HOME\}?/\.pocket/([a-z]+)', line))
+    lib = (REPO_ROOT / "scripts/lib/backup.sh").read_text(encoding="utf-8")
+    listed = set(re.search(r"POCKET_DATA_APPS=\(([^)]*)\)", lib).group(1).split())
+    not_app_data = {"honeypot", "metrics", "tailscale"}
+    assert used - not_app_data == listed
+
+
+@needs_zstd
+def test_backup_then_restore_round_trip(box):
+    d = box.seed("vaultwarden", **{"db.sqlite3": "original", "rsa_key.pem": "key"})
+    os.chmod(d, 0o700)
+    r = box.ops("backup-apps.sh")
+    assert r.returncode == 0, r.stderr
+    (arc,) = box.archives("vaultwarden")
+    assert Path(f"{arc}.sha256").read_text().strip() == hashlib.sha256(arc.read_bytes()).hexdigest()
+
+    (d / "db.sqlite3").write_text("damaged")
+    r = box.ops("restore-app.sh", "vaultwarden")
+    assert r.returncode == 0 and "nothing was changed" in r.stderr
+    assert (d / "db.sqlite3").read_text() == "damaged"
+
+    r = box.ops("restore-app.sh", "vaultwarden", "--confirm=RESTORE-APP")
+    assert r.returncode == 0, r.stderr
+    assert (d / "db.sqlite3").read_text() == "original"
+    assert (d / "rsa_key.pem").read_text() == "key"
+    assert d.stat().st_mode & 0o777 == 0o700
+    (aside,) = d.parent.glob("vaultwarden.before-restore-*")
+    assert (aside / "db.sqlite3").read_text() == "damaged"
+
+
+@needs_zstd
+def test_app_is_stopped_during_the_copy_and_running_again_after(box):
+    """The app writes constantly. Its last line must be complete and match the
+    marker it writes on shutdown, which proves the copy came after the stop."""
+    d = box.seed("memos", seed="x")
+    app = box.home / "memos.sh"
+    app.write_text('#!/bin/bash\ncd "$1"; rm -f stopped\n'
+                   'trap "sleep 1; echo yes > stopped; exit 0" TERM\n'
+                   'while :; do echo tick >> log; sleep 0.05; done\n')
+    box.sh(f"supervise memos -- bash {app} {d}")
+    deadline = time.time() + 10
+    while not (d / "log").exists() and time.time() < deadline:
+        time.sleep(0.1)
+    before = (box.state / "memos.pid").read_text()
+
+    r = box.ops("backup-apps.sh", "memos")
+    assert r.returncode == 0, r.stderr
+    names = subprocess.run(["tar", "--zstd", "-tf", str(box.archives("memos")[0])],
+                           capture_output=True, text=True, check=True).stdout.split()
+    assert "./stopped" in names, "the copy started before the app had shut down"
+    assert box.sh('_supervisor_alive "$POCKET_STATE_DIR/memos.pid" memos').returncode == 0
+    assert (box.state / "memos.pid").read_text() != before
+
+
+@needs_zstd
+def test_app_that_was_stopped_stays_stopped(box):
+    box.seed("trilium", db="x")
+    (box.state / "trilium.cmd").write_text("sleep\n60\n")
+    assert box.ops("backup-apps.sh", "trilium").returncode == 0
+    assert not (box.state / "trilium.pid").exists()
+
+
+@needs_zstd
+def test_one_failing_app_does_not_stop_the_rest(box):
+    if os.geteuid() == 0:
+        pytest.skip("root can read everything")
+    box.seed("forgejo", db="x")
+    bad = box.seed("linkding", db="x")
+    box.seed("vikunja", db="x")
+    os.chmod(bad / "db", 0)
+    r = box.ops("backup-apps.sh")
+    os.chmod(bad / "db", 0o600)
+    assert r.returncode != 0 and "linkding" in r.stderr
+    assert box.archives("forgejo") and box.archives("vikunja")
+    assert not box.archives("linkding") and not list(box.apps.glob("*.tmp"))
+    assert not (box.state / ".backup.lock").exists()
+
+
+@needs_zstd
+def test_retention_is_per_app_and_skip_list_is_respected(box):
+    box.conf(BACKUP_KEEP_APPS=2, BACKUP_APPS_SKIP="kavita")
+    box.seed("kavita", db="x")
+    box.seed("memos", db="x")
+    box.apps.mkdir(parents=True)
+    for day in range(1, 5):
+        for app in ("memos", "radicale"):
+            (box.apps / f"{app}-2026-01-0{day}T04-00Z.tar.zst").write_text("old")
+    assert box.ops("backup-apps.sh").returncode == 0
+    assert not box.archives("kavita")
+    assert len(box.archives("memos")) == 2
+    assert [a.name[9:19] for a in box.archives("radicale")] == ["2026-01-03", "2026-01-04"]
+
+
+@needs_zstd
+def test_restore_refuses_wrong_or_damaged_archives(box):
+    d = box.seed("memos", db="live")
+    box.seed("forgejo", db="x")
+    assert box.ops("backup-apps.sh").returncode == 0
+    (memos,), (forgejo,) = box.archives("memos"), box.archives("forgejo")
+    go = "--confirm=RESTORE-APP"
+    assert "not a backup of 'memos'" in box.ops("restore-app.sh", "memos", f"--from={forgejo}", go).stderr
+    memos.write_bytes(memos.read_bytes()[:-20])
+    assert "MISMATCH" in box.ops("restore-app.sh", "memos", go).stderr
+    Path(f"{memos}.sha256").unlink()
+    assert "not a readable" in box.ops("restore-app.sh", "memos", go).stderr
+    evil = box.apps / "memos-evil.tar.zst"
+    subprocess.run(["tar", "--zstd", "-cPf", str(evil), "--transform", "s,.*,../../pwned,", str(d / "db")], check=True)
+    assert "unsafe member" in box.ops("restore-app.sh", "memos", f"--from={evil}", go).stderr
+    assert box.ops("restore-app.sh", "../etc", go).returncode != 0
+    assert (d / "db").read_text() == "live"
+    assert [p.name for p in d.parent.iterdir()].count("memos") == 1
+
+
+@needs_zstd
+@needs_age
+def test_encrypted_round_trip_and_wrong_key(box, tmp_path):
+    keys = []
+    for name in ("right.key", "wrong.key"):
+        subprocess.run(["age-keygen", "-o", str(tmp_path / name)], check=True, capture_output=True)
+        keys.append(re.search(r"public key: (\S+)", (tmp_path / name).read_text()).group(1))
+    d = box.seed("vaultwarden", db="secret")
+    box.conf(BACKUP_AGE_RECIPIENT=keys[0], BACKUP_AGE_IDENTITY=tmp_path / "wrong.key")
+    assert box.ops("backup-apps.sh").returncode == 0
+    assert box.archives("vaultwarden", "tar.zst.age") and not box.archives("vaultwarden")
+    (d / "db").write_text("damaged")
+    r = box.ops("restore-app.sh", "vaultwarden", "--confirm=RESTORE-APP")
+    assert r.returncode != 0 and "decrypt failed" in r.stderr
+    assert (d / "db").read_text() == "damaged"
+    box.conf(BACKUP_AGE_RECIPIENT=keys[0], BACKUP_AGE_IDENTITY=tmp_path / "right.key")
+    r = box.ops("restore-app.sh", "vaultwarden", "--confirm=RESTORE-APP")
+    assert r.returncode == 0, r.stderr
+    assert (d / "db").read_text() == "secret"
+    assert not list(box.state.glob(".restore-decrypt-*"))
+
+
+@needs_age
+def test_failed_encryption_never_leaves_plaintext(box):
+    box.conf(BACKUP_AGE_RECIPIENT="not-a-key")
+    box.seed("vaultwarden", db="secret")
+    assert box.ops("backup-apps.sh").returncode != 0
+    assert not list(box.apps.iterdir())
+
+
+@needs_zstd
+@needs_age
+def test_full_restore_with_wrong_key_leaves_the_server_alone(box, tmp_path):
+    """restore.sh used to move the live rootfs aside before it tried the key."""
+    pubs = []
+    for name in ("right.key", "wrong.key"):
+        subprocess.run(["age-keygen", "-o", str(tmp_path / name)], check=True, capture_output=True)
+        pubs.append(re.search(r"public key: (\S+)", (tmp_path / name).read_text()).group(1))
+    rootfs = tmp_path / "prefix/var/lib/proot-distro/containers/debian/rootfs"
+    rootfs.mkdir(parents=True)
+    (rootfs / "live").write_text("x")
+    for bucket in ("rootfs", "db"):
+        d = box.data / "backups" / bucket
+        d.mkdir(parents=True)
+        (d / "plain").write_text("x")
+        subprocess.run(["age", "-r", pubs[0], "-o", str(d / f"{bucket}-2026-01-01T00-00Z.tar.zst.age"), str(d / "plain")], check=True)
+    box.conf(BACKUP_AGE_IDENTITY=tmp_path / "wrong.key", PREFIX=tmp_path / "prefix")
+    r = box.ops("restore.sh", "--confirm=ERASE-AND-RESTORE")
+    assert r.returncode != 0 and "decrypt failed" in r.stderr
+    assert (rootfs / "live").exists()
+    assert not list(rootfs.parent.glob("rootfs.broken-*"))

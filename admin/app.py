@@ -200,6 +200,7 @@ SCRIPTS_OK = {
     "run-doctor":        {"argv": ["ops/doctor.sh"],                   "kind": "info"},
     "backup-now":        {"argv": ["ops/backup-db.sh"],                "kind": "mutate"},
     "full-backup":       {"argv": ["ops/backup-all.sh"],              "kind": "async"},
+    "backup-apps":       {"argv": ["ops/backup-apps.sh"],              "kind": "async"},
     "rotate-backups":    {"argv": ["ops/rotate-backups.sh"],          "kind": "mutate"},
     "offsite-push":      {"argv": ["ops/offsite-push.sh"],            "kind": "async"},
     "restart-stack":     {"argv": ["start-stack.sh", "--restart"],    "kind": "restart"},
@@ -2387,14 +2388,15 @@ def confirm_action(action_key):
 
 # ---------- backups ----------
 _SAFE_BKP_NAME = re.compile(r"^[\w.:\-+]+\.tar\.zst(\.age)?$")
-_SAFE_BUCKET = re.compile(r"^(db|rootfs)$")
+BACKUP_BUCKETS = ("db", "apps", "rootfs")
+_SAFE_BUCKET = re.compile(r"^(%s)$" % "|".join(BACKUP_BUCKETS))
 
 
 @app.route("/backups")
 @login_required
 def backups():
     rows_html = []
-    for bucket in ("db", "rootfs"):
+    for bucket in BACKUP_BUCKETS:
         d = os.path.join(BACKUP_DIR, bucket)
         if os.path.isdir(d):
             files = sorted(
@@ -2432,8 +2434,9 @@ def backups():
 <p class=small><strong>full-backup</strong> tars the entire Debian rootfs (~1 GB) and runs in the background — new files appear above as it finishes. The homeserver stops briefly during the tar.</p>
 <hr>
 {action_btn("backup-now", "backup the homeserver DB")}
+{action_btn("backup-apps", "backup app data")}
 {action_btn("rotate-backups", "prune old (apply retention)")}
-<p class=small><strong>backup-now</strong> stops the homeserver for tens of seconds for a consistent DB snapshot. App data lives on the large volume (back that up by copying the volume).</p>
+<p class=small><strong>backup-now</strong> stops the homeserver for tens of seconds for a consistent DB snapshot. <strong>backup app data</strong> archives each app's own database and keys (passwords, git, notes, bookmarks, …), stopping one app at a time; the full backup does not include these. Bulk files (music, books, uploads) stay on the large volume — copy that yourself.</p>
 {('<hr>' + action_btn("offsite-push", "push encrypted backups off-device", "primary") + '<p class=small><strong>offsite push</strong> uploads the age-encrypted archives to your S3 bucket and runs in the background. Configure <code>' + e(os.path.join(SECRETS, "offsite.env")) + '</code> (0600). See docs/BACKUPS.md.</p>') if ENABLE.get("offsite") else ''}
 </div>"""
     return render(f"backups — {BRAND} admin", body)

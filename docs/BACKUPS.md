@@ -16,21 +16,33 @@ hand. All output lands under `${BACKUP_DIR}` (default `${DATA_DIR}/backups`), wi
 |---|---|---|---|
 | [`ops/backup-db.sh`](../scripts/ops/backup-db.sh) | the Matrix homeserver database (conduwuit RocksDB, `/var/lib/conduwuit/db`) | homeserver stopped for the snapshot (tens of seconds) | `${BACKUP_DIR}/db/db-<UTC>.tar.zst` |
 | [`ops/backup-all.sh`](../scripts/ops/backup-all.sh) | the **entire** Debian userland rootfs (all installed software + configs + the homeserver DB) | homeserver stopped during the tar; large + slow (~1 GB) | `${BACKUP_DIR}/rootfs/rootfs-<UTC>.tar.zst` |
+| [`ops/backup-apps.sh`](../scripts/ops/backup-apps.sh) | each app's own data (`$HOME/.pocket/<app>`), one archive per app | each app stopped only while its files are copied | `${BACKUP_DIR}/apps/<app>-<UTC>.tar.zst` |
 | [`ops/rotate-backups.sh`](../scripts/ops/rotate-backups.sh) | — (prunes old archives to retention) | none | — |
 
-**Media and app data are deliberately out of scope of these archives.** Matrix
-media and every app's data (Linkding, Pingvin, FreshRSS, …) live on the large
-volume under `${DATA_DIR}`, *not* inside the rootfs — so they are covered by copying
-`${DATA_DIR}` itself. The one nuance: a few apps keep a small SQLite DB *inside* the
-rootfs (e.g. Pingvin's), so `backup-all.sh` captures those best-effort while they
-keep running; stop those apps first (`scripts/ops/restart.sh` / the panel) if you
-need a fully quiescent rootfs snapshot.
+Three kinds of data need three different backups:
+
+- **Each app's own data** — databases, encryption keys, accounts, git repositories,
+  notes — lives in `$HOME/.pocket/<app>` on internal storage. That is outside the
+  rootfs *and* outside `${DATA_DIR}`, so only `backup-apps.sh` captures it. It covers
+  AdGuard Home, Audiobookshelf, FileBrowser, Forgejo, FreshRSS, Kavita, Linkding,
+  Memos, Navidrome, Radicale, Syncthing, Trilium, Vaultwarden, Vikunja and Wallabag.
+- **Bulk files** — Matrix media, music, books, shared files — live on the large volume
+  under `${DATA_DIR}`. No script archives them; copy the volume yourself.
+- **Everything else** is in the rootfs. That includes Pingvin's SQLite database, your
+  Pocket Pages sites and the mailbox, which `backup-all.sh` captures while they run.
+
+Tailscale's node state is not backed up: re-authenticate the phone instead.
+
+> **Upgrading from v1.1.0 or older?** Those releases had no backup of app data, and
+> this page wrongly said that copying `${DATA_DIR}` covered it. Run
+> `bash scripts/ops/backup-apps.sh` once now.
 
 ## Retention
 
 [`ops/rotate-backups.sh`](../scripts/ops/rotate-backups.sh) keeps the newest **`BACKUP_KEEP_DB`** db snapshots and
-**`BACKUP_KEEP_ROOTFS`** rootfs snapshots (defaults `3` and `4`, set in `.env`). It
-runs automatically at the end of `backup-db.sh` and `backup-all.sh`, and removes a
+**`BACKUP_KEEP_ROOTFS`** rootfs snapshots (defaults `3` and `4`, set in `.env`), plus
+the newest **`BACKUP_KEEP_APPS`** (default `7`) of each app. It runs automatically at
+the end of every backup script, and removes a
 pruned archive together with its `.sha256` / `.age` / `.age.sha256` sidecars.
 
 ## Optional at-rest encryption (age)
@@ -92,6 +104,7 @@ snapshots automatically — no cron needed. It wakes **once a day** at hour
 | When (UTC) | Runs |
 |---|---|
 | **Per `BACKUP_DB_CADENCE`** (default `daily`) | [`ops/backup-db.sh`](../scripts/ops/backup-db.sh) — the Matrix DB (your primary user data; small + cheap). `daily` bounds worst-case loss to ≤ 1 day if the DB is ever corrupted by an unclean kill — recommended. Set `weekly` or `monthly` to snapshot less often. |
+| **The same days** | [`ops/backup-apps.sh`](../scripts/ops/backup-apps.sh) — every app's own data. Leave large apps out with `BACKUP_APPS_SKIP`. |
 | **The 1st of each month** | [`ops/backup-all.sh`](../scripts/ops/backup-all.sh) — the heavy full rootfs |
 | **Any other day** | nothing — it wakes, logs, and sleeps again |
 
@@ -110,7 +123,7 @@ the flag is on (and re-supervised on every bring-up / after a reboot), shows up 
 
 **Optional heartbeat.** Set `BACKUP_DAEMON_HC_URL` to a ping URL (e.g. a
 [healthchecks.io](https://healthchecks.io) check). The daemon pings it after a
-successful DB backup, or `<url>/fail` when the backup failed, so you get alerted if
+successful DB and app backup, or `<url>/fail` when one failed, so you get alerted if
 the phone goes dark or a snapshot breaks. Empty (the default) = no ping.
 
 **To stop it:** set `ENABLE_BACKUP_DAEMON=false` and re-run `start-stack.sh`
@@ -153,7 +166,7 @@ bash scripts/ops/offsite-push.sh
 
 It uploads only the `*.tar.zst.age` archives (+ their `.sha256` sidecars), skips
 anything already present (HEAD check), and mirrors local retention to the remote
-(keeps the newest `BACKUP_KEEP_DB` / `BACKUP_KEEP_ROOTFS`). The transfer is a small,
+(keeps the newest `BACKUP_KEEP_DB` / `BACKUP_KEEP_ROOTFS` / `BACKUP_KEEP_APPS`). The transfer is a small,
 dependency-free SigV4 client ([`ops/offsite-s3.py`](../scripts/ops/offsite-s3.py)) —
 no `rclone`/`aws`/`boto3` to install or pin. The secret access key flows **only**
 through the signing HMAC; it is never put in a URL, a log line, or on argv.
@@ -173,7 +186,7 @@ through the signing HMAC; it is never put in a URL, a log line, or on argv.
   rootfs archive is **skipped with a loud error**, not silently dropped — if yours
   approaches 5 GiB, prune the userland or copy that archive off by hand.
 - **Restore is manual from the remote:** download the `.age` (+ `.sha256`) objects
-  back into `${BACKUP_DIR}/db` or `/rootfs`, verify, then use the normal
+  back into `${BACKUP_DIR}/db`, `/rootfs` or `/apps`, verify, then use the normal
   [restore](RESTORE_AND_ROTATION.md) path. There is no automatic pull-restore.
 - **Cost / trust:** you are trusting your object-store provider with ciphertext only
   (age-encrypted), so a bucket compromise leaks nothing usable — but you still pay

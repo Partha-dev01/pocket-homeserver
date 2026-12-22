@@ -27,6 +27,7 @@
 set -uo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
 
+. "${POCKET_ROOT}/scripts/lib/backup.sh"
 load_env
 
 # ── Self-gate ────────────────────────────────────────────────────────────────
@@ -96,15 +97,15 @@ upload_dir() {  # upload_dir <subdir>
   shopt -u nullglob
 }
 
-prune_remote() {  # prune_remote <subdir> <keep>
-  local subdir="$1" keep="$2" k n drop i
+prune_remote() {  # prune_remote <subdir> <keep> [name-prefix]
+  local subdir="$1" keep="$2" prefix="${3:-}" k n drop i
   local keys=()
   while IFS= read -r k; do [ -n "${k}" ] && keys+=("${k}"); done \
-    < <(python3 "${S3PY}" list "${RPREFIX}${subdir}/" 2>/dev/null | grep -E '\.tar\.zst\.age$' | sort)
+    < <(python3 "${S3PY}" list "${RPREFIX}${subdir}/${prefix}" 2>/dev/null | grep -E '\.tar\.zst\.age$' | sort)
   n=${#keys[@]}
   [ "${n}" -gt "${keep}" ] || return 0
   drop=$(( n - keep ))
-  say "remote retention (${subdir}): keep ${keep}, deleting ${drop} older"
+  say "remote retention (${subdir}/${prefix}): keep ${keep}, deleting ${drop} older"
   for (( i = 0; i < drop; i++ )); do
     python3 "${S3PY}" delete "${keys[$i]}"          >/dev/null 2>&1 || true
     python3 "${S3PY}" delete "${keys[$i]}.sha256"   >/dev/null 2>&1 || true
@@ -114,8 +115,12 @@ prune_remote() {  # prune_remote <subdir> <keep>
 say "offsite push → ${S3_BUCKET} (${S3_ENDPOINT})"
 upload_dir db
 upload_dir rootfs
+upload_dir apps
 prune_remote db     "${BACKUP_KEEP_DB:-3}"
 prune_remote rootfs "${BACKUP_KEEP_ROOTFS:-4}"
+for app in "${POCKET_DATA_APPS[@]}"; do
+  prune_remote apps "${BACKUP_KEEP_APPS:-7}" "${app}-"
+done
 
 ok "offsite push done — uploaded ${uploaded}, already-present ${skipped}, failed ${failed}"
 [ "${failed}" -eq 0 ] || exit 1

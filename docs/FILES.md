@@ -253,6 +253,6 @@ only reach its GUI over the SSH tunnel.
 - [SECURITY.md](SECURITY.md) — trust boundaries and the loopback-only norm.
 - [RESILIENCE.md](RESILIENCE.md) — the LMK / DB-corruption failure modes this tier
   is shaped around.
-- [BACKUPS.md](BACKUPS.md) — note that FileBrowser's BoltDB is inside the userland
-  and is captured by the rootfs backup; the bulk content on `${DATA_DIR}` is covered
+- [BACKUPS.md](BACKUPS.md) — FileBrowser's BoltDB is captured by
+  `scripts/ops/backup-apps.sh`; the bulk content on `${DATA_DIR}` is covered
   by copying the data volume.

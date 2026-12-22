@@ -91,7 +91,8 @@ rootfs rebuild.
 
 ## Upgrades (deliberate, not a silent re-run)
 
-1. **Back up the DB first** (admin panel → Backups, or `scripts/ops/backup-db.sh`).
+1. **Back up the DB first** (admin panel → Backups → *backup app data*, or
+   `scripts/ops/backup-apps.sh vaultwarden`).
    SQLite schema migrations run automatically on first start of a new binary and
    are **one-way** (no downgrade).
 2. Pull the new `vaultwarden/server:<newver>-alpine` image, read its **linux/arm64

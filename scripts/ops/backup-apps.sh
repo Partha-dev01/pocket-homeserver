@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+#
+# ops/backup-apps.sh — snapshot the optional apps' own data.
+#
+#   bash scripts/ops/backup-apps.sh                 # every app that has data
+#   bash scripts/ops/backup-apps.sh vaultwarden     # just the named app(s)
+#
+# Vaultwarden, Forgejo, Linkding and the other apps in lib/backup.sh keep their
+# databases, keys and config in $HOME/.pocket/<app> on internal storage. That is
+# outside the Debian rootfs and outside DATA_DIR, so neither backup-db.sh nor
+# backup-all.sh contains it. Bulk content (music, books, shared files) stays on
+# the large volume and is not included here.
+#
+# Each app is stopped while its files are copied, then started again, one app at a
+# time. An app that was not running stays stopped. One app failing does not stop
+# the rest, but the script then exits non-zero.
+#
+# Output:  ${BACKUP_DIR}/apps/<app>-<UTC>.tar.zst  (+ a .sha256 sidecar), or
+# .tar.zst.age when BACKUP_AGE_RECIPIENT is set. BACKUP_APPS_SKIP (space-separated)
+# leaves apps out of an unnamed run. Restore with ops/restore-app.sh.
+
+set -euo pipefail
+_scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "${_scripts}/lib/common.sh"
+. "${_scripts}/lib/backup.sh"
+
+load_env
+require_var DATA_DIR "folder on your large volume / SD card"
+
+# ── Which apps? ──────────────────────────────────────────────────────────────
+apps=()
+if [ "$#" -gt 0 ]; then
+  for app in "$@"; do
+    is_data_app "$app" || die "unknown app '$app' — known: ${POCKET_DATA_APPS[*]}"
+    app_has_data "$app" || die "no data for '$app' at $(app_data_dir "$app")"
+    apps+=("$app")
+  done
+else
+  for app in "${POCKET_DATA_APPS[@]}"; do
+    case " ${BACKUP_APPS_SKIP:-} " in *" $app "*) say "skipping $app (BACKUP_APPS_SKIP)"; continue ;; esac
+    if app_has_data "$app"; then apps+=("$app"); fi
+  done
+fi
+if [ "${#apps[@]}" -eq 0 ]; then
+  ok "no app data to back up"
+  exit 0
+fi
+
+encrypt=0
+if [ -n "${BACKUP_AGE_RECIPIENT:-}" ] && command -v age >/dev/null 2>&1; then
+  encrypt=1
+elif [ -n "${BACKUP_AGE_RECIPIENT:-}" ]; then
+  warn "BACKUP_AGE_RECIPIENT is set but 'age' is not installed — archives will NOT be encrypted"
+else
+  warn "archives will not be encrypted, and they contain app secrets — see BACKUP_AGE_RECIPIENT in docs/BACKUPS.md"
+fi
+
+DEST_DIR="${BACKUP_DIR}/apps"
+LOCK="${POCKET_STATE_DIR}/.backup.lock"
+TMP=""
+mkdir -p "${DEST_DIR}" "${POCKET_STATE_DIR}"
+
+# ── One backup at a time (lock shared with backup-db / backup-all) ───────────
+if ! (set -o noclobber; : > "${LOCK}") 2>/dev/null; then
+  die "another backup appears to be in progress (lock: ${LOCK}) — aborting"
+fi
+# However this ends, start what we stopped and leave no partial archive behind.
+cleanup() {
+  start_stopped_apps || true
+  [ -z "${TMP}" ] || rm -f "${TMP}"
+  rm -f "${LOCK}"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+TS="$(date -u +%FT%H-%MZ)"
+failed=()
+
+backup_one() {
+  local app="$1" dir dest rc=0
+  dir="$(app_data_dir "$app")"
+  dest="${DEST_DIR}/${app}-${TS}.tar.zst"
+  TMP="${dest}.tmp"
+
+  say "backing up ${app} (${dir})"
+  stop_app "$app"
+  tar --zstd -cf "${TMP}" -C "${dir}" . || rc=1
+  start_stopped_apps || true          # it already warned; the copy is still good
+  if [ "$rc" -ne 0 ] || [ ! -s "${TMP}" ]; then
+    rm -f "${TMP}"; TMP=""
+    return 1
+  fi
+
+  if [ "$encrypt" -eq 1 ]; then
+    # Never fall back to plaintext once the operator has asked for encryption.
+    if ! age -r "${BACKUP_AGE_RECIPIENT}" -o "${dest}.age" "${TMP}"; then
+      rm -f "${TMP}" "${dest}.age"; TMP=""
+      warn "age encryption failed for ${app}"
+      return 1
+    fi
+    rm -f "${TMP}"
+    dest="${dest}.age"
+  else
+    mv -f "${TMP}" "${dest}"
+  fi
+  TMP=""
+  sha256sum "${dest}" | awk '{print $1}' > "${dest}.sha256"
+  ok "${app}: ${dest} ($(wc -c < "${dest}") bytes)"
+}
+
+for app in "${apps[@]}"; do
+  backup_one "$app" || { warn "backup of ${app} FAILED"; failed+=("$app"); }
+done
+
+bash "${POCKET_ROOT}/scripts/ops/rotate-backups.sh" >/dev/null 2>&1 || true
+
+[ "${#failed[@]}" -eq 0 ] || die "app backup finished with failures: ${failed[*]}"
+ok "ops/backup-apps done — ${#apps[@]} app(s): ${apps[*]}"

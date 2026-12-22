@@ -111,10 +111,19 @@ backups_menu() {
     printf '   7) Restore — preview the plan       (dry-run; changes nothing)\n'
     printf '   8) Restore — ERASE & RESTORE        (destructive; needs confirm)\n'
     printf '   9) Push backups off-device          (encrypted → S3/R2/B2)\n'
+    printf '  10) Back up the apps'\'' data         (passwords, git, notes, bookmarks, …)\n'
+    printf '  11) Restore one app'\''s data         (previews first)\n'
     printf '    b) back\n\n'
-    local c=""; read -r -p "  Choose: " c || c=""
+    local c="" app=""; read -r -p "  Choose: " c || c=""
     case "$c" in
       1) run_action bash "$POCKET_ROOT/scripts/ops/backup-db.sh" ;;
+      10) run_action bash "$POCKET_ROOT/scripts/ops/backup-apps.sh" ;;
+      11) read -r -p "  App (e.g. vaultwarden): " app || app=""
+          if [ -n "$app" ]; then
+            run_action bash "$POCKET_ROOT/scripts/ops/restore-app.sh" "$app"
+            confirm "Replace $app's current data with that backup?" && \
+              run_action bash "$POCKET_ROOT/scripts/ops/restore-app.sh" "$app" --confirm=RESTORE-APP
+          fi ;;
       2) confirm "Back up the whole userland now (this can take a while)?" && \
            run_action bash "$POCKET_ROOT/scripts/ops/backup-all.sh" ;;
       3) run_action bash "$POCKET_ROOT/scripts/ops/rotate-backups.sh" ;;

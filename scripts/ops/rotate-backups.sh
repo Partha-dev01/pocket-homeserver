@@ -14,20 +14,22 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/backup.sh"
 
 load_env
 
-# Keep the newest N archives in DIR; delete the rest together with their sidecars.
+# rotate DIR KEEP LABEL [PREFIX] — keep the newest KEEP archives in DIR (only those
+# named PREFIX…, if given); delete the rest together with their sidecars.
 # Archive names embed an ISO-8601 UTC timestamp (db-YYYY-MM-DDThh-mmZ.tar.zst), so
 # a plain lexical sort IS chronological — no reliance on mtime or on `ls` (whose
 # colorized output can corrupt a pipeline). An encrypted archive (.age) and its
 # plaintext counterpart count as ONE snapshot.
 rotate() {
-  local dir="$1" keep="$2" label="$3"
+  local dir="$1" keep="$2" label="$3" prefix="${4:-}"
   [ -d "$dir" ] || return 0
   shopt -s nullglob
   local f bases=()
-  for f in "$dir"/*.tar.zst "$dir"/*.tar.zst.age; do
+  for f in "$dir/$prefix"*.tar.zst "$dir/$prefix"*.tar.zst.age; do
     bases+=("${f%.age}")              # collapse foo.tar.zst.age -> foo.tar.zst
   done
   shopt -u nullglob
@@ -46,5 +48,8 @@ rotate() {
 
 rotate "${BACKUP_DIR}/db"     "${BACKUP_KEEP_DB:-3}"     "db"
 rotate "${BACKUP_DIR}/rootfs" "${BACKUP_KEEP_ROOTFS:-4}" "rootfs"
+for app in "${POCKET_DATA_APPS[@]}"; do    # each app has its own history
+  rotate "${BACKUP_DIR}/apps" "${BACKUP_KEEP_APPS:-7}" "${app}" "${app}-"
+done
 
-ok "backup rotation complete (keep db=${BACKUP_KEEP_DB:-3}, rootfs=${BACKUP_KEEP_ROOTFS:-4})"
+ok "backup rotation complete (keep db=${BACKUP_KEEP_DB:-3}, rootfs=${BACKUP_KEEP_ROOTFS:-4}, apps=${BACKUP_KEEP_APPS:-7} each)"

@@ -28,6 +28,7 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/backup.sh"
 load_env
 
 VERSIONS="${POCKET_ROOT}/config/versions.env"
@@ -130,7 +131,11 @@ if [ "$CONFIRM" -ne 1 ] || [ -z "$TO" ]; then
   say "DRY RUN. To apply:"
   say "  scripts/ops/update.sh $name --to <ver>${shavar:+ $( [ "$shavar" != "-" ] && echo "--sha256 <hash>" )} --confirm"
   [ "$tier" = "schema" ] && warn "tier=schema: the DB is snapshotted first; a downgrade after a schema migration needs scripts/ops/restore.sh."
-  [ "$tier" = "app" ] && warn "tier=app: this component has on-disk data — back it up (scripts/ops/backup-all.sh) before a major bump."
+  if is_data_app "$name"; then
+    warn "$name keeps its own data: it is snapshotted first (scripts/ops/backup-apps.sh $name)."
+  elif [ "$tier" = "app" ]; then
+    warn "tier=app: this component has on-disk data — back it up (scripts/ops/backup-all.sh) before a major bump."
+  fi
   exit 0
 fi
 
@@ -150,6 +155,10 @@ rollback() {  # rollback "reason"
     warn "Matrix DB may have been migrated by the newer build. If it won't start with the"
     warn "restored binary, recover the snapshot: scripts/ops/restore.sh --confirm=ERASE-AND-RESTORE"
   fi
+  if is_data_app "$name"; then
+    warn "If $name won't start, the newer build may have migrated its data. Recover the"
+    warn "snapshot: scripts/ops/restore-app.sh $name --confirm=RESTORE-APP"
+  fi
   die "update of '$name' rolled back."
 }
 
@@ -157,6 +166,12 @@ rollback() {  # rollback "reason"
 if [ "$tier" = "schema" ]; then
   say "snapshotting the Matrix DB first (tier=schema)"
   bash "${POCKET_ROOT}/scripts/ops/backup-db.sh" || die "DB snapshot failed — refusing to update without a restore point"
+fi
+
+# Same for an app with its own database: its migrations are one-way.
+if is_data_app "$name" && app_has_data "$name"; then
+  say "snapshotting $name's data first"
+  bash "${POCKET_ROOT}/scripts/ops/backup-apps.sh" "$name" || die "app snapshot failed — refusing to update without a restore point"
 fi
 
 # Apply the new pin(s).

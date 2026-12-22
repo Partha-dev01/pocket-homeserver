@@ -17,6 +17,7 @@
 #                 A phone gets reboot/LMK-killed often, so sparse DB backups risk
 #                 large loss if the DB is corrupted by an unclean kill — keep it
 #                 tight (see docs/RESILIENCE.md, 2026 corruption post-mortem).
+#   • App data  → ops/backup-apps.sh, on the same days as the Matrix DB.
 #   • Rootfs    → ops/backup-all.sh MONTHLY (the 1st) — heavy, infrequent.
 #   • otherwise → wake, run nothing, log, sleep again.
 # ops/rotate-backups.sh runs at the end of every wake (a safe no-op when nothing
@@ -30,7 +31,7 @@
 # priority); ionice idle-class is best-effort (kernel-scheduler dependent).
 #
 # Optional heartbeat: if ${BACKUP_DAEMON_HC_URL} is non-empty, the daemon curls it
-# after a successful DB backup, or "<url>/fail" when the DB backup failed, so an
+# after a successful DB + app backup, or "<url>/fail" when one failed, so an
 # external monitor can distinguish "phone alive but backup failed" from "phone
 # unreachable". Empty/unset = no ping (the default).
 #
@@ -89,7 +90,7 @@ while true; do
 
   DOM="$(date -u +%d)"   # day-of-month 01..31 — monthly gate (the 1st)
   DOW="$(date -u +%u)"   # day-of-week  1..7    — weekly gate (7 = Sunday)
-  db_ok=1                # 1 = no DB backup attempted-and-failed this wake
+  db_ok=1                # 1 = no DB or app backup failed this wake
 
   # ── Is a DB snapshot due today, per BACKUP_DB_CADENCE? ──────────────────────
   do_db=0
@@ -106,6 +107,11 @@ while true; do
     else
       db_ok=0
       warn "ops/backup-db.sh failed"
+    fi
+    say "== app data backup (cadence=${DB_CADENCE}) =="
+    if ! bash "${OPS}/backup-apps.sh"; then
+      db_ok=0
+      warn "ops/backup-apps.sh failed"
     fi
   fi
 
@@ -136,7 +142,7 @@ while true; do
       curl -fs -m 10 "${HC_URL}" >/dev/null 2>&1 && say "heartbeat OK" || warn "heartbeat ping failed (network?)"
     else
       curl -fs -m 10 "${HC_URL}/fail" >/dev/null 2>&1 || true
-      say "heartbeat /fail sent (DB backup failed)"
+      say "heartbeat /fail sent (a backup failed)"
     fi
   fi
 done

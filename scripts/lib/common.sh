@@ -60,6 +60,7 @@ _apply_env_defaults() {
   : "${BACKUP_DIR:=${DATA_DIR:-}/backups}"
   : "${BACKUP_KEEP_DB:=3}"
   : "${BACKUP_KEEP_ROOTFS:=4}"
+  : "${BACKUP_KEEP_APPS:=7}"
   POCKET_STATE_DIR="${POCKET_STATE_DIR:-${DATA_DIR:-$POCKET_ROOT/.run}/state}"
   POCKET_LOG_DIR="${POCKET_LOG_DIR:-${DATA_DIR:-$POCKET_ROOT/.run}/logs}"
   export POCKET_STATE_DIR POCKET_LOG_DIR

@@ -93,8 +93,7 @@ another transport path.
 
 ## Upgrades (deliberate, not a silent re-run)
 
-1. **Back up `$HOME/.pocket/forgejo` first** (`scripts/ops/backup-db.sh` covers the
-   ext4 `$HOME/.pocket` tree). The DB migrates on first start of a new version and is
+1. **Back up `$HOME/.pocket/forgejo` first**: `scripts/ops/backup-apps.sh forgejo`. The DB migrates on first start of a new version and is
    **not auto-reversible**.
 2. Bump `FORGEJO_VER` + `FORGEJO_SHA256` **together** in `config/versions.env` (verify
    the per-asset `forgejo-<ver>-linux-arm64.sha256` Codeberg publishes, or

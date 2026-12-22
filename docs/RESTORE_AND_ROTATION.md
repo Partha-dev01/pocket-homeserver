@@ -22,12 +22,29 @@ Rebuilds the Debian userland rootfs and the conduwuit DB from the snapshots that
 - Verifies the `.sha256` sidecars **fail-closed**, scans each archive for
   zip-slip (rejects any member with a `..` component or an absolute path), and
   extracts `--no-same-owner`.
+- Both archives are decrypted and scanned before anything is stopped or moved, so a
+  wrong key or a damaged file leaves the running server alone.
 - Encrypted (`.age`) archives are decrypted to a temp plaintext first — set
   `BACKUP_AGE_IDENTITY` in `.env` to your age **private** key file (kept OFF the
   backup volume). The temp plaintext is removed after extraction.
 - The existing rootfs is **renamed aside** as `debian.broken-<UTC>` (never
   deleted), so a bad restore is one `mv` back. The script prints the rollback
   command when it finishes.
+
+## Restore one app — `scripts/ops/restore-app.sh`
+
+Puts back the data that `backup-apps.sh` saved for one app.
+
+```sh
+bash scripts/ops/restore-app.sh vaultwarden                         # dry run
+bash scripts/ops/restore-app.sh vaultwarden --confirm=RESTORE-APP   # restore
+```
+
+- The dry run verifies the checksum, decrypts the archive and lists it, so it tells
+  you whether the backup is usable without changing anything.
+- It uses the newest archive for that app; override with `--from=<path>`.
+- The current data is renamed to `<dir>.before-restore-<UTC>`, never deleted.
+- On a new phone, install the app first, then restore its data.
 
 ## Rotations
 
