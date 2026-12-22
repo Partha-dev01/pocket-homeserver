@@ -43,7 +43,7 @@ break-glass path if the edge is misbehaving.
 | Page | What it shows / does |
 |---|---|
 | **dashboard** (`/`) | live stat chips (uptime/load/RAM/battery), stack health, per-service quick-restart buttons |
-| **health** (`/health`) | HTTP endpoint probes + process liveness, refreshed every 30 s |
+| **health** (`/health`) | HTTP endpoint probes, cloudflared's live connections to Cloudflare, process liveness; refreshed every 30 s. Nothing here tests your public addresses from outside |
 | **stats** (`/stats`) | device / CPU / memory / thermal / network detail |
 | **backups** (`/backups`) | list + delete snapshots; trigger a DB / full-rootfs backup; push encrypted backups off-device (when `ENABLE_OFFSITE_BACKUP`) |
 | **tokens** (`/tokens`) | reveal (password-gated) the Matrix registration token |

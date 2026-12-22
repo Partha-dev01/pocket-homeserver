@@ -27,6 +27,7 @@ import calendar
 import hashlib
 import hmac
 import html
+import http.client
 import json
 import os
 import queue
@@ -344,7 +345,7 @@ DANGER_META = {
         "phrase": "end panic",
         "impact": [
             "Starts everything the panic stopped, the public tunnel included.",
-            "The server is reachable from the internet again.",
+            "Your public addresses work again once the tunnel has connected.",
         ],
         "reversible": True,
     },
@@ -1139,6 +1140,45 @@ def _proc_alive(pattern):
     return (False, 0)
 
 
+# cloudflared answers /ready on a local port with its number of live connections to
+# Cloudflare. It logs that port when it starts and tries these first. Its log says
+# when a connection was made, but not reliably whether it is still there.
+TUNNEL_METRICS_PORTS = (20241, 20242, 20243, 20244, 20245)
+_TUNNEL_PORT_RE = re.compile(rb"Starting metrics server on \S*:(\d+)/metrics")
+
+
+def _tunnel_connections():
+    """Live connections to Cloudflare, or None if cloudflared doesn't say."""
+    try:
+        with open(os.path.join(LOGS, "cloudflared.log"), "rb") as f:
+            f.seek(max(0, os.fstat(f.fileno()).st_size - 512 * 1024))
+            ports = [int(p) for p in _TUNNEL_PORT_RE.findall(f.read())[-1:]]
+    except OSError:
+        ports = []
+    for port in dict.fromkeys(ports + list(TUNNEL_METRICS_PORTS)):
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+        try:
+            conn.request("GET", "/ready")
+            return int(json.loads(conn.getresponse().read(4096))["readyConnections"])
+        except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
+            continue
+        finally:
+            conn.close()
+    return None
+
+
+def tunnel_status():
+    """(up, note). A connection to Cloudflare doesn't prove that the public address works."""
+    n = _tunnel_connections()
+    if n:
+        return True, f"connected to Cloudflare, {n} connection{'s' if n > 1 else ''}"
+    if n == 0:
+        return False, "running, but not connected to Cloudflare"
+    if _proc_alive("cloudflared.*tunnel")[0]:
+        return False, "running, but it doesn't say whether it is connected"
+    return False, "not running"
+
+
 def _degraded_marker(name):
     """If the supervisor has flagged this service as crash-looping, return the
     marker text (service/rc/fails/since); else None. Written by supervise() in
@@ -1173,6 +1213,14 @@ def gather_health():
         out["http"].append({**probe, **r})
         http_total += 1
         if r["ok"]: http_ok += 1
+    t0 = time.time()
+    up, note = tunnel_status()
+    code = 200 if up else 503 if "not connected" in note else 0
+    out["http"].append({"name": "cloudflared to Cloudflare", "host": "cloudflared", "path": "/ready",
+                        "expect": 200, "scheme": "http", "code": code, "ok": up,
+                        "latency_ms": int((time.time() - t0) * 1000), "error": "" if up else note})
+    http_total += 1
+    http_ok += up
     proc_ok = proc_total = 0
     for proc in HEALTH_PROCS:
         alive, pid = _proc_alive(proc["pattern"])
@@ -1336,18 +1384,9 @@ def gather_stats():
         s["services"].append({"name": name, "port": port, "up": up,
                                "degraded": _degraded_marker(name)})
 
-    # cloudflared — check its log for a recent tunnel connection
-    try:
-        log = read_file(os.path.join(LOGS, "cloudflared.log"))
-        s["services"].append({
-            "name": "cloudflared",
-            "port": None,
-            "up": ("Registered tunnel connection" in log) or ("Connection " in log and "registered" in log.lower()),
-            "note": "tunnel",
-            "degraded": _degraded_marker("cloudflared"),
-        })
-    except Exception:
-        pass
+    up, note = tunnel_status()
+    s["services"].append({"name": "cloudflared", "port": None, "up": up, "note": note,
+                          "degraded": _degraded_marker("cloudflared")})
 
     return s
 
@@ -2160,7 +2199,7 @@ def health_page():
 </div>
 <div class=box>
 <h2><span class=ico>\U0001F310</span> HTTP endpoints</h2>
-<p class=small>loopback probes hit <code>http://{e(CADDY_BIND)}:{e(CADDY_PORT)}</code> (Caddy is plain HTTP on-device; TLS terminates at the Cloudflare edge) with the public hostname in the Host header. A direct conduwuit probe verifies the upstream regardless of Caddy.</p>
+<p class=small>loopback probes hit <code>http://{e(CADDY_BIND)}:{e(CADDY_PORT)}</code> (Caddy is plain HTTP on-device; TLS terminates at the Cloudflare edge) with the public hostname in the Host header. A direct conduwuit probe verifies the upstream regardless of Caddy. cloudflared reports its own live connections to Cloudflare. Nothing here tests your public addresses from outside.</p>
 <div class=tablewrap><table>
 <thead><tr><th>name</th><th>endpoint</th><th>via</th><th>status</th><th>latency</th><th>error</th></tr></thead>
 <tbody>{http_rows}</tbody>
