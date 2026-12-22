@@ -125,8 +125,8 @@ in_debian "mkdir -p ${INSTALL_DIR}"
 proot-distro login debian -- bash -lc "tar -xzf - -C ${INSTALL_DIR} && chmod +x ${BIN}" \
   < "${DUFS_LOCAL}" || die "failed to extract the dufs binary into the userland"
 in_debian "[ -x ${BIN} ]" || die "dufs binary missing after extract at ${BIN}"
-ver="$(in_debian "${BIN} --version 2>&1 | head -1" || true)"
-[ -n "${ver}" ] && ok "dufs: ${ver}" || die "dufs binary did not run inside the userland"
+ver="$(userland_version "${BIN} --version")" || die "dufs does not run inside the userland — see the line above"
+ok "dufs: ${ver}"
 
 # ── 3. Served-content dir on the large volume (exFAT SD) ─────────────────────
 # dufs serves ONE directory tree. We keep that bulk content on ${DATA_DIR} (the

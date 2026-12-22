@@ -131,8 +131,8 @@ in_debian "mkdir -p ${INSTALL_DIR}"
 proot-distro login debian -- bash -lc "install -m 0755 /dev/stdin ${BIN}" \
   < "${FORGEJO_LOCAL}" || die "failed to install the Forgejo binary into the userland at ${BIN}"
 in_debian "[ -x ${BIN} ]" || die "Forgejo binary missing/not executable after install at ${BIN}"
-ver="$(in_debian "${BIN} --version 2>&1 | head -1" || true)"
-[ -n "${ver}" ] && ok "Forgejo: ${ver}" || warn "forgejo --version produced no output (continuing; the supervisor will surface a real boot failure)"
+ver="$(userland_version "${BIN} --version")" || die "Forgejo does not run inside the userland — see the line above"
+ok "Forgejo: ${ver}"
 
 # ── 3. Runtime deps + the dedicated unprivileged run user ────────────────────
 # Forgejo's git backend needs `git`; the binary is otherwise self-contained. It

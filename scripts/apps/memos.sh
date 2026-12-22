@@ -91,8 +91,8 @@ in_debian "mkdir -p ${INSTALL_DIR}"
 proot-distro login debian -- bash -lc "tar -xzf - -C ${INSTALL_DIR} && chmod +x ${BIN}" \
   < "${MEMOS_LOCAL}" || die "failed to extract the Memos binary into the userland"
 in_debian "[ -x ${BIN} ]" || die "Memos binary missing after extract at ${BIN}"
-ver="$(in_debian "${BIN} version 2>/dev/null | head -1" || true)"
-[ -n "${ver}" ] && ok "Memos: ${ver}" || die "Memos binary did not run inside the userland"
+ver="$(userland_version "${BIN} version")" || die "Memos does not run inside the userland — see the line above"
+ok "Memos: ${ver}"
 
 # ── 3. Data dir on ext4 (SQLite + uploads) ───────────────────────────────────
 # Memos keeps its SQLite db (memos_prod.db, + -wal/-shm) AND uploaded blobs in its

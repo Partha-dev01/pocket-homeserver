@@ -82,7 +82,7 @@ proot-distro login debian -- bash -lc 'cat > /usr/local/bin/cloudflared.new && c
 
 # ── 3. Verify ────────────────────────────────────────────────────────────────
 say "verifying cloudflared inside the userland"
-ver="$(in_debian '/usr/local/bin/cloudflared --version 2>&1 | head -1' || true)"
-[ -n "${ver}" ] && ok "cloudflared: ${ver}" || die "cloudflared did not run inside the userland"
+ver="$(userland_version '/usr/local/bin/cloudflared --version')" || die "cloudflared does not run inside the userland — see the line above"
+ok "cloudflared: ${ver}"
 
 ok "cloudflared installed (token is read at start time from CF_TUNNEL_TOKEN, not stored here)"

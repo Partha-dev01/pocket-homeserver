@@ -145,8 +145,8 @@ tar -xzf "${TS_LOCAL}" -O "${INNER_CLI}" \
 
 # ── 3. Verify the binaries run inside the userland (fail-closed) ──────────────
 say "verifying tailscale inside the userland"
-ver="$(in_debian "${TAILSCALE_BIN} version 2>&1 | head -1" || true)"
-[ -n "${ver}" ] && ok "tailscale: ${ver}" || die "tailscale did not run inside the userland"
+ver="$(userland_version "${TAILSCALE_BIN} version")" || die "tailscale does not run inside the userland — see the line above"
+ok "tailscale: ${ver}"
 in_debian "[ -x ${TAILSCALED_BIN} ]" || die "tailscaled missing/!executable after extract at ${TAILSCALED_BIN}"
 
 # ── 4. State dir pinned to ext4 — REFUSE DATA_DIR (exFAT) fail-closed ────────

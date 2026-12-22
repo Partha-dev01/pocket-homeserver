@@ -122,8 +122,8 @@ in_debian "mkdir -p ${INSTALL_DIR}"
 proot-distro login debian -- bash -lc "tar -xzf - -C ${INSTALL_DIR} && chmod +x ${BIN}" \
   < "${NAVIDROME_LOCAL}" || die "failed to extract the Navidrome binary into the userland"
 in_debian "[ -x ${BIN} ]" || die "Navidrome binary missing after extract at ${BIN}"
-ver="$(in_debian "${BIN} --version 2>&1 | head -1" || true)"
-[ -n "${ver}" ] && ok "Navidrome: ${ver}" || warn "navidrome --version produced no output (continuing; the supervisor will surface a real boot failure)"
+ver="$(userland_version "${BIN} --version")" || die "Navidrome does not run inside the userland — see the line above"
+ok "Navidrome: ${ver}"
 
 # ── 3. Bind-mount targets in the userland (data on ext4, music on the SD) ─────
 in_debian "mkdir -p ${DATA_MOUNT} ${MUSIC_MOUNT}" \

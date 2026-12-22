@@ -312,7 +312,7 @@ def test_a_gateway_rerun_loads_the_new_code(phone):
 
 VAULT = r"""#!/usr/bin/env python3
 import http.server, os, sys
-if "--version" in sys.argv: sys.exit("vaultwarden 1")
+if "--version" in sys.argv: sys.exit(print("vaultwarden 1"))
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         body = ",".join(self.headers.get_all("X-Real-IP", [])).encode()

@@ -146,9 +146,10 @@ if [ "${NEED_BUILD}" = 1 ]; then
     ${GO_ROOT}/bin/go build -trimpath -ldflags '-s -w' -o ${BIN_USERLAND} ." \
     || die "gatus go build failed (see output above)"
   in_debian "[ -x ${BIN_USERLAND} ]" || die "gatus binary missing after build"
-  ver="$(in_debian "${BIN_USERLAND} --version 2>&1 | head -1" || true)"
-  [ -n "${ver}" ] || die "the freshly built gatus binary did not run inside the userland"
-  ok "gatus built: ${ver} (static, CGO off)"
+  # Gatus has no version option: it starts, finds no config here and ends with 2.
+  rc=0; in_debian "${BIN_USERLAND} --version >/dev/null 2>&1" || rc=$?
+  case "$rc" in 126|127) die "the freshly built gatus binary does not run inside the userland" ;; esac
+  ok "gatus built: v${GATUS_VER} (static, CGO off)"
 else
   say "gatus v${GATUS_VER} binary already built (skip build)"
 fi

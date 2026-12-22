@@ -115,8 +115,7 @@ proot-distro login debian -- bash -lc "
 " < "${ZIP_LOCAL}" || die "failed to unpack/install the vikunja binary into the userland"
 
 # Verify the installed binary actually runs inside the userland (fail closed).
-ver="$(in_debian "${VK_DIR}/vikunja version 2>&1 | head -1" || true)"
-[ -n "${ver}" ] || die "the vikunja binary did not run inside the userland"
+ver="$(userland_version "${VK_DIR}/vikunja version")" || die "vikunja does not run inside the userland — see the line above"
 ok "vikunja installed: ${ver}"
 
 # ── 3. Create the data dirs (DB + files on the large volume) ─────────────────

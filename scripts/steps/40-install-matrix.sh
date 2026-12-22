@@ -83,8 +83,8 @@ in_debian 'mkdir -p /opt/conduwuit'
 # into that one could crash it in the middle of a database write.
 proot-distro login debian -- bash -lc 'cat > /opt/conduwuit/conduwuit.new && chmod +x /opt/conduwuit/conduwuit.new && mv -f /opt/conduwuit/conduwuit.new /opt/conduwuit/conduwuit' \
   < "${CW_LOCAL}" || die "failed to copy the continuwuity binary into the userland"
-ver="$(in_debian '/opt/conduwuit/conduwuit --version 2>&1 | head -1' || true)"
-[ -n "${ver}" ] && ok "continuwuity: ${ver}" || die "continuwuity binary did not run inside the userland"
+ver="$(userland_version '/opt/conduwuit/conduwuit --version')" || die "continuwuity does not run inside the userland — see the line above"
+ok "continuwuity: ${ver}"
 
 # ── 4. Create the data dirs + bind media onto the large volume ───────────────
 # The DB lives inside the userland (small, RocksDB). Media can be large, so it

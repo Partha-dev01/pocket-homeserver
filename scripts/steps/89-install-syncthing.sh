@@ -94,8 +94,8 @@ tar -xzf "${SYNCTHING_LOCAL}" -O "${INNER}" \
 
 # ── 3. Verify the binary runs inside the userland (fail-closed) ───────────────
 say "verifying syncthing inside the userland"
-ver="$(in_debian '/usr/local/bin/syncthing --version 2>&1 | head -1' || true)"
-[ -n "${ver}" ] && ok "syncthing: ${ver}" || die "syncthing did not run inside the userland"
+ver="$(userland_version '/usr/local/bin/syncthing --version')" || die "syncthing does not run inside the userland — see the line above"
+ok "syncthing: ${ver}"
 
 # ── 4. HOME pinned to ext4 (LOAD-BEARING) ────────────────────────────────────
 # Syncthing 2.x stores config.xml + the device certificate + the SQLite INDEX DB

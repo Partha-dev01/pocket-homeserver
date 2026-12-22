@@ -169,8 +169,8 @@ FETCH
 fi
 
 # Sanity: the binary runs inside the userland.
-ver="$(in_debian "${BIN} --version 2>&1 | head -1" || true)"
-[ -n "${ver}" ] && ok "vaultwarden: ${ver}" || warn "vaultwarden --version produced no output (continuing; the supervisor will surface a real boot failure)"
+ver="$(userland_version "${BIN} --version")" || die "vaultwarden does not run inside the userland — see the line above"
+ok "vaultwarden: ${ver}"
 
 # ── 2. Data dir bind target in the userland ──────────────────────────────────
 in_debian "mkdir -p '${DATA_MOUNT}'" || die "failed to create ${DATA_MOUNT} mountpoint in the userland"

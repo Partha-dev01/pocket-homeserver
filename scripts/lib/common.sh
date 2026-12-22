@@ -97,6 +97,17 @@ require_var() {
 }
 require_cmd() { command -v "$1" >/dev/null 2>&1 || die "missing required command: $1"; }
 
+# userland_version CMD — run a program's version command in the userland and print the
+# first line. Fails, with the program's own words on stderr, unless it ends with 0: a
+# program that can't start prints a line too ("error while loading shared libraries").
+userland_version() {
+  local out rc=0
+  out="$(proot-distro login debian -- bash -lc "$1" 2>&1 </dev/null)" || rc=$?
+  out="$(grep -v 'proot warning' <<<"$out" || true)"
+  if [ "$rc" -ne 0 ] || [ -z "$out" ]; then printf '%s\n' "${out:-(no output)}" | head -3 >&2; return 1; fi
+  printf '%s\n' "${out%%$'\n'*}"
+}
+
 # ── Supply-chain: verified downloads ─────────────────────────────────────────
 # Every binary we fetch is pinned to an exact sha256 and verified fail-closed, so
 # a corrupt or tampered download is deleted and the install aborts rather than

@@ -132,8 +132,8 @@ in_debian "mkdir -p ${INSTALL_DIR} ${DB_MOUNT}"
 proot-distro login debian -- bash -lc "tar -xzf - -C ${INSTALL_DIR} filebrowser && chmod +x ${BIN}" \
   < "${FILEBROWSER_LOCAL}" || die "failed to extract the File Browser binary into the userland"
 in_debian "[ -x ${BIN} ]" || die "File Browser binary missing after extract at ${BIN}"
-ver="$(in_debian "${BIN} version 2>&1 | head -1" || true)"
-[ -n "${ver}" ] && ok "File Browser: ${ver}" || die "File Browser binary did not run inside the userland"
+ver="$(userland_version "${BIN} version")" || die "File Browser does not run inside the userland — see the line above"
+ok "File Browser: ${ver}"
 
 # ── 3. Initialise the BoltDB + apply non-secret config (idempotent) ──────────
 # The BoltDB is bind-mounted from ext4. `config init` bootstraps a fresh db; we

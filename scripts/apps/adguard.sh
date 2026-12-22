@@ -173,8 +173,8 @@ proot-distro login debian -- bash -lc '
   rm -rf "$tmp"
 ' _ "${BIN}" < "${AGH_LOCAL}" || die "failed to extract the AdGuardHome binary into the userland"
 in_debian "[ -x ${BIN} ]" || die "AdGuardHome binary missing after extract at ${BIN}"
-ver="$(in_debian "${BIN} --version 2>&1 | head -1" || true)"
-[ -n "${ver}" ] && ok "AdGuard Home: ${ver}" || warn "AdGuardHome --version produced no output (continuing; the supervisor will surface a real boot failure)"
+ver="$(userland_version "${BIN} --version")" || die "AdGuard Home does not run inside the userland — see the line above"
+ok "AdGuard Home: ${ver}"
 
 # ── 3. Bind-mount target in the userland (config + work dir on ext4) ──────────
 in_debian "mkdir -p ${DATA_MOUNT}" || die "failed to create the ${DATA_MOUNT} mountpoint in the userland"
