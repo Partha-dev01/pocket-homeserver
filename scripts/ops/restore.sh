@@ -40,8 +40,7 @@ require_var DATA_DIR "folder on your large volume / SD card"
 # proot-distro manages the install location; the ${ROOTFS_DIR} .env value is
 # informational. We restore into the proot-distro-managed path.
 [ -n "${PREFIX:-}" ] || die "PREFIX is unset — this restore expects Termux"
-PD_BASE="${PREFIX}/var/lib/proot-distro/installed-rootfs"
-OLD_ROOTFS="${PD_BASE}/debian"
+OLD_ROOTFS="$(debian_rootfs)"
 
 # ── Latest-archive picker (ISO-8601 lexical sort, NOT ls -t) ──────────────────
 # Archive names embed an ISO-8601 UTC timestamp (rootfs-YYYY-MM-DDThh-mmZ.tar.zst /
@@ -156,7 +155,7 @@ for b in "$ROOTFS_BAK" "$DB_BAK"; do
 done
 
 TS="$(date -u +%FT%H-%MZ)"
-BROKEN_ROOTFS="${PD_BASE}/debian.broken-${TS}"
+BROKEN_ROOTFS="${OLD_ROOTFS}.broken-${TS}"
 
 # ── Dry run: print the plan and stop ──────────────────────────────────────────
 if [ "$DRY" = "1" ]; then
@@ -165,7 +164,7 @@ if [ "$DRY" = "1" ]; then
   echo "would do:"
   echo "  1) stop supervised services (cloudflared, caddy, matrix, backup-daemon, auth-gw, …)"
   echo "  2) mv ${OLD_ROOTFS}  →  ${BROKEN_ROOTFS}  (rollback stays on disk)"
-  echo "  3) cd ${PD_BASE} && tar --zstd --no-same-owner -xf <rootfs archive>"
+  echo "  3) extract <rootfs archive> into ${OLD_ROOTFS}"
   echo "  4) cd ${OLD_ROOTFS}/var/lib/conduwuit && tar --zstd --no-same-owner -xf <db archive>"
   echo "  5) bash ${POCKET_ROOT}/scripts/start-stack.sh"
   echo
@@ -195,15 +194,16 @@ fi
 
 # 3) extract the rootfs tarball.
 say "extracting rootfs: $(basename "$ROOTFS_BAK")"
-mkdir -p "$PD_BASE"
+mkdir -p "$OLD_ROOTFS"
 ROOTFS_PLAIN="$(maybe_decrypt "$ROOTFS_BAK")"
 assert_tar_safe "$ROOTFS_PLAIN" || die "rootfs tarball failed the zip-slip safety scan — refusing to extract"
-if ! ( cd "$PD_BASE" && tar --zstd --no-same-owner -xf "$ROOTFS_PLAIN" ); then
+# The archive's single top-level 'debian/' is dropped, so one archive restores onto
+# either proot-distro layout.
+if ! tar --zstd --no-same-owner --strip-components=1 -C "$OLD_ROOTFS" -xf "$ROOTFS_PLAIN"; then
   [ "$ROOTFS_PLAIN" != "$ROOTFS_BAK" ] && rm -f "$ROOTFS_PLAIN" 2>/dev/null || true
   die "rootfs extract failed — rollback via: rm -rf ${OLD_ROOTFS} && mv ${BROKEN_ROOTFS} ${OLD_ROOTFS}"
 fi
 [ "$ROOTFS_PLAIN" != "$ROOTFS_BAK" ] && rm -f "$ROOTFS_PLAIN" 2>/dev/null || true
-[ -d "$OLD_ROOTFS" ] || die "rootfs extract finished but ${OLD_ROOTFS} is missing — the archive may not contain a top-level 'debian/'"
 
 # Post-extract sanity: the conduwuit binary must be present + executable.
 # (A half-extracted tarball leaves a rootfs dir that "exists" but cannot boot.)

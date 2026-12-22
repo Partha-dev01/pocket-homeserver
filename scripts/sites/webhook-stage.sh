@@ -89,7 +89,7 @@ OWNER_REPO_RE='^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$'
 OWNER="${OWNER_REPO%%/*}"
 REPO="${OWNER_REPO#*/}"
 
-FORGEJO_REPOS_ROOT="${PD_BASE}/debian/opt/forgejo/data/repositories"
+FORGEJO_REPOS_ROOT="${DEBIAN_ROOTFS}/opt/forgejo/data/repositories"
 BARE_REPO="${FORGEJO_REPOS_ROOT}/${OWNER}/${REPO}.git"
 REAL_REPO="$(realpath -m -- "${BARE_REPO}")"
 REAL_ROOT="$(realpath -m -- "${FORGEJO_REPOS_ROOT}")"

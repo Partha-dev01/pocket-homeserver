@@ -26,12 +26,11 @@ load_env
 require_var DATA_DIR "folder on your large volume / SD card"
 
 # ── Locate the proot-distro rootfs ────────────────────────────────────────────
-# proot-distro manages the install location; on current Termux releases that is
-# $PREFIX/var/lib/proot-distro/installed-rootfs/debian. (The ${ROOTFS_DIR} .env
-# value is informational and need not match this.)
+# proot-distro manages the install location, and version 5 moved it; debian_rootfs
+# (lib/common.sh) finds either layout. (The ${ROOTFS_DIR} .env value is
+# informational and need not match this.)
 [ -n "${PREFIX:-}" ] || die "PREFIX is unset — this step expects Termux"
-PD_BASE="${PREFIX}/var/lib/proot-distro/installed-rootfs"
-ROOTFS="${PD_BASE}/debian"
+ROOTFS="$(debian_rootfs)"
 [ -d "${ROOTFS}" ] || die "Debian rootfs not found at ${ROOTFS} — install the userland first (scripts/install.sh)"
 
 DEST_DIR="${BACKUP_DIR}/rootfs"
@@ -53,9 +52,13 @@ unsupervise matrix || true
 sleep 2
 
 # ── tar + zstd the whole rootfs (from the Termux side) ────────────────────────
-# Tar from the parent dir so the archive contains a single top-level 'debian/'.
+# Tar from the parent dir so the archive contains a single top-level 'debian/', on
+# both proot-distro layouts (the v5 directory is called 'rootfs'). The transform
+# renames members and hard-link targets but leaves symlink targets alone (flag S).
 say "archiving the Debian rootfs (${ROOTFS}) — this can take several minutes"
-if tar --zstd -cf "${DEST}.tmp" -C "${PD_BASE}" debian; then
+rootfs_name="$(basename "${ROOTFS}")"
+if tar --zstd --transform "flags=rhS;s,^${rootfs_name},debian," \
+     -cf "${DEST}.tmp" -C "$(dirname "${ROOTFS}")" "${rootfs_name}"; then
   mv -f "${DEST}.tmp" "${DEST}"
 else
   rm -f "${DEST}.tmp"

@@ -23,17 +23,16 @@ _SITES_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "${_SITES_LIB_DIR}/reserved-subs.sh"
 
 # ── AD-2: path resolution (host-side view of the userland rootfs) ───────────
-# PD_BASE mirrors the EXACT pattern already used by ops/backup-all.sh:33 and
-# ops/restore.sh:43 — proot-distro's fixed install location. Unlike those two
-# scripts (which require Termux's $PREFIX to be set and die otherwise), this
-# library falls back to the well-known Termux path so it can be *sourced* on a
-# laptop for testing without a live Termux environment. POCKET_SITES_ROOT is
+# debian_rootfs (lib/common.sh) knows both proot-distro layouts. Unlike
+# ops/backup-all.sh and ops/restore.sh (which require Termux's $PREFIX to be set
+# and die otherwise), it falls back to the well-known Termux path so this library
+# can be *sourced* on a laptop for testing without a live Termux environment. POCKET_SITES_ROOT is
 # the documented laptop-test seam (SPEC-SITES-PIPELINE): point it at a tmpdir
 # and every path below follows, with zero Termux/proot-distro dependency for
 # pure filesystem operations (AD-1's whole point — deploy/rollback/delete never
 # touch proot at all in the `none` build tier).
-PD_BASE="${PREFIX:-/data/data/com.termux/files/usr}/var/lib/proot-distro/installed-rootfs"
-SITES_ROOT="${POCKET_SITES_ROOT:-${PD_BASE}/debian/var/www/sites}"
+DEBIAN_ROOTFS="$(debian_rootfs)"
+SITES_ROOT="${POCKET_SITES_ROOT:-${DEBIAN_ROOTFS}/var/www/sites}"
 STAGING="${SITES_ROOT}/.staging"
 REGISTRY="${SITES_ROOT}/.registry.json"
 
@@ -49,14 +48,14 @@ SUB_RE='^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
 RELEASE_ID_RE='^[0-9]{8}T[0-9]{4,6}Z-[0-9a-f]{4}$'
 
 # ── host_to_userland PATH — strip the host-side rootfs prefix ───────────────
-# Turns "${PD_BASE}/debian/var/www/sites/foo" into "/var/www/sites/foo" (the
+# Turns "${DEBIAN_ROOTFS}/var/www/sites/foo" into "/var/www/sites/foo" (the
 # path Caddy — and, later, a proot-executed build tool — actually sees). Used
 # only for log messages today; build_hugo/build_node (site-deploy.sh) also use
 # it to hand proot-distro a userland-relative path. A path that does not start
 # with the rootfs prefix (e.g. under POCKET_SITES_ROOT in laptop tests) is
 # printed unchanged — there is no "userland view" to translate to off-phone.
 host_to_userland() {
-  local p="$1" prefix="${PD_BASE}/debian"
+  local p="$1" prefix="${DEBIAN_ROOTFS}"
   case "${p}" in
     "${prefix}"/*) printf '%s' "${p#"${prefix}"}" ;;
     "${prefix}")   printf '/' ;;
@@ -104,12 +103,12 @@ validate_site_name() {
     [ "${name}" = "${r}" ] \
       && die "site name '${name}' is reserved (built-in app or infra hostname) — pick a different subdomain, see docs/SITES.md"
   done
-  if [ -d "${PD_BASE}/debian" ]; then
+  if [ -d "${DEBIAN_ROOTFS}" ]; then
     # proxy-routes.sh writes byo-<sub>.caddy (proxy-routes.sh:206); route-<sub>
     # never existed but stays checked as a belt against a future rename.
-    [ -e "${PD_BASE}/debian/etc/caddy/apps/byo-${name}.caddy" ] \
+    [ -e "${DEBIAN_ROOTFS}/etc/caddy/apps/byo-${name}.caddy" ] \
       && die "site name '${name}' is already claimed by a BYO proxy route (byo-${name}.caddy) — pick a different subdomain"
-    [ -e "${PD_BASE}/debian/etc/caddy/apps/route-${name}.caddy" ] \
+    [ -e "${DEBIAN_ROOTFS}/etc/caddy/apps/route-${name}.caddy" ] \
       && die "site name '${name}' is already claimed by a BYO proxy route (route-${name}.caddy) — pick a different subdomain"
   fi
   return 0

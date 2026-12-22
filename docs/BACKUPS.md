@@ -77,8 +77,8 @@ If you prefer to do it by hand, the equivalent steps are:
    archived `db/` directory:
    `proot-distro login debian --bind ${BACKUP_DIR}/db:/pocket-backup -- bash -lc 'cd /var/lib/conduwuit && rm -rf db && tar --zstd -xf /pocket-backup/db-<UTC>.tar.zst'`
 4. **Full rootfs restore:** extract `rootfs-<UTC>.tar.zst` over
-   `$PREFIX/var/lib/proot-distro/installed-rootfs/debian` (back up the current one
-   first). Use this only for whole-userland recovery.
+   `$PREFIX/var/lib/proot-distro/containers/debian/rootfs` (proot-distro 5) or
+   `…/installed-rootfs/debian` (older versions). Back up the current one first. Use this only for whole-userland recovery.
 5. **Start the stack:** `scripts/start-stack.sh` — it brings the whole stack back
    up (core plus every installed app, from their recorded launch commands).
 

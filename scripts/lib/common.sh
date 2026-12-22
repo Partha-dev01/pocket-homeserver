@@ -65,6 +65,23 @@ _apply_env_defaults() {
   export POCKET_STATE_DIR POCKET_LOG_DIR
 }
 
+# ── Debian userland location ────────────────────────────────────────────────
+# debian_rootfs — print the host-side path of the proot-distro Debian rootfs.
+# proot-distro 5 moved it from installed-rootfs/<name> to containers/<name>/rootfs
+# and migrates an old install on its next login, so a phone can have either one.
+# With neither present, print the path the installed proot-distro would use, so a
+# restore onto a fresh phone extracts to the right place.
+debian_rootfs() {
+  local base="${PREFIX:-/data/data/com.termux/files/usr}/var/lib/proot-distro"
+  if [ -d "${base}/containers/debian/rootfs" ]; then
+    printf '%s\n' "${base}/containers/debian/rootfs"
+  elif [ -d "${base}/installed-rootfs/debian" ] || [ ! -d "${base}/containers" ]; then
+    printf '%s\n' "${base}/installed-rootfs/debian"
+  else
+    printf '%s\n' "${base}/containers/debian/rootfs"
+  fi
+}
+
 # ── Validation ──────────────────────────────────────────────────────────────
 # require_var NAME ["hint"] — fail if empty or still a placeholder value.
 require_var() {

@@ -171,7 +171,7 @@ build_hugo() {
   # placement); only EXECUTING it, below, goes through proot-distro. Re-installs
   # whenever the binary is missing or the stamp doesn't match HUGO_VERSION
   # exactly (e.g. after a version bump in config/versions.env).
-  hugo_dir="${PD_BASE}/debian/opt/hugo"
+  hugo_dir="${DEBIAN_ROOTFS}/opt/hugo"
   hugo_bin="${hugo_dir}/hugo"
   ver_file="${hugo_dir}/.version"
   if [ -x "${hugo_bin}" ] && [ "$(cat "${ver_file}" 2>/dev/null || true)" = "${HUGO_VERSION}" ]; then

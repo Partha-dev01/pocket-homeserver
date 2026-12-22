@@ -272,7 +272,7 @@ transport already uses:
 ```bash
 # the staging dir, as seen from Termux/SSH (it is /var/www/sites/.staging
 # inside the userland — the same directory the panel's uploads stream into):
-scp site.zip '<your-ssh-host>:$PREFIX/var/lib/proot-distro/installed-rootfs/debian/var/www/sites/.staging/'
+scp site.zip '<your-ssh-host>:$PREFIX/var/lib/proot-distro/containers/debian/rootfs/var/www/sites/.staging/'
 ```
 
 Staged files are temporary: consumed or not, they are garbage-collected by age

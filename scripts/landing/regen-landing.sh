@@ -44,14 +44,13 @@ LANDING_DIR="${POCKET_ROOT}/scripts/landing"
 PAGE_TMPL="${LANDING_DIR}/index.html.tmpl"
 LANDING_ROOT="/opt/landing"
 BRAND="${LANDING_BRAND:-${DOMAIN}}"
-# Same PD_BASE pattern as ops/backup-all.sh:33 and sites/lib-sites.sh — plain
+# Same debian_rootfs lookup as sites/lib-sites.sh — plain
 # host-side file I/O to READ the registry (only the final WRITE needs proot,
 # because Caddy — and thus LANDING_ROOT — lives inside the userland). Laptop-
 # test override: POCKET_SITES_ROOT, the SAME seam lib-sites.sh already
 # documents — do NOT invent a second registry-specific override; the M1 and M2
 # test suites must share one fixture convention.
-PD_BASE="${PREFIX:-/data/data/com.termux/files/usr}/var/lib/proot-distro/installed-rootfs"
-SITES_ROOT="${POCKET_SITES_ROOT:-${PD_BASE}/debian/var/www/sites}"
+SITES_ROOT="${POCKET_SITES_ROOT:-$(debian_rootfs)/var/www/sites}"
 SITES_REGISTRY="${SITES_ROOT}/.registry.json"
 
 [ -f "${PAGE_TMPL}" ] || die "landing page template missing: ${PAGE_TMPL}"

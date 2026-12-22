@@ -129,13 +129,25 @@ BACKUP_DIR  = _env("BACKUP_DIR")       or os.path.join(DATA_DIR, "backups")
 METRICS_LOG = _env("POCKET_METRICS_LOG") or os.path.join(
     os.path.expanduser("~"), ".pocket", "metrics", "metrics.jsonl")
 
+def _debian_rootfs():
+    """Host-side path of the proot-distro Debian rootfs. proot-distro 5 moved it
+    from installed-rootfs/debian to containers/debian/rootfs; same lookup as
+    debian_rootfs in scripts/lib/common.sh."""
+    base = os.path.join(_env("PREFIX", "/data/data/com.termux/files/usr"), "var/lib/proot-distro")
+    v5 = os.path.join(base, "containers/debian/rootfs")
+    legacy = os.path.join(base, "installed-rootfs/debian")
+    if os.path.isdir(v5) or (os.path.isdir(os.path.dirname(os.path.dirname(v5)))
+                             and not os.path.isdir(legacy)):
+        return v5
+    return legacy
+
+
 # Pocket Pages (Sites) — Termux-native host-side view of SITES_ROOT inside the
-# proot userland (AD-3), the same PD_BASE/SITES_ROOT/SITES_STAGING/SITES_REGISTRY
-# derivation admin/app.py:79-83 uses. Sites reads go straight to the registry
+# proot userland (AD-3), the same SITES_ROOT/SITES_STAGING/SITES_REGISTRY
+# derivation admin/app.py uses. Sites reads go straight to the registry
 # file, never through a subprocess (AD-3) — see _sites_registry() below.
-PD_BASE        = os.path.join(_env("PREFIX", "/data/data/com.termux/files/usr"),
-                               "var/lib/proot-distro/installed-rootfs")
-SITES_ROOT     = _env("POCKET_SITES_ROOT") or os.path.join(PD_BASE, "debian/var/www/sites")
+DEBIAN_ROOTFS  = _debian_rootfs()
+SITES_ROOT     = _env("POCKET_SITES_ROOT") or os.path.join(DEBIAN_ROOTFS, "var/www/sites")
 SITES_STAGING  = os.path.join(SITES_ROOT, ".staging")
 SITES_REGISTRY = os.path.join(SITES_ROOT, ".registry.json")
 # Name/job-id validation — ported verbatim from admin/app.py:2739-2748. This is

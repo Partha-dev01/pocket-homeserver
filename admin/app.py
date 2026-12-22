@@ -70,15 +70,26 @@ BACKUP_DIR  = _env("BACKUP_DIR")       or os.path.join(DATA_DIR, "backups")
 METRICS_LOG = _env("POCKET_METRICS_LOG") or os.path.join(
     os.path.expanduser("~"), ".pocket", "metrics", "metrics.jsonl")
 
+def _debian_rootfs():
+    """Host-side path of the proot-distro Debian rootfs. proot-distro 5 moved it
+    from installed-rootfs/debian to containers/debian/rootfs; same lookup as
+    debian_rootfs in scripts/lib/common.sh."""
+    base = os.path.join(_env("PREFIX", "/data/data/com.termux/files/usr"), "var/lib/proot-distro")
+    v5 = os.path.join(base, "containers/debian/rootfs")
+    legacy = os.path.join(base, "installed-rootfs/debian")
+    if os.path.isdir(v5) or (os.path.isdir(os.path.dirname(os.path.dirname(v5)))
+                             and not os.path.isdir(legacy)):
+        return v5
+    return legacy
+
+
 # Pocket Pages (Sites) — Termux-native host-side view of SITES_ROOT inside the
-# proot userland (SPEC-SITES-PANEL AD-1); the exact PD_BASE pattern already used by
-# ops/backup-all.sh:33 and ops/restore.sh:43. POCKET_SITES_ROOT is the same
+# proot userland (SPEC-SITES-PANEL AD-1). POCKET_SITES_ROOT is the same
 # test-fixture override seam scripts/sites/lib-sites.sh's own SITES_ROOT supports
 # (unset in production, so this falls back to the real userland path) — keeps the
 # panel's registry/staging reads from ever drifting from what the pipeline sees.
-PD_BASE        = os.path.join(_env("PREFIX", "/data/data/com.termux/files/usr"),
-                               "var/lib/proot-distro/installed-rootfs")
-SITES_ROOT     = _env("POCKET_SITES_ROOT") or os.path.join(PD_BASE, "debian/var/www/sites")
+DEBIAN_ROOTFS  = _debian_rootfs()
+SITES_ROOT     = _env("POCKET_SITES_ROOT") or os.path.join(DEBIAN_ROOTFS, "var/www/sites")
 SITES_STAGING  = os.path.join(SITES_ROOT, ".staging")
 SITES_REGISTRY = os.path.join(SITES_ROOT, ".registry.json")
 SITES_MAX_UPLOAD_MB = int(_env("SITES_MAX_UPLOAD_MB", "200") or "200")
@@ -2882,9 +2893,9 @@ def _route_collision(name):
     existed but stays checked as a belt against a future rename. Skipped
     (False) when the userland doesn't exist at all — never a false pass on a
     real phone, only inapplicable off-phone."""
-    if not os.path.isdir(os.path.join(PD_BASE, "debian")):
+    if not os.path.isdir(DEBIAN_ROOTFS):
         return False
-    apps_dir = os.path.join(PD_BASE, "debian/etc/caddy/apps")
+    apps_dir = os.path.join(DEBIAN_ROOTFS, "etc/caddy/apps")
     return (os.path.exists(os.path.join(apps_dir, f"byo-{name}.caddy")) or
             os.path.exists(os.path.join(apps_dir, f"route-{name}.caddy")))
 
