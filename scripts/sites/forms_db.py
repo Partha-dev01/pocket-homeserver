@@ -87,6 +87,13 @@ def insert(conn, site, form, fields, ip_truncated, ua, spam):
     return conn.execute("SELECT last_insert_rowid()").fetchone()[0]
 
 
+def used_bytes(conn):
+    """Bytes in use, not file size: SQLite keeps freed pages in the file, so the
+    file size would stay "full" after old rows are deleted."""
+    one = lambda name: conn.execute(f"PRAGMA {name}").fetchone()[0]
+    return (one("page_count") - one("freelist_count")) * one("page_size")
+
+
 def mark_emailed(conn, row_id):
     conn.execute("UPDATE submissions SET emailed = 1 WHERE id = ?", (row_id,))
     conn.commit()

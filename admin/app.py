@@ -29,6 +29,7 @@ import hmac
 import html
 import json
 import os
+import queue
 import re
 import secrets
 import subprocess
@@ -109,6 +110,8 @@ SITES_FORMS_MAX_BODY_KB   = int(_env("SITES_FORMS_MAX_BODY_KB", "64") or "64")
 SITES_FORMS_MAX_FIELDS    = int(_env("SITES_FORMS_MAX_FIELDS", "50") or "50")
 SITES_FORMS_MAX_FIELD_LEN = int(_env("SITES_FORMS_MAX_FIELD_LEN", "4000") or "4000")
 SITES_FORMS_RATE_LIMIT_PER_HOUR = int(_env("SITES_FORMS_RATE_LIMIT_PER_HOUR", "20") or "20")
+SITES_FORMS_SITE_LIMIT_PER_HOUR = int(_env("SITES_FORMS_SITE_LIMIT_PER_HOUR", "200") or "200")
+SITES_FORMS_MAX_DB_MB = int(_env("SITES_FORMS_MAX_DB_MB", "100") or "100")
 SITES_FORMS_RETENTION_DAYS = int(_env("SITES_FORMS_RETENTION_DAYS", "180") or "180")
 SITES_FORMS_EMAIL_TO  = _env("SITES_FORMS_EMAIL_TO", "") or ""
 MAIL_SUBMISSION_PORT  = int(_env("MAIL_SUBMISSION_PORT", "9587") or "9587")
@@ -3477,25 +3480,60 @@ def _forms_client_ip():
         or (request.remote_addr or "")
 
 
-def _forms_rate_ok(site, form, ip_truncated):
-    """Fixed-window per (site, form, truncated-ip) — a simpler, non-backoff
-    cousin of rate_limit_login()'s dict+lock shape; spam mitigation doesn't
-    need the login path's escalating-lockout severity. The dict is pruned
-    opportunistically so an attacker rotating keys can't grow it unbounded."""
+def _forms_rate_ok(site, ip_truncated):
+    """One-hour window, per visitor prefix and per site. The form name is not part
+    of the key: the visitor chooses it, so a new name per request would mean a
+    new allowance per request. Only accepted submissions are recorded, so the
+    per-site cap also bounds the size of this dict."""
     now = time.time()
-    key = (site, form, ip_truncated)
+    limits = (((site, ip_truncated), SITES_FORMS_RATE_LIMIT_PER_HOUR),
+              ((site, None), SITES_FORMS_SITE_LIMIT_PER_HOUR))
     with _FORMS_RATE_LOCK:
-        if len(_FORMS_RATE) > 4096:
-            for stale in [k for k, ts in _FORMS_RATE.items()
-                          if not ts or now - ts[-1] > 3600]:
-                _FORMS_RATE.pop(stale, None)
-        ts = [t for t in _FORMS_RATE.get(key, []) if now - t < 3600]
-        if len(ts) >= SITES_FORMS_RATE_LIMIT_PER_HOUR:
-            _FORMS_RATE[key] = ts
+        for key in [k for k, ts in _FORMS_RATE.items() if now - ts[-1] > 3600]:
+            del _FORMS_RATE[key]
+        recent = {k: [t for t in _FORMS_RATE.get(k, ()) if now - t < 3600] for k, _ in limits}
+        if any(len(recent[k]) >= cap for k, cap in limits):
             return False
-        ts.append(now)
-        _FORMS_RATE[key] = ts
+        for k, _ in limits:
+            _FORMS_RATE[k] = recent[k] + [now]
         return True
+
+
+# Mail is sent from one background thread. A slow mail server would otherwise hold
+# the visitor's request, and one of the panel's four request threads, for 10 s.
+_FORMS_MAIL_QUEUE = queue.Queue(maxsize=100)
+_FORMS_MAIL_LOCK = threading.Lock()
+_FORMS_MAIL_THREAD = None
+
+
+def _forms_mail_worker():
+    while True:
+        row_id, site, form, fields = _FORMS_MAIL_QUEUE.get()
+        try:
+            if _forms_relay_email(site, form, fields):
+                db = _forms_db()
+                conn = db.connect(SITES_FORMS_DB)
+                try:
+                    db.mark_emailed(conn, row_id)
+                finally:
+                    conn.close()
+        except Exception as ex:
+            print(f"[adminweb] form mail failed: {ex}", file=sys.stderr)
+        finally:
+            _FORMS_MAIL_QUEUE.task_done()
+
+
+def _forms_queue_email(row_id, site, form, fields):
+    """If the queue is full the row stays in the inbox, marked as not emailed."""
+    global _FORMS_MAIL_THREAD
+    with _FORMS_MAIL_LOCK:
+        if _FORMS_MAIL_THREAD is None or not _FORMS_MAIL_THREAD.is_alive():
+            _FORMS_MAIL_THREAD = threading.Thread(target=_forms_mail_worker, daemon=True)
+            _FORMS_MAIL_THREAD.start()
+    try:
+        _FORMS_MAIL_QUEUE.put_nowait((row_id, site, form, fields))
+    except queue.Full:
+        pass
 
 
 def _forms_relay_email(site, form, fields):
@@ -3504,8 +3542,8 @@ def _forms_relay_email(site, form, fields):
     runs in production (ehlo -> starttls if offered -> login -> send). Creds
     come from the email module's own 0600 mail-admin.env (ADMIN_USER/
     ADMIN_PASS); a missing file just means "email module not installed" and
-    the relay quietly reports False. Never raises; never blocks the visitor
-    (the caller stores the row FIRST and only flips `emailed` on success)."""
+    the relay quietly reports False. Never raises. Runs on the mail thread, after
+    the row is stored."""
     import smtplib
     from email.message import EmailMessage
     creds = {}
@@ -3564,6 +3602,10 @@ def sites_forms_submit(form):
     site = (request.headers.get("X-Pocket-Site") or "").strip().lower()
     if not SITE_SUB_RE.fullmatch(site):
         abort(404)
+    # The wildcard vhost attributes any hostname, deployed or not. Without this,
+    # made-up subdomains would each get their own rate limit and inbox.
+    if site not in (_read_sites_registry().get("sites") or {}):
+        abort(404)
     if not _FORM_NAME_RE.fullmatch(form):
         abort(400)
     cl = request.content_length
@@ -3587,15 +3629,16 @@ def sites_forms_submit(form):
         fields[k] = v
     db = _forms_db()
     ip_truncated = db.truncate_ip(_forms_client_ip())
-    if not _forms_rate_ok(site, form, ip_truncated):
+    if not _forms_rate_ok(site, ip_truncated):
         abort(429)
     conn = db.connect(SITES_FORMS_DB)
     try:
+        if db.used_bytes(conn) > SITES_FORMS_MAX_DB_MB * 1024 * 1024:
+            abort(503, description="inbox full")
         row_id = db.insert(conn, site, form, fields, ip_truncated,
                            request.headers.get("User-Agent", ""), hp_tripped)
         if not hp_tripped and ENABLE.get("sites-forms-email"):
-            if _forms_relay_email(site, form, fields):
-                db.mark_emailed(conn, row_id)
+            _forms_queue_email(row_id, site, form, fields)
         if db.gc_due(SITES_FORMS_GC_STAMP):
             # OQ-5: automatic, at most daily — retention is a privacy bound,
             # so it must actually happen without operator memory or a cron.

@@ -121,6 +121,7 @@ def _import_admin_app(module_name, seams):
 _BASE = Path(tempfile.mkdtemp(prefix="sites-forms-test."))
 _DATA = _BASE / "data"
 _STATE = _BASE / "state"
+_SITES = _BASE / "sites"
 for _d in (_DATA / "secrets", _STATE):
     _d.mkdir(parents=True)
 _ENV_FILE = _BASE / ".env"
@@ -144,12 +145,17 @@ _SEAMS = {
     "ENABLE_SITES_FORMS": "true",
     "POCKET_STATE_DIR": str(_STATE),
     "POCKET_ENV": str(_ENV_FILE),
+    "POCKET_SITES_ROOT": str(_SITES),
     # Tightened caps so every limit is reachable with tiny fixtures.
     "SITES_FORMS_MAX_BODY_KB": "1",
     "SITES_FORMS_MAX_FIELDS": "5",
     "SITES_FORMS_MAX_FIELD_LEN": "50",
     "SITES_FORMS_RATE_LIMIT_PER_HOUR": "3",
+    "SITES_FORMS_SITE_LIMIT_PER_HOUR": "6",
 }
+_SITES.mkdir(exist_ok=True)
+(_SITES / ".registry.json").write_text(json.dumps(
+    {"version": 1, "sites": {name: {} for name in ("blog", "shop", "other")}}))
 appmod = _import_admin_app("admin_app_forms_under_test", _SEAMS)
 
 
@@ -289,8 +295,8 @@ def test_rate_limit_429_after_cap(client):
 def test_rate_limit_keys_are_independent(client):
     for _ in range(3):
         _submit(client)
-    # Different form name -> its own window.
-    assert _submit(client, form="other").status_code == 200
+    # The visitor picks the form name, so it does not open a new window.
+    assert _submit(client, form="other").status_code == 429
     # Different (spoofed-ip-derived) key -> its own window.
     assert _submit(client, **{"Cf-Connecting-IP": "198.51.100.9"}).status_code == 200
 
@@ -362,4 +368,50 @@ def test_forms_disabled_all_routes_404():
         s["auth"] = True
         s["user"] = "admin"
         s["boot_nonce"] = appmod_off.BOOT_NONCE
+        s["pw_id"] = appmod_off._password_id()
     assert c.get("/sites/blog/forms").status_code == 404
+
+
+# ── volume limits (v1.1.1) ───────────────────────────────────────────────────
+
+def test_new_form_names_do_not_reset_the_rate_limit(client):
+    codes = [_submit(client, form=f"form{n}").status_code for n in range(5)]
+    assert codes == [200, 200, 200, 429, 429]
+
+
+def test_site_limit_covers_all_visitors_together(client):
+    codes = [_submit(client, **{"Cf-Connecting-IP": f"198.51.{n}.1"}).status_code for n in range(8)]
+    assert codes == [200] * 6 + [429] * 2
+    assert len(appmod._FORMS_RATE) <= 7      # refused visitors leave nothing behind
+
+
+def test_undeployed_hostname_is_refused(client):
+    assert _submit(client, site="made-up").status_code == 404
+
+
+def test_full_inbox_refuses_and_recovers(client, monkeypatch):
+    assert _submit(client).status_code == 200
+    monkeypatch.setattr(appmod, "SITES_FORMS_MAX_DB_MB", 0)
+    assert _submit(client).status_code == 503
+    monkeypatch.setattr(appmod, "SITES_FORMS_MAX_DB_MB", 100)
+    assert _submit(client).status_code == 200
+
+
+def test_slow_mail_server_does_not_hold_the_visitor(client, monkeypatch):
+    import threading
+    import time
+    release, sent = threading.Event(), []
+
+    def slow_relay(site, form, fields):
+        release.wait(5)
+        sent.append((site, form, fields))
+        return True
+    monkeypatch.setitem(appmod.ENABLE, "sites-forms-email", True)
+    monkeypatch.setattr(appmod, "_forms_relay_email", slow_relay)
+    t0 = time.time()
+    assert _submit(client).status_code == 200
+    assert time.time() - t0 < 2 and not sent
+    release.set()
+    appmod._FORMS_MAIL_QUEUE.join()
+    assert sent == [("blog", "contact", {"name": "Ada", "msg": "hi"})]
+    assert _rows("blog")[0]["emailed"] == 1
