@@ -84,6 +84,9 @@ audit-logged (timestamp + IP + user-agent) to `${DATA_DIR}/logs/admin-audit.log`
 - Both panics hold until you end them: run `scripts/start-stack.sh` without options,
   or use **End the panic**, which appears on this page during one. The watchdog, a
   reboot, a restart button, the admin bot and MCP clients cannot end a panic.
+- During a panic the dashboard, health and problems pages say so and link to the way
+  out. What the panic stopped is shown as stopped, not as a failure; anything it
+  should have stopped but that still runs is a problem.
 - **Rotate admin password** mints a new panel password, shown once.
 - **Rotate registration token** mints a new Matrix invite token and restarts the
   homeserver. (Rotating a *Matrix admin user's* password is a future addition.)

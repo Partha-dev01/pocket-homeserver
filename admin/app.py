@@ -33,6 +33,7 @@ import os
 import queue
 import re
 import secrets
+import socket
 import subprocess
 import sys
 import threading
@@ -928,45 +929,45 @@ def _gather_net():
 # apps so a disabled app is never a false failure.
 def _build_http_probes():
     probes = [
-        {"name": "conduwuit (local)", "host": "127.0.0.1:8448",
+        {"name": "conduwuit (local)", "service": "matrix", "host": "127.0.0.1:8448",
          "path": "/_matrix/client/versions", "expect": 200, "scheme": "http"},
-        {"name": "matrix via caddy", "host": f"chat.{DOMAIN}",
+        {"name": "matrix via caddy", "service": "caddy", "host": f"chat.{DOMAIN}",
          "path": "/_matrix/client/versions", "expect": 200, "scheme": "loopback"},
-        {"name": "admin panel", "host": f"127.0.0.1:{BIND_PORT}",
+        {"name": "admin panel", "service": "adminweb", "host": f"127.0.0.1:{BIND_PORT}",
          "path": "/login", "expect": 200, "scheme": "http"},
     ]
     if ENABLE["auth-gw"]:
-        probes.append({"name": "auth-gw", "host": f"127.0.0.1:{AUTHGW_PORT}",
+        probes.append({"name": "auth-gw", "service": "auth-gw", "host": f"127.0.0.1:{AUTHGW_PORT}",
                        "path": "/authgw/health", "expect": 200, "scheme": "http"})
     if ENABLE["linkding"]:
-        probes.append({"name": "linkding /health", "host": f"links.{DOMAIN}",
+        probes.append({"name": "linkding /health", "service": "linkding", "host": f"links.{DOMAIN}",
                        "path": "/health", "expect": 200, "scheme": "loopback"})
     if ENABLE["pingvin"]:
-        probes.append({"name": "pingvin /api/health", "host": f"share.{DOMAIN}",
+        probes.append({"name": "pingvin /api/health", "service": "pingvin", "host": f"share.{DOMAIN}",
                        "path": "/api/health", "expect": 200, "scheme": "loopback"})
     if ENABLE["vaultwarden"]:
         # /alive is an unauthenticated liveness endpoint (returns a timestamp).
-        probes.append({"name": "vaultwarden /alive", "host": f"vault.{DOMAIN}",
+        probes.append({"name": "vaultwarden /alive", "service": "vaultwarden", "host": f"vault.{DOMAIN}",
                        "path": "/alive", "expect": 200, "scheme": "loopback"})
     if ENABLE["navidrome"]:
         # /ping is an unauthenticated heartbeat (chi middleware.Heartbeat) → 200.
-        probes.append({"name": "navidrome /ping", "host": f"music.{DOMAIN}",
+        probes.append({"name": "navidrome /ping", "service": "navidrome", "host": f"music.{DOMAIN}",
                        "path": "/ping", "expect": 200, "scheme": "loopback"})
     if ENABLE["kavita"]:
         # /api/health is [AllowAnonymous] → 200 "Ok".
-        probes.append({"name": "kavita /api/health", "host": f"books.{DOMAIN}",
+        probes.append({"name": "kavita /api/health", "service": "kavita", "host": f"books.{DOMAIN}",
                        "path": "/api/health", "expect": 200, "scheme": "loopback"})
     if ENABLE["audiobookshelf"]:
         # /healthcheck is an unauthenticated 200 liveness endpoint.
-        probes.append({"name": "audiobookshelf /healthcheck", "host": f"audiobooks.{DOMAIN}",
+        probes.append({"name": "audiobookshelf /healthcheck", "service": "audiobookshelf", "host": f"audiobooks.{DOMAIN}",
                        "path": "/healthcheck", "expect": 200, "scheme": "loopback"})
     if ENABLE["forgejo"]:
         # /api/healthz is an unauthenticated 200 liveness endpoint (Forgejo 15.x).
-        probes.append({"name": "forgejo /api/healthz", "host": f"git.{DOMAIN}",
+        probes.append({"name": "forgejo /api/healthz", "service": "forgejo", "host": f"git.{DOMAIN}",
                        "path": "/api/healthz", "expect": 200, "scheme": "loopback"})
     if ENABLE["adguard"]:
         # /control/status is an unauthenticated 200 liveness endpoint.
-        probes.append({"name": "adguard /control/status", "host": f"dns.{DOMAIN}",
+        probes.append({"name": "adguard /control/status", "service": "adguard", "host": f"dns.{DOMAIN}",
                        "path": "/control/status", "expect": 200, "scheme": "loopback"})
     # NB: Tailscale + proxy-routes are intentionally NOT HTTP-probed — Tailscale has no
     # public hostname (tailnet only; its liveness is the tailscaled process-check), and
@@ -1179,6 +1180,38 @@ def tunnel_status():
     return False, "not running"
 
 
+def _port_open(port):
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=1):
+            return True
+    except OSError:
+        return False
+
+
+def panic_mode():
+    """"soft" or "hard" while a panic stop holds, else "". Recorded by scripts/ops/panic-*.sh."""
+    return read_file(os.path.join(STATE, "panic")).strip()
+
+
+def _stopped_by_panic(name, mode=None):
+    """Same rule as may_start in scripts/start-stack.sh."""
+    mode = panic_mode() if mode is None else mode
+    return (mode == "soft" and name == "cloudflared") or (mode == "hard" and name != "adminweb")
+
+
+def _panic_banner():
+    mode = panic_mode()
+    if not mode:
+        return ""
+    what = ("Everything except this panel was stopped on purpose: chat, websites, apps and the Cloudflare Tunnel."
+            if mode == "hard" else
+            "The Cloudflare Tunnel was stopped on purpose, so your public addresses don't work. "
+            "Everything else keeps running.")
+    return (f'<div class="flash warn"><strong>A {e(mode)} panic is active.</strong> {what} It stays that way, '
+            'also after a reboot, until you <a href="/confirm/end-panic">end the panic</a> or run '
+            '<code>scripts/start-stack.sh</code> in Termux.</div>')
+
+
 def _degraded_marker(name):
     """If the supervisor has flagged this service as crash-looping, return the
     marker text (service/rc/fails/since); else None. Written by supervise() in
@@ -1197,8 +1230,9 @@ def _degraded_names():
     Cheap — just lists *.degraded markers in STATE, no subprocess — so it is safe
     to call on every page render (drives the nav 'problems' badge)."""
     try:
-        return sorted(f[: -len(".degraded")] for f in os.listdir(STATE)
-                      if f.endswith(".degraded"))
+        mode = panic_mode()
+        names = (f[: -len(".degraded")] for f in os.listdir(STATE) if f.endswith(".degraded"))
+        return sorted(n for n in names if not _stopped_by_panic(n, mode))
     except OSError:
         return []
 
@@ -1207,32 +1241,33 @@ def gather_health():
     """Run all probes and process checks. Returns structured report."""
     out = {"ts": time.strftime("%FT%TZ", time.gmtime()),
            "http": [], "procs": [], "summary": {}}
-    http_ok = http_total = 0
+    mode = panic_mode()
     for probe in HEALTH_HTTP_PROBES:
-        r = _probe_http(probe)
-        out["http"].append({**probe, **r})
-        http_total += 1
-        if r["ok"]: http_ok += 1
+        out["http"].append({**probe, **_probe_http(probe)})
     t0 = time.time()
     up, note = tunnel_status()
     code = 200 if up else 503 if "not connected" in note else 0
     out["http"].append({"name": "cloudflared to Cloudflare", "host": "cloudflared", "path": "/ready",
-                        "expect": 200, "scheme": "http", "code": code, "ok": up,
+                        "expect": 200, "scheme": "http", "service": "cloudflared", "code": code, "ok": up,
                         "latency_ms": int((time.time() - t0) * 1000), "error": "" if up else note})
-    http_total += 1
-    http_ok += up
-    proc_ok = proc_total = 0
+    for r in out["http"]:
+        r["stopped"] = _stopped_by_panic(r["service"], mode) and not r["ok"]
     for proc in HEALTH_PROCS:
         alive, pid = _proc_alive(proc["pattern"])
-        degraded = _degraded_marker(proc["name"])
-        out["procs"].append({**proc, "alive": alive, "pid": pid, "degraded": degraded})
-        proc_total += 1
-        # A crash-looping service is NOT healthy even if pgrep caught it mid-respawn.
-        if alive and not degraded: proc_ok += 1
+        halted = _stopped_by_panic(proc["name"], mode)
+        out["procs"].append({**proc, "alive": alive, "pid": pid,
+                             "degraded": None if halted else _degraded_marker(proc["name"]),
+                             "stopped": halted and not alive, "survived": halted and alive})
+    http = [r for r in out["http"] if not r["stopped"]]
+    procs = [p for p in out["procs"] if not p["stopped"]]
+    # A crash-looping service is NOT healthy even if pgrep caught it mid-respawn.
+    http_ok = sum(1 for r in http if r["ok"])
+    proc_ok = sum(1 for p in procs if p["alive"] and not p["degraded"] and not p["survived"])
     out["summary"] = {
-        "http_ok": http_ok, "http_total": http_total,
-        "proc_ok": proc_ok, "proc_total": proc_total,
-        "all_green": http_ok == http_total and proc_ok == proc_total,
+        "http_ok": http_ok, "http_total": len(http),
+        "proc_ok": proc_ok, "proc_total": len(procs),
+        "stopped": len(out["procs"]) - len(procs),
+        "all_green": http_ok == len(http) and proc_ok == len(procs),
     }
     return out
 
@@ -1372,21 +1407,15 @@ def gather_stats():
     if ENABLE["auth-gw"]:
         port_checks.append(("auth-gw", int(AUTHGW_PORT) if str(AUTHGW_PORT).isdigit() else 9095))
     for name, port in port_checks:
-        up = False
-        try:
-            import socket as _s
-            sock = _s.socket(_s.AF_INET, _s.SOCK_STREAM)
-            sock.settimeout(1.0)
-            sock.connect(("127.0.0.1", port))
-            sock.close(); up = True
-        except Exception:
-            pass
-        s["services"].append({"name": name, "port": port, "up": up,
+        s["services"].append({"name": name, "port": port, "up": _port_open(port),
                                "degraded": _degraded_marker(name)})
 
     up, note = tunnel_status()
     s["services"].append({"name": "cloudflared", "port": None, "up": up, "note": note,
                           "degraded": _degraded_marker("cloudflared")})
+    mode = panic_mode()
+    for svc in s["services"]:
+        svc["halted"] = _stopped_by_panic(svc["name"], mode)
 
     return s
 
@@ -1566,6 +1595,7 @@ hr { border:0; border-top:1px solid var(--border); margin:.8rem 0 }
 
 .dot { display:inline-block; width:.6rem; height:.6rem; border-radius:50%; vertical-align:middle; margin-right:.45rem }
 .dot.up { background:var(--dot-up); box-shadow:0 0 0 3px color-mix(in srgb,var(--dot-up) 22%,transparent) }
+.dot.off { background:var(--muted) }
 .dot.down { background:var(--dot-down); box-shadow:0 0 0 3px color-mix(in srgb,var(--dot-down) 22%,transparent) }
 .dot.degraded { background:var(--amber); box-shadow:0 0 0 3px color-mix(in srgb,var(--amber) 26%,transparent); animation:dotpulse 1.4s ease-in-out infinite }
 @keyframes dotpulse { 0%,100%{opacity:1} 50%{opacity:.45} }
@@ -1948,6 +1978,11 @@ def theme_toggle():
 def _service_row(svc):
     port_s = f":{svc['port']}" if svc.get("port") else ""
     note = f' <span class=small>({e(svc["note"])})</span>' if svc.get("note") else ""
+    if svc.get("halted"):
+        if svc["up"]:
+            return (f'<span class="dot degraded"></span>{e(svc["name"])}{port_s} <span class=small '
+                    f'style="color:var(--warn-fg)">still running, although the panic should have stopped it</span>')
+        return f'<span class="dot off"></span>{e(svc["name"])}{port_s} <span class=small>(stopped by the panic)</span>'
     # A DEGRADED marker (crash-looping) takes precedence over the up/down probe:
     # the service may flap green for a moment between respawns.
     if svc.get("degraded"):
@@ -1998,8 +2033,12 @@ def _restart_buttons():
     if ENABLE["forgejo"]:      btns.append(("restart-forgejo", "forgejo"))
     if ENABLE["adguard"]:      btns.append(("restart-adguard", "adguard"))
     if ENABLE["tailscale"]:    btns.append(("restart-tailscaled", "tailscale"))
-    out = "".join(action_btn(k, l, "small") for k, l in btns)
-    out += ' <a href="/danger" class="btn danger small">full-stack restart…</a>'
+    # Restarts are refused for what a panic stopped, so don't offer them.
+    mode = panic_mode()
+    out = "".join(action_btn(k, l, "small") for k, l in btns
+                  if not _stopped_by_panic(k[len("restart-"):], mode))
+    if not mode:
+        out += ' <a href="/danger" class="btn danger small">full-stack restart…</a>'
     return out
 
 
@@ -2013,14 +2052,17 @@ def dashboard():
     # Loud problems banner (cheap): crash-loop markers + any down core service.
     _dnames = _degraded_names()
     _down = [x["name"] for x in s.get("services", [])
-             if not x.get("up") and not x.get("degraded")]
+             if not x.get("up") and not x.get("degraded") and not x.get("halted")]
+    _survived = [x["name"] for x in s.get("services", []) if x.get("up") and x.get("halted")]
     problems_banner = ""
-    if _dnames or _down:
+    if _dnames or _down or _survived:
         _bits = []
         if _dnames:
             _bits.append(f"{len(_dnames)} crash-looping ({e(', '.join(_dnames))})")
         if _down:
             _bits.append(f"{len(_down)} down ({e(', '.join(_down))})")
+        if _survived:
+            _bits.append(f"still running during a panic: {e(', '.join(_survived))}")
         problems_banner = (
             '<div class="flash err">⚠ ' + " · ".join(_bits)
             + ' &nbsp;<a href="/problems">open problems →</a></div>'
@@ -2097,7 +2139,7 @@ def dashboard():
     batt_pct = b['pct'] if b else '?'
 
     body = f"""
-{problems_banner}
+{_panic_banner()}{problems_banner}
 <div class=statgrid>
   <div class=stat><div class=lbl>uptime</div><div class=val>{e(s.get('uptime','?'))}</div></div>
   <div class="stat accent"><div class=lbl>load · 1/5/15m</div><div class=val><span id=k-load>{e(load1)}</span> <small>/ {e(load_rest)}</small></div>
@@ -2157,12 +2199,14 @@ def health_page():
     overall_class = "ok" if s["all_green"] else ("warn" if s["http_ok"] == s["http_total"] else "err")
     overall_label = "ALL GREEN" if s["all_green"] else (
         "DEGRADED" if s["http_ok"] == s["http_total"] else "FAIL")
+    if s["all_green"] and panic_mode():
+        overall_class, overall_label = "warn", "PANIC STOP"
 
     http_rows = ""
     for r in h["http"]:
-        cls = "ok" if r["ok"] else "err"
+        cls = "ok" if r["ok"] else "off" if r["stopped"] else "err"
         code_disp = r["code"] if r["code"] else "—"
-        err = e(r["error"]) if r["error"] else ""
+        err = "stopped by the panic" if r["stopped"] else e(r["error"]) if r["error"] else ""
         scheme_disp = "loop" if r["scheme"] == "loopback" else "http"
         http_rows += (
             f'<tr class="health-{cls}"><td>{e(r["name"])}</td>'
@@ -2178,6 +2222,10 @@ def health_page():
         if r.get("degraded"):
             cls = "err"
             status = "CRASH-LOOPING ⚠ (see logs)"
+        elif r["stopped"]:
+            cls = "off"; status = "stopped by the panic"
+        elif r["survived"]:
+            cls = "err"; status = f"still running (pid {r['pid']}), although the panic should have stopped it"
         elif r["alive"]:
             cls = "ok"; status = f"alive (pid {r['pid']})"
         else:
@@ -2189,12 +2237,12 @@ def health_page():
         )
 
     body = f"""
-<div class=box>
+{_panic_banner()}<div class=box>
 <h2><span class=ico>\U0001FA7A</span> health <span class="health-banner health-{overall_class}">{overall_label}</span></h2>
 <p class=small>probed {e(h['ts'])} · auto-refresh every 30s</p>
 <dl class=metrics style="margin-top:.4rem">
 <dt>HTTP probes</dt><dd>{s['http_ok']} / {s['http_total']} ok</dd>
-<dt>processes</dt><dd>{s['proc_ok']} / {s['proc_total']} alive</dd>
+<dt>processes</dt><dd>{s['proc_ok']} / {s['proc_total']} alive{f", {s['stopped']} stopped by the panic" if s['stopped'] else ""}</dd>
 </dl>
 </div>
 <div class=box>
@@ -4396,15 +4444,17 @@ See docs/DAV.md.</p>
 def problems_page():
     h = gather_health()
     degraded = [p for p in h["procs"] if p.get("degraded")]
-    down = [p for p in h["procs"] if not p["alive"] and not p.get("degraded")]
-    http_fail = [r for r in h["http"] if not r["ok"]]
+    down = [p for p in h["procs"] if not p["alive"] and not p.get("degraded") and not p["stopped"]]
+    survived = [p for p in h["procs"] if p["survived"]]
+    http_fail = [r for r in h["http"] if not r["ok"] and not r["stopped"]]
 
-    if not (degraded or down or http_fail):
+    if not (degraded or down or survived or http_fail):
+        rest = " that the panic left on" if panic_mode() else ""
         body = f"""
-<div class=box>
+{_panic_banner()}<div class=box>
 <h2>✅ no problems</h2>
-<p>All {h['summary']['proc_total']} services are running and all
-{h['summary']['http_total']} endpoint probes are green.</p>
+<p>All {h['summary']['proc_total']} services{rest} are running and all
+{h['summary']['http_total']} endpoint probes{rest} are green.</p>
 <p>{action_btn("run-doctor", "run doctor", "small")}<span class=small> &nbsp;read-only preflight check</span></p>
 <a href="/">← dashboard</a> &nbsp; <a href="/health">full health →</a>
 </div>"""
@@ -4431,6 +4481,11 @@ def problems_page():
             f'— not running</h3>'
             f'<p>{_restart_for(p["name"])} '
             f'<a href="/logs/{e(p["name"])}" class="btn small">view log</a></p></div>')
+    for p in survived:
+        rows.append(
+            f'<div class=box><h3><span class="dot degraded"></span>{e(p["name"])} — still running</h3>'
+            f'<p>The panic should have stopped it (pid {p["pid"]}). Run <code>scripts/ops/panic-'
+            f'{e(panic_mode())}.sh</code> again, or stop that process in Termux.</p></div>')
     http_html = ""
     if http_fail:
         items = "".join(
@@ -4444,7 +4499,7 @@ def problems_page():
                      f'to its login — that is expected, not an outage.</p></div>')
 
     body = f"""
-<div class="flash err">⚠ {len(degraded)} crash-looping · {len(down)} down · {len(http_fail)} probe failure(s)</div>
+{_panic_banner()}<div class="flash err">⚠ {len(degraded)} crash-looping · {len(down)} down · {len(http_fail)} probe failure(s)</div>
 <p>{action_btn("run-doctor", "run doctor", "small")}
 <a href="/danger" class="btn danger small">full-stack restart…</a>
 <a href="/health" class="btn small">full health →</a></p>
@@ -4605,7 +4660,7 @@ def users_op():
 @app.route("/danger")
 @login_required
 def danger_page():
-    panic = read_file(os.path.join(STATE, "panic")).strip()
+    panic = panic_mode()
     panic_keys = ("panic-soft", "panic-hard") if not panic else ("end-panic",) + (("panic-hard",) if panic == "soft" else ())
     other_keys = ("rotate-reg-token", "rotate-admin-pass", "restart-stack")
 

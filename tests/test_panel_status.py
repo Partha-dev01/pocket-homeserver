@@ -62,6 +62,7 @@ def panel(monkeypatch):
     monkeypatch.setattr(A, "_proc_alive", lambda pat: (False, 0) if any(n in pat for n in down) else (True, 4242))
     monkeypatch.setattr(A, "_probe_http",
                         lambda p, timeout=5: {"code": p["expect"], "latency_ms": 1, "ok": True, "error": ""})
+    monkeypatch.setattr(A, "_port_open", lambda port: True, raising=False)
     monkeypatch.setattr(A, "run_script", lambda key, timeout=600: (0, "ok"))
     monkeypatch.setattr(A, "run_script_detached", lambda key: (True, "log"))
     return down
@@ -158,3 +159,72 @@ def test_nothing_claims_to_have_tested_the_public_address(cloudflared):
     for path in ("/", "/health", "/confirm/end-panic"):
         text = page(path)
         assert "reachable from the internet" not in text and "publicly reachable" not in text
+
+
+# ── a panic stop ─────────────────────────────────────────────────────────────
+
+@pytest.fixture()
+def panic(cloudflared, panel, monkeypatch):
+    """What scripts/ops/panic-*.sh leave behind: the record, and nothing of what they stop."""
+    def start(mode):
+        (STATE / "panic").write_text(mode + "\n")
+        cloudflared.stop()
+        if mode == "soft":
+            panel.add("cloudflared")
+            return
+        monkeypatch.setattr(A, "_proc_alive", lambda pat: (True, 1) if "app:app" in pat else (False, 0))
+        monkeypatch.setattr(A, "_port_open", lambda port: port == A.BIND_PORT, raising=False)
+        monkeypatch.setattr(A, "_probe_http", lambda p, timeout=5: {
+            "code": 200 if p["path"] == "/login" else 0, "latency_ms": 1, "ok": p["path"] == "/login", "error": "refused"})
+        (STATE / "matrix.degraded").write_text("service=matrix\n")        # left by an older version
+    return start
+
+
+@pytest.mark.parametrize("mode,meaning", [("soft", "Cloudflare Tunnel"), ("hard", "Everything except this panel")])
+def test_the_dashboard_shows_a_panic_and_the_way_out(panic, mode, meaning):
+    assert "panic is active" not in page("/")
+    panic(mode)
+    text = page("/")
+    assert f"A {mode} panic is active" in text and meaning in text
+    assert 'href="/confirm/end-panic"' in text and "scripts/start-stack.sh" in text
+
+
+@pytest.mark.parametrize("mode", ["soft", "hard"])
+def test_what_a_panic_stopped_is_not_a_failure(panic, mode):
+    panic(mode)
+    text = page("/")
+    assert "open problems" not in text and "crash-looping" not in text and "dot down" not in text
+    assert "stopped by the panic" in text
+    text = page("/problems")
+    assert "not running" not in text and "probe failure" not in text and "endpoint probes failing" not in text
+    text = page("/health")
+    assert "health-err" not in text and "ALL GREEN" not in text and "PANIC STOP" in text
+
+
+def test_a_failure_during_a_soft_panic_still_shows(panic, panel):
+    panic("soft")
+    panel.add("conduwuit")
+    assert "matrix" in page("/problems") and "not running" in page("/problems")
+
+
+def test_what_survives_a_panic_is_reported(panic, monkeypatch):
+    panic("hard")
+    monkeypatch.setattr(A, "_proc_alive", lambda pat: (True, 7) if "app:app" in pat or "caddy" in pat else (False, 0))
+    assert "should have stopped" in page("/problems")
+    assert not A.gather_health()["summary"]["all_green"]
+
+
+def test_no_button_offers_what_a_panic_refuses(panic):
+    panic("soft")
+    text = page("/")
+    assert 'value="restart-matrix"' in text and 'value="restart-cloudflared"' not in text
+    panic("hard")
+    assert 'value="restart-matrix"' not in page("/")
+
+
+def test_the_panel_and_the_launcher_agree_on_what_a_panic_stops():
+    """start-stack.sh decides; the panel only repeats its rule."""
+    text = (REPO_ROOT / "scripts/start-stack.sh").read_text(encoding="utf-8")
+    assert 'soft) [ "$1" != "cloudflared" ]' in text and 'hard) [ "$1" = "adminweb" ]' in text
+    for mode, stopped in (("soft", {"cloudflared"}), ("hard", {"cloudflared", "matrix", "memos"})):
+        assert {n for n in ("cloudflared", "matrix", "memos", "adminweb") if A._stopped_by_panic(n, mode)} == stopped
