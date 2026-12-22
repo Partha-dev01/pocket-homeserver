@@ -12,7 +12,9 @@ than hand-editing.
 scripts/ops/update.sh --list
 ```
 
-Shows every component with its tier, version, and checksum.
+Shows every component with its tier, version, and checksum. The ones marked
+`by hand` need more than one new value; `scripts/ops/update.sh <component>` says
+what to do for each.
 
 ## Update a component (safe by default)
 
@@ -98,8 +100,6 @@ crash-loop (`DEGRADED`) markers — it never prints secret values.
 
 ## Notes
 
-- `maddy` ships with a **placeholder** `sha256`: set the real hash (of the arm64
-  archive) before enabling email, or `fetch_verified` refuses to install it.
 - Your own `.env` values still **override** the manifest, so you can pin or hold a
   component there if you need to.
 

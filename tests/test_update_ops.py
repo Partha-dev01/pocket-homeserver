@@ -144,6 +144,15 @@ def test_a_rollback_does_not_restart_what_the_step_has_started(box):
     assert "exited" not in log                                    # no second server tried to take the port
 
 
+def test_what_is_updated_by_hand_is_listed_and_explained(box):
+    box.pins(PINS + 'VAULTWARDEN_TAG="${VAULTWARDEN_TAG:-1.2.3-alpine}"\n')
+    rows = [line.split() for line in box.run("ops/update.sh", "--list").stdout.splitlines()]
+    assert ["vaultwarden", "by", "hand", "1.2.3-alpine", "how:", "scripts/ops/update.sh", "vaultwarden"] in rows
+    for name in ("vaultwarden", "audiobookshelf", "stickers", "exobot-ui"):
+        r = box.run("ops/update.sh", name, "--to", "9", "--confirm")
+        assert r.returncode != 0 and "by hand" in r.stderr and "bash scripts/" in r.stderr
+
+
 def hugo(version):
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as t:
@@ -192,3 +201,15 @@ def test_every_component_matches_the_repo():
         if flag != "-" and f"{flag}=" not in env_example:
             problems.append(f"{name}: no {flag} in .env.example")
     assert len(rows) == 25 and problems == []
+
+
+def test_no_pinned_component_is_forgotten():
+    """Everything in versions.env is updated by the tool, listed as "by hand", or part of something that is."""
+    part_of = {"ABS_NUSQLITE_VER": "audiobookshelf", "FIGLET_VER": "ittools", "GO_VER": "gatus",
+               "VAULTWARDEN_WEBVAULT_VERSION": "vaultwarden"}
+    update = (REPO_ROOT / "scripts/ops/update.sh").read_text(encoding="utf-8")
+    known = {line.split()[2] for line in update.splitlines() if re.match(r"reg [a-z]+ ", line)}
+    known |= set(re.findall(r"\]=([A-Z_]+)", re.search(r"H_VERVAR=\((.*?)\)", update)[1]))
+    names = re.findall(r'^([A-Z][A-Z0-9_]*)="\$\{', (REPO_ROOT / "config/versions.env").read_text(encoding="utf-8"), re.M)
+    pins = {n for n in names if n.endswith(("_VER", "_VERSION", "_TAG", "_REF"))}
+    assert sorted(pins - known - set(part_of)) == [] and sorted(known - pins) == []

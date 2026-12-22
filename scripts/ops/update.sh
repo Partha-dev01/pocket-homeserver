@@ -71,13 +71,14 @@ reg tailscale       TS_VER             TS_SHA256           steps/90-install-tail
 reg snappymail      SNAPPYMAIL_VERSION SNAPPYMAIL_SHA256   steps/86-install-webmail.sh     snappymail-fpm              app    ENABLE_EMAIL          "grep VERSION /opt/snappymail/index.php"
 reg maddy           MADDY_VERSION      MADDY_SHA256        steps/85-install-email.sh       maddy                       binary ENABLE_EMAIL          "/opt/maddy/maddy version"
 
-# These can't be changed with one --to and one --sha256.
-by_hand() {
-  case "$1" in
-    vaultwarden) echo "Vaultwarden has four pins that must change together: edit config/versions.env as docs/VAULT.md describes, then run scripts/apps/vaultwarden.sh" ;;
-    audiobookshelf) echo "Audiobookshelf is not covered yet: back it up, set ABS_TAG in config/versions.env, remove /opt/audiobookshelf inside the userland, then run scripts/apps/audiobookshelf.sh (its data is in ~/.pocket/audiobookshelf)" ;;
-  esac
-}
+# One --to and one --sha256 are not enough for these: name -> ver-var, and what to do.
+declare -A H_VERVAR=( [vaultwarden]=VAULTWARDEN_TAG [audiobookshelf]=ABS_TAG [stickers]=STICKERPICKER_REF [exobot-ui]=GRADIO_VERSION )
+declare -A H_HOW=(
+  [vaultwarden]="four pins must change together: edit config/versions.env as docs/VAULT.md describes, then run: bash scripts/apps/vaultwarden.sh"
+  [audiobookshelf]="back it up (scripts/ops/backup-apps.sh audiobookshelf), set ABS_TAG in config/versions.env, remove the folder /opt/audiobookshelf inside the userland (its data is in ~/.pocket/audiobookshelf), then run: bash scripts/apps/audiobookshelf.sh"
+  [stickers]="set STICKERPICKER_REF to a full commit ID in .env, or in config/versions.env if .env does not have it, then run: bash scripts/steps/82-install-stickers.sh"
+  [exobot-ui]="set GRADIO_VERSION in config/versions.env, then run: bash scripts/steps/81-install-exobot.sh"
+)
 
 # ── versions.env read/write helpers (comment-preserving, injection-safe) ──────
 # get_default FILE VAR -> prints the current default inside VAR="${VAR:-DEFAULT}".
@@ -108,6 +109,9 @@ if [ "${1:-}" = "--list" ]; then
     sha="-"; [ "${U_SHAVAR[$n]}" != "-" ] && sha="$(get_default "$VERSIONS" "${U_SHAVAR[$n]}")"
     printf '%-14s %-8s %-22s %s\n' "$n" "${U_TIER[$n]}" "$ver" "${sha:0:16}"
   done
+  for n in $(printf '%s\n' "${!H_VERVAR[@]}" | sort); do
+    printf '%-14s %-8s %-22s %s\n' "$n" "by hand" "$(get_default "$VERSIONS" "${H_VERVAR[$n]}")" "how: scripts/ops/update.sh $n"
+  done
   exit 0
 fi
 
@@ -115,7 +119,7 @@ fi
 name="${1:-}"
 [ -n "$name" ] || die "usage: update.sh --list | <component> [--to <ver>] [--sha256 <hash>] [--confirm]
 known components: $(known_names)"
-[ -z "$(by_hand "$name")" ] || die "$(by_hand "$name")"
+[ -z "${H_HOW[$name]:-}" ] || die "'$name' is updated by hand: ${H_HOW[$name]}"
 [ -n "${U_VERVAR[$name]:-}" ] || die "unknown component '$name' — known: $(known_names)"
 shift
 TO="" SHA="" CONFIRM=0
@@ -270,28 +274,28 @@ rollback() {  # rollback "reason"
   fi
   die "update of '$name' failed ($failed), and $cur_ver is not running."
 }
+copy=""     # the command that puts the data from before the update back
 
 # schema tier: snapshot the DB before touching anything.
+# Step 40 sees this copy and makes no second one.
 if [ "$tier" = "schema" ]; then
   say "copying the Matrix database first: this update is one-way"
   bash "${POCKET_ROOT}/scripts/ops/backup-db.sh" || die "DB snapshot failed — refusing to update without a restore point"
+  copy="bash scripts/ops/restore.sh --db-only --db=$(printf '%q' "$(latest_archive "${BACKUP_DIR}/db")") --confirm=ERASE-AND-RESTORE"
 fi
 
-copy=""     # the command that puts the data from before the update back
 # Same for an app with its own database: its migrations are one-way.
 if is_data_app "$name" && app_has_data "$name"; then
-# Step 40 sees this copy and makes no second one.
   say "snapshotting $name's data first"
   bash "${POCKET_ROOT}/scripts/ops/backup-apps.sh" "$name" || die "app snapshot failed — refusing to update without a restore point"
+  copy="bash scripts/ops/restore-app.sh $name --confirm=RESTORE-APP"
 fi
-  copy="bash scripts/ops/restore.sh --db-only --db=$(printf '%q' "$(latest_archive "${BACKUP_DIR}/db")") --confirm=ERASE-AND-RESTORE"
 
 cp -f "$VERSIONS" "$backup"
 ok "backed up versions.env -> $(basename "$backup")"
 set_pin "$VERSIONS" "$vervar" "$TO"
 [ "$shavar" != "-" ] && set_pin "$VERSIONS" "$shavar" "$SHA"
 [ "$(get_default "$VERSIONS" "$vervar")" = "$TO" ] || { cp -f "$backup" "$VERSIONS"; die "could not write the new pin to config/versions.env"; }
-  copy="bash scripts/ops/restore-app.sh $name --confirm=RESTORE-APP"
 ok "pin updated: $vervar -> $TO"
 
 say "re-running scripts/$step"
