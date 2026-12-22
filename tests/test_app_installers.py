@@ -6,6 +6,7 @@ temporary directory. PHP, php-fpm and Caddy are stand-ins. The php-fpm one opens
 whatever its pool file says, so the tests see what another app would see.
 """
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -60,7 +61,8 @@ s.listen(); signal.pause()
 """
 # `php -r CODE SOCKET` is the readiness probe; the rest of the PHP work is not under test.
 PHP = r"""#!/usr/bin/env -S python3 -IS
-import socket, sys
+import json, os, socket, sys
+open(os.environ["FAKE_ROOT"] + "/php.log", "a").write(json.dumps(sys.argv[1:]) + "\n")
 if len(sys.argv) > 3 and sys.argv[3].endswith(".sock"):
     s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[3])
 print("ok")
@@ -130,6 +132,10 @@ class Phone:
 
     def vhost(self, name):
         return (self.root / f"etc/caddy/apps/{name}.caddy").read_text()
+
+    def php_args(self, script):
+        calls = [json.loads(x) for x in (self.root / "php.log").read_text().splitlines()]
+        return next(c[1:] for c in calls if c[0] == script)
 
     def argv(self):
         return (self.root / "argv.log").read_text()
@@ -241,3 +247,89 @@ def test_a_visitor_cannot_choose_the_address_the_vault_sees(vault, tmp_path):
         assert urllib.request.urlopen(r, timeout=5).read() == b"203.0.113.9"
     finally:
         caddy.kill()
+
+
+# ── secrets stay out of /proc/*/cmdline ──────────────────────────────────────
+
+MADDY = r"""#!/usr/bin/env python3
+import os, sys
+seen = os.environ["FAKE_ROOT"] + "/maddy.log"
+if sys.argv[1:] == ["version"]: print("1")
+elif sys.argv[1:] == ["run"]: import signal; signal.pause()
+elif sys.argv[1:3] == ["creds", "create"]:
+    open(seen, "a").write(sys.argv[-1] + " " + sys.stdin.readline())
+"""
+
+
+def test_mail_rerun_restarts_maddy_and_hides_passwords(phone):
+    maddy = phone.root / "opt/maddy/maddy"
+    maddy.parent.mkdir()
+    maddy.write_text(MADDY)
+    maddy.chmod(0o755)
+    (phone.repo / "scripts/email/mail-drain.py").write_text("import time\ntime.sleep(300)\n")
+    secrets = phone.data / "secrets"
+    secrets.mkdir()
+    (secrets / "mail-r2.env").write_text("R2_BUCKET=x\n")
+    (secrets / "mail-relay.env").write_text("RESEND_API_KEY=x\n")
+    imap = socket.create_server(("127.0.0.1", 0))        # what the installer waits for
+    phone.env.update(MADDY_VERSION="1", MAIL_IMAP_PORT=str(imap.getsockname()[1]))
+    phone.bash("supervise maddy -- sleep 300; supervise mail-drain -- sleep 300")
+    before = phone.pid("maddy"), phone.pid("mail-drain")
+    phone.install("steps/85-install-email.sh")
+    assert phone.pid("maddy") != before[0] and phone.pid("mail-drain") != before[1]
+    made = dict(re.findall(r"^(\w+@\S+) (\w+)$", (phone.root / "maddy.log").read_text(), re.M))
+    want = dict(re.findall(r"_USER=(\S+)\n\w+_PASS=(\S+)", (secrets / "mail-inject.env").read_text()
+                           + (secrets / "mail-admin.env").read_text()))
+    assert made == want and len(made) == 3
+    assert not [pw for pw in made.values() if pw in phone.argv()]
+    conf = (phone.root / "opt/maddy/maddy.conf").read_text()
+    assert 'entry "ingest@mail.my.example.org" "*"' in conf and not re.search(r"^[^#]*__\w+__", conf, re.M)
+
+
+def test_wallabag_app_secret_is_not_on_a_command_line(phone):
+    phone.install("apps/wallabag.sh")
+    assert (phone.home / ".pocket/wallabag/.pocket-secret").read_text() not in phone.argv()
+
+
+def test_freshrss_takes_any_admin_password(phone):
+    env = Path(phone.env["POCKET_ENV"])
+    env.write_text(env.read_text().replace("pw-of-the-admin", '"it\'s \\$5"'))
+    phone.install("apps/freshrss.sh")
+    assert ["--password", "it's $5"] == phone.php_args("cli/create-user.php")[2:4]
+    assert "it's" not in phone.argv() and "it\\'s" not in phone.argv()
+
+
+PLUGIN = r"""<?php
+namespace RainLoop\Plugins { class AbstractPlugin {} }
+namespace RainLoop { class Actions { function Logger() { return $this; } function Write() {} } }
+namespace {
+eval('?>' . str_replace(['__MADDY_DIR__', '__MADDY_CONFIG__'], [$argv[2], 'c'], file_get_contents($argv[1])));
+$create = new ReflectionMethod('LoginMatrixOidcPlugin', 'ensureMailbox');
+foreach ([['bob@mail.example.org', 'pw1'], ['bob@mail.example.org', 'pw1'], ['eve@mail.example.org', '']] as $u) {
+    echo json_encode($create->invoke(new LoginMatrixOidcPlugin, new \RainLoop\Actions, ...$u)), "\n";
+}
+}
+"""
+ACCOUNTS = r"""#!/bin/sh
+echo "argv $*" >> log
+case "$1 $2" in
+  "creds list") cat users 2>/dev/null ;;
+  "creds create") IFS= read -r p; echo "stdin $p" >> log; echo "$3" >> users ;;
+  "imap-acct list") cat boxes 2>/dev/null ;;
+  "imap-acct create") echo "$3" >> boxes ;;
+esac
+"""
+
+
+@pytest.mark.skipif(not shutil.which("php"), reason="php not installed")
+def test_first_webmail_sign_in_creates_the_mailbox_and_hides_its_password(tmp_path):
+    (tmp_path / "maddy").write_text(ACCOUNTS)
+    (tmp_path / "maddy").chmod(0o755)
+    (tmp_path / "t.php").write_text(PLUGIN)
+    src = REPO_ROOT / "scripts/email/snappymail/plugins/login-matrix-oidc/index.php"
+    out = subprocess.run(["php", str(tmp_path / "t.php"), str(src), str(tmp_path)],
+                         capture_output=True, text=True, timeout=60, check=True).stdout
+    assert out.split() == ["true", "false", "false"]     # new, already there, refused without a password
+    log = (tmp_path / "log").read_text().splitlines()
+    assert log.count("stdin pw1") == 1 and not [x for x in log if x.startswith("argv") and "pw1" in x]
+    assert "eve" not in " ".join(log)

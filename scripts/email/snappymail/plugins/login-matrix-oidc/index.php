@@ -276,21 +276,30 @@ class LoginMatrixOidcPlugin extends \RainLoop\Plugins\AbstractPlugin
 	 * Maddy, so the CLI runs directly (no nested spawn) against the live DBs —
 	 * creds/imap-acct are safe to run while the server is up. The `... list |
 	 * grep -qxF || ... create` guards make a re-login after a transient IMAP error
-	 * a no-op. Output (if any) is logged, never surfaced to the browser.
+	 * a no-op. The password goes to `creds create` on stdin, never on a command line.
+	 * Output (if any) is logged, never surfaced to the browser.
 	 */
 	private function ensureMailbox(\RainLoop\Actions $oActions, string $sEmail, string $sPass) : bool
 	{
 		$sE = \escapeshellarg($sEmail);
-		$sP = \escapeshellarg($sPass);
 		// creds: idempotent. imap-acct: create iff absent, echoing a marker so the
 		// caller can welcome ONLY on a genuine first provisioning (not a transient
 		// login retry).
 		$sCmd =
 			'cd '.static::MADDY_DIR.' && export MADDY_CONFIG='.static::MADDY_CONFIG.'; '
-			.'{ ./maddy creds list 2>/dev/null | grep -qxF '.$sE.' || ./maddy creds create --password '.$sP.' '.$sE.'; } 2>&1; '
+			.'{ ./maddy creds list 2>/dev/null </dev/null | grep -qxF '.$sE.' || ./maddy creds create '.$sE.'; } 2>&1; '
 			.'if ./maddy imap-acct list 2>/dev/null | grep -qxF '.$sE.'; then echo __MBX_EXISTS__; '
 			.'else ./maddy imap-acct create '.$sE.' 2>&1 && echo __MBX_CREATED__; fi';
-		$sOut = \trim((string) @\shell_exec($sCmd));
+		$rProc = '' === $sPass ? false
+			: \proc_open($sCmd, array(array('pipe', 'r'), array('pipe', 'w'), array('file', '/dev/null', 'w')), $aPipes);
+		if (!\is_resource($rProc)) {
+			return false;
+		}
+		@\fwrite($aPipes[0], $sPass."\n");
+		\fclose($aPipes[0]);
+		$sOut = \trim((string) \stream_get_contents($aPipes[1]));
+		\fclose($aPipes[1]);
+		\proc_close($rProc);
 		if ('' !== $sOut) {
 			$oActions->Logger()->Write('login-matrix-oidc: provision output for '.$sEmail.': '.$sOut, \LOG_INFO, 'MatrixOIDC');
 		}

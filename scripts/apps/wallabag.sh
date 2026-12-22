@@ -188,14 +188,16 @@ db_existed=0
 
 # ── 5. Patch parameters.yml: SQLite + domain + secret + registration OFF ─────
 # Use the bundled Symfony Yaml component so every required key stays intact (only
-# the values we name change). domain + secret arrive via the ENVIRONMENT (off the
-# command line). Idempotent — safe to re-apply on every run.
+# the values we name change). The secret arrives on stdin (off the command line; an
+# `env NAME=value` prefix would be on it). Idempotent — safe to re-apply on every run.
 say "patching ${WB_DIR}/app/config/parameters.yml (SQLite, domain, secret, registration off)"
-proot-distro login debian \
+printf '%s' "${WB_SECRET}" | proot-distro login debian \
   --bind "${DB_BACKING}:${DB_MOUNT}" \
-  -- env WB_DOMAIN="${BASE_URL}" WB_SECRET="${WB_SECRET}" \
+  -- env WB_DOMAIN="${BASE_URL}" \
      bash -lc "cd '${WB_DIR}' && php -r '
        require \"vendor/autoload.php\";
+       \$secret = trim(stream_get_contents(STDIN));
+       if (\$secret === \"\") { fwrite(STDERR, \"no app secret\n\"); exit(1); }
        \$f = \"app/config/parameters.yml\";
        \$d = \\Symfony\\Component\\Yaml\\Yaml::parseFile(\$f);
        if (!isset(\$d[\"parameters\"])) { fwrite(STDERR, \"no parameters key\n\"); exit(1); }
@@ -203,7 +205,7 @@ proot-distro login debian \
        \$d[\"parameters\"][\"database_path\"]      = \"%kernel.project_dir%/${SQLITE_REL}\";
        \$d[\"parameters\"][\"domain_name\"]        = getenv(\"WB_DOMAIN\");
        \$d[\"parameters\"][\"fosuser_registration\"] = false;
-       \$d[\"parameters\"][\"secret\"]             = getenv(\"WB_SECRET\");
+       \$d[\"parameters\"][\"secret\"]             = \$secret;
        file_put_contents(\$f, \\Symfony\\Component\\Yaml\\Yaml::dump(\$d, 4));
        echo \"parameters.yml patched\n\";
      '" 2>&1 | grep -v 'proot warning' || die "parameters.yml patch failed"

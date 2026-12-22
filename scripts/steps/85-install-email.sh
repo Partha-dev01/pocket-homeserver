@@ -238,11 +238,8 @@ fi
 # makes a re-run (or a self-heal after a rootfs wipe, since the DBs survive on the
 # large volume) a no-op.
 #
-# Credential VALUES come from the 0600 env files sourced above. The passwords are
-# alnum-only CSPRNG strings, so passing them to `maddy creds create --password` is
-# quoting-safe; this is a conscious, local-only argv exposure on a single-user
-# device during one install-time provisioning call (Maddy 0.9.5 has no documented
-# password-on-stdin for `creds create`). Subcommand spelling matches recent Maddy
+# Credential VALUES come from the 0600 env files sourced above and reach
+# `maddy creds create` on stdin, never on argv. Subcommand spelling matches recent Maddy
 # builds (`maddy creds` / `maddy imap-acct`); verify on-device against your pinned
 # build (older builds used a separate `maddyctl`).
 [ -n "${INJECT_USER:-}" ] && [ -n "${INJECT_PASS:-}" ] || die "inject creds unset — ${INJECT_ENV} missing/corrupt"
@@ -251,15 +248,16 @@ fi
 
 maddy_provision() {   # maddy_provision <user> <password> <make_mailbox:yes|no>
   local u="$1" p="$2" mbx="$3"
-  proot-distro login debian \
+  printf '%s\n' "$p" | proot-distro login debian \
     --bind "${MADDY_STATE_HOST}:${MADDY_STATE_USERLAND}" \
     -- bash -lc "
+      IFS= read -r p && [ -n \"\$p\" ] || exit 1
       export MADDY_CONFIG='${MADDY_CONF}'; cd '${MADDY_DIR}' || exit 1
-      ./maddy creds list 2>/dev/null | grep -qxF '${u}' || ./maddy creds create --password '${p}' '${u}'
+      ./maddy creds list 2>/dev/null | grep -qxF '${u}' || printf '%s\\n' \"\$p\" | ./maddy creds create '${u}'
       if [ '${mbx}' = 'yes' ]; then
         ./maddy imap-acct list 2>/dev/null | grep -qxF '${u}' || ./maddy imap-acct create '${u}'
       fi
-    " 2>&1 | grep -vE 'proot warning|TLS is disabled' || true
+    " 2>&1 | grep -vE 'proot warning|TLS is disabled|terminal output|Enter password' || true
 }
 
 say "provisioning Maddy accounts (ingest credential + inbox + admin mailboxes; idempotent)"

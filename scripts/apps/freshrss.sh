@@ -219,15 +219,18 @@ ok "FreshRSS installed (SQLite under ${FR_DATA_HOST})"
 # clean no-op. The default-user from do-install above is the admin's username; this
 # step sets its FORM password (do-install does not take a password for form auth).
 say "ensuring the initial admin user '${ADMIN_USER:-admin}' exists (idempotent)"
-proot-distro login debian \
+# The password comes in on stdin, so any character works. FreshRSS's CLI takes it only
+# as an argument, so it is on a command line for the moment that runs.
+printf '%s\n' "${ADMIN_PASSWORD}" | proot-distro login debian \
   --bind "${FR_DATA_HOST}:${FR_DATA_USERLAND}" \
   -- bash -lc "
     set -e
+    IFS= read -r pw
     cd '${FR_DIR}' || exit 1
     if php cli/list-users.php 2>/dev/null | tr ',' '\n' | grep -qx '${ADMIN_USER:-admin}'; then
       echo 'admin user already exists — skipping create-user'
     else
-      php cli/create-user.php --user '${ADMIN_USER:-admin}' --password '${ADMIN_PASSWORD}' --language en
+      php cli/create-user.php --user '${ADMIN_USER:-admin}' --password \"\$pw\" --language en
     fi
   " 2>&1 | grep -v 'proot warning' || die "FreshRSS admin user creation failed (see output above)"
 ok "initial admin user '${ADMIN_USER:-admin}' present (password from .env ADMIN_PASSWORD)"
