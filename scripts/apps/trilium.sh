@@ -56,8 +56,8 @@ in_debian() { proot-distro login debian -- bash -lc "$1"; }
 # asset (cross-checked against GitHub's published asset digest). To upgrade: bump
 # TRILIUM_VERSION + TRILIUM_SHA256 together (get the new digest from the release),
 # then re-run. document.db is auto-migrated on first start — BACK IT UP first.
-TRILIUM_VERSION="${TRILIUM_VERSION:-0.103.0}"
-TRILIUM_SHA256="${TRILIUM_SHA256:-4639c70af54847f13167d942f2e906af633c5f51e78f965e54c9901d4bd94ca6}"
+TRILIUM_VERSION="${TRILIUM_VERSION:-0.108.1}"
+TRILIUM_SHA256="${TRILIUM_SHA256:-d28232d2bbc22e5e4df8c64b7a4e61005120d838a82565676159f09940c30e38}"
 TRILIUM_TARBALL="TriliumNotes-Server-v${TRILIUM_VERSION}-linux-arm64.tar.xz"
 TRILIUM_URL="${TRILIUM_URL:-https://github.com/TriliumNext/Trilium/releases/download/v${TRILIUM_VERSION}/${TRILIUM_TARBALL}}"
 # The extracted top-level dir drops the leading 'v'.
@@ -69,7 +69,7 @@ TR_HOST="wiki.${DOMAIN}"                          # public hostname
 TR_NOAUTH="${TRILIUM_NOAUTH:-false}"               # native login ON unless explicitly disabled
 INSTALL_DIR=/opt/trilium                           # in userland — app + bundled node
 NODE_BIN="${INSTALL_DIR}/node/bin/node"
-MAIN_CJS="${INSTALL_DIR}/main.cjs"
+MAIN_JS="${INSTALL_DIR}/main.mjs"
 VERSION_STAMP="${INSTALL_DIR}/.pocket-installed-version"
 
 # document.db + data dir on ext4 (NOT exFAT), on the HOST under $HOME/.pocket so it
@@ -120,19 +120,19 @@ else
     rm -rf /opt/trilium-stage
     chmod +x '${NODE_BIN}' '${INSTALL_DIR}/trilium.sh' 2>/dev/null || true
     printf '%s\n' '${TRILIUM_VERSION}' > '${VERSION_STAMP}'
-  " < "${TRILIUM_LOCAL}" 2>&1 | grep -v 'proot warning' || die "Trilium extract failed"
+  " < "${TRILIUM_LOCAL}" 2>&1 | { grep -v 'proot warning' || true; } || die "Trilium extract failed"
   ok "Trilium ${TRILIUM_VERSION} extracted to ${INSTALL_DIR}"
 fi
 
-in_debian "[ -x '${NODE_BIN}' ] && [ -f '${MAIN_CJS}' ] && [ -d '${INSTALL_DIR}/node_modules/better-sqlite3' ]" \
-  || die "Trilium tree incomplete at ${INSTALL_DIR} (need node/bin/node, main.cjs, node_modules/better-sqlite3)"
+in_debian "[ -x '${NODE_BIN}' ] && [ -f '${MAIN_JS}' ] && [ -d '${INSTALL_DIR}/node_modules/better-sqlite3' ]" \
+  || die "Trilium tree incomplete at ${INSTALL_DIR} (need node/bin/node, main.mjs, node_modules/better-sqlite3)"
 
 # ── 4. GLIBCXX boot-smoke (fail-closed) ──────────────────────────────────────
 # The single most likely on-device failure is a too-old libstdc++ (better-sqlite3
 # is a dynamically-linked native module). Load it with the bundled Node up front so
 # a GLIBCXX gap fails HERE with a clear message rather than as a silent crash loop.
 say "GLIBCXX boot-smoke: loading the bundled better-sqlite3 native module"
-in_debian "cd '${INSTALL_DIR}' && '${NODE_BIN}' -e 'require(\"better-sqlite3\"); console.log(\"better-sqlite3 OK\")'" 2>&1 | grep -v 'proot warning' \
+in_debian "cd '${INSTALL_DIR}' && '${NODE_BIN}' -e 'require(\"better-sqlite3\"); console.log(\"better-sqlite3 OK\")'" 2>&1 | { grep -v 'proot warning' || true; } \
   || die "Trilium's bundled better-sqlite3 failed to load — likely a libstdc++/GLIBCXX too old in the userland. Update the Debian userland (bookworm ships a new-enough libstdc++) or see docs/NOTES.md."
 ok "better-sqlite3 loads under the bundled Node (GLIBCXX OK)"
 
@@ -141,10 +141,11 @@ in_debian "mkdir -p '${DATA_MOUNT}'" || die "failed to create ${DATA_MOUNT} moun
 
 # ── 6. In-userland launcher (forces loopback + ext4 data) ────────────────────
 # ┌── SECURITY-LOAD-BEARING: TRILIUM_NETWORK_HOST=127.0.0.1 ───────────────────
-# │ Trilium DEFAULTS to 0.0.0.0 (confirmed in main.cjs) — we force loopback so the
+# │ Trilium DEFAULTS to 0.0.0.0 (confirmed in main.mjs) — we force loopback so the
 # │ only path in is Caddy + the Cloudflare Tunnel. Step 7 greps this launcher to
-# │ assert it. TRILIUM_DATA_DIR points at the ext4 bind. TRUSTEDREVERSEPROXY=true
-# │ lets Trilium read X-Forwarded-* from the loopback Caddy. NOAUTH defaults false.
+# │ assert it. TRILIUM_DATA_DIR points at the ext4 bind. TRUSTEDREVERSEPROXY=
+# │ loopback lets Trilium read X-Forwarded-* from the local Caddy; it takes `true` for
+# │ an IP address and won't start. NOAUTH defaults false.
 # └────────────────────────────────────────────────────────────────────────────
 say "writing the Trilium launcher (TRILIUM_NETWORK_HOST=127.0.0.1, data on ext4, noAuth=${TR_NOAUTH})"
 proot-distro login debian -- bash -lc "umask 077; cat > '${INSTALL_DIR}/run.sh'" <<LAUNCH
@@ -153,10 +154,10 @@ proot-distro login debian -- bash -lc "umask 077; cat > '${INSTALL_DIR}/run.sh'"
 cd '${INSTALL_DIR}' || exit 1
 export TRILIUM_NETWORK_HOST=127.0.0.1
 export TRILIUM_NETWORK_PORT=${TR_PORT}
-export TRILIUM_NETWORK_TRUSTEDREVERSEPROXY=true
+export TRILIUM_NETWORK_TRUSTEDREVERSEPROXY=loopback
 export TRILIUM_DATA_DIR='${DATA_MOUNT}'
 export TRILIUM_GENERAL_NOAUTHENTICATION=${TR_NOAUTH}
-exec '${NODE_BIN}' '${MAIN_CJS}'
+exec '${NODE_BIN}' '${MAIN_JS}'
 LAUNCH
 in_debian "chmod +x '${INSTALL_DIR}/run.sh'" || die "failed to make ${INSTALL_DIR}/run.sh executable"
 

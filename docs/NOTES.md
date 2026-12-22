@@ -54,7 +54,7 @@ service-token exemption** for `wiki.${DOMAIN}` (operator-side; see
 
 Trilium **defaults to `0.0.0.0`** (confirmed in its source). The launcher forces
 `TRILIUM_NETWORK_HOST=127.0.0.1` and the install **asserts** it fail-closed —
-otherwise the instance would be LAN-exposed. `TRILIUM_NETWORK_TRUSTEDREVERSEPROXY=true`
+otherwise the instance would be LAN-exposed. `TRILIUM_NETWORK_TRUSTEDREVERSEPROXY=loopback`
 lets Trilium read `X-Forwarded-*` from the loopback Caddy.
 
 ## Storage (document.db on ext4 — load-bearing)

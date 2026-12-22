@@ -74,8 +74,8 @@ in_debian() { proot-distro login debian -- bash -lc "$1"; }
 # upgrade: download the new asset, `sha256sum` it yourself, bump both together,
 # then re-run (a code-only swap; data/ is preserved). The bundled tarball already
 # contains vendor/, so there is NO composer step on the phone.
-WALLABAG_VERSION="${WALLABAG_VERSION:-2.6.14}"
-WALLABAG_SHA256="${WALLABAG_SHA256:-0049345aec597dace8e2be2c85c2b8e7744217fe15fd5303bcab3811719eff0d}"
+WALLABAG_VERSION="${WALLABAG_VERSION:-2.6.18}"
+WALLABAG_SHA256="${WALLABAG_SHA256:-c62813acd0466e94e6b0c91bb7753c16ce381f8eabdf551db36bf311ff8f47ea}"
 WALLABAG_TARBALL="wallabag-${WALLABAG_VERSION}.tar.gz"
 WALLABAG_URL="${WALLABAG_URL:-https://github.com/wallabag/wallabag/releases/download/${WALLABAG_VERSION}/${WALLABAG_TARBALL}}"
 

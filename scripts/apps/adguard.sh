@@ -93,8 +93,8 @@ in_debian() { proot-distro login debian -- bash -lc "$1"; }
 # ⚠ The plain-HTTP-DoH config key changed at v0.107.74 (allow_unencrypted_doh →
 # http.doh.insecure_enabled). If you bump ACROSS that boundary in either direction,
 # re-read the VERSION-CRITICAL CONFIG NOTE above before changing the yaml.
-AGH_VER="${AGH_VER:-0.107.77}"
-AGH_SHA256="${AGH_SHA256:-e095d38e67cd72e0190fbe5f23177c0bdafd35ba83cf387b8147cd70d842b9d2}"
+AGH_VER="${AGH_VER:-1.0.3}"
+AGH_SHA256="${AGH_SHA256:-87ccc0d235f4d6b1746ca173d4df9e6badda0a03ff91c499c4bf6d2df78cee45}"
 AGH_TARBALL="AdGuardHome_linux_arm64.tar.gz"
 AGH_URL="${AGH_URL:-https://github.com/AdguardTeam/AdGuardHome/releases/download/v${AGH_VER}/${AGH_TARBALL}}"
 
@@ -141,7 +141,7 @@ in_debian 'true' >/dev/null 2>&1 || die "proot-distro debian not reachable — i
 if ! in_debian 'command -v htpasswd >/dev/null 2>&1'; then
   say "installing apache2-utils (htpasswd) in the userland for the bcrypt hash"
   in_debian 'apt-get update -qq && apt-get install -y --no-install-recommends apache2-utils' \
-    2>&1 | grep -v 'proot warning' \
+    2>&1 | { grep -v 'proot warning' || true; } \
     || die "could not install apache2-utils (htpasswd) in the userland — needed to hash the admin password off-argv"
 fi
 
@@ -177,9 +177,12 @@ ver="$(in_debian "${BIN} --version 2>&1 | head -1" || true)"
 [ -n "${ver}" ] && ok "AdGuard Home: ${ver}" || warn "AdGuardHome --version produced no output (continuing; the supervisor will surface a real boot failure)"
 
 # ── 3. Bind-mount target in the userland (config + work dir on ext4) ──────────
-in_debian "mkdir -p ${DATA_MOUNT} ${WORK_MOUNT}" \
-  || die "failed to create the ${DATA_MOUNT}/${WORK_MOUNT} mountpoints in the userland"
+in_debian "mkdir -p ${DATA_MOUNT}" || die "failed to create the ${DATA_MOUNT} mountpoint in the userland"
 ok "data backing ${DATA_BACKING} (ext4) → ${DATA_MOUNT} (bound at start time)"
+# For everything on the bind. A login without it writes into the folder that the bind
+# hides later, and AdGuard then finds neither its work folder nor its config.
+in_data() { proot-distro login debian --bind "${DATA_BACKING}:${DATA_MOUNT}" -- bash -lc "$1"; }
+in_data "mkdir -p ${WORK_MOUNT} && chmod 700 ${WORK_MOUNT}" || die "failed to create ${WORK_MOUNT} on the data mount"
 
 # ── 4. Generate the admin BCRYPT hash OFF-ARGV (password via stdin) ──────────
 # ┌── SECURITY-LOAD-BEARING ───────────────────────────────────────────────────
@@ -297,8 +300,8 @@ statistics:
 # declaring a too-new schema with these key shapes risks a silently-ignored setting.
 schema_version: 28
 EOF
-in_debian "[ -s ${CONFIG_MOUNT} ]" || die "failed to write ${CONFIG_MOUNT} into the userland"
-in_debian "chmod 600 ${CONFIG_MOUNT}" || true
+in_data "[ -s ${CONFIG_MOUNT} ]" || die "failed to write ${CONFIG_MOUNT} into the userland"
+in_data "chmod 600 ${CONFIG_MOUNT}" || true
 ok "wrote ${CONFIG_MOUNT} (chmod 600)"
 
 # ── 5b. FAIL-CLOSED pre-start config assert (loopback + NOT :53) ─────────────
@@ -309,9 +312,9 @@ ok "wrote ${CONFIG_MOUNT} (chmod 600)"
 # │ check (step 7) is the runtime backstop.
 # └────────────────────────────────────────────────────────────────────────────
 say "asserting AdGuard binds are loopback + the resolver is not :53 (pre-start)"
-in_debian "grep -Eq '^[[:space:]]*address:[[:space:]]*127\.0\.0\.1:${AGH_UI_PORT}[[:space:]]*\$' ${CONFIG_MOUNT}" \
+in_data "grep -Eq '^[[:space:]]*address:[[:space:]]*127\.0\.0\.1:${AGH_UI_PORT}[[:space:]]*\$' ${CONFIG_MOUNT}" \
   || die "http.address is NOT 127.0.0.1:${AGH_UI_PORT} — refusing to start a LAN-exposed AdGuard (check ${CONFIG_MOUNT})"
-in_debian "grep -Eq '0\.0\.0\.0' ${CONFIG_MOUNT}" \
+in_data "grep -Eq '^[^#]*0\.0\.0\.0' ${CONFIG_MOUNT}" \
   && die "AdGuardHome.yaml contains a 0.0.0.0 bind — refusing to start (check ${CONFIG_MOUNT})" || true
 case "${AGH_DNS_PORT}" in
   53) die "ADGUARD_DNS_PORT is 53 — refusing: a non-root proot cannot bind :53 and the CGNAT/HTTP tunnel cannot carry UDP DNS; use a HIGH loopback port (e.g. 9130)" ;;

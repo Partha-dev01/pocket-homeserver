@@ -71,6 +71,26 @@ def test_kavita_settings_open_to_the_network_are_replaced(kavita):
     assert settings.read_text() == key                    # a good file stays, or every session would end
 
 
+def test_adguard_installs_and_can_be_run_again(box):
+    box.env["AGH_VER"] = "9.9.9"
+    cached(box, "AGH", "AdGuardHome_9.9.9_linux_arm64.tar.gz", tarball({"./AdGuardHome/AdGuardHome": "#!/bin/sh\necho v9.9.9\n"}))
+    for _ in range(2):
+        install(box, "adguard")
+    assert "address: 127.0.0.1:9129" in (box.home / ".pocket/adguard/AdGuardHome.yaml").read_text()
+    assert (box.home / ".pocket/adguard/work").is_dir()
+
+
+def test_trilium_installs_when_the_unpacking_says_nothing(box):
+    top = "TriliumNotes-Server-9.9.9-linux-arm64/"
+    box.env["TRILIUM_VERSION"] = "9.9.9"
+    cached(box, "TRILIUM", "TriliumNotes-Server-v9.9.9-linux-arm64.tar.xz", tarball({
+        top + "node/bin/node": "#!/bin/sh\n", top + "main.mjs": "", top + "trilium.sh": "",
+        top + "node_modules/better-sqlite3/package.json": "{}"}, "w:xz"))
+    install(box, "trilium")
+    launcher = (box.root / "opt/trilium/run.sh").read_text()
+    assert "main.mjs" in launcher and "TRUSTEDREVERSEPROXY=loopback" in launcher    # `true` is not an address: it crashed
+
+
 FORGEJO = """#!/bin/bash
 case "$*" in *"generate secret"*) echo "new-$3" ;; esac
 """
