@@ -40,8 +40,8 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.parse
 import urllib.request
+from contextlib import contextmanager
 from functools import wraps
 
 # Force this process (incl. Werkzeug's request logger) to stamp times in UTC,
@@ -1347,19 +1347,23 @@ def _probe_http(probe, timeout=5):
     return {"code": code, "latency_ms": latency, "ok": ok, "error": ""}
 
 
-_PROCS = (0.0, {})            # when, {pid: argv}
-_PROCS_TTL = 1.0
+_LOOK = threading.local()
+
+
+@contextmanager
+def _one_look():
+    """Inside, every _proc_alive() answers from one walk over /proc: a page asks about up to 40 services."""
+    _LOOK.procs = _processes()
+    try:
+        yield
+    finally:
+        _LOOK.procs = None
 
 
 def _processes():
-    """The command line of every process. The dashboard asks about each app: one walk over
-    /proc a second instead of a pgrep for each of them."""
-    global _PROCS
-    now = time.monotonic()
-    if not _PROCS[1] or now - _PROCS[0] > _PROCS_TTL:
-        found = {int(pid): _argv(pid) for pid in _listdir("/proc") if pid.isdigit()}
-        _PROCS = (now, {pid: argv for pid, argv in found.items() if argv})
-    return _PROCS[1]
+    """{pid: argv} of every process that has a command line."""
+    found = {int(pid): _argv(pid) for pid in _listdir("/proc") if pid.isdigit()}
+    return {pid: argv for pid, argv in found.items() if argv}
 
 
 def _argv(pid):
@@ -1383,7 +1387,7 @@ def _proc_alive(pattern):
     (`bash -c ... _sv NAME ...` in scripts/lib/common.sh), because its command line
     holds the launch command. That one lives on while the app is down."""
     try:
-        want, procs = re.compile(pattern.encode()), _processes()
+        want, procs = re.compile(pattern.encode()), getattr(_LOOK, "procs", None) or _processes()
         supervisors = set()
         for pid, argv in procs.items():
             if want.search(b" ".join(argv)):
@@ -1528,8 +1532,9 @@ def gather_health():
     for r in out["http"]:
         r["pending"] = not r["ok"] and _never_started(r["service"])
         r["stopped"] = not (r["ok"] or r["pending"]) and _stopped_by_panic(r["service"], mode)
-    for proc in HEALTH_PROCS:
-        alive, pid = _proc_alive(proc["pattern"])
+    with _one_look():
+        looked = [(proc, _proc_alive(proc["pattern"])) for proc in HEALTH_PROCS]
+    for proc, (alive, pid) in looked:
         halted = _stopped_by_panic(proc["name"], mode)
         pending = not alive and _never_started(proc["name"])
         out["procs"].append({**proc, "alive": alive, "pid": pid,
@@ -1707,325 +1712,1139 @@ def gather_stats():
     return s
 
 
+# ---------- one list of services ----------
+# Line icons on an 18 px grid, drawn for this project. The apps have the icons they have
+# on the website (pocket-site, src/components/Apps.astro).
+_ICONS = {
+    "note": '<path d="M5 3.5h8.5a1 1 0 0 1 1 1V14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"/><path d="M6.5 7h6M6.5 9.5h6M6.5 12h3.5"/>',
+    "kanban": '<rect x="3.5" y="3.5" width="11" height="11" rx="1.5"/><path d="M6 7.2l1.1 1.1L9.2 6.2"/><path d="M11 7.5h1.5M6 11h6.5"/>',
+    "bookmark": '<path d="M5 3.5h8a.5.5 0 0 1 .5.5v10.2a.3.3 0 0 1-.48.24L9 11.5l-4.02 2.94A.3.3 0 0 1 4.5 14.2V4a.5.5 0 0 1 .5-.5Z"/>',
+    "rss": '<path d="M4.5 12.5a1 1 0 1 0 .01 0"/><path d="M4.5 8.5a4 4 0 0 1 4 4"/><path d="M4.5 4.5a8 8 0 0 1 8 8"/>',
+    "search": '<circle cx="8" cy="8" r="4"/><path d="M11 11l3 3"/>',
+    "wrench": '<path d="M13.2 4.3a3 3 0 0 1-3.9 3.9L5 12.5a1.4 1.4 0 0 0 2 2l4.3-4.3a3 3 0 0 1 3.9-3.9l-2 2-1.7-.4-.4-1.7 2-2Z"/>',
+    "pulse": '<path d="M3.5 9h2.5l1.5-3.5L9.5 12l1.5-3h2.5"/>',
+    "share": '<path d="M9 11.5V4.5"/><path d="M6 7l3-3 3 3"/><path d="M4.5 11v2.2a1 1 0 0 0 1 1H12.5a1 1 0 0 0 1-1V11"/>',
+    "key": '<circle cx="6" cy="6" r="2.5"/><path d="M7.8 7.8 13 13M11.5 11.5l1.2 1.2M10 13l1.2 1.2"/>',
+    "gauge": '<path d="M3.5 12a5.5 5.5 0 1 1 11 0"/><path d="M9 12l3-2.5"/><circle cx="9" cy="12" r="0.6" fill="currentColor" stroke="none"/>',
+    "bot": '<rect x="4" y="6" width="10" height="7.5" rx="1.5"/><path d="M9 6V3.5"/><circle cx="9" cy="3" r="0.7" fill="currentColor" stroke="none"/><path d="M6.8 9.2h.01M11.2 9.2h.01M7.2 11.5h3.6"/>',
+    "sticker": '<path d="M14 4.5v6L10.5 14H4.5a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1H13a1 1 0 0 1 1 1Z"/><path d="M10.5 14v-2.5a1 1 0 0 1 1-1H14"/><path d="M6.7 7.2h.01M9.3 7.2h.01M6.8 9.3a2 2 0 0 0 2.4 0"/>',
+    "terminal": '<rect x="3.5" y="4" width="11" height="10" rx="1.5"/><path d="M6 7.5 8 9.5 6 11.5M9.5 11.5h2.5"/>',
+    "mail": '<rect x="3.5" y="5" width="11" height="8" rx="1.5"/><path d="M4 6l5 4 5-4"/>',
+    "plug": '<path d="M7 3.5v3M11 3.5v3"/><path d="M5.5 6.5h7V9a3.5 3.5 0 0 1-7 0Z"/><path d="M9 12.5v2"/>',
+    "shield": '<path d="M9 3.5 13.5 5v4c0 3-2 4.8-4.5 5.5C6.5 13.8 4.5 12 4.5 9V5L9 3.5Z"/><path d="M7.2 8.8 8.6 10.2l2.4-2.6"/>',
+    "filter": '<path d="M3.5 4.5h11l-4.2 5v4l-2.6 1.3v-5.3L3.5 4.5Z"/>',
+    "archive": '<rect x="3.5" y="4" width="11" height="3" rx="0.8"/><path d="M4.5 7v6.5a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1V7"/><path d="M7 10h4"/>',
+    "folder": '<path d="M3 5.4a1 1 0 0 1 1-1h3.1l1.4 1.6H14a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5.4Z"/>',
+    "lock": '<rect x="4.5" y="8" width="9" height="6.2" rx="1.2"/><path d="M6.6 8V6.3a2.4 2.4 0 0 1 4.8 0V8"/><path d="M9 10.4v1.8"/>',
+    "media": '<circle cx="9" cy="9" r="5.6"/><path d="M7.6 6.6 11.4 9l-3.8 2.4Z" fill="currentColor" stroke="none"/>',
+    "network": '<circle cx="9" cy="4.4" r="1.7"/><circle cx="4.6" cy="13" r="1.7"/><circle cx="13.4" cy="13" r="1.7"/><path d="M8.1 5.9 5.5 11.4M9.9 5.9l2.6 5.5"/>',
+    # the panel's own
+    "globe": '<circle cx="9" cy="9" r="5.8"/><path d="M3.2 9h11.6M9 3.2c1.7 1.6 2.5 3.6 2.5 5.8S10.7 13.2 9 14.8C7.3 13.2 6.5 11.2 6.5 9S7.3 4.8 9 3.2Z"/>',
+    "tunnel": '<path d="M3.5 14.5V9a5.5 5.5 0 0 1 11 0v5.5"/><path d="M6.7 14.5V9.3a2.3 2.3 0 0 1 4.6 0v5.2"/><path d="M2.5 14.5h13"/>',
+    "server": '<rect x="3.5" y="3.8" width="11" height="4.5" rx="1.2"/><rect x="3.5" y="9.8" width="11" height="4.5" rx="1.2"/><path d="M6 6.05h.01M6 12.05h.01M9.5 6.05H12M9.5 12.05H12"/>',
+    "grid": '<rect x="3.5" y="3.5" width="4.5" height="4.5" rx="1.1"/><rect x="10" y="3.5" width="4.5" height="4.5" rx="1.1"/><rect x="3.5" y="10" width="4.5" height="4.5" rx="1.1"/><rect x="10" y="10" width="4.5" height="4.5" rx="1.1"/>',
+    "chat": '<path d="M14.5 8.7c0 2.7-2.5 4.8-5.5 4.8-.7 0-1.4-.1-2-.3L4 14.5l.8-2.5a4.5 4.5 0 0 1-1.3-3.3c0-2.7 2.5-4.9 5.5-4.9s5.5 2.2 5.5 4.9Z"/>',
+    "page": '<rect x="3.5" y="4" width="11" height="10" rx="1.5"/><path d="M3.5 7h11M6 9.6h4M6 11.6h2.5"/>',
+    "phone": '<rect x="5.5" y="2.8" width="7" height="12.4" rx="1.6"/><path d="M8.3 13h1.4"/>',
+    "memory": '<rect x="2.8" y="5.2" width="12.4" height="6.4" rx="1.2"/><path d="M5.8 7.7v1.4M9 7.7v1.4M12.2 7.7v1.4M5 11.6v2M9 11.6v2M13 11.6v2"/>',
+    "clock": '<circle cx="9" cy="9" r="5.8"/><path d="M9 5.8V9l2.3 1.5"/>',
+    "heat": '<path d="M7.2 10.3V5a1.8 1.8 0 0 1 3.6 0v5.3a3 3 0 1 1-3.6 0Z"/><path d="M9 7.5v4.8"/>',
+    "chart": '<path d="M3.5 14.5h11M4.8 11.8l2.9-3.3 2.5 2 3.5-4.6"/>',
+    "people": '<circle cx="7" cy="6.3" r="2.2"/><path d="M3 14c0-2.2 1.8-3.8 4-3.8s4 1.6 4 3.8"/><path d="M11.3 4.4a2.1 2.1 0 0 1 0 3.9M12.7 10.5c1.5.4 2.4 1.7 2.4 3.5"/>',
+    "calendar": '<rect x="3.5" y="4.5" width="11" height="10" rx="1.5"/><path d="M3.5 7.8h11M6.5 3v2.6M11.5 3v2.6"/>',
+    "alert": '<path d="M9 3.5 15.3 14.3H2.7Z"/><path d="M9 7.7v3M9 12.3h.01"/>',
+    "home": '<path d="M3.5 8.5 9 3.8l5.5 4.7v5.2a.8.8 0 0 1-.8.8h-2.9v-4H7.2v4H4.3a.8.8 0 0 1-.8-.8Z"/>',
+    "dots": '<path d="M4.5 9h.01M9 9h.01M13.5 9h.01" stroke-width="2.6"/>',
+    "chevron": '<path d="M5.2 7.2 9 11l3.8-3.8"/>',
+    "restart": '<path d="M14.7 9a5.7 5.7 0 1 1-1.65-4.05M14.7 3.2v3.2h-3.2"/>',
+    "check": '<path d="M4.2 9.5 7.5 12.8 13.8 5.6"/>',
+    "cross": '<path d="M5 5l8 8M13 5l-8 8"/>',
+    "leave": '<path d="M10.5 3.8H5a1 1 0 0 0-1 1v8.4a1 1 0 0 0 1 1h5.5M8 9h7M12.6 6.6 15 9l-2.4 2.4"/>',
+    "theme": '<circle cx="9" cy="9" r="5.6"/><path d="M9 3.4a5.6 5.6 0 0 1 0 11.2Z" fill="currentColor" stroke="none"/>',
+    "gear": '<circle cx="9" cy="9" r="2.3"/><path d="M9 3v2M9 13v2M3 9h2M13 9h2M4.8 4.8l1.4 1.4M11.8 11.8l1.4 1.4M13.2 4.8l-1.4 1.4M6.2 11.8l-1.4 1.4"/>',
+}
+
+
+def _ico(name, cls=""):
+    return (f'<svg class="ic{" " + cls if cls else ""}" viewBox="0 0 18 18" aria-hidden="true">'
+            f'{_ICONS.get(name, _ICONS["gear"])}</svg>')
+
+
+# service -> (name, icon, first part of its public address, kind, what it is). Kind is "app", "base" for what all
+# apps need, or "job" for helpers without a page. A service that is missing here is shown as a job under its own name.
+SERVICES = {
+    "matrix":           ("Chat", "chat", "chat", "app", "The Matrix chat server, with Element as its web app."),
+    "sites":            ("Pocket Pages", "page", "", "app", "Your own static websites. Drop a zip file, get an address, go back with one click."),
+    "memos":            ("memos", "note", "notes", "app", "Notes and quick capture."),
+    "vikunja":          ("Vikunja", "kanban", "tasks", "app", "Tasks and kanban boards."),
+    "linkding":         ("linkding", "bookmark", "links", "app", "A bookmark manager."),
+    "freshrss":         ("FreshRSS", "rss", "rss", "app", "A feed reader."),
+    "searxng":          ("SearXNG", "search", "search", "app", "A private search page. No accounts, no stored history."),
+    "ittools":          ("IT-Tools", "wrench", "tools", "app", "Encoders, converters and generators that run in the browser."),
+    "gatus":            ("Gatus", "pulse", "status", "app", "An uptime page."),
+    "pingvin":          ("Pingvin Share", "share", "share", "app", "File sharing with links that expire."),
+    "dufs":             ("Dufs", "folder", "files", "app", "Your files in the browser, and as a WebDAV drive. Read-only until you allow writing."),
+    "filebrowser":      ("FileBrowser", "folder", "files", "app", "Your files in the browser, with accounts and share links."),
+    "syncthing":        ("Syncthing", "folder", "", "app", "Keeps folders the same on all your devices. Its own page opens only on the phone."),
+    "vaultwarden":      ("Vaultwarden", "lock", "vault", "app", "A password vault for the Bitwarden apps, with optional 2FA."),
+    "radicale":         ("Radicale", "lock", "dav", "app", "Calendars and contacts for DAVx5, Thunderbird and iOS."),
+    "trilium":          ("Trilium", "lock", "wiki", "app", "Notes in a tree, or a personal wiki, behind its own password."),
+    "wallabag":         ("Wallabag", "lock", "read", "app", "Saves articles to read later. Accounts are made by you, there is no open sign-up."),
+    "navidrome":        ("Navidrome", "media", "music", "app", "Your music, with a web player and Subsonic apps."),
+    "kavita":           ("Kavita", "media", "books", "app", "A reader for comics, manga and e-books."),
+    "audiobookshelf":   ("Audiobookshelf", "media", "audiobooks", "app", "Audiobooks and podcasts that remember where you stopped."),
+    "forgejo":          ("Forgejo", "network", "git", "app", "Your own Git server with issues, pull requests and packages."),
+    "adguard":          ("AdGuard Home", "network", "dns", "app", "Private DNS over HTTPS that filters ads and trackers."),
+    "tailscaled":       ("Tailscale", "network", "", "app", "A private network between your devices and this phone. It works behind CGNAT."),
+    "proxy-routes":     ("Your own routes", "network", "", "app", "Puts a program of yours on this phone behind an address of its own."),
+    "snappymail-fpm":   ("Webmail", "mail", "webmail", "app", "Your mailbox in the browser."),
+    "exobot-ui":        ("AI chat", "bot", "ai", "app", "Chat with the model on this phone."),
+    "cloudflared":      ("Tunnel", "tunnel", "", "base", "Connects this phone to Cloudflare"),
+    "caddy":            ("Web server", "server", "", "base", "Sends each address to its app"),
+    "auth-gw":          ("Single sign-on", "key", "", "base", "One Matrix login for your apps"),
+    "adminweb":         ("Admin panel", "gauge", "", "base", "This panel"),
+    "linkding-tasks":   ("linkding tasks", "bookmark", "", "job", "Background work of linkding"),
+    "freshrss-refresh": ("Feed refresh", "rss", "", "job", "Fetches new articles for FreshRSS"),
+    "backup-daemon":    ("Scheduled backups", "archive", "", "job", "Makes the daily and monthly snapshots"),
+    "honeypot-watcher": ("Honeypot", "shield", "", "job", "Notes scanners that probe your server"),
+    "user-filter":      ("User filter", "filter", "", "job", "Hides accounts from the chat search"),
+    "media-filter":     ("Media filter", "filter", "", "job", "Repairs chat files without a type"),
+    "metrics-sampler":  ("History", "chart", "", "job", "One reading a minute for the charts"),
+    "cloud-bots":       ("Chat bots", "bot", "", "job", "Answer in chat rooms"),
+    "exobot":           ("On-device bot", "bot", "", "job", "Answers with the model on this phone"),
+    "exobot-waker":     ("AI chat starter", "bot", "", "job", "Starts the AI chat when it is needed"),
+    "sticker-backend":  ("Sticker picker", "sticker", "", "job", "Stickers for the chat"),
+    "sticker-importer": ("Sticker import", "sticker", "", "job", "Takes in new sticker packs"),
+    "adminbot":         ("Admin bot", "terminal", "", "job", "Runs your commands from a chat room"),
+    "maddy":            ("Mail server", "mail", "", "job", "Keeps and sends your mail"),
+    "mail-drain":       ("Mail pick-up", "mail", "", "job", "Fetches new mail from Cloudflare"),
+    "mcp":              ("MCP server", "plug", "", "job", "Lets an AI client operate this server"),
+}
+# Switched on, but without a process of their own: the web server answers for them.
+_STATIC_APPS = ("sites", "ittools", "proxy-routes")
+
+
+def _when(iso):
+    """A UTC stamp from a state file as <time>; the page's script turns it into local time."""
+    m = re.fullmatch(r"(\d{4}-\d\d-\d\d)T(\d\d:\d\d):\d\dZ", iso)
+    return f'<time datetime="{iso}">{m[1]}, {m[2]} UTC</time>' if m else ""
+
+
+def _state_of(name, x):
+    """(state, words, detail as HTML). States: up, crash, down, bad (survived a panic), off (stopped by one), new."""
+    if x["pending"]:
+        return "new", "not started yet", "still installing, or its installer failed"
+    if x["halted"]:
+        return (("bad", "still running", "the panic should have stopped it") if x["up"]
+                else ("off", "stopped", ""))
+    # A crash-looping service can look alive for a moment between two attempts.
+    if x["degraded"]:
+        fails, since = (re.search(p, x["degraded"]) for p in (r"\bfails=(\d+)", r"\bsince=(\S+)"))
+        detail = (f"{fails[1]} failed starts" if fails else "") + (f", since {_when(since[1])}" if since and _when(since[1]) else "")
+        if name == "matrix":
+            detail += ". Its database may be damaged: see scripts/ops/restore.sh"
+        return "crash", "keeps crashing", detail
+    if x["up"]:
+        return "up", "connected" if name == "cloudflared" else "running", ""
+    note = x.get("note") or ""
+    if name == "cloudflared" and note.startswith("running, but "):
+        return "down", "not connected" if "not connected" in note else "not confirmed", e(note)
+    return "down", "not running", ""
+
+
+def service_list(stats):
+    """Every service that is switched on, with its state in words. For an app that is its process;
+    only /health also asks its page."""
+    mode, core = panic_mode(), {x["name"]: x for x in stats["services"]}
+    rows = []
+
+    def add(name, x):
+        label, icon, sub, kind, about = SERVICES.get(name, (name, "gear", "", "job", ""))
+        state, words, detail = _state_of(name, x)
+        cmd = f"restart-{name}"
+        rows.append({"key": name, "name": label, "icon": icon, "host": f"{sub}.{DOMAIN}" if sub else "", "kind": kind,
+                     "about": about, "state": state, "words": words, "detail": detail,
+                     "cmd": cmd if cmd in SCRIPTS_OK and name != "adminweb" and state not in ("off", "bad", "new") and
+                     not _stopped_by_panic(name, mode) else ""})
+    with _one_look():
+        alive = {p["name"]: _proc_alive(p["pattern"])[0] for p in HEALTH_PROCS if p["name"] not in core}
+    for name in (p["name"] for p in HEALTH_PROCS):
+        x = core.get(name)
+        if x is None:
+            halted = _stopped_by_panic(name, mode)
+            x = {"up": alive[name], "halted": halted,
+                 "degraded": None if halted else _degraded_marker(name)}
+        add(name, {**x, "halted": x.get("halted"), "pending": not x["up"] and _never_started(name)})
+    caddy = next(r for r in rows if r["key"] == "caddy")
+    for name in _STATIC_APPS:
+        if ENABLE.get(name):
+            add(name, {"up": True, "halted": False, "degraded": None, "pending": False})
+            if caddy["state"] != "up":
+                rows[-1].update(state="off", words=caddy["words"] if caddy["state"] == "off" else "waits for the web server")
+    order = {k: i for i, k in enumerate(SERVICES)}
+    return sorted(rows, key=lambda r: order.get(r["key"], 999))
+
+
+_BAD = ("crash", "down", "bad")
+
+
+def _sentence(r):
+    return f'{e(r["name"])} {"" if r["state"] == "crash" else "is "}{r["words"]}'
+
+
+def _restart_form(r, csrf, cls="quiet"):
+    if not r["cmd"]:
+        return ""
+    return (f'<form method=post action=/action class=act><input type=hidden name=_csrf value="{e(csrf)}">'
+            f'<input type=hidden name=cmd value="{e(r["cmd"])}">'
+            f'<button type=submit class="{cls}" aria-label="Restart {e(r["name"])}">'
+            f'{_ico("restart", "go-ic")}{_ico("check", "ok-ic")}{_ico("cross", "no-ic")}<span class=lb>Restart</span></button></form>')
+
+
+def _host_link(host):
+    sub, _, rest = host.partition(".")
+    return f'<a href="https://{e(host)}/" target=_blank rel=noopener>{e(sub)}<span class=host>.{e(rest)}</span></a>'
+
+
+def _service_item(r, csrf):
+    key = e(r["key"])
+    tech = "" if r["name"].lower().replace("-", "") == r["key"].replace("-", "") else f' <small>{key}</small>'
+    adr = (_host_link(r["host"]) if r["host"] else '<a href="/sites">your sites</a>' if r["key"] == "sites" else e(r["about"].split(".")[0]))
+    return (f'<li class=svc id="s-{key}" data-s="{r["state"]}"><span class=chip>{_ico(r["icon"])}</span>'
+            f'<span class=who><b>{e(r["name"])}</b>{tech}</span><span class=st><i class=dot></i><span class=stt>{r["words"]}</span></span>'
+            f'<span class=adr title="{e(r["host"] or r["about"])}">{adr}</span><span class=why><span>{r["detail"]}</span><a href="/logs/{key}">Log</a></span>'
+            f'{_restart_form(r, csrf)}</li>')
+
+
+def _alerts_html(rows):
+    """The banners above the dashboard: a panic, and what is broken."""
+    bad = [r for r in rows if r["state"] in _BAD]
+    out = _panic_banner()
+    if bad:
+        if len(bad) == 1:
+            text = f"<strong>{_sentence(bad[0])}.</strong>"
+        else:
+            text = (f'<strong>{len(bad)} problems.</strong> '
+                    + ", ".join(_sentence(r) for r in bad[:3])
+                    + (f" and {len(bad) - 3} more" if len(bad) > 3 else "") + ".")
+        out += (f'<div class="flash err row" role=status>{_ico("alert")}<span class=grow>{text}</span>'
+                '<a href="/problems">Open problems</a></div>')
+    return out
+
+
+def _path_html(rows, csrf):
+    """The way a visitor takes: internet, tunnel, web server, apps. The page's script sends a light along it
+    after every check; `data-l` says where it has to stop."""
+    by = {r["key"]: r for r in rows}
+    tunnel, web = by["cloudflared"], by["caddy"]
+    apps = [r for r in rows if r["kind"] == "app"]
+    broken = [r for r in apps if r["state"] in _BAD]
+    up = sum(r["state"] == "up" for r in apps)
+
+    def cut(r):
+        return "held" if r["state"] == "off" else "cut"
+    l1 = "ok" if tunnel["state"] == "up" else cut(tunnel)
+    l2 = "idle" if l1 != "ok" else "ok" if web["state"] == "up" else cut(web)
+    l3 = "idle" if l2 != "ok" else "ok" if up else cut(apps[0])
+
+    def link(n, state):
+        return (f'<div class="plink l{n}" data-l={state}><span class=run><i class=beam></i></span>'
+                f'<svg class="ic tip" viewBox="0 0 18 18" aria-hidden="true"><path d="M7 4.5 11.5 9 7 13.5"/></svg>{_ico("cross", "stop")}</div>')
+
+    def node(r, ident, tech, name=None):
+        button = (_restart_form(r, csrf, "small") if r["state"] in _BAD else
+                  '<a class="btn small" href="/confirm/end-panic">End the panic…</a>' if r["state"] == "off" and ident == "tunnel" else "")
+        detail = f' <span class=small>{r["detail"]}</span>' if r["detail"] else ""
+        return (f'<div class="pnode p-{ident}" style="--n:n-{ident}" data-s={r["state"]}><i class=ring></i><div class=hd><span class=chip>{_ico(r["icon"])}</span>'
+                f'<span><b>{e(name or r["name"])}</b><span class=tech>{tech}</span></span></div>'
+                f'<span class=say>{r["words"]}{detail}</span>{button}</div>')
+    if not up and apps[0]["state"] == "off":
+        summary, state = "stopped by the panic", "off"
+    else:
+        summary, state = (f"all {up} running" if up == len(apps) else f"{up} of {len(apps)} running"), "up" if up else "down"
+    picos = "".join(
+        f'<a class=pico href="#s-{e(r["key"])}" data-s={r["state"]} title="{e(r["name"])}: {html.unescape(r["words"])}">'
+        f'<i></i>{_ico(r["icon"])}<span class=sr>{e(r["name"])}: {r["words"]}</span></a>' for r in apps)
+    fails = ""
+    for i, r in enumerate(broken[:2]):
+        # Each one gets a branch of its own; the light ends at the cross.
+        fails += (f'<div class=fork style="grid-row:1/{i + 3};--n:n-fork{i}"><i class=beam></i>{_ico("cross", "stop")}</div>'
+                  f'<div class=pfail style="grid-row:{i + 2};--n:n-{e(r["key"])}"><span class=chip>{_ico(r["icon"])}</span>'
+                  f'<span class=txt><b>{_sentence(r)}</b><span>{r["detail"]}</span></span>'
+                  f'<a href="/logs/{e(r["key"])}">Log</a>{_restart_form(r, csrf, "small")}</div>')
+    first = next((r for r in (tunnel, web) if r["state"] != "up"), None)
+    if first:                               # beside the node on a wide screen, below the path on a phone
+        off = first["state"] == "off"
+        fails = (f'<div class="pfail narrow{" held" if off else ""}" style="--n:n-first"><span class=chip>{_ico(first["icon"])}</span>'
+                 f'<span class=txt><b>{"Stopped by the panic" if off else _sentence(first)}</b><span>{"Your public addresses don’t work until it ends." if off else first["detail"]}</span></span>'
+                 + ('<a class="btn small" href="/confirm/end-panic">End the panic…</a>' if off else
+                    f'<a href="/logs/{e(first["key"])}">Log</a>{_restart_form(first, csrf, "small")}') + "</div>") + fails
+    if len(broken) > 2:
+        fails += f'<p class="pmore small"><a href="/problems">and {len(broken) - 2} more</a></p>'
+    bad = sum(r["state"] in _BAD for r in rows)
+    pill = (f'<span class="pill down">{_n(bad, "problem")}</span>' if bad else
+            '<span class="pill warn">stopped on purpose</span>' if panic_mode() else
+            '<span class="pill ok">everything is running</span>' if all(r["state"] == "up" for r in rows) else
+            '<span class="pill">not everything has started</span>')
+    return f"""<header><h2>From the internet to your apps</h2>{pill}</header>
+<div class=pway>
+<div class="pnode pout" style="--n:n-net"><i class=ring></i><div class=hd><span class=chip>{_ico("globe")}</span><span><b>Internet</b><span class=tech>visitors</span></span></div></div>
+{link(1, l1)}
+<div class=phome><span class=where>on your phone</span>
+{node(tunnel, "tunnel", "cloudflared")}{link(2, l2)}{node(web, "web", "caddy")}{link(3, l3)}
+<div class="pnode p-apps" style="--n:n-apps" data-s={state}><i class=ring></i><div class=hd><span class=chip>{_ico("grid")}</span><span><b>Your apps</b><span class=tech>{summary}</span></span></div>
+<div class=picos>{picos}</div></div>
+{fails}</div></div>"""
+
+
+def _n(count, word):
+    return f"{count} {word}{'' if count == 1 else 's'}"
+
+
+# ---------- tiles: a value with its last 24 hours ----------
+def _history(slots=96, span=86400):
+    """The metrics file as {key: one mean per slot}, None where there was no sample. {} if history is off."""
+    samples = _read_metrics(1500) if ENABLE.get("metrics") else []
+    start = time.time() - span
+    sums = {}
+    for s in samples:
+        ts = s.get("ts")
+        if not isinstance(ts, (int, float)) or not start <= ts < start + span:
+            continue
+        i = int((ts - start) / span * slots)
+        for key in ("mem", "l1", "temp", "deg"):
+            v = s.get(key)
+            if isinstance(v, (int, float)):
+                slot = sums.setdefault(key, {}).setdefault(i, [0, 0])
+                slot[0] += v
+                slot[1] += 1
+    out = {k: [v[i][0] / v[i][1] if i in v else None for i in range(slots)] for k, v in sums.items()}
+    out = {k: v for k, v in out.items() if sum(x is not None for x in v) > 1}
+    if out:
+        out["start"], out["step"] = int(start), span // slots
+        out["crash_min"] = round(sum(1 for s in samples if (s.get("deg") or 0) > 0 and s.get("ts", 0) >= start)
+                                 * (samples[-1]["ts"] - samples[0]["ts"]) / max(1, len(samples) - 1) / 60)
+    return out
+
+
+def _chart(ident, vals, hist, lo, hi, unit="", digits=0):
+    """A small line chart with the last 24 hours, or an empty one that the page fills while it is open."""
+    known = [v for v in vals or [] if v is not None]
+    if known:
+        lo, hi = min(lo, min(known)), max(hi, max(known))
+    data = {"lo": lo, "hi": hi, "u": unit, "d": digits,
+            **({"t": hist["start"], "dt": hist["step"], "v": [None if v is None else round(v, 2) for v in vals]} if known else {})}
+    ln, ar, seg = "", "", []
+    for i, v in enumerate((vals or []) + [None]):
+        if v is not None:
+            seg.append((i, 40 - 40 * (v - lo) / ((hi - lo) or 1)))
+        elif seg:                           # a gap in the samples stays a gap
+            d = "M" + " ".join(f"{x},{y:.1f}" for x, y in seg)
+            ln, ar = ln + d, ar + d + f" {seg[-1][0]},40 {seg[0][0]},40Z"
+            seg = []
+    label = (f"last 24 hours: {min(known):.{digits}f} to {max(known):.{digits}f}{unit}" if known else "since you opened this page")
+    cap = (f'<span>last 24 h</span><span>{min(known):.{digits}f} to {max(known):.{digits}f}{unit}</span>' if known
+           else "<span>since you opened this page</span>")
+    return (f'<div class=chart id={ident} role=img aria-label="{label}" data-c="{e(json.dumps(data))}"><div class=clip><div>'
+            f'<svg viewBox="0 0 {max(1, len(vals or []) - 1)} 40" preserveAspectRatio=none aria-hidden=true><path class=ar d="{ar}"/><path class=ln d="{ln}"/></svg>'
+            f'</div></div><i class=rule></i><i class=pt></i><i class=now hidden></i></div><p class=cap>{cap}</p>')
+
+
+def _tile(i, icon, label, value, chart):
+    return (f'<div class="tile glass settle" style="--i:{i}"><div class=lbl>{_ico(icon)}{label}</div>'
+            f'<div class=val>{value}</div>{chart}</div>')
+
+
+def _tiles_html(s):
+    h = _history()
+    if h.get("deg"):
+        cells = "".join(f'<i{"" if a is None and b is None else " class=b" if (a or 0) + (b or 0) > 0 else " class=g"}></i>'
+                        for a, b in zip(h["deg"][::2], h["deg"][1::2]))
+        said = f'{h["crash_min"]} min of crashes' if h["crash_min"] else "no crashes"
+        crashes = f'<div class=cells role=img aria-label="last 24 hours: {said}">{cells}</div><p class="cap keep"><span>last 24 h</span><span>{said}</span></p>'
+    else:
+        crashes = '<div class="cells fill" aria-hidden=true>' + "<i></i>" * 48 + "</div><p class=cap><span>checks since you opened this page</span></p>"
+    load = s.get("load", "?")
+    b = s.get("battery") or {}
+    heat = s.get("max_temp") or (b.get("temp") if isinstance(b.get("temp"), (int, float)) else 0)
+    used, total = s.get("mem_used", 0) / 1073741824, s.get("mem_total", 0) / 1073741824
+    cores = s.get("cpu_cores", 0)
+    return "<div class=tiles>" + "".join((
+        _tile(0, "clock", "Uptime", f'<span id=k-up>{e(" ".join(str(s.get("uptime", "?")).split()[:2]))}</span>', crashes),
+        _tile(1, "gauge", "Load", f'<span id=k-load class=roll title="Average of 1, 5 and 15 minutes: {e(load)}">{e(load.split(" / ")[0])}</span>'
+              + (f' <small>on {cores} cores</small>' if cores and cores != "?" else ""), _chart("c-load", h.get("l1"), h, 0, 2, "", 1)),
+        _tile(2, "memory", "Memory", f'<span id=k-ram class=roll>{used:.1f}</span> GB <small>of {total:.1f}, <span id=k-ram-pct>{s.get("mem_pct", 0)}</span> %</small>',
+              _chart("c-mem", h.get("mem"), h, 0, 100, " %")),
+        _tile(3, "heat", "Temperature", (f'<span id=k-temp class=roll>{heat:.0f}</span> °C' if heat else "unknown")
+              + f' <small id=k-batt>{_battery_words(b)}</small>', _chart("c-temp", h.get("temp"), h, 20, 60, " °C")))) + "</div>"
+
+
+def _battery_words(b):
+    return f'battery {e(str(b["pct"]))} %, {e(str(b["status"]).replace("_", " "))}' if b else "battery not readable"
+
+
+# ---------- the readings that no tile shows ----------
+_IFACES = (("wlan", "Wi-Fi"), ("rmnet", "Mobile data"), ("ccmni", "Mobile data"), ("eth", "Cable"), ("tailscale", "Tailscale"))
+_ZONES = (("cpu", "processor"), ("gpu", "graphics"), ("batt", "battery"))
+
+
+def _plain(name, table):
+    return next((word for start, word in table if name.lower().startswith(start)), name)
+
+
+def _net_html(net):
+    if net is None:
+        return ("Android doesn't let the panel read it<small>The Shizuku app can allow it, see docs/ADMIN.md</small>")
+    out = []
+    for n in net[:3]:
+        label = _plain(n["iface"], _IFACES)
+        rate = e(label) if n.get("rate_rx") is None else f'{human_bytes(n["rate_rx"])}/s in, {human_bytes(n["rate_tx"])}/s out'
+        out.append(f'<span title="{e(n["iface"])}">{rate}<small>{e(label)}, {human_bytes(n["rx"])} in and {human_bytes(n["tx"])} out so far</small></span>')
+    return "".join(out) or "no connection"
+
+
+def _readings_html(s):
+    rows = [("Phone", f'{e(s.get("device", "?"))}<small>Android {e(s.get("android", "?"))}</small>', ""),
+            ("Processor", f'{e(s.get("cpu_model", "?"))}<small>{s.get("cpu_cores", "?")} cores, {e(s.get("cpu_freq", "?"))}</small>', "")]
+    for d in s.get("storage", []):
+        label = {"data volume": "Data", "home": "Termux home"}.get(d["label"], d["label"])
+        rows.append((label, f'{human_bytes(d["avail"])} free<small>{human_bytes(d["used"])} of {human_bytes(d["total"])} used</small>', _bar(d["pct"])))
+    zones = sorted(s.get("thermal", []), key=lambda z: -z["temp"])[:3]
+    if zones:
+        rows.append(("Sensors", ", ".join(f'<span title="{e(z["zone"])}">{e(_plain(z["zone"], _ZONES))} {z["temp"]:.0f} °C</span>' for z in zones), ""))
+    rows.append(("Network", f'<span id=k-net>{_net_html(s.get("net"))}</span>'
+                 + ("<small>read through Shizuku</small>" if s.get("net_source") == "rish" else ""), ""))
+    return "<dl class=read>" + "".join(f"<div><dt>{a}</dt><dd>{b}</dd>{c}</div>" for a, b, c in rows) + "</dl>"
+
+
 # ---------- CSS + templates ----------
-# Inline brand mark: a P that is a pocket around a phone. It takes the text colour; .brand .mark
-# sets it. The same drawing is in docs/img/logo.svg.
-LOGO_MARK_PATH = ("M18 58.5a3.5 3.5 0 0 1-7 0V17A15 15 0 0 1 26 2H38A15 15 0 0 1 53 17V34A15 15 0 0 1 38 49H27a3.5 3.5 0 0 1 0-7H38A8 8 0 0 0 46 34V17A8 8 0 0 0 38 9H26A8 8 0 0 0 18 17Z"
-                  "M28 14h8a4 4 0 0 1 4 4v15a4 4 0 0 1-4 4h-8a4 4 0 0 1-4-4V18a4 4 0 0 1 4-4Zm.75 17.5a1.25 1.25 0 0 0 0 2.5h6.5a1.25 1.25 0 0 0 0-2.5Z")
-LOGO_MARK_SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="100%" height="100%" aria-hidden="true">'
-                 f'<path fill="currentColor" fill-rule="evenodd" d="{LOGO_MARK_PATH}"/></svg>')
-# In a browser tab: a drawing of its own on a grid of 16, so that the gap around the phone stays open.
-TAB_ICON = "data:image/svg+xml," + urllib.parse.quote(
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><style>path{fill:#1f8a6c}'
-    "@media(prefers-color-scheme:dark){path{fill:#40c8a0}}</style>"
-    '<path fill-rule="evenodd" d="M5 15a1 1 0 0 1-2 0V4A4 4 0 0 1 7 0H10A4 4 0 0 1 14 4V8A4 4 0 0 1 10 12H8a1 1 0 0 1 0-2H10A2 2 0 0 0 12 8V4A2 2 0 0 0 10 2H7A2 2 0 0 0 5 4Z'
-    'M7 3h3a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"/></svg>')
+# The website's mark (pocket-site, Nav.astro): a phone, a server rack, signal waves.
+LOGO_MARK_SVG = '''<svg class=mark viewBox="0 0 500 500" fill=none aria-hidden=true>
+<defs>
+<mask id="logo-mask">
+<rect x="150" y="80" width="200" height="380" rx="30" fill="white"/>
+<rect x="175" y="140" width="150" height="260" rx="10" fill="black"/>
+<rect x="310" y="210" width="50" height="128" fill="black"/>
+<rect x="230" y="105" width="40" height="8" rx="4" fill="black"/>
+<rect x="230" y="430" width="40" height="12" rx="6" fill="black"/>
+<rect x="260" y="215" width="155" height="32" rx="8" fill="white"/>
+<rect x="260" y="258" width="155" height="32" rx="8" fill="white"/>
+<rect x="260" y="301" width="155" height="32" rx="8" fill="white"/>
+<rect x="275" y="226" width="30" height="10" rx="3" fill="black"/>
+<circle cx="369" cy="231" r="3.5" fill="black"/><circle cx="382" cy="231" r="3.5" fill="black"/><circle cx="395" cy="231" r="3.5" fill="black"/>
+<rect x="275" y="269" width="30" height="10" rx="3" fill="black"/>
+<circle cx="369" cy="274" r="3.5" fill="black"/><circle cx="382" cy="274" r="3.5" fill="black"/><circle cx="395" cy="274" r="3.5" fill="black"/>
+<rect x="275" y="312" width="30" height="10" rx="3" fill="black"/>
+<circle cx="369" cy="317" r="3.5" fill="black"/><circle cx="382" cy="317" r="3.5" fill="black"/><circle cx="395" cy="317" r="3.5" fill="black"/>
+</mask>
+</defs>
+<g stroke="var(--accent-dim)" stroke-width="14" stroke-linecap="round" opacity="0.85">
+<path d="M 180,40 A 70,70 0 0,0 90,110"/>
+<path d="M 150,15 A 110,110 0 0,0 50,120"/>
+<path d="M 320,40 A 70,70 0 0,1 410,110"/>
+<path d="M 350,15 A 110,110 0 0,1 450,120"/>
+</g>
+<rect width="500" height="500" fill="var(--accent)" mask="url(#logo-mask)"/>
+</svg>'''
 
-CSS = """
-/* ===== design tokens (indigo/blue/teal) ===== */
-:root {
-  --bg:#f4f7f6; --fg:#16201b; --muted:#566b63; --border:#dde7e2; --panel:#ffffff;
-  --card1:#ffffff; --card2:#f2f8f5;
-  --pre-bg:#0e1320; --pre-fg:#d4dbe8; --link:#0c8466; --brand:#0c8466;
-  --accent:#0f9b76; --accent2:#13b487; --teal:#0f9b76; --pink:#d6498f; --amber:#b9791a;
-  --btn-bg:#e6efeb; --btn-hover:#d8e7e1; --btn-fg:#214036;
-  --btn-primary:#40c8a0; --btn-primary-hover:#2c8e72; --btn-primary-fg:#04130e;
-  --danger:#d23b54; --danger-hover:#b32942;
-  --err-bg:#fde8ee; --err-fg:#9a1b3a; --err-border:#f0b9c7;
-  --ok-bg:#e4f7ef; --ok-fg:#0a6b4d; --ok-border:#a9e3cf;
-  --warn-bg:#fff4d6; --warn-fg:#7a5200; --warn-border:#e6cf8f;
-  --code-bg:#eef3f0; --danger-bg:#fdeaee; --danger-border:#e7a9b6;
-  --dot-up:#1faf6b; --dot-down:#d23b54;
-  --shadow:0 4px 18px rgba(20,60,45,.08); --shadow-sm:0 1px 3px rgba(20,60,45,.06);
-  --ring:rgba(15,155,118,.30); --grad:linear-gradient(100deg,#0c8466,#0f9b76 45%,#13b487);
+# The website's values under the website's names (pocket-site, src/styles/tokens.css).
+_THEME_SHARED = """
+  --r-sm:6px; --r-md:10px; --r-lg:16px; --r-pill:999px;
+  --s-1:4px; --s-2:8px; --s-3:12px; --s-4:16px; --s-5:24px; --s-6:32px; --s-7:48px; --s-8:64px;
+  --font-sans:"Inter var","Inter",system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Noto Sans",sans-serif,"Apple Color Emoji","Segoe UI Emoji";
+  --font-mono:ui-monospace,"SF Mono","SFMono-Regular","JetBrains Mono","Cascadia Code","Fira Code","Source Code Pro",Menlo,Consolas,"Liberation Mono",monospace;
+  --fs-xs:clamp(.75rem,.72rem + .15vw,.8125rem); --fs-sm:clamp(.875rem,.85rem + .15vw,.9375rem);
+  --fs-base:clamp(1rem,.97rem + .18vw,1.0625rem); --fs-md:clamp(1.125rem,1.07rem + .3vw,1.25rem);
+  --fs-lg:clamp(1.35rem,1.22rem + .66vw,1.75rem); --fs-xl:clamp(1.85rem,1.55rem + 1.5vw,2.75rem);
+  --lh-tight:1.12; --lh:1.6; --tracking-tight:-.02em; --tracking-wide:.14em;
+  --glass-blur:blur(12px) saturate(120%);
+  --ease:cubic-bezier(.22,1,.36,1); --ease-in-out:cubic-bezier(.65,0,.35,1);
+  --dur-fast:140ms; --dur:260ms; --dur-slow:560ms;
+  --container:1200px; --nav-h:64px;
+"""
+_THEME_DARK = """
+  color-scheme:dark;
+  --bg:#0a0c12; --bg-elev:#0e111a; --surface:#141826; --surface-2:#1b2030; --border:#262c3d; --scroll:#5b647c;
+  --text:#e7ebf3; --text-dim:#aab2c5; --text-muted:#7f8aa3;
+  --accent:#40c8a0; --accent-bright:#5fe0bb; --accent-dim:#2c8e72; --on-accent:#04130e;
+  --danger:#ff6b73; --on-danger:#26070a; --warning:#f2b65a;
+  --glass-bg:rgba(20,24,38,.55); --glass-border:rgba(255,255,255,.08); --glass-hi:rgba(255,255,255,.10);
+  --glass-shadow:0 8px 28px rgba(0,0,0,.45);
+  --glow-accent:0 0 0 1px rgba(64,200,160,.25),0 12px 40px rgba(64,200,160,.18);
+  --wash-1:rgba(64,200,160,.10); --wash-2:rgba(70,90,160,.10);
+"""
+# The website is dark only. This is the panel's own light theme in the same character.
+_THEME_LIGHT = """
+  color-scheme:light;
+  --bg:#f3f5fa; --bg-elev:#eaeef6; --surface:#ffffff; --surface-2:#edf1f8; --border:#d5dcea; --scroll:#8892aa;
+  --text:#141826; --text-dim:#434d65; --text-muted:#5b6680;
+  --accent:#40c8a0; --accent-bright:#08735a; --accent-dim:#6fbfa6; --on-accent:#04130e;
+  --danger:#bb2438; --on-danger:#ffffff; --warning:#8a5600;
+  --glass-bg:rgba(255,255,255,.82); --glass-border:rgba(24,34,66,.11); --glass-hi:rgba(255,255,255,.95);
+  --glass-shadow:0 8px 28px rgba(30,42,80,.09);
+  --glow-accent:0 0 0 1px rgba(20,130,100,.20),0 10px 28px rgba(20,130,100,.20);
+  --wash-1:rgba(64,200,160,.16); --wash-2:rgba(90,115,200,.11);
+"""
+CSS = (":root{" + _THEME_SHARED + _THEME_DARK + "}\n"
+       "@media (prefers-color-scheme:light){:root:not([data-theme=dark]){" + _THEME_LIGHT + "}}\n"
+       ":root[data-theme=light]{" + _THEME_LIGHT + "}\n") + r"""
+/* ===== base ===== */
+*,*::before,*::after { box-sizing:border-box }
+html { -webkit-text-size-adjust:100%; text-size-adjust:100%; scroll-padding-top:calc(var(--nav-h) + var(--s-4));
+  -webkit-font-smoothing:antialiased; overflow-x:clip; background:var(--bg) }
+body { margin:0; min-height:100svh; color:var(--text); font-family:var(--font-sans); font-size:var(--fs-sm); line-height:var(--lh) }
+body::before { content:""; position:fixed; inset:0; z-index:-1; pointer-events:none; background:
+  radial-gradient(60rem 40rem at 78% -8%,var(--wash-1),transparent 60%),
+  radial-gradient(50rem 38rem at 6% 4%,var(--wash-2),transparent 55%) }
+h1,h2,h3 { margin:0; line-height:var(--lh-tight); font-weight:600; letter-spacing:var(--tracking-tight); text-wrap:balance }
+p,li { text-wrap:pretty }
+a { color:var(--accent-bright); text-decoration:none; text-underline-offset:.18em; transition:color var(--dur-fast) var(--ease) }
+a:hover { text-decoration:underline }
+svg { display:block } .ic { width:18px; height:18px; flex:none; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round }
+code,pre,.mono,td.mono { font-family:var(--font-mono); font-size:.92em }
+code { padding:.12em .38em; border-radius:var(--r-sm); background:var(--surface-2); border:1px solid var(--border);
+  color:var(--accent-bright); font-size:.86em; overflow-wrap:anywhere }
+pre { background:var(--bg-elev); border:1px solid var(--border); color:var(--text-dim); padding:var(--s-4) var(--s-5);
+  border-radius:var(--r-md); overflow-x:auto; line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere }
+pre code { padding:0; border:0; background:none; color:inherit; font-size:inherit }
+hr { border:0; border-top:1px solid var(--border); margin:var(--s-4) 0 }
+.small { font-size:var(--fs-xs); color:var(--text-dim) }
+.sr { position:absolute; width:1px; height:1px; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
+::selection { background:color-mix(in srgb,var(--accent) 30%,transparent); color:var(--text) }
+:focus-visible { outline:2px solid var(--accent-bright); outline-offset:2px; border-radius:var(--r-sm) }
+.wrap { width:100%; max-width:var(--container); margin-inline:auto; padding-inline:var(--s-5) }
+main { padding-block:var(--s-5) var(--s-8) }
+@media (hover:hover) and (pointer:fine) {
+  ::-webkit-scrollbar { width:12px; height:12px } ::-webkit-scrollbar-track,::-webkit-scrollbar-corner { background:transparent }
+  ::-webkit-scrollbar-thumb { background:var(--scroll) content-box; border:3px solid transparent; border-radius:var(--r-pill) }
+  ::-webkit-scrollbar-thumb:hover { background-color:var(--text-muted) } ::-webkit-scrollbar-button { display:none }
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg:#0a0c12; --fg:#e7ebf3; --muted:#aab2c5; --border:#262c3d; --panel:#141826;
-    --card1:#181d2b; --card2:#0e1320;
-    --pre-bg:#070a10; --pre-fg:#d4dbe8; --link:#5fe0bb; --brand:#5fe0bb;
-    --accent:#40c8a0; --accent2:#5fe0bb; --teal:#40c8a0; --pink:#ec6ead; --amber:#f5b945;
-    --btn-bg:#1b2230; --btn-hover:#252d3d; --btn-fg:#d7deea;
-    --btn-primary:#40c8a0; --btn-primary-hover:#5fe0bb; --btn-primary-fg:#04130e;
-    --danger:#e0556b; --danger-hover:#f3667c;
-    --err-bg:#2a1622; --err-fg:#ffb3c4; --err-border:#5b2740;
-    --ok-bg:#0f2a22; --ok-fg:#7ff0c8; --ok-border:#1f5a47;
-    --warn-bg:#2c2410; --warn-fg:#ffd58a; --warn-border:#6b5520;
-    --code-bg:#161c2a; --danger-bg:#251320; --danger-border:#7a2740;
-    --dot-up:#42d392; --dot-down:#ff5c7c;
-    --shadow:0 8px 28px rgba(0,0,0,.40); --shadow-sm:0 1px 3px rgba(0,0,0,.30);
-    --ring:rgba(64,200,160,.40); --grad:linear-gradient(100deg,#2c8e72,#40c8a0 45%,#5fe0bb);
-  }
-}
-body[data-theme=dark] {
-  --bg:#0a0c12; --fg:#e7ebf3; --muted:#aab2c5; --border:#262c3d; --panel:#141826;
-  --card1:#181d2b; --card2:#0e1320;
-  --pre-bg:#070a10; --pre-fg:#d4dbe8; --link:#5fe0bb; --brand:#5fe0bb;
-  --accent:#40c8a0; --accent2:#5fe0bb; --teal:#40c8a0; --pink:#ec6ead; --amber:#f5b945;
-  --btn-bg:#1b2230; --btn-hover:#252d3d; --btn-fg:#d7deea;
-  --btn-primary:#40c8a0; --btn-primary-hover:#5fe0bb; --btn-primary-fg:#04130e;
-  --danger:#e0556b; --danger-hover:#f3667c;
-  --err-bg:#2a1622; --err-fg:#ffb3c4; --err-border:#5b2740;
-  --ok-bg:#0f2a22; --ok-fg:#7ff0c8; --ok-border:#1f5a47;
-  --warn-bg:#2c2410; --warn-fg:#ffd58a; --warn-border:#6b5520;
-  --code-bg:#161c2a; --danger-bg:#251320; --danger-border:#7a2740;
-  --dot-up:#42d392; --dot-down:#ff5c7c;
-  --shadow:0 8px 28px rgba(0,0,0,.40); --shadow-sm:0 1px 3px rgba(0,0,0,.30);
-  --ring:rgba(64,200,160,.40); --grad:linear-gradient(100deg,#2c8e72,#40c8a0 45%,#5fe0bb);
-}
-body[data-theme=light] {
-  --bg:#f4f7f6; --fg:#16201b; --muted:#566b63; --border:#dde7e2; --panel:#ffffff;
-  --card1:#ffffff; --card2:#f2f8f5;
-  --pre-bg:#0e1320; --pre-fg:#d4dbe8; --link:#0c8466; --brand:#0c8466;
-  --accent:#0f9b76; --accent2:#13b487; --teal:#0f9b76; --pink:#d6498f; --amber:#b9791a;
-  --btn-bg:#e6efeb; --btn-hover:#d8e7e1; --btn-fg:#214036;
-  --btn-primary:#40c8a0; --btn-primary-hover:#2c8e72; --btn-primary-fg:#04130e;
-  --danger:#d23b54; --danger-hover:#b32942;
-  --err-bg:#fde8ee; --err-fg:#9a1b3a; --err-border:#f0b9c7;
-  --ok-bg:#e4f7ef; --ok-fg:#0a6b4d; --ok-border:#a9e3cf;
-  --warn-bg:#fff4d6; --warn-fg:#7a5200; --warn-border:#e6cf8f;
-  --code-bg:#eef3f0; --danger-bg:#fdeaee; --danger-border:#e7a9b6;
-  --dot-up:#1faf6b; --dot-down:#d23b54;
-  --shadow:0 4px 18px rgba(20,60,45,.08); --shadow-sm:0 1px 3px rgba(20,60,45,.06);
-  --ring:rgba(15,155,118,.30); --grad:linear-gradient(100deg,#0c8466,#0f9b76 45%,#13b487);
-}
+@supports not selector(::-webkit-scrollbar) { * { scrollbar-width:thin; scrollbar-color:var(--scroll) transparent } }
 
-/* ===== base — fluid full width ===== */
-* { box-sizing: border-box }
-html, body { background: var(--bg); color: var(--fg) }
-body {
-  font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,system-ui,sans-serif;
-  width:100%; max-width:1900px; margin:0 auto; padding:0 clamp(1rem,2.2vw,2.6rem) 2.5rem; line-height:1.5;
-  background:
-    radial-gradient(1100px 420px at 108% -10%, color-mix(in srgb,var(--accent2) 13%,transparent), transparent 70%),
-    radial-gradient(900px 380px at -8% -6%, color-mix(in srgb,var(--accent) 11%,transparent), transparent 70%),
-    var(--bg);
-  background-attachment:fixed;
-}
-a { color: var(--link); text-decoration: none } a:hover { text-decoration: underline }
-h1,h2,h3 { margin:0 }
-
-/* ===== top bar ===== */
-header {
-  position:sticky; top:0; z-index:20; display:flex; align-items:center; gap:.9rem; flex-wrap:wrap;
-  padding:.7rem 0; margin-bottom:1.2rem; border-bottom:1px solid var(--border);
-  background:color-mix(in srgb,var(--bg) 82%,transparent); backdrop-filter:saturate(140%) blur(10px);
-}
-.brand { display:flex; align-items:center; gap:.5rem; font-weight:700; font-size:1.12rem }
-.brand .mark { width:1.6rem; height:1.6rem; color:var(--teal) }
-.brand .mark svg { width:100%; height:100%; display:block }
-.brand .word { background:var(--grad); -webkit-background-clip:text; background-clip:text; color:transparent }
-.brand .sub { color:var(--muted); font-weight:600; font-size:.78rem; letter-spacing:.12em; text-transform:uppercase; margin-left:.1rem }
-nav { display:flex; gap:.3rem; flex-wrap:wrap; flex-grow:1 }
-nav a { color:var(--muted); font-size:.86rem; font-weight:600; padding:.34rem .68rem; border-radius:999px;
-  border:1px solid transparent; transition:background .15s,color .15s,border-color .15s }
-nav a:hover { background:var(--btn-bg); color:var(--fg); text-decoration:none }
-nav a.active { color:var(--accent); background:color-mix(in srgb,var(--accent) 14%,transparent);
-  border-color:color-mix(in srgb,var(--accent) 35%,transparent) }
-.theme-toggle,.logout-btn { border:1px solid var(--border); border-radius:999px; cursor:pointer;
-  font-size:.8rem; font-weight:600; padding:.34rem .7rem; background:var(--btn-bg); color:var(--btn-fg); transition:background .15s }
-.theme-toggle:hover,.logout-btn:hover { background:var(--btn-hover) }
+/* ===== top bar. The blur sits on ::before: on the header itself it would hold the phone's bottom bar. ===== */
+.top { position:sticky; top:0; z-index:100; padding-top:env(safe-area-inset-top); margin-bottom:var(--s-2) }
+.top::before { content:""; position:absolute; inset:0; z-index:-1; border-bottom:1px solid var(--glass-border);
+  background:var(--glass-bg); -webkit-backdrop-filter:var(--glass-blur); backdrop-filter:var(--glass-blur) }
+.top .wrap { display:flex; align-items:center; gap:var(--s-3); height:var(--nav-h) }
+.brand { display:inline-flex; align-items:center; gap:var(--s-2); min-width:0; color:var(--text); font-weight:600 }
+.brand:hover { text-decoration:none } .brand .mark { width:26px; height:26px; flex:none; transition:transform var(--dur) var(--ease) }
+.brand:hover .mark { transform:translateY(-1px) }
+.brand .word { font-family:var(--font-mono); font-size:var(--fs-sm); letter-spacing:-.01em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.brand .sub { color:var(--text-muted); font-size:var(--fs-xs); letter-spacing:var(--tracking-wide); text-transform:uppercase }
+.nav { display:flex; align-items:center; gap:2px; margin-inline:auto }
+.tab,.more>summary { position:relative; display:inline-flex; align-items:center; gap:.4em; padding:.45em .75em; border-radius:var(--r-md);
+  color:var(--text-dim); font-weight:500; white-space:nowrap; cursor:pointer; list-style:none; user-select:none;
+  transition:color var(--dur-fast) var(--ease),background-color var(--dur-fast) var(--ease) }
+.more>summary::-webkit-details-marker { display:none }
+.tab:hover,.more>summary:hover,.more[open]>summary { color:var(--text); background:var(--surface-2); text-decoration:none }
+.tab .ic,.more .dots { display:none }
+.tab.on,.more>summary.on { color:var(--accent-bright); background:none }
+.tab .at,.more .at { position:absolute; inset:0; z-index:-1; border-radius:var(--r-md);
+  background:color-mix(in srgb,var(--accent) 12%,transparent); border:1px solid color-mix(in srgb,var(--accent) 30%,transparent) }
+.tab.bad { color:var(--danger) } .count { display:inline-grid; place-items:center; min-width:1.5em; height:1.5em; padding:0 .4em; border-radius:var(--r-pill);
+  background:var(--danger); color:var(--on-danger); font-size:.75rem; font-weight:700; line-height:1 }
+.more { position:relative } .more>summary .chev { width:14px; height:14px; transition:transform var(--dur) var(--ease) }
+.more[open]>summary .chev { transform:rotate(180deg) }
+.menu { position:absolute; right:0; top:calc(100% + var(--s-2)); width:min(34rem,92vw); display:grid; grid-template-columns:1fr 1fr; gap:2px; padding:var(--s-3);
+  border:1px solid var(--border); border-radius:var(--r-lg); background:var(--bg-elev); box-shadow:0 16px 40px -12px rgba(0,0,0,.5);
+  transform-origin:88% 0; animation:drop var(--dur) var(--ease) }
+@keyframes drop { from { opacity:0; transform:translateY(-8px) scale(.98) } }
+.menu a { display:grid; grid-template-columns:auto 1fr; gap:0 var(--s-3); align-items:center; padding:var(--s-2) var(--s-3); border-radius:var(--r-md); color:var(--text); font-weight:500 }
+.menu a:hover,.menu a.on { background:var(--surface-2); text-decoration:none } .menu a.on { color:var(--accent-bright) }
+.menu a .chip { grid-row:1/3 } .menu small { color:var(--text-muted); font-size:var(--fs-xs); font-weight:400; line-height:1.35 }
+.menu .slim { display:none }
+.acts { display:flex; align-items:center; gap:var(--s-1) }
+.acts .bare { display:grid; place-items:center; width:38px; height:38px; min-height:0; padding:0; border:0; border-radius:var(--r-md); background:none; color:var(--text-dim); box-shadow:none }
+.acts .bare:hover { color:var(--text); background:var(--surface-2); transform:none }
+/* closing also fades, where the browser can (Chrome 131, Safari 18.4, Firefox 143) */
+.more::details-content,.ask::details-content { opacity:0; transition:opacity var(--dur-fast) var(--ease),content-visibility var(--dur-fast) allow-discrete }
+.more[open]::details-content,.ask[open]::details-content { opacity:1 }
 
 /* ===== cards ===== */
-.box { background:linear-gradient(180deg,var(--card1),var(--card2)); border:1px solid var(--border);
-  border-radius:16px; padding:1.1rem 1.25rem; margin:.85rem 0; box-shadow:var(--shadow) }
-.box h2 { font-size:1.02rem; display:flex; align-items:center; gap:.5rem; flex-wrap:wrap }
-.box h2 .ico { font-size:1rem; opacity:.85 }
-.box h3 { font-size:.82rem; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; margin:.95rem 0 .4rem }
-.grid2 { display:grid; grid-template-columns:1fr 1fr; gap:1rem; align-items:stretch }
-.grid2 > .box, .grid2 > .col { margin:0 }
-.col { display:flex; flex-direction:column; gap:1rem } .col .box { margin:0 }
-.col .box:last-child { flex:1 1 auto }
-.cardgrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(290px,1fr)); gap:1rem } .cardgrid .box { margin:0 }
-hr { border:0; border-top:1px solid var(--border); margin:.8rem 0 }
-.box.danger-zone { border-color:var(--danger-border);
-  background:linear-gradient(180deg,color-mix(in srgb,var(--danger) 9%,var(--card1)),var(--card2)) }
+.box,.glass { position:relative; background:var(--glass-bg); border:1px solid var(--glass-border); border-radius:var(--r-lg); box-shadow:var(--glass-shadow) }
+.box::before,.glass::before { content:""; position:absolute; inset:-1px 0 auto; height:1px; margin-inline:var(--r-lg); pointer-events:none;
+  background:linear-gradient(90deg,transparent,var(--glass-hi),transparent) }
+.box { padding:var(--s-5); margin:var(--s-4) 0 }
+.box h2 { display:flex; align-items:center; gap:var(--s-3); flex-wrap:wrap; font-size:var(--fs-md) }
+.box h3 { margin:var(--s-4) 0 var(--s-2); color:var(--text-dim); font-size:var(--fs-xs); text-transform:uppercase; letter-spacing:.1em }
+.box>:first-child,.box h2+* { margin-top:0 } .box h2+* { margin-top:var(--s-3) } .box>:last-child { margin-bottom:0 }
+.chip { display:grid; place-items:center; flex:none; width:32px; height:32px; border-radius:var(--r-md); color:var(--accent-bright);
+  background:color-mix(in srgb,var(--accent) 10%,transparent); border:1px solid color-mix(in srgb,var(--accent) 22%,transparent) }
+.chip.big { width:40px; height:40px } .chip.big .ic { width:21px; height:21px }
+.grid2 { display:grid; grid-template-columns:1fr 1fr; gap:var(--s-4) } .grid2>* { margin:0 }
+.cardgrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr)); gap:var(--s-4) } .cardgrid>.box { margin:0 }
+.box.danger-zone { border-color:color-mix(in srgb,var(--danger) 35%,transparent);
+  background:linear-gradient(180deg,color-mix(in srgb,var(--danger) 8%,transparent),transparent 60%),var(--glass-bg) }
+.lede { max-width:62ch; margin:var(--s-3) 0 0; color:var(--text-dim); font-size:var(--fs-base) }
+.eyebrow { display:inline-flex; align-items:center; gap:var(--s-2); margin:0; color:var(--accent-bright); font-size:var(--fs-xs); font-weight:600;
+  letter-spacing:var(--tracking-wide); text-transform:uppercase }
+.eyebrow::before { content:""; width:1.6em; height:1px; background:linear-gradient(90deg,var(--accent),transparent) }
 
-/* ===== stat chips ===== */
-.statgrid { display:grid; grid-template-columns:repeat(4,1fr); gap:1rem; margin:.2rem 0 1rem }
-.stat { position:relative; background:linear-gradient(180deg,var(--card1),var(--card2)); border:1px solid var(--border);
-  border-radius:14px; padding:.8rem .95rem; box-shadow:var(--shadow-sm); overflow:hidden }
-.stat .lbl { color:var(--muted); font-size:.7rem; font-weight:700; letter-spacing:.08em; text-transform:uppercase }
-.stat .val { font-size:1.4rem; font-weight:700; margin-top:.18rem; line-height:1.15; font-variant-numeric:tabular-nums }
-.stat .val small { font-size:.78rem; font-weight:600; color:var(--muted) }
-.stat .spark { position:absolute; right:.6rem; bottom:.55rem; opacity:.9 }
-.stat.accent { border-color:color-mix(in srgb,var(--accent) 40%,var(--border)) }
+/* ===== the path from the internet to the apps ===== */
+.path { padding:var(--s-4) var(--s-5) var(--s-5); margin-bottom:var(--s-4) }
+.path>header { display:flex; align-items:center; justify-content:space-between; gap:var(--s-3); flex-wrap:wrap; margin-bottom:var(--s-4) }
+.path h2 { font-size:var(--fs-md) }
+.pway { display:grid; grid-template-columns:160px 52px minmax(0,1fr) }
+.phome { position:relative; display:grid; grid-template-columns:minmax(0,1fr) 44px minmax(0,1fr) 44px minmax(0,2.35fr);
+  padding:var(--s-5) var(--s-4) var(--s-4); border:1px dashed var(--accent-dim); border-radius:20px; background:color-mix(in srgb,var(--accent) 3%,transparent) }
+.phome>.where { position:absolute; top:-.95em; left:var(--s-4); padding:.3em .85em; border-radius:var(--r-pill); border:1px dashed var(--accent-dim);
+  background:color-mix(in srgb,var(--accent) 10%,var(--bg-elev)); color:var(--accent-bright); font-family:var(--font-mono); font-size:var(--fs-xs); line-height:1.2; letter-spacing:var(--tracking-wide); text-transform:uppercase }
+.pnode { position:relative; display:flex; flex-direction:column; gap:var(--s-2); min-width:0; padding:var(--s-4); border:1px solid var(--glass-border); border-radius:var(--r-lg);
+  background:var(--surface); transition:border-color var(--dur-slow) var(--ease),background-color var(--dur-slow) var(--ease) }
+.pnode .hd { display:flex; align-items:center; gap:var(--s-3); min-width:0 }
+.pnode b { display:block; font-size:var(--fs-base); font-weight:600; letter-spacing:var(--tracking-tight); line-height:1.25 }
+.pnode .tech { display:block; color:var(--text-muted); font-family:var(--font-mono); font-size:var(--fs-xs); line-height:1.35; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.pnode .hd>span:last-child { min-width:0 }
+.pnode .btn,.pnode .act { align-self:start; margin-top:auto } .pnode .say .small { display:block }
+.pnode .say { color:var(--text-dim); font-size:var(--fs-sm); line-height:1.4 }
+.pnode[data-s=up] { border-color:var(--accent-dim); background:color-mix(in srgb,var(--accent) 5%,var(--surface)) }
+.pnode[data-s=up] .tech { color:var(--accent-bright) }
+.pnode .ring { position:absolute; inset:-1px; border:1px solid var(--accent-bright); border-radius:inherit; opacity:0; pointer-events:none; box-shadow:0 0 24px color-mix(in srgb,var(--accent) 22%,transparent) }
+.pout .chip,[data-s=off]>.hd>.chip,[data-s=new]>.hd>.chip { color:var(--text-dim); background:var(--surface-2); border-color:var(--border) }
+.pnode[data-s=down],.pnode[data-s=crash],.pnode[data-s=bad],.pfail { border-color:color-mix(in srgb,var(--danger) 55%,transparent); background:color-mix(in srgb,var(--danger) 8%,var(--surface)) }
+:is([data-s=down],[data-s=crash],[data-s=bad])>.hd>.chip,.pfail .chip { color:var(--danger); background:color-mix(in srgb,var(--danger) 12%,transparent); border-color:color-mix(in srgb,var(--danger) 35%,transparent) }
+:is([data-s=down],[data-s=crash],[data-s=bad])>.say { color:var(--danger) }
+.plink { position:relative; align-self:start; height:2px; margin-top:calc(var(--s-4) + 15px) } .pway>.plink { margin-top:calc(var(--s-5) + var(--s-4) + 16px) }
+.pway>.pout { align-self:start; margin-top:calc(var(--s-5) + 1px) }
+.plink::before { content:""; position:absolute; inset:0 5px; border-radius:2px; background:var(--accent-dim); opacity:.75; transition:background-color var(--dur-slow) var(--ease),opacity var(--dur-slow) var(--ease) }
+.plink .tip { position:absolute; right:2px; top:-8px; width:18px; height:18px; color:var(--accent-dim); stroke-width:1.5 }
+.plink .run { position:absolute; inset:0 5px; overflow:clip; border-radius:2px }
+.plink .beam { position:absolute; inset:0; opacity:0; transform:translateX(-100%); background:linear-gradient(90deg,transparent 20%,var(--accent-bright) 92%,#fff) }
+.plink[data-l=idle]::before { background:var(--border); opacity:1 } .plink[data-l=idle] .tip { color:var(--scroll) }
+.plink[data-l=cut]::before { opacity:1; background:repeating-linear-gradient(90deg,var(--danger) 0 5px,transparent 5px 10px) }
+.plink[data-l=cut] .tip { display:none } .plink .stop { display:none }
+.plink[data-l=held]::before { opacity:1; background:repeating-linear-gradient(90deg,var(--warning) 0 5px,transparent 5px 10px) } .plink[data-l=held] .tip { display:none }
+.stop { position:absolute; right:-9px; top:50%; z-index:1; width:18px; height:18px; margin-top:-9px; padding:2px; border-radius:50%; color:var(--on-danger); background:var(--danger); stroke-width:2.6 }
+.plink[data-l=cut] .stop,.plink[data-l=held] .stop { display:block } .plink[data-l=held] .stop { background:var(--warning); color:#231603 }
+.picos { display:flex; flex-wrap:wrap; gap:6px } .pico { position:relative; display:grid; place-items:center; width:32px; height:32px; border-radius:var(--r-md); color:var(--accent-bright);
+  background:color-mix(in srgb,var(--accent) 9%,transparent); border:1px solid color-mix(in srgb,var(--accent) 20%,transparent); transition:transform var(--dur) var(--ease),background-color var(--dur) var(--ease) }
+.pico:hover { transform:translateY(-2px); background:color-mix(in srgb,var(--accent) 18%,transparent) } .pico .ic { width:17px; height:17px }
+.pico i { position:absolute; inset:-1px; border-radius:inherit; background:var(--accent); opacity:0 }
+.pico:is([data-s=down],[data-s=crash],[data-s=bad]) { color:var(--danger); background:color-mix(in srgb,var(--danger) 12%,transparent); border-color:color-mix(in srgb,var(--danger) 45%,transparent) }
+.pico:is([data-s=down],[data-s=crash],[data-s=bad])::after { content:"!"; position:absolute; right:-5px; top:-6px; width:15px; height:15px; border-radius:50%; background:var(--danger); color:var(--on-danger); font:700 11px/15px var(--font-sans); text-align:center }
+.pico:is([data-s=off],[data-s=new]) { color:var(--text-muted); background:var(--surface-2); border-color:var(--border) }
+.p-tunnel { grid-area:1/1 } .l2 { grid-area:1/2 } .p-web { grid-area:1/3 } .l3 { grid-area:1/4 } .p-apps { grid-area:1/5 }
+.fork { grid-column:4; position:relative; margin:calc(var(--s-4) + 16px) -1px 32px 12px; border:solid var(--danger); border-width:0 0 2px 2px; border-radius:0 0 0 14px; opacity:.9; border-style:dashed }
+.fork .beam { position:absolute; left:-2px; top:0; width:2px; height:26px; opacity:0; background:linear-gradient(180deg,transparent,var(--accent-bright)) }
+.fork .stop { top:auto; bottom:-10px }
+.pfail { grid-column:5; display:flex; align-items:center; gap:var(--s-3); min-height:64px; margin-top:var(--s-3); padding:var(--s-2) var(--s-3) var(--s-2) var(--s-4); border:1px solid color-mix(in srgb,var(--danger) 55%,transparent); border-radius:var(--r-lg) }
+.pfail .txt { flex:1; min-width:0; line-height:1.35 } .pfail b { font-weight:600; letter-spacing:var(--tracking-tight) } .pfail .txt span { display:block; color:var(--text-dim); font-size:var(--fs-xs) }
+.pfail.narrow { display:none } .pfail form,.pfail .btn { flex:none } .pmore { grid-column:5; margin:var(--s-2) 0 0 }
 
-/* ===== metrics list ===== */
-.metrics { display:grid; grid-template-columns:max-content 1fr; gap:.5rem .9rem; font-size:.9rem; align-items:baseline }
-.metrics dt { color:var(--muted); font-weight:600 } .metrics dd { margin:0; font-variant-numeric:tabular-nums }
+/* ===== tiles ===== */
+.tiles { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:var(--s-4); margin-bottom:var(--s-4) }
+.tile { display:flex; flex-direction:column; min-width:0; padding:var(--s-4) var(--s-4) var(--s-3) }
+.tile .lbl { display:flex; align-items:center; gap:var(--s-2); color:var(--text-dim); font-size:var(--fs-xs); font-weight:600; letter-spacing:.1em; text-transform:uppercase }
+.tile .lbl .ic { width:16px; height:16px; color:var(--accent-bright) }
+.tile .val { margin-top:var(--s-1); font-size:var(--fs-lg); font-weight:700; line-height:1.25; letter-spacing:var(--tracking-tight); font-variant-numeric:tabular-nums; white-space:nowrap }
+.tile .val small { margin-left:.2em; color:var(--text-dim); font-size:var(--fs-sm); font-weight:500; letter-spacing:0 }
+.dg { position:relative; display:inline-block; clip-path:inset(0) } .dg b { visibility:hidden; font-weight:inherit }
+.dg i { position:absolute; left:0; top:0; white-space:pre; font-style:normal; transition:transform .7s var(--ease) }
+.chart { position:relative; height:46px; margin-top:var(--s-2); touch-action:pan-y }
+.chart .clip { position:absolute; inset:-3px 0 0; overflow:clip } .chart .clip>div { position:absolute; inset:3px 0 0 }
+.chart svg { width:100%; height:100%; overflow:visible } .chart .ln { fill:none; stroke:var(--accent); stroke-width:2; stroke-linejoin:round; stroke-linecap:round; vector-effect:non-scaling-stroke }
+.chart .ar { fill:var(--accent); opacity:.12 }
+.chart .now,.chart .pt { position:absolute; left:100%; top:0; width:8px; height:8px; margin:-4px 0 0 -6px; border-radius:50%; background:var(--accent-bright); box-shadow:0 0 0 2px var(--surface); transition:transform .5s var(--ease) }
+.chart .pt { left:0; margin-left:-4px; opacity:0; transition:opacity var(--dur-fast) } .chart .rule { position:absolute; top:0; bottom:0; left:0; width:1px; background:var(--text-muted); opacity:0; transition:opacity var(--dur-fast) }
+.chart.at .pt { opacity:1 } .chart.at .rule { opacity:.5 } .chart.at .now { opacity:0 }
+.cells { display:flex; gap:2px; height:22px; margin:auto 0 0 } .cells i { flex:1; border-radius:2px; background:var(--border) } .cells i.g { background:var(--accent); opacity:.8 } .cells i.b { background:var(--danger) }
+.cap { display:flex; justify-content:space-between; gap:var(--s-2); margin:var(--s-2) 0 0; color:var(--text-muted); font-size:var(--fs-xs); line-height:1.35; font-variant-numeric:tabular-nums; white-space:nowrap }
+.cap>* { overflow:hidden; text-overflow:ellipsis }
 
-.dot { display:inline-block; width:.6rem; height:.6rem; border-radius:50%; vertical-align:middle; margin-right:.45rem }
-.dot.up { background:var(--dot-up); box-shadow:0 0 0 3px color-mix(in srgb,var(--dot-up) 22%,transparent) }
-.dot.off { background:var(--muted) }
-.dot.down { background:var(--dot-down); box-shadow:0 0 0 3px color-mix(in srgb,var(--dot-down) 22%,transparent) }
-.dot.degraded { background:var(--amber); box-shadow:0 0 0 3px color-mix(in srgb,var(--amber) 26%,transparent); animation:dotpulse 1.4s ease-in-out infinite }
-@keyframes dotpulse { 0%,100%{opacity:1} 50%{opacity:.45} }
+/* ===== services and readings ===== */
+.duo { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,1fr); gap:var(--s-4); align-items:start } .duo>*,.side>* { margin:0 }
+.duo>.side:first-child { position:static } .side { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--s-4); position:sticky; top:calc(var(--nav-h) + var(--s-4)) }
+.svcs { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 var(--s-5); list-style:none; margin:0; padding:0 }
+.svc { position:relative; display:grid; grid-template-columns:34px minmax(0,1fr) auto 34px; align-items:center; gap:0 var(--s-3); min-height:56px; margin-inline:calc(-1*var(--s-2)); padding:7px var(--s-2); border-top:1px solid color-mix(in srgb,var(--border) 70%,transparent);
+  transition:background-color var(--dur) var(--ease) }
+.svc:hover { background:color-mix(in srgb,var(--surface-2) 60%,transparent) } .svc:target { background:color-mix(in srgb,var(--accent) 9%,transparent) }
+.svc>.chip { grid-row:1/3; width:34px; height:34px; transition:color var(--dur-slow) var(--ease),background-color var(--dur-slow) var(--ease),border-color var(--dur-slow) var(--ease) }
+.svc .who { grid-area:1/2; align-self:end; min-width:0; line-height:1.3; overflow:hidden; text-overflow:ellipsis; white-space:nowrap } .svc .who b { font-weight:600; letter-spacing:var(--tracking-tight) } .svc .who small { margin-left:.3em; color:var(--text-muted); font-family:var(--font-mono); font-size:.72rem }
+.svc .st { grid-area:1/3; align-self:end; display:flex; align-items:center; gap:.6em; color:var(--text-dim); font-size:var(--fs-xs); line-height:1.5; white-space:nowrap }
+.svc .adr,.svc .why { grid-area:2/2/3/4; align-self:start; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text-muted); font-size:var(--fs-xs); line-height:1.45 } .svc .adr a { font-family:var(--font-mono) } .host { color:var(--text-muted) }
+.svc .why { display:none; color:var(--text-dim) } .svc .why a { margin-left:.8em; font-weight:600 }
+.svc .act { grid-area:1/4/3/5 } .svc .act button { width:34px; height:34px; min-height:0; padding:0; border-radius:var(--r-md) } .svc .act .lb { position:absolute; clip-path:inset(50%) }
+.svc:is([data-s=down],[data-s=crash],[data-s=bad]) { background:color-mix(in srgb,var(--danger) 9%,transparent) }
+.svc:is([data-s=down],[data-s=crash],[data-s=bad]) .stt { color:var(--danger); font-weight:600 } .svc:is([data-s=down],[data-s=crash],[data-s=bad],[data-s=new]) .why { display:block } .svc:is([data-s=down],[data-s=crash],[data-s=bad],[data-s=new]) .adr { display:none }
+.svc:is([data-s=down],[data-s=crash],[data-s=bad])>.chip { color:var(--danger); background:color-mix(in srgb,var(--danger) 12%,transparent); border-color:color-mix(in srgb,var(--danger) 35%,transparent) }
+.svc:is([data-s=down],[data-s=crash],[data-s=bad]) .act button { color:var(--text); border-color:color-mix(in srgb,var(--danger) 45%,transparent) }
+.svc:is([data-s=off],[data-s=new])>.chip { color:var(--text-muted); background:var(--surface-2); border-color:var(--border) }
+.dot { display:inline-block; flex:none; width:9px; height:9px; margin-right:.45rem; border-radius:50%; background:var(--accent); box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent);
+  transition:background-color var(--dur-slow) var(--ease),border-radius var(--dur-slow) var(--ease),transform var(--dur-slow) var(--ease),box-shadow var(--dur-slow) var(--ease) }
+.st .dot { margin-right:0; width:8px; height:8px }
+.dot.down,.dot.degraded,:is([data-s=down],[data-s=crash],[data-s=bad]) .dot { background:var(--danger); border-radius:2px; transform:rotate(45deg); box-shadow:0 0 0 3px color-mix(in srgb,var(--danger) 18%,transparent) }
+.dot.off,[data-s=off] .dot,[data-s=new] .dot { background:transparent; box-shadow:inset 0 0 0 2px var(--text-muted) }
+.jobs { margin-top:var(--s-4); border-top:1px solid var(--border) } .jobs>summary { display:flex; align-items:center; gap:var(--s-2); padding:var(--s-3) 0; color:var(--text-dim); font-weight:600; cursor:pointer; list-style:none }
+.jobs>summary::-webkit-details-marker { display:none } .jobs>summary:hover { color:var(--text) } .jobs>summary .ic { width:16px; height:16px; transition:transform var(--dur) var(--ease) } .jobs[open]>summary .ic { transform:rotate(180deg) }
+.jobs[open]>.svcs { animation:settle var(--dur) var(--ease) }
+.read { margin:0; border-top:1px solid var(--border) } .read>div { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:0 var(--s-3); padding:10px 0; border-bottom:1px solid var(--border) } .read>div:last-child { border-bottom:0; padding-bottom:0 }
+.read dt { color:var(--text-dim) } .read dd span[title] { display:inline-block } .read dd { margin:0; text-align:right; font-variant-numeric:tabular-nums; line-height:1.45; overflow-wrap:anywhere } .read dd small { display:block; color:var(--text-muted); font-size:var(--fs-xs) } .read .bar { grid-column:1/-1 }
+.doing { display:grid; gap:var(--s-3); margin:var(--s-3) 0 0; padding:0; list-style:none } .doing li { display:flex; align-items:center; justify-content:space-between; gap:var(--s-3) } .doing p { margin:0; line-height:1.35 } .doing small { display:block; color:var(--text-muted); font-size:var(--fs-xs) }
+.foot { display:flex; align-items:center; justify-content:space-between; gap:var(--s-2) var(--s-4); flex-wrap:wrap; margin:var(--s-4) 0 0; padding:var(--s-3) var(--s-5); color:var(--text-dim); font-size:var(--fs-xs) }
+.foot .live { display:inline-flex; align-items:center; gap:.7em } .foot .dot { margin:0; width:8px; height:8px }
 
-/* ===== pills / badges / status ===== */
-.pill { display:inline-flex; align-items:center; gap:.35rem; font-size:.74rem; font-weight:700;
-  padding:.16rem .55rem; border-radius:999px; border:1px solid var(--border); background:var(--code-bg); color:var(--fg) }
-.pill.ok { background:var(--ok-bg); color:var(--ok-fg); border-color:var(--ok-border) }
-.pill.warn { background:var(--warn-bg); color:var(--warn-fg); border-color:var(--warn-border) }
-.pill.down { background:var(--danger-bg); color:var(--danger); border-color:var(--danger-border) }
-.badge { background:var(--code-bg); color:var(--muted); font-size:.72rem; font-weight:600;
-  padding:.12rem .45rem; border-radius:6px; margin-left:.4rem }
-.ok { color:var(--ok-fg); font-weight:600 } .err { color:var(--danger); font-weight:600 }
+/* ===== catalog ===== */
+.phead { margin:var(--s-4) 0 var(--s-6) } .phead h1 { margin-top:var(--s-3); font-size:var(--fs-xl) }
+.cluster { display:flex; align-items:baseline; flex-wrap:wrap; gap:var(--s-1) var(--s-3); margin:var(--s-6) 0 var(--s-4); font-size:var(--fs-md) }
+.cluster .num { color:var(--accent-bright); font-family:var(--font-mono); font-size:var(--fs-lg); font-weight:700 } .cluster small { color:var(--text-muted); font-size:var(--fs-sm); font-weight:400; letter-spacing:0 }
+.apps { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:var(--s-4); margin:0; padding:0; list-style:none }
+.app { display:flex; flex-direction:column; gap:var(--s-3); padding:var(--s-5); transition:border-color var(--dur) var(--ease),transform var(--dur) var(--ease) }
+.app:hover { border-color:var(--accent-dim) }
+.app .hd { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:var(--s-3) } .app h3 { font-size:var(--fs-md); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; line-height:1.3 }
+.app .adr { display:block; color:var(--text-muted); font-family:var(--font-mono); font-size:var(--fs-xs); overflow:hidden; text-overflow:ellipsis; white-space:nowrap } .app .pill { align-self:start }
+.app p { margin:0; color:var(--text-dim); line-height:1.55 } .app .fine { font-size:var(--fs-xs); color:var(--text-muted) }
+.app .end { position:relative; display:flex; align-items:center; justify-content:space-between; gap:var(--s-3); min-height:40px; margin-top:auto; padding-top:var(--s-1) }
+.ask>summary { list-style:none } .ask>summary::-webkit-details-marker { display:none }
+.ask>summary .x { display:none } .ask[open]>summary { position:absolute; right:0; top:var(--s-1); width:40px; padding-inline:0 } .ask[open]>summary .go { display:none } .ask[open]>summary .x { display:block }
+.ask form { position:absolute; inset:var(--s-1) 48px auto 0; display:flex; gap:var(--s-2); animation:slide var(--dur) var(--ease) } .ask input { flex:1; min-width:0; margin:0; height:40px } .ask button { height:40px; padding-inline:1.3em } .ask[open]>summary { height:40px }
+.ask[open]~* { visibility:hidden }
+@keyframes slide { from { opacity:0; transform:translateX(14px) } }
+.app .adr i { font-family:var(--font-sans); font-style:normal }
 
-/* ===== progress bars ===== */
-.bar { position:relative; height:7px; background:var(--border); border-radius:999px; overflow:hidden; width:100%; margin-top:.3rem }
-.bar > span { display:block; height:100%; background:linear-gradient(90deg,var(--accent),var(--accent2)); border-radius:999px; transition:width .5s ease }
-.bar.warn > span { background:linear-gradient(90deg,#e0a82e,#f5b945) }
-.bar.danger > span { background:linear-gradient(90deg,#e0556b,#ff7a7a) }
+/* ===== sign in ===== */
+.door { display:grid; place-content:center; min-height:100svh; padding:var(--s-5) var(--s-4) } .door .glass { width:min(25rem,calc(100vw - 2*var(--s-4))); padding:var(--s-6) }
+.door .brand { justify-content:center; margin-bottom:var(--s-5) } .door .brand .mark { width:34px; height:34px } .door .brand .word { font-size:var(--fs-md) }
+.door h1 { font-size:var(--fs-lg) } .door label { display:block; margin:var(--s-5) 0 var(--s-2); color:var(--text-dim); font-weight:500 } .door input[type=password] { display:block; width:100%; height:46px; margin:0 }
+.door button { width:100%; margin-top:var(--s-4); min-height:46px } .door p { margin:var(--s-2) 0 0; color:var(--text-dim) }
 
-/* ===== sparkline ===== */
-svg.spark { display:block }
-svg.spark .ln { fill:none; stroke:var(--accent); stroke-width:1.6; stroke-linejoin:round; stroke-linecap:round }
-svg.spark .ar { fill:var(--accent); opacity:.13 }
+/* ===== small parts ===== */
+.pill,.badge,.health-banner { display:inline-flex; align-items:center; gap:.4em; padding:.3em .75em; border-radius:var(--r-pill); font-size:var(--fs-xs); font-weight:500; line-height:1.2; letter-spacing:0;
+  color:var(--text-dim); background:var(--surface-2); border:1px solid var(--border); white-space:nowrap }
+.pill.ok,.health-ok.health-banner { color:var(--accent-bright); background:color-mix(in srgb,var(--accent) 10%,transparent); border-color:color-mix(in srgb,var(--accent) 28%,transparent) }
+.pill.warn,.health-warn.health-banner { color:var(--warning); background:color-mix(in srgb,var(--warning) 10%,transparent); border-color:color-mix(in srgb,var(--warning) 32%,transparent) }
+.pill.down,.health-err.health-banner { color:var(--danger); background:color-mix(in srgb,var(--danger) 10%,transparent); border-color:color-mix(in srgb,var(--danger) 35%,transparent) }
+.ok { color:var(--accent-bright) } .err { color:var(--danger) }
+.metrics { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:var(--s-2) var(--s-4); margin:0; align-items:baseline } .metrics dt { color:var(--text-dim) } .metrics dd { margin:0; font-variant-numeric:tabular-nums; overflow-wrap:anywhere }
+.bar { height:6px; margin-top:var(--s-2); border-radius:var(--r-pill); background:var(--surface-2); overflow:hidden } .bar>span { display:block; height:100%; border-radius:inherit; background:linear-gradient(90deg,var(--accent-dim),var(--accent)); transform-origin:0 50%; transition:width .5s var(--ease) }
+.bar.warn>span { background:var(--warning) } .bar.danger>span { background:var(--danger) }
+svg.spark { display:block; margin-block:var(--s-3) } svg.spark .ln { fill:none; stroke:var(--accent); stroke-width:2; stroke-linejoin:round; stroke-linecap:round; vector-effect:non-scaling-stroke } svg.spark .ar { fill:var(--accent); opacity:.12 }
+.flash,.warn-box { display:flow-root; padding:var(--s-3) var(--s-5); margin:0 0 var(--s-4); border-radius:var(--r-md); border:1px solid var(--border); background:var(--surface); color:var(--text) }
+.flash { animation:settle var(--dur) var(--ease) } @keyframes settle { from { opacity:0; transform:translateY(-8px) } }
+.flash.ok { border-color:color-mix(in srgb,var(--accent) 32%,transparent); background:color-mix(in srgb,var(--accent) 9%,var(--surface)) }
+.flash.warn,.warn-box { border-color:color-mix(in srgb,var(--warning) 35%,transparent); background:color-mix(in srgb,var(--warning) 8%,var(--surface)) }
+.flash.err { border-color:color-mix(in srgb,var(--danger) 40%,transparent); background:color-mix(in srgb,var(--danger) 9%,var(--surface)) }
+.flash.row { display:flex; align-items:center; gap:var(--s-2) var(--s-3); flex-wrap:wrap } .flash.row>.ic { color:var(--danger) } .flash.warn.row>.ic { color:var(--warning) } .flash.row .grow { flex:1 1 16rem; min-width:0 }
+.flash .shut { float:right; width:28px; height:28px; min-height:0; margin:-2px -10px 0 var(--s-2); padding:5px; border:0; background:none; color:var(--text-dim) }
+.warn-box ul { margin:var(--s-2) 0; padding-left:1.4rem } .warn-box li { margin:var(--s-1) 0 }
 
-/* ===== buttons / forms ===== */
-button,a.btn { font:inherit; font-size:.86rem; font-weight:600; cursor:pointer; background:var(--btn-bg); color:var(--btn-fg);
-  border:1px solid var(--border); border-radius:9px; padding:.42rem .8rem; margin:.18rem .18rem 0 0;
-  display:inline-block; text-decoration:none; transition:background .15s,transform .05s }
-button:hover,a.btn:hover { background:var(--btn-hover); text-decoration:none }
-button:active,a.btn:active { transform:translateY(1px) }
-button.primary { background:var(--btn-primary); color:var(--btn-primary-fg); border-color:transparent }
-button.primary:hover { background:var(--btn-primary-hover) }
-button.danger,a.btn.danger { background:var(--danger); color:#fff; border-color:transparent }
-button.danger:hover,a.btn.danger:hover { background:var(--danger-hover) }
-button.small,a.btn.small { font-size:.78rem; padding:.3rem .55rem; border-radius:8px }
-form { margin:0; display:inline-block } form.block { display:block; margin-top:.8rem }
-input[type=password],input[type=text] { font:inherit; padding:.5rem .65rem; border:1px solid var(--border);
-  border-radius:9px; background:var(--panel); color:var(--fg); min-width:240px; margin:.15rem .2rem .15rem 0 }
-input:focus { outline:2px solid var(--ring); outline-offset:1px; border-color:var(--accent) }
+/* ===== buttons and forms ===== */
+button,.btn { display:inline-flex; align-items:center; justify-content:center; gap:var(--s-2); max-width:100%; padding:.7em 1.25em; border:1px solid var(--glass-border); border-radius:var(--r-pill);
+  background:var(--surface-2); color:var(--text); font:600 var(--fs-sm)/1 var(--font-sans); letter-spacing:.01em; text-decoration:none; white-space:nowrap; cursor:pointer;
+  transition:transform var(--dur-fast) var(--ease),background-color var(--dur-fast) var(--ease),border-color var(--dur-fast) var(--ease),box-shadow var(--dur-fast) var(--ease),color var(--dur-fast) var(--ease) }
+button:hover,.btn:hover { transform:translateY(-1px); border-color:var(--accent-dim); color:var(--accent-bright); text-decoration:none } button:active,.btn:active { transform:none }
+button .ic,.btn .ic { width:16px; height:16px }
+button.primary,.btn.primary { background:var(--accent); border-color:transparent; color:var(--on-accent); box-shadow:var(--glow-accent) }
+button.primary:hover,.btn.primary:hover { background:color-mix(in srgb,var(--accent) 82%,#fff); color:var(--on-accent) }
+button.danger { background:var(--danger); border-color:transparent; color:var(--on-danger) } button.danger:hover { background:color-mix(in srgb,var(--danger) 85%,#fff); color:var(--on-danger) }
+a.btn.danger { background:color-mix(in srgb,var(--danger) 9%,transparent); border-color:color-mix(in srgb,var(--danger) 38%,transparent); color:var(--danger) } a.btn.danger:hover { background:color-mix(in srgb,var(--danger) 16%,transparent); border-color:var(--danger) }
+button.small,.btn.small { padding:.6em 1em; font-size:var(--fs-xs); color:inherit } button.small.danger { color:var(--on-danger) } a.btn.small.danger { color:var(--danger) } button.small.primary { color:var(--on-accent) } .btn.small:hover { color:var(--accent-bright) }
+button.quiet { padding:.55em .8em; border-color:transparent; background:none; color:var(--text-dim); font-size:var(--fs-xs) } button.quiet:hover { border-color:var(--border); background:var(--surface-2); color:var(--accent-bright) }
+button[disabled] { opacity:.55; cursor:default; transform:none }
+form { display:inline-block; margin:0 } form.block { display:block; margin-top:var(--s-3) }
+input[type=password],input[type=text],input[type=search],input[type=number],input:not([type]),select,textarea { min-width:0; max-width:100%; padding:.6em .85em; margin:.15rem .3rem .15rem 0; border:1px solid var(--border); border-radius:var(--r-md);
+  background:var(--bg-elev); color:var(--text); font:400 var(--fs-sm)/1.4 var(--font-sans); transition:border-color var(--dur-fast) var(--ease) }
+input::placeholder { color:var(--text-muted); opacity:1 } input:hover,select:hover { border-color:var(--scroll) } input:focus-visible,select:focus-visible,textarea:focus-visible { outline-offset:0; border-color:transparent; border-radius:var(--r-md) }
+/* restart: the arrow turns while the script runs, then its exit code decides */
+.act .ok-ic,.act .no-ic { display:none } .act[data-b=busy] .go-ic { animation:turn 1s linear infinite } @keyframes turn { to { transform:rotate(360deg) } }
+.act[data-b=ok] .go-ic,.act[data-b=err] .go-ic { display:none } .act[data-b=ok] .ok-ic,.act[data-b=err] .no-ic { display:block } .act[data-b=ok] button { color:var(--accent-bright) } .act[data-b=err] button { color:var(--danger) }
+.act .ok-ic path { stroke-dasharray:16; animation:draw .45s var(--ease-in-out) both } @keyframes draw { from { stroke-dashoffset:16 } to { stroke-dashoffset:0 } } .act[data-b=busy] button { cursor:progress; color:var(--text) }
+.msg { grid-column:1/-1; position:relative; margin:var(--s-2) 0 var(--s-1); padding:var(--s-3) var(--s-6) var(--s-3) var(--s-4); border:1px solid color-mix(in srgb,var(--danger) 40%,transparent); border-radius:var(--r-md); background:var(--surface); animation:settle var(--dur) var(--ease); transition:opacity var(--dur-fast),transform var(--dur-fast) }
+.msg pre { margin:var(--s-2) 0; padding:var(--s-2) var(--s-3); font-size:var(--fs-xs) } .msg button { position:absolute; right:6px; top:6px; width:30px; height:30px; min-height:0; padding:6px; border:0; background:none }
 
-/* ===== tables ===== */
-.tablewrap { overflow-x:auto; border:1px solid var(--border); border-radius:12px; margin-top:.5rem }
-table { width:100%; border-collapse:collapse; font-size:.86rem }
-.tablewrap table { min-width:640px }
-th,td { padding:.5rem .7rem; text-align:left; border-bottom:1px solid var(--border); vertical-align:middle; white-space:nowrap }
-thead th { position:sticky; top:0; background:var(--card2); color:var(--muted); font-size:.72rem;
-  text-transform:uppercase; letter-spacing:.05em; font-weight:700; z-index:1 }
-tbody tr:last-child td { border-bottom:0 }
-tbody tr:hover { background:color-mix(in srgb,var(--accent) 6%,transparent) }
-td.mono,.mono { font-family:ui-monospace,Menlo,Consolas,monospace; font-size:.82rem }
-td.path { max-width:340px; overflow:hidden; text-overflow:ellipsis }
+/* ===== tables, uploads ===== */
+.tablewrap { overflow-x:auto; border:1px solid var(--border); border-radius:var(--r-md); margin-top:var(--s-3); background:var(--surface) } table { width:100%; border-collapse:collapse } .tablewrap table { min-width:640px }
+th,td { padding:.6rem .85rem; text-align:left; border-bottom:1px solid var(--border); white-space:nowrap } thead th { background:var(--surface-2); color:var(--text-dim); font-size:var(--fs-xs); font-weight:600; letter-spacing:.06em; text-transform:uppercase }
+tbody tr:last-child td { border-bottom:0 } tbody tr:hover { background:color-mix(in srgb,var(--surface-2) 55%,transparent) } td.path { max-width:340px; overflow:hidden; text-overflow:ellipsis }
+tr.health-ok td:first-child::before { content:"\25CF "; color:var(--accent) } tr.health-err td:first-child::before { content:"\25C6 "; color:var(--danger) } tr.health-off td:first-child::before { content:"\25CB "; color:var(--text-muted) }
+.dropzone { border:2px dashed var(--border); border-radius:var(--r-lg); padding:var(--s-6); text-align:center; cursor:pointer; color:var(--text-dim); transition:border-color var(--dur-fast),background-color var(--dur-fast) } .dropzone.drag,.dropzone:hover { border-color:var(--accent-dim); background:color-mix(in srgb,var(--accent) 5%,transparent) }
+.progress { height:6px; border-radius:var(--r-pill); background:var(--surface-2); overflow:hidden; margin-top:var(--s-3) } #upload-bar { height:100%; background:var(--accent); width:0; transition:width .2s }
+details>summary.small { cursor:pointer; padding:var(--s-1) 0 }
 
-/* ===== misc ===== */
-pre { background:var(--pre-bg); color:var(--pre-fg); padding:.8rem 1rem; border-radius:10px; overflow-x:auto;
-  font-size:.82rem; line-height:1.4; white-space:pre-wrap }
-code { background:var(--code-bg); padding:0 .3rem; border-radius:5px; font-size:.9rem; color:var(--fg) }
-.small { font-size:.84rem; color:var(--muted) }
-.botbar { display:flex; align-items:center; justify-content:space-between; gap:1rem; flex-wrap:wrap;
-  margin:1rem 0 .3rem; padding:.6rem 1.15rem; border:1px solid var(--border); border-radius:12px;
-  background:linear-gradient(180deg,var(--card1),var(--card2)); box-shadow:var(--shadow-sm);
-  color:var(--muted); font-size:.83rem }
-.botbar .bb-live { display:inline-flex; align-items:center; gap:.45rem }
-.botbar a { color:var(--muted); text-decoration:none } .botbar a:hover { color:var(--accent) }
-#live-dot { color:var(--dot-up); transition:opacity .25s }
-.flash { padding:.65rem 1rem; border-radius:10px; margin:.6rem 0; border:1px solid var(--border) }
-.flash.err { background:var(--err-bg); color:var(--err-fg); border-color:var(--err-border) }
-.flash.ok { background:var(--ok-bg); color:var(--ok-fg); border-color:var(--ok-border) }
-.flash.warn { background:var(--warn-bg); color:var(--warn-fg); border-color:var(--warn-border) }
-.warn-box { background:var(--warn-bg); color:var(--warn-fg); border:1px solid var(--warn-border);
-  padding:.75rem 1rem; border-radius:10px; margin:.7rem 0 }
-.warn-box ul { margin:.4rem 0; padding-left:1.4rem } .warn-box li { margin:.2rem 0 }
-.health-banner { display:inline-flex; align-items:center; gap:.35rem; font-size:.74rem; font-weight:700;
-  padding:.16rem .55rem; border-radius:999px; border:1px solid var(--border); vertical-align:middle; margin-left:.4rem }
-.health-banner.health-ok { background:var(--ok-bg); color:var(--ok-fg); border-color:var(--ok-border) }
-.health-banner.health-warn { background:var(--warn-bg); color:var(--warn-fg); border-color:var(--warn-border) }
-.health-banner.health-err { background:var(--danger-bg); color:var(--danger); border-color:var(--danger-border) }
-tr.health-ok td:first-child::before { content:"\\25CF "; color:var(--dot-up) }
-tr.health-err td:first-child::before { content:"\\25CF "; color:var(--dot-down) }
+/* ===== first load of a session: one second, once ===== */
+.intro .settle { animation:rise .55s var(--ease) both; animation-delay:calc(var(--i,0)*55ms) } @keyframes rise { from { opacity:0; transform:translateY(14px) } }
+.intro .bar>span { animation:fill .8s .25s var(--ease) both } @keyframes fill { from { transform:scaleX(0) } }
+.intro .chart .clip,.intro .cells { animation:out .9s .25s var(--ease-in-out) both } .intro .chart .clip>div { animation:in .9s .25s var(--ease-in-out) both } .intro .chart { overflow-x:clip } .intro .chart .now { animation:pop .3s 1.05s var(--ease) both }
+@keyframes out { from { transform:translateX(-100%) } } @keyframes in { from { transform:translateX(100%) } } @keyframes pop { from { opacity:0 } } .intro .cells { animation-name:rise }
 
-/* ===== sites: upload dropzone ===== */
-.dropzone{border:2px dashed var(--border);border-radius:12px;padding:1.4rem;text-align:center;
-  cursor:pointer;color:var(--muted);transition:border-color .15s,background .15s}
-.dropzone.drag{border-color:var(--accent);background:var(--btn-bg)}
-.progress{height:.5rem;border-radius:999px;background:var(--btn-bg);overflow:hidden;margin-top:.6rem}
-#upload-bar{height:100%;background:var(--accent);width:0;transition:width .2s}
-
-/* ===== responsive ===== */
-@media (max-width:900px) { .statgrid { grid-template-columns:repeat(2,1fr) } .grid2 { grid-template-columns:1fr } }
-@media (max-width:560px) {
-  .statgrid { grid-template-columns:1fr } nav { order:3; width:100% }
-  button,a.btn,.theme-toggle,.logout-btn { min-height:2.5rem }
-  input[type=password],input[type=text] { min-height:2.5rem; width:100% } td.path { max-width:160px }
+/* ===== between pages (Chrome 126, Safari 18.2, Firefox 162; others just load the page) ===== */
+@media (prefers-reduced-motion:no-preference) {
+  @view-transition { navigation:auto }
+  .top { view-transition-name:top } .nav .at { view-transition-name:at } main { view-transition-name:page }
+  ::view-transition-group(at) { animation-duration:320ms; animation-timing-function:var(--ease) } ::view-transition-old(page) { animation:leave 110ms linear both } ::view-transition-new(page) { animation:arrive 300ms 60ms var(--ease) both }
+  @keyframes leave { to { opacity:0 } } @keyframes arrive { from { opacity:0; transform:translateY(6px) } }
+  .vt .pnode,.vt .pfail,.vt .fork { view-transition-name:var(--n) } ::view-transition-old(root),::view-transition-new(root) { animation-duration:260ms }
 }
-@media (prefers-reduced-motion:reduce) { * { transition:none!important; animation:none!important } }
+
+/* ===== narrower ===== */
+@media (max-width:1080px) { .brand .sub { display:none } .tab,.more>summary { padding-inline:.55em } .duo { grid-template-columns:minmax(0,1fr) } .side { position:static } .side:last-child { grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr)); align-items:start } .apps { grid-template-columns:1fr 1fr } .tiles { grid-template-columns:1fr 1fr } }
+@media (max-width:980px) { .grid2 { grid-template-columns:1fr }
+  .pway { grid-template-columns:minmax(0,1fr) 30px minmax(0,3.6fr) } .phome { grid-template-columns:minmax(0,1fr) 30px minmax(0,1fr) 30px minmax(0,1fr); padding-inline:var(--s-2) } .pnode .btn,.pnode .act,.pnode .say .small { display:none } .pfail.narrow { display:flex } .pfail.held { border-color:color-mix(in srgb,var(--warning) 45%,transparent); background:color-mix(in srgb,var(--warning) 7%,var(--surface)) } .pfail.held .chip { color:var(--warning); background:color-mix(in srgb,var(--warning) 12%,transparent); border-color:color-mix(in srgb,var(--warning) 35%,transparent) } .pfail.narrow::before { display:none }
+  .pnode { align-items:center; text-align:center; gap:var(--s-1); padding:var(--s-3) var(--s-1); border-color:transparent!important; background:none!important } .pnode .hd { flex-direction:column; gap:6px } .pnode b { font-size:var(--fs-sm) } .pnode .tech,.picos,.pout .say { display:none } .pnode .say { font-size:var(--fs-xs) } .pnode .hd>.chip { width:44px; height:44px } .pnode .ring { inset:var(--s-3) auto auto 50%; width:44px; height:44px; margin-left:-22px; border-radius:var(--r-md) }
+  .pway>.pout { margin-top:var(--s-5); padding-block:var(--s-3) } .plink { margin-inline:-8px; margin-top:calc(var(--s-3) + 21px) } .pway>.plink { margin-inline:-10px 0; margin-top:calc(var(--s-5) + var(--s-3) + 22px) } .plink .tip { display:none }
+  .fork { display:none } .pfail,.pmore { grid-column:1/-1 } .pfail { position:relative; background:color-mix(in srgb,var(--danger) 8%,var(--surface)) } .pfail::before { content:""; position:absolute; right:calc(16.6% - 12px); top:-13px; height:12px; border-left:2px dashed var(--danger) } }
+@media (max-width:720px) {
+  .wrap { padding-inline:var(--s-4) } main { padding-block:var(--s-3) calc(96px + env(safe-area-inset-bottom)) } :root { --nav-h:56px } .acts { margin-left:auto }
+  .nav { position:fixed; inset:auto 0 0; z-index:100; display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:0; margin:0; padding:6px var(--s-2) calc(6px + env(safe-area-inset-bottom)); background:var(--bg-elev); border-top:1px solid var(--border) }
+  .tab.wide { display:none } .menu .slim { display:grid } .more { position:static } .more>summary { width:100% }
+  .tab,.more>summary { flex-direction:column; justify-content:center; gap:3px; min-height:50px; padding:4px 0; font-size:.72rem; line-height:1.2 } .tab .ic,.more .dots { display:block; width:21px; height:21px } .more>summary .chev { display:none } .tab .at,.more .at { inset:0 6px }
+  .menu { position:fixed; inset:auto var(--s-3) calc(72px + env(safe-area-inset-bottom)); width:auto; max-height:70svh; overflow-y:auto; transform-origin:88% 100%; animation-name:lift } @keyframes lift { from { opacity:0; transform:translateY(12px) scale(.98) } } .menu a { min-height:52px }
+  button,.btn { min-height:44px } .acts .bare { width:44px; height:44px } .box { padding:var(--s-4) } .path { padding:var(--s-4) var(--s-3) var(--s-3) } .path>header { padding-inline:var(--s-1) }
+  .tiles { gap:var(--s-3) } .tile { padding:var(--s-3) } .tile .val { font-size:1.35rem } .tile .val small { display:block; margin:0; font-size:var(--fs-xs); line-height:1.4 } .tile .cap:not(.keep) :nth-child(2),.tile .cap.keep :first-child { display:none }
+  .svcs { grid-template-columns:minmax(0,1fr) } .svc { min-height:62px; grid-template-columns:34px minmax(0,1fr) auto 44px } .svc .who small { display:none } .svc .act button { width:44px; height:44px; border-color:var(--glass-border) }
+  .apps { grid-template-columns:1fr } .app { padding:var(--s-4) } .app .end,.ask input { min-height:44px } .ask input,.ask button,.ask[open]>summary { height:44px } .ask[open]>summary { width:44px } .ask form { right:52px } .pfail { flex-wrap:wrap; padding:var(--s-3); gap:var(--s-2) var(--s-3) } .pfail .txt { flex:1 0 calc(100% - 60px) } .pfail>a:not(.btn) { margin-left:auto; padding:var(--s-3) } .pfail>.btn { margin-left:auto } .path h2 { font-size:var(--fs-base) } .flash.row .grow { flex:1 1 10rem }
+  input[type=password],input[type=text],select { min-height:44px; font-size:1rem } .phead { margin-bottom:var(--s-5) } .foot { padding-inline:var(--s-4) } td.path { max-width:160px }
+}
+@media (prefers-reduced-motion:reduce) { *,*::before,*::after { animation-duration:.001ms!important; animation-delay:0s!important; animation-iteration-count:1!important; transition-duration:.001ms!important } }
 """
+
 
 # Serve the CSS from a cached, content-hashed route (smaller pages + browser
 # caching). ?v=<hash> changes only when the CSS changes, so it caches hard.
 _CSS_VER = hashlib.sha256(CSS.encode("utf-8")).hexdigest()[:12]
 
 
+# ---------- the panel's script ----------
+# Everything works without it: it only adds live numbers, restarts without a page change and
+# motion. Each movement shows something that happened: a value that changed, a check that came
+# back, a script that ended. Nothing runs while the tab is hidden or if motion is switched off.
+PANEL_JS = r"""(function () {
+"use strict";
+var D = document, H = D.documentElement, calm = matchMedia("(prefers-reduced-motion: reduce)");
+function $(s, r) { return (r || D).querySelector(s); }
+function $$(s, r) { return Array.prototype.slice.call((r || D).querySelectorAll(s)); }
+function still() { return calm.matches || D.hidden || !H.animate; }
+function data(el, k) { try { return JSON.parse(el.dataset[k]); } catch (_) { return null; } }
+var intro = H.classList.contains("intro");
+if (intro) setTimeout(function () { H.classList.remove("intro"); }, 2600);
+
+/* ---- times: the server writes UTC, the reader wants their own clock ---- */
+function clock(ms) { return new Date(ms).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}); }
+function localTimes(root) {
+  $$("time[datetime]", root).forEach(function (t) {
+    var d = new Date(t.dateTime);
+    if (!isNaN(d)) t.textContent = (d.toDateString() === new Date().toDateString() ? "" :
+      d.toLocaleDateString([], {day: "numeric", month: "short"}) + ", ") + clock(d);
+  });
+}
+localTimes();
+
+/* ---- numbers roll to their new value ---- */
+function roll(el, to) {
+  to = String(to);
+  if (!el || el._to === to) return;
+  var from = el._to; el._to = to;
+  if (still()) { el.textContent = to; el._dg = null; return; }
+  if (!el._dg || from.replace(/\d/g, "0") !== to.replace(/\d/g, "0")) {
+    el.textContent = ""; el._dg = []; el._sr = el.appendChild(D.createElement("span")); el._sr.className = "sr";
+    var show = el.appendChild(D.createElement("span")); show.setAttribute("aria-hidden", "true");
+    var old = from && from.length === to.length ? from : to.replace(/\d/g, "0");
+    to.split("").forEach(function (c, i) {
+      if (!/\d/.test(c)) { show.appendChild(D.createTextNode(c)); el._dg.push(null); return; }
+      var g = show.appendChild(D.createElement("span")), b = g.appendChild(D.createElement("b")), s = g.appendChild(D.createElement("i"));
+      g.className = "dg"; b.textContent = c; s.textContent = "0\n1\n2\n3\n4\n5\n6\n7\n8\n9";
+      s.style.transform = "translateY(-" + (/\d/.test(old[i]) ? old[i] : 0) * 10 + "%)"; el._dg.push(s);
+    });
+    void el.offsetWidth;
+  }
+  el._sr.textContent = to;
+  to.split("").forEach(function (c, i) { if (el._dg[i]) el._dg[i].style.transform = "translateY(-" + c * 10 + "%)"; });
+}
+$$(".roll").forEach(function (el) {
+  var v = el.textContent;
+  if (!intro || still()) { el._to = v; return; }
+  setTimeout(function () { roll(el, v); }, 180);
+});
+
+/* ---- small charts ---- */
+var KEEP = 90;
+function Chart(box) {
+  var c = data(box, "c"), svg = $("svg", box), ln = $(".ln", box), ar = $(".ar", box), now = $(".now", box), pt = $(".pt", box),
+      cap = box.nextElementSibling, capHtml = cap.innerHTML, day = !!c.v, v = c.v || [], t = [], self = {};
+  function y(x) { return 40 - 40 * (Math.min(c.hi, Math.max(c.lo, x)) - c.lo) / ((c.hi - c.lo) || 1); }
+  function draw() {
+    var a = "", b = "", seg = [], off = day ? 0 : KEEP - v.length;
+    v.concat([null]).forEach(function (x, i) {
+      if (x != null) { seg.push((i + off) + "," + y(x).toFixed(1)); return; }
+      if (!seg.length) return;
+      a += "M" + seg.join(" ");
+      b += "M" + seg.join(" ") + " " + seg[seg.length - 1].split(",")[0] + ",40 " + seg[0].split(",")[0] + ",40Z";
+      seg = [];
+    });
+    ln.setAttribute("d", a); ar.setAttribute("d", b);
+  }
+  function mark(x) { now.hidden = false; now.style.transform = "translateY(" + (y(x) / 40 * box.clientHeight).toFixed(1) + "px)"; }
+  self.push = function (x) {
+    if (x == null || isNaN(x)) return;
+    if (x > c.hi) c.hi = x * 1.15;
+    if (day) { v[v.length - 1] = x; draw(); mark(x); return; }     // the last point is "now"
+    v.push(x); t.push(Date.now()); if (v.length > KEEP) { v.shift(); t.shift(); }
+    draw(); mark(x);
+    if (!still() && v.length > 1) svg.animate([{transform: "translateX(" + 100 / (KEEP - 1) + "%)"}, {transform: "none"}],
+      {duration: 420, easing: "cubic-bezier(.22,1,.36,1)"});
+  };
+  if (day) { var l = v.length - 1; while (l > 0 && v[l] == null) l--; mark(v[l]); }
+  else svg.setAttribute("viewBox", "0 0 " + (KEEP - 1) + " 40");
+  /* point at a moment: its time and value replace the line below the chart */
+  function at(e) {
+    var r = box.getBoundingClientRect(), n = day ? v.length : KEEP, off = n - v.length,
+        i = Math.round((e.clientX - r.left) / r.width * (n - 1)) - off;
+    i = Math.max(0, Math.min(v.length - 1, i));
+    if (v[i] == null) return leave();
+    var px = (i + off) / (n - 1) * r.width;
+    pt.style.transform = "translate(" + px.toFixed(1) + "px," + (y(v[i]) / 40 * r.height).toFixed(1) + "px)";
+    $(".rule", box).style.transform = "translateX(" + px.toFixed(1) + "px)";
+    cap.innerHTML = "<span></span><span></span>";
+    cap.firstChild.textContent = clock(day ? (c.t + (i + .5) * c.dt) * 1000 : t[i]);
+    cap.lastChild.textContent = v[i].toFixed(c.d) + c.u;
+    box.classList.add("at");
+  }
+  function leave() { box.classList.remove("at"); cap.innerHTML = capHtml; }
+  box.addEventListener("pointermove", at); box.addEventListener("pointerdown", at); box.addEventListener("pointerleave", leave);
+  return self;
+}
+var charts = {};
+$$(".chart").forEach(function (b) { charts[b.id] = Chart(b); });
+
+/* ---- the light on the path: runs once after a check, and stops where the check failed ---- */
+function light() {
+  var path = $("#path"); if (!path || still()) return;
+  var links = $$(".plink", path), nodes = $$(".pnode", path), t = 0, step = 380;
+  function ring(n, d) { if (n) $(".ring", n).animate([{opacity: 0}, {opacity: .85, offset: .3}, {opacity: 0}], {duration: 900, delay: d, easing: "ease-out"}); }
+  ring(nodes[0], 0); t = 160;
+  for (var i = 0; i < links.length; i++) {
+    var l = links[i].dataset.l; if (l === "idle") return;
+    $(".beam", links[i]).animate(l === "ok" ?
+      [{opacity: 0, transform: "translateX(-100%)"}, {opacity: 1, offset: .25}, {opacity: 1, offset: .75}, {opacity: 0, transform: "translateX(100%)"}] :
+      [{opacity: 0, transform: "translateX(-100%)"}, {opacity: 1, transform: "translateX(-40%)", offset: .6}, {opacity: 0, transform: "translateX(-12%)"}],
+      {duration: l === "ok" ? 620 : 900, delay: t, easing: "cubic-bezier(.65,0,.35,1)"});
+    if (l !== "ok") return;
+    t += step; ring(nodes[i + 1], t);
+  }
+  $$(".pico[data-s=up] i", path).forEach(function (p, i) { p.animate([{opacity: 0}, {opacity: .55}, {opacity: 0}], {duration: 520, delay: t + 60 + i * 26}); });
+  $$(".fork", path).forEach(function (f) {
+    if (!f.clientHeight) return;
+    $(".beam", f).animate([{opacity: 0, transform: "none"}, {opacity: 1, offset: .2}, {opacity: 1, offset: .7}, {opacity: 0, transform: "translateY(" + (f.clientHeight - 26) + "px)"}],
+      {duration: 700, delay: t - step + 200, easing: "cubic-bezier(.65,0,.35,1)"});
+  });
+}
+if (intro) setTimeout(light, 420);
+
+/* ---- restart in place. The result is the script's exit code, never a timer ---- */
+var say = D.body.appendChild(D.createElement("p")); say.className = "sr"; say.setAttribute("role", "status");
+var state = {}, TEXT = {busy: "Restarting\u2026", ok: "Restarted", err: "Failed", wait: "Reconnecting\u2026"};
+function same(cmd) { return $$("form.act").filter(function (f) { return f.cmd.value === cmd; }); }
+function paint(cmd) {
+  same(cmd).forEach(function (f) {
+    var s = state[cmd]; if (s) f.dataset.b = s === "wait" ? "busy" : s; else delete f.dataset.b;
+    $(".lb", f).textContent = TEXT[s] || "Restart";
+  });
+}
+function set(cmd, s) { if (s) state[cmd] = s; else delete state[cmd]; paint(cmd); }
+function shut(el) { el.style.opacity = 0; el.style.transform = "translateY(-6px)"; setTimeout(function () { el.remove(); }, calm.matches ? 0 : 160); }
+function shutButton(el) {
+  var b = D.createElement("button"); b.type = "button"; b.setAttribute("aria-label", "Close"); b.className = "shut";
+  b.innerHTML = '<svg class=ic viewBox="0 0 18 18"><path d="M5 5l8 8M13 5l-8 8"/></svg>';
+  b.onclick = function () { shut(el); }; el.insertBefore(b, el.firstChild);
+}
+function complain(key, name, out) {
+  var row = D.getElementById("s-" + key), m = D.createElement("div"); if (!row) return;
+  $$(".msg", row).forEach(function (x) { x.remove(); });
+  m.className = "msg"; m.innerHTML = "<strong></strong><pre></pre><a>Open the log</a>";
+  m.children[0].textContent = name + " was not restarted."; m.children[1].textContent = out || "The script gave no reason.";
+  m.children[2].href = "/logs/" + encodeURIComponent(key); shutButton(m); row.appendChild(m);
+}
+D.addEventListener("submit", function (e) {
+  var f = e.target; if (!f.classList || !f.classList.contains("act") || !window.fetch) return;
+  e.preventDefault();
+  var cmd = f.cmd.value, key = cmd.replace("restart-", ""), name = $("button", f).getAttribute("aria-label").replace("Restart ", "");
+  if (state[cmd] === "busy" || state[cmd] === "wait") return;
+  $$("#s-" + CSS.escape(key) + " .msg").forEach(shut);
+  set(cmd, "busy"); say.textContent = "Restarting " + name;
+  fetch("/action", {method: "POST", body: new URLSearchParams(new FormData(f)), headers: {Accept: "application/json"}, credentials: "same-origin"})
+    .then(function (r) {
+      if (r.redirected) { location.href = "/login"; throw 0; }
+      return r.ok ? r.json() : {ok: false, out: "The panel refused it (" + r.status + "). Reload the page and try again."};
+    }).then(function (r) {
+      set(cmd, r.ok ? "ok" : "err"); say.textContent = name + (r.ok ? " restarted" : " was not restarted");
+      if (!r.ok) complain(key, name, r.out);
+      setTimeout(function () { set(cmd, ""); }, 6000);
+    }).catch(function (x) {
+      if (x === 0) return;
+      /* This page comes through the tunnel and the web server. If one of them restarts, the answer is lost,
+         so the next check has to tell. */
+      set(cmd, "wait"); say.textContent = "The connection broke, waiting for " + name;
+    });
+});
+
+/* ---- live values. One small message a second; the state of the services every fifth, and only what changed ---- */
+var es = null, foot = $("#live"), tries = 0;
+function live(on, text) { if (foot) { foot.dataset.s = on ? "up" : "off"; $("span", foot).textContent = text; } }
+function text(id, t) { var el = D.getElementById(id); if (el && t != null && el.textContent !== t) el.textContent = t; }
+function swap(el, part, html, after) {
+  if (!el || el.dataset.sig === part.sig) return;
+  function go() { el.innerHTML = part.html; el.dataset.sig = part.sig; localTimes(el); $$("form.act", el).forEach(function (f) { paint(f.cmd.value); }); }
+  if (D.startViewTransition && !still()) {
+    el.classList.add("vt"); var v = D.startViewTransition(go);
+    v.finished.then(function () { el.classList.remove("vt"); if (after) after(); });
+  } else { go(); if (after) after(); }
+}
+function services(svc) {
+  var again = $$(".svc").length !== Object.keys(svc).length;
+  Object.keys(svc).forEach(function (k) {
+    var row = D.getElementById("s-" + k), x = svc[k]; if (!row) { again = true; return; }
+    var words = $(".stt", row), change = row.dataset.s !== x[0], why = $(".why span", row);
+    if (!change && row._x === x.join()) return;
+    if (x[3] !== !!$("form", row) && x[0] !== "crash") { again = true; return; }    // a panic began or ended
+    row._x = x.join(); row.dataset.s = x[0]; words.innerHTML = x[1]; why.innerHTML = x[2]; localTimes(why);
+    if (change && !still()) words.animate([{opacity: 0, transform: "translateY(5px)"}, {opacity: 1, transform: "none"}], {duration: 320, easing: "ease-out"});
+    if (state["restart-" + k] === "wait" && x[0] === "up") { set("restart-" + k, "ok"); setTimeout(function () { set("restart-" + k, ""); }, 6000); }
+  });
+  if (again) location.reload();                            // other rows or buttons than on this page
+}
+function message(e) {
+  var d; try { d = JSON.parse(e.data); } catch (_) { return; }
+  roll($("#k-load"), d.load1.toFixed(2)); roll($("#k-ram"), d.mem_used_gb); text("k-ram-pct", String(d.mem_pct)); text("k-up", d.uptime);
+  if (charts["c-load"]) charts["c-load"].push(d.load1);
+  if (charts["c-mem"]) charts["c-mem"].push(d.mem_pct);
+  if (!d.check) return;
+  tries = 0; live(true, "live, last check " + new Date().toLocaleTimeString());
+  if (d.temp) { roll($("#k-temp"), String(Math.round(d.temp))); if (charts["c-temp"]) charts["c-temp"].push(d.temp); }
+  text("k-batt", d.batt); if (d.net != null && $("#k-net").innerHTML !== d.net) $("#k-net").innerHTML = d.net;
+  if (d.svc) { $("#svc").dataset.sig = d.svc.sig; services(d.svc.all); }
+  Object.keys(state).forEach(function (c) { if (state[c] === "wait" && !d.svc) { var r = D.getElementById("s-" + c.replace("restart-", ""));
+    if (r && r.dataset.s === "up") { set(c, "ok"); setTimeout(function () { set(c, ""); }, 6000); } } });
+  if (d.alerts) swap($("#alerts"), d.alerts);
+  if (d.path && $("#path").dataset.sig !== d.path.sig) swap($("#path"), d.path, 0, light); else light();
+  var fill = $(".cells.fill"); if (fill) { fill.removeChild(fill.firstChild); fill.appendChild(D.createElement("i")).className = d.bad ? "b" : "g"; }
+}
+function open() {
+  if (es || D.hidden || !window.EventSource) return;
+  es = new EventSource("/events?" + ["alerts", "path", "svc"].map(function (k) { return k + "=" + D.getElementById(k).dataset.sig; }).join("&"));
+  es.onmessage = message;
+  /* One stream per session. After a quick reload the server still holds the last one for a second. */
+  es.addEventListener("toomany", function () {
+    es.close(); es = null; setTimeout(open, ++tries < 4 ? 1500 : 30000);
+    if (tries > 3) live(false, "not live: this page is open in another window");
+  });
+  es.onerror = function () {
+    if (es && es.readyState === 2) { es = null; live(false, "not live: reload the page"); } else live(false, "connection lost, trying again\u2026");
+  };
+}
+function close() { if (es) { es.close(); es = null; live(false, "paused"); } }
+if (foot) {
+  open();
+  D.addEventListener("visibilitychange", function () { if (D.hidden) close(); else open(); });
+  addEventListener("pagehide", close); addEventListener("pageshow", open);
+}
+
+/* ---- menus, password fields, messages, theme ---- */
+D.addEventListener("click", function (e) { $$("details.more[open]").forEach(function (d) { if (!d.contains(e.target)) d.open = false; }); });
+D.addEventListener("keydown", function (e) {
+  if (e.key !== "Escape") return;
+  $$("details.more[open],details.ask[open]").forEach(function (d) { d.open = false; $("summary", d).focus(); });
+});
+$$("details.ask").forEach(function (d) {
+  d.addEventListener("toggle", function () { var i = $("input[type=password]", d); if (d.open) i.focus({preventScroll: true}); else i.value = ""; });
+});
+$$(".flash[data-shut]").forEach(shutButton);
+var theme = $("form.theme");
+if (theme && window.fetch) theme.addEventListener("submit", function (e) {
+  e.preventDefault();
+  var sys = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark", is = H.dataset.theme || sys, to = is === "dark" ? "light" : "dark",
+      body = new URLSearchParams(new FormData(theme)); body.set("to", to === sys ? "auto" : to);
+  fetch("/theme", {method: "POST", body: body, credentials: "same-origin", redirect: "manual"});
+  function go() { if (to === sys) delete H.dataset.theme; else H.dataset.theme = to; }
+  if (D.startViewTransition && !still()) D.startViewTransition(go); else go();
+});
+})();
+"""
+_JS_VER = hashlib.sha256(PANEL_JS.encode("utf-8")).hexdigest()[:12]
+# In the head, so that the first load of a session starts hidden parts hidden.
+_INTRO_JS = ('<script>try{if(!sessionStorage.seen&&!matchMedia("(prefers-reduced-motion: reduce)").matches)'
+             'document.documentElement.classList.add("intro");if(%d)sessionStorage.seen=1}catch(_){}</script>')
+
+
+# address, label, icon, one line for the menu, the switch it needs. The first six are tabs, the others are in "More".
+_PAGES = (
+    ("/", "Dashboard", "home", "", None),
+    ("/catalog", "Apps", "grid", "Install another app", "app-catalog"),
+    ("/health", "Health", "pulse", "Every check, one by one", None),
+    ("/backups", "Backups", "archive", "Snapshots and copies", None),
+    ("/logs", "Logs", "terminal", "What each service wrote", None),
+    ("/sites", "Sites", "page", "Publish your own websites", "sites"),
+    ("/stats", "Stats", "gauge", "Sensors, memory, network", None),
+    ("/metrics", "Metrics", "chart", "The last day as charts", "metrics"),
+    ("/users", "Users", "people", "Chat accounts and invites", "user-admin"),
+    ("/dav", "Calendar", "calendar", "Connect a phone or computer", "radicale"),
+    ("/honeypot", "Security", "shield", "Who probed this server", "honeypot"),
+    ("/tokens", "Tokens", "key", "The sign-up token", None),
+    ("/danger", "Danger", "alert", "Panic stop, new passwords", None),
+)
+
+
+def _nav_html(cur):
+    pages = [p for p in _PAGES if p[4] is None or ENABLE.get(p[4])]
+    first = [p[0] for p in _PAGES[:6]]
+    tabs, menu = [p for p in pages if p[0] in first], [p for p in pages if p[0] not in first]
+    # Loud, and only there while a service keeps crashing.
+    degraded = _degraded_names()
+    if degraded:
+        tabs.insert(1, ("/problems", "Problems", "alert", "What is broken, and the way out", None))
+
+    def on(href):
+        return cur == href if href == "/" else cur.startswith(href)
+    out = item = ""
+    on_phone = [p[0] for p in tabs if p[0] != "/problems"][:4]
+    for href, label, icon, about, _ in tabs + menu:
+        here = ' aria-current=page' if on(href) else ""
+        count = f' <span class=count>{len(degraded)}</span>' if href == "/problems" else ""
+        if href not in on_phone:            # on a phone these tabs are in the menu
+            slim = "" if href not in first + ["/problems"] else "slim"
+            item += (f'<a class="{slim}{" on" if here else ""}" href="{href}"{here}><span class=chip>{_ico(icon)}</span>'
+                     f'<span>{label}{count}</span><small>{about}</small></a>')
+        if (href, label, icon, about, _) in tabs:
+            cls = "tab" + ("" if href in on_phone else " wide") + (" bad" if count else "") + (" on" if here else "")
+            out += f'<a class="{cls}" href="{href}"{here}>{"<i class=at></i>" if here else ""}{_ico(icon)}{label}{count}</a>'
+    inside = next((p[1] for p in menu if on(p[0])), "")
+    return (f'<nav class=nav aria-label="Pages">{out}<details class=more><summary{" class=on" if inside else ""}>'
+            f'{"<i class=at></i>" if inside else ""}{_ico("dots", "dots")}{inside or "More"}{_ico("chevron", "chev")}</summary>'
+            f'<div class=menu>{item}</div></details></nav>')
+
+
 def render(title, body_html, hide_nav=False):
     theme = request.cookies.get("theme", "auto")
-    theme_attr = f' data-theme="{e(theme)}"' if theme in ("dark", "light") else ""
-    theme_btn_label = {"auto": "\U0001F313", "light": "☀", "dark": "☾"}.get(theme, "\U0001F313")
-
-    nav = ""
-    actions = ""
+    theme_attr = f" data-theme={theme}" if theme in ("dark", "light") else ""
+    brand = (f'<a class=brand href="/">{LOGO_MARK_SVG}<span class=word>{e(BRAND)}</span>'
+             f'{"" if hide_nav else "<span class=sub>admin</span>"}</a>')
+    nav = actions = ""
     if not hide_nav and session.get("auth"):
-        cur = request.path
-        items = [
-            ("/", "dashboard"), ("/health", "health"), ("/stats", "stats"),
-            ("/backups", "backups"), ("/tokens", "tokens"), ("/logs", "logs"),
-            ("/danger", "danger"),
-        ]
-        if ENABLE.get("metrics"):
-            items.append(("/metrics", "metrics"))
-        if ENABLE.get("user-admin"):
-            items.append(("/users", "users"))
-        if ENABLE.get("radicale"):
-            items.append(("/dav", "calendar"))
-        if ENABLE["honeypot"]:
-            items.append(("/honeypot", "security"))
-        if ENABLE.get("app-catalog"):
-            items.append(("/catalog", "catalog"))
-        if ENABLE.get("sites"):
-            items.append(("/sites", "sites"))
-        # Surface a loud 'problems' tab only when something is crash-looping, so the
-        # nav stays clean normally but a DEGRADED service is impossible to miss.
-        _degr = _degraded_names()
-        if _degr:
-            items.append(("/problems", f"problems ({len(_degr)})"))
-        links = ""
-        for href, label in items:
-            on = " class=active" if (cur == href if href == "/" else cur.startswith(href)) else ""
-            links += f'<a href="{href}"{on}>{label}</a>'
-        nav = f"<nav>{links}</nav>"
-        actions = (
-            '<form method=post action=/theme><input type=hidden name=_csrf value="'
-            + e(new_csrf()) + f'"><button class=theme-toggle>{theme_btn_label} theme</button></form>'
-            '<form method=post action=/logout><input type=hidden name=_csrf value="'
-            + e(new_csrf()) + '"><button class=logout-btn type=submit>logout</button></form>'
-        )
+        nav = _nav_html(request.path)
+        hidden = f'<input type=hidden name=_csrf value="{e(new_csrf())}">'
+        actions = ('<div class=acts>'
+                   f'<form class=theme method=post action=/theme>{hidden}<button class=bare title="Light or dark" aria-label="Light or dark">{_ico("theme")}</button></form>'
+                   f'<form method=post action=/logout>{hidden}<button class=bare type=submit title="Log out" aria-label="Log out">{_ico("leave")}</button></form></div>')
     flashes = ""
     for cat, msg in session.pop("_flashes", []):
-        flashes += f'<div class="flash {e(cat)}">{e(msg)}</div>'
+        flashes += f'<div class="flash {e(cat)}" role=status data-shut>{e(msg)}</div>'
     pwa_head = (
         '<link rel="manifest" href="/manifest.json">'
-        '<meta name="theme-color" content="#0a0c12">'
+        '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a0c12">'
+        '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f3f5fa">'
         '<meta name="apple-mobile-web-app-capable" content="yes">'
         f'<meta name="apple-mobile-web-app-title" content="{e(BRAND)}">'
         '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">'
-        f'<link rel="icon" type="image/svg+xml" href="{TAB_ICON}">'
+        '<link rel="icon" type="image/svg+xml" href="/icon.svg">'
         '<link rel="apple-touch-icon" href="/icon.svg">'
     )
-    brand = ('<div class=brand><span class=mark>' + LOGO_MARK_SVG + '</span>'
-             f'<span class=word>{e(BRAND)}</span><span class=sub>admin</span></div>')
+    page = (f'<main class=door>{brand}{flashes}{body_html}</main>' if hide_nav else
+            f'<header class=top><div class=wrap>{brand}{nav}{actions}</div></header><main class=wrap>{flashes}{body_html}</main>')
     return (
-        "<!doctype html>"
-        '<html lang=en><head><meta charset=utf-8>'
-        '<meta name=viewport content="width=device-width,initial-scale=1">'
-        + pwa_head +
+        f"<!doctype html><html lang=en{theme_attr}><head><meta charset=utf-8>"
+        '<meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover">'
+        + pwa_head + _INTRO_JS % (not hide_nav) +
         f"<title>{e(title)}</title>"
-        f'<link rel="stylesheet" href="/admin.css?v={_CSS_VER}"></head>'
-        f"<body{theme_attr}>"
-        f"<header>{brand}{nav}{actions}</header>"
-        f"{flashes}{body_html}</body></html>"
+        f'<link rel="stylesheet" href="/admin.css?v={_CSS_VER}"><script defer src="/admin.js?v={_JS_VER}"></script></head>'
+        f"<body>{page}</body></html>"
     )
 
 
@@ -2210,14 +3029,15 @@ def login():
                 return _remember_browser(redirect(url_for("dashboard")))
             record_fail(ip); log_audit("login", ok=False)
             error = "wrong password"
-    err_html = f'<div class="flash err">{e(error)}</div>' if error else ''
+    err_html = f'<div class="flash err" role=alert>{e(error)}</div>' if error else ''
     body = f"""
-<div class=box>
-<h2>sign in</h2>{err_html}
-<form method=post>
+<div class="glass settle">
+<h1>Sign in</h1><p>to the admin panel of this server</p>
+<form method=post class=block>
 <input type=hidden name=_csrf value="{e(new_csrf())}">
-<input name=password type=password placeholder=password autofocus required>
-<button type=submit>sign in</button>
+<label for=pw>Admin password</label>{err_html}
+<input id=pw name=password type=password autocomplete=current-password autofocus required>
+<button class=primary type=submit>Sign in</button>
 </form>
 </div>"""
     return render(f"login — {BRAND} admin", body, hide_nav=True)
@@ -2236,32 +3056,15 @@ def logout():
 def theme_toggle():
     if not csrf_ok(): abort(403)
     cur = request.cookies.get("theme", "auto")
-    nxt = {"auto": "dark", "dark": "light"}.get(cur, "auto")
+    nxt = request.form.get("to")            # the script knows which one the browser shows now
+    if nxt not in ("auto", "dark", "light"):
+        nxt = {"auto": "dark", "dark": "light"}.get(cur, "auto")
     resp = make_response(redirect(request.referrer or url_for("dashboard")))
     resp.set_cookie("theme", nxt, max_age=60*60*24*365, samesite="Strict", httponly=False)
     return resp
 
 
 # ---------- dashboard ----------
-def _service_row(svc):
-    port_s = f":{svc['port']}" if svc.get("port") else ""
-    note = f' <span class=small>({e(svc["note"])})</span>' if svc.get("note") else ""
-    if svc.get("halted"):
-        if svc["up"]:
-            return (f'<span class="dot degraded"></span>{e(svc["name"])}{port_s} <span class=small '
-                    f'style="color:var(--warn-fg)">still running, although the panic should have stopped it</span>')
-        return f'<span class="dot off"></span>{e(svc["name"])}{port_s} <span class=small>(stopped by the panic)</span>'
-    # A DEGRADED marker (crash-looping) takes precedence over the up/down probe:
-    # the service may flap green for a moment between respawns.
-    if svc.get("degraded"):
-        hint = ("crash-looping — DB may be corrupt; run scripts/ops/restore.sh"
-                if svc["name"] == "matrix" else "crash-looping — see logs")
-        return (f'<span class="dot degraded"></span>{e(svc["name"])}{port_s} '
-                f'<span class=small style="color:var(--warn-fg)">⚠ {hint}</span>')
-    dot_cls = "up" if svc["up"] else "down"
-    return f'<span class="dot {dot_cls}"></span>{e(svc["name"])}{port_s}{note}'
-
-
 def _bar(pct, threshold_warn=70, threshold_danger=90):
     cls = ""
     if pct >= threshold_danger: cls = "danger"
@@ -2269,194 +3072,82 @@ def _bar(pct, threshold_warn=70, threshold_danger=90):
     return f'<div class="bar {cls}"><span style="width:{pct}%"></span></div>'
 
 
-def _restart_buttons():
-    btns = [("restart-matrix", "matrix"), ("restart-caddy", "caddy"),
-            ("restart-cloudflared", "cloudflared")]
-    if ENABLE["auth-gw"]:  btns.append(("restart-auth-gw", "auth-gw"))
-    if ENABLE["linkding"]: btns += [("restart-linkding", "linkding"),
-                                    ("restart-linkding-tasks", "linkding-tasks")]
-    if ENABLE["pingvin"]:  btns.append(("restart-pingvin", "pingvin"))
-    if ENABLE["freshrss"]: btns += [("restart-freshrss", "freshrss"),
-                                     ("restart-freshrss-refresh", "freshrss-refresh")]
-    if ENABLE["searxng"]:  btns.append(("restart-searxng", "searxng"))
-    if ENABLE["memos"]:    btns.append(("restart-memos", "memos"))
-    if ENABLE["vikunja"]:  btns.append(("restart-vikunja", "vikunja"))
-    if ENABLE["gatus"]:    btns.append(("restart-gatus", "gatus"))
-    if ENABLE["user-filter"]:  btns.append(("restart-user-filter", "user-filter"))
-    if ENABLE["media-filter"]: btns.append(("restart-media-filter", "media-filter"))
-    # files & sync (v0.6)
-    if ENABLE["dufs"]:         btns.append(("restart-dufs", "dufs"))
-    if ENABLE["filebrowser"]:  btns.append(("restart-filebrowser", "filebrowser"))
-    if ENABLE["syncthing"]:    btns.append(("restart-syncthing", "syncthing"))
-    # productivity & security (v0.7)
-    if ENABLE["wallabag"]:     btns.append(("restart-wallabag", "wallabag"))
-    if ENABLE["radicale"]:     btns.append(("restart-radicale", "radicale"))
-    if ENABLE["trilium"]:      btns.append(("restart-trilium", "trilium"))
-    if ENABLE["vaultwarden"]:  btns.append(("restart-vaultwarden", "vaultwarden"))
-    # media (v0.8)
-    if ENABLE["navidrome"]:      btns.append(("restart-navidrome", "navidrome"))
-    if ENABLE["kavita"]:         btns.append(("restart-kavita", "kavita"))
-    if ENABLE["audiobookshelf"]: btns.append(("restart-audiobookshelf", "audiobookshelf"))
-    # platform & networking (v0.9) — proxy-routes has no process (apply on the catalog page)
-    if ENABLE["forgejo"]:      btns.append(("restart-forgejo", "forgejo"))
-    if ENABLE["adguard"]:      btns.append(("restart-adguard", "adguard"))
-    if ENABLE["tailscale"]:    btns.append(("restart-tailscaled", "tailscale"))
-    # Restarts are refused for what a panic stopped, so don't offer them.
-    mode = panic_mode()
-    out = "".join(action_btn(k, l, "small") for k, l in btns
-                  if not _stopped_by_panic(k[len("restart-"):], mode))
-    if mode:
-        out += " <span class=small>What the panic stopped can't be restarted until the panic ends.</span>"
-    else:
-        out += ' <a href="/danger" class="btn danger small">full-stack restart…</a>'
+def _services_html(rows, csrf):
+    def items(kind):
+        return "<ul class=svcs>" + "".join(_service_item(r, csrf) for r in rows if r["kind"] == kind) + "</ul>"
+    jobs = [r for r in rows if r["kind"] == "job"]
+    out = f'<h3>Apps</h3>{items("app")}<h3>What all of them need</h3>{items("base")}'
+    if jobs:
+        still = " open" if any(r["state"] in _BAD for r in jobs) else ""
+        out += (f'<details class=jobs{still}><summary>{_ico("chevron")}{_n(len(jobs), "helper")} in the background</summary>'
+                f'{items("job")}</details>')
     return out
+
+
+def _signed(markup):
+    """A piece of the page that the live stream sends again only when it has changed."""
+    return {"html": markup, "sig": hashlib.sha256(markup.encode("utf-8")).hexdigest()[:12]}
+
+
+def _states(rows):
+    states = {r["key"]: [r["state"], r["words"], r["detail"], bool(r["cmd"])] for r in rows}
+    return {"all": states, "sig": _signed(json.dumps(states))["sig"]}
+
+
+def _live_part(ident, cls, markup):
+    return f'<div id={ident} class="{cls}" data-sig={_signed(markup)["sig"]}>{markup}</div>'
 
 
 @app.route("/")
 @login_required
 def dashboard():
     s = gather_stats()
-    svc_html = "<br>".join(_service_row(x) for x in s["services"])
-    restart_buttons = _restart_buttons()
-
-    # Loud problems banner (cheap): crash-loop markers + any down core service.
-    _dnames = _degraded_names()
-    _down = [x["name"] for x in s.get("services", [])
-             if not x.get("up") and not x.get("degraded") and not x.get("halted")]
-    _survived = [x["name"] for x in s.get("services", []) if x.get("up") and x.get("halted")]
-    problems_banner = ""
-    if _dnames or _down or _survived:
-        _bits = []
-        if _dnames:
-            _bits.append(f"{len(_dnames)} crash-looping ({e(', '.join(_dnames))})")
-        if _down:
-            _bits.append(f"{len(_down)} down ({e(', '.join(_down))})")
-        if _survived:
-            _bits.append(f"still running during a panic: {e(', '.join(_survived))}")
-        problems_banner = (
-            '<div class="flash err">⚠ ' + " · ".join(_bits)
-            + ' &nbsp;<a href="/problems">open problems →</a></div>'
-        )
-
+    rows, csrf = service_list(s), new_csrf()
+    if panic_mode():
+        restart_all = "<li><p><small>What the panic stopped can't be restarted until the panic ends.</small></p></li>"
+    else:
+        restart_all = ('<li><p>Restart everything<small>Asks for your password first</small></p>'
+                       '<a href="/confirm/restart-stack" class="btn danger small">Restart all…</a></li>')
     # Optional admin-bot quick-command widget — each button POSTs one allowlisted
     # read-only !command to the admin-ops room (the bot replies in Element).
     bot_widget = ""
     if ENABLE.get("adminbot"):
         _bbtns = "".join(
             '<form method=post action="/bot/send" style="display:inline">'
-            f'<input type=hidden name=_csrf value="{e(new_csrf())}">'
+            f'<input type=hidden name=_csrf value="{e(csrf)}">'
             f'<input type=hidden name=cmd value="!{c}">'
             f'<button class="small" type=submit>!{c}</button></form> '
             for c in ("status", "users", "private-list", "invite-token", "whoami")
         )
-        bot_widget = (
-            "<hr><h3>admin bot</h3>"
-            f"<p>{_bbtns}</p>"
-            "<p class=small>Sends a read-only command to the admin-ops room; "
-            "open Element to see the bot's reply. Destructive ops run in Element.</p>"
-        )
-
-    mem_pct = s.get("mem_pct", 0)
-    mem_line = (
-        f'{human_bytes(s.get("mem_used",0))} / {human_bytes(s.get("mem_total",0))} '
-        f'({mem_pct}%)<br>{_bar(mem_pct)}'
-    )
-
-    storage_lines = []
-    for d in s.get("storage", []):
-        storage_lines.append(
-            f"<dt>{e(d['label'])}</dt>"
-            f"<dd>{human_bytes(d['used'])} / {human_bytes(d['total'])} "
-            f"({d['pct']}%)<br>{_bar(d['pct'])}</dd>"
-        )
-
-    b = s.get("battery")
-    if b:
-        batt_line = f"{b['pct']}%, {b['temp']}°C, {e(b['status'])}, {e(b['plugged'])}"
-    else:
-        batt_line = "(termux-api unreachable)"
-
-    thermal = s.get("thermal", [])
-    if thermal:
-        top = sorted(thermal, key=lambda z: -z["temp"])[:3]
-        thermal_line = " · ".join(f"{e(z['zone'])}:{z['temp']:.0f}°C" for z in top)
-    else:
-        thermal_line = "?"
-
-    net = s.get("net")
-    if net is None:
-        net_line = ('<span class=small>restricted — the OS blocks /proc/net/dev for this app. '
-                    'Install Shizuku + its rish bridge to read it (optional; see docs/ADMIN.md).</span>')
-    elif net:
-        def _nrate(n):
-            if n.get("rate_rx") is None:
-                return ""
-            return f' <span class=small>({human_bytes(n["rate_rx"])}/s↓ {human_bytes(n["rate_tx"])}/s↑)</span>'
-        _src = ' <span class=small>(via Shizuku)</span>' if s.get("net_source") == "rish" else ''
-        net_line = "<br>".join(
-            f"{e(n['iface'])}: ↓{human_bytes(n['rx'])} ↑{human_bytes(n['tx'])}{_nrate(n)}"
-            for n in net[:3]
-        ) + _src
-    else:
-        net_line = '<span class=small>no active interfaces</span>'
-
-    load_full = s.get('load', '?')
-    _lp = load_full.split(' / ')
-    load1 = _lp[0] if _lp else '?'
-    load_rest = ' / '.join(_lp[1:]) if len(_lp) > 1 else ''
-    mem_used_gb = s.get('mem_used', 0) / 1073741824
-    mem_total_gb = s.get('mem_total', 0) / 1073741824
-    batt_pct = b['pct'] if b else '?'
-
+        bot_widget = (f'<section class="box settle"><h2><span class=chip>{_ico("terminal")}</span>Ask the admin bot</h2><p>{_bbtns}</p>'
+                      "<p class=small>These only read. The bot answers in its room, open Element to see it.</p></section>")
+    tools = f"""<section class="box settle" style="--i:6"><h2><span class=chip>{_ico("wrench")}</span>When something is wrong</h2>
+<ul class=doing>
+<li><p>Look for the cause<small>The doctor script checks everything and changes nothing</small></p>{action_btn("run-doctor", "Run the doctor", "small")}</li>
+{restart_all}
+</ul></section>"""
+    short = sum(r["kind"] == "app" for r in rows) < 9       # then it fits below the services
+    history = "" if ENABLE.get("metrics") else '<a href="/metrics">Keep 24 hours of history</a>'
     body = f"""
-{_panic_banner()}{problems_banner}
-<div class=statgrid>
-  <div class=stat><div class=lbl>uptime</div><div class=val>{e(s.get('uptime','?'))}</div></div>
-  <div class="stat accent"><div class=lbl>load · 1/5/15m</div><div class=val><span id=k-load>{e(load1)}</span> <small>/ {e(load_rest)}</small></div>
-    <svg class=spark width=70 height=24 viewBox="0 0 70 24" preserveAspectRatio=none><path id=k-load-ar class=ar d=""></path><path id=k-load-ln class=ln d=""></path></svg></div>
-  <div class="stat accent"><div class=lbl>RAM</div><div class=val><span id=k-ram>{mem_used_gb:.1f}</span> <small>/ {mem_total_gb:.1f} GB · <span id=k-ram-pct>{mem_pct}</span>%</small></div>
-    <div class=bar><span id=k-ram-bar style="width:{mem_pct}%"></span></div></div>
-  <div class=stat><div class=lbl>battery · thermal</div><div class=val>{e(str(batt_pct))}% <small>· {s.get('max_temp',0):.0f}°C</small></div></div>
+<h1 class=sr>Dashboard</h1>
+{_live_part("alerts", "", _alerts_html(rows))}
+{_live_part("path", "path glass settle", _path_html(rows, csrf))}
+{_tiles_html(s)}
+<div class=duo>
+<div class=side>
+<section class="box settle" id=svc data-sig={_states(rows)["sig"]} style="--i:4"><h2><span class=chip>{_ico("pulse")}</span>Services</h2>
+{_services_html(rows, csrf)}
+</section>
+{tools if short else ""}
 </div>
-
-<div class=grid2>
-
-<div class=box>
-<h2><span class=ico>\U0001FA7A</span> stack health</h2>
-<p id=svc-block style="margin-top:.5rem">{svc_html}</p>
-<hr>
-<h3>quick restart</h3>
-<p>{restart_buttons}</p>
-<p class=small>Each service auto-restarts on crash; buttons are for manual intervention.</p>
-<p>{action_btn("run-doctor", "run doctor", "small")}<span class=small> &nbsp;read-only preflight + health check (scripts/ops/doctor.sh)</span></p>
+<div class=side>
+<section class="box settle" style="--i:5"><h2><span class=chip>{_ico("phone")}</span>This phone</h2>{_readings_html(s)}</section>
+{"" if short else tools}
 {bot_widget}
 </div>
-
-<div class=col>
-<div class=box>
-<h2><span class=ico>\U0001F4CA</span> glance metrics</h2>
-<dl class=metrics style="margin-top:.5rem">
-<dt>device</dt><dd>{e(s.get('device','?'))} · Android {e(s.get('android','?'))}</dd>
-<dt>uptime</dt><dd>{e(s.get('uptime','?'))}</dd>
-<dt>load 1/5/15m</dt><dd id=load-line>{e(s.get('load','?'))}</dd>
-<dt>CPU</dt><dd>{s.get('cpu_cores','?')} cores — {e(s.get('cpu_freq','?'))}<br><span class=small>{e(s.get('cpu_model','?'))}</span></dd>
-<dt>GPU</dt><dd><span class=small>{e(s.get('gpu_note','?'))}</span></dd>
-<dt>RAM</dt><dd id=mem-line>{mem_line}</dd>
-{''.join(storage_lines)}
-<dt>battery</dt><dd>{e(batt_line)}</dd>
-<dt>thermal</dt><dd>{thermal_line} <span class=small>(max {s.get('max_temp',0):.0f}°C)</span></dd>
-<dt>network</dt><dd>{net_line}</dd>
-</dl>
 </div>
-</div>
-
-</div>
-
-<div class=botbar>
-  <span class=bb-live><span id=live-dot title="live">●</span> live · updates every second</span>
-  <a href="/stats">full stats →</a>
-</div>
-{_SSE_SCRIPT}
+<div class="foot glass"><span class=live id=live data-s=off role=status><i class=dot></i><span>checked at {_when(time.strftime("%FT%TZ", time.gmtime()))}</span></span>
+{history}<a href="/stats">All numbers</a></div>
 """
     return render(f"dashboard — {BRAND} admin", body)
 
@@ -2696,6 +3387,8 @@ on the <a href="/backups">backups page</a> as they finish.</p>
     log_audit("action-start", cmd=cmd, kind=spec["kind"])
     rc, out = run_script(cmd)
     log_audit("action-end", cmd=cmd, rc=rc)
+    if request.headers.get("Accept") == "application/json":      # the panel's own script
+        return json_response({"ok": rc == 0, "out": redact_secrets(out).strip()[-1500:]})
     icon = "✅" if rc == 0 else "❌"
     body = f"""
 <div class=box>
@@ -3090,51 +3783,65 @@ def logs_view(name):
 
 
 # ---------- app catalog (in-panel module manager) ----------
+# Both answer at files.<domain>, so their installers refuse to run while the other one is switched on.
+_ONE_OF = {"dufs": "filebrowser", "filebrowser": "dufs"}
+
+
+def _catalog_card(key, csrf):
+    _label, var, _script = APP_CATALOG[key]
+    service = {"tailscale": "tailscaled"}.get(key, key)
+    name, icon, sub, _kind, about = SERVICES[service]
+    on = _switch(var) == "true"
+    waiting = on and service not in _STATIC_APPS and _never_started(service)
+    crashing = on and _degraded_marker(service)
+    cls, word = (("", "off") if not on else (" warn", "not started yet") if waiting else
+                 (" down", "keeps crashing") if crashing else (" ok", "on"))
+    state = f'<span class="pill{cls}" title="{e(var)} in the .env file">{word}</span>'
+    adr = _host_link(f"{sub}.{DOMAIN}") if sub and on and not waiting else e(f"{sub}.{DOMAIN}") if sub else (
+        '<a href="/sites">your sites</a>' if key == "sites" and on else "<i>no public address</i>")
+    rival = _ONE_OF.get(key)
+    fine = ""
+    if key == "audiobookshelf" and not on:
+        fine = "<p class=fine>Is built on the phone, which takes 15 to 40 minutes or more.</p>"
+    if waiting:
+        fine = '<p class=fine>Still installing, or its installer failed: <a href="/logs/adminweb-async">read the log</a>.</p>'
+    if not on and rival and _switch(APP_CATALOG[rival][1]) == "true":
+        name2 = e(SERVICES[rival][0])
+        ask, fine = "", f"<p class=fine>{name2} uses the same address, and only one of the two can be on.</p>"
+    else:
+        do = "Install again" if on else "Install"
+        ask = f"""<details class=ask name=ask><summary class="btn small" aria-label="{do} {e(name)}"><span class=go>{do}</span>{_ico("cross", "x")}</summary>
+<form method=post action=/catalog/install><input type=hidden name=_csrf value="{e(csrf)}"><input type=hidden name=module value="{e(key)}">
+<input type=password name=password placeholder="Admin password" aria-label="Admin password, to install {e(name)}" autocomplete=current-password required>
+<button class="small primary" type=submit>{do}</button></form></details>"""
+    return f"""<li class="app glass settle" id="app-{e(key)}"><div class=hd><span class="chip big">{_ico(icon)}</span>
+<div><h3>{e(name)}</h3><span class=adr>{adr}</span></div>{state}</div>
+<p>{e(about)}</p>{fine}
+<div class=end>{ask}</div></li>"""
+
+
 @app.route("/catalog")
 @login_required
 def catalog():
     if not ENABLE.get("app-catalog"):
         abort(404)
-    rows = ""
-    for key, (label, var, script) in APP_CATALOG.items():
-        on = _switch(var) == "true"
-        # The last two run no service of their own.
-        name = {"tailscale": "tailscaled", "proxy-routes": None, "sites": None}.get(key, key)
-        state = ('<span class="pill">off</span>' if not on
-                 else '<span class="pill warn">enabled, not started yet</span>' if name and _never_started(name)
-                 else '<span class="pill ok">enabled</span>')
-        rows += f"""
-<tr>
-  <td>{e(label)}</td>
-  <td>{state}</td>
-  <td><code class=small>{e(var)}</code></td>
-  <td>
-    <form method=post action=/catalog/install class=block>
-      <input type=hidden name=_csrf value="{e(new_csrf())}">
-      <input type=hidden name=module value="{e(key)}">
-      <input type=password name=password placeholder="admin password" autocomplete=current-password required style="max-width:11rem">
-      <button class="small primary" type=submit>{"re-install" if on else "enable &amp; install"}</button>
-    </form>
-  </td>
-</tr>"""
+    csrf = new_csrf()
+    on = [k for k, (_l, var, _s) in APP_CATALOG.items() if _switch(var) == "true"]
+    off = [k for k in APP_CATALOG if k not in on]
+
+    def cluster(keys, title, note):
+        return (f'<h2 class=cluster><span class=num>{len(keys):02d}</span>{title}<small>{note}</small></h2>'
+                f'<ul class=apps>{"".join(_catalog_card(k, csrf) for k in keys)}</ul>') if keys else ""
     body = f"""
-<div class=box>
-<h2>app catalog</h2>
-<p class=small>Enable &amp; install an optional module from here. The installer runs
-<strong>detached</strong> (a source build — Audiobookshelf, Pingvin — can take 15–40 min);
-watch <a href="/logs/adminweb-async">the install log</a> (secrets are redacted there).
-Re-enter your admin password to confirm each install. The installers are idempotent, so
-&ldquo;re-install&rdquo; is safe. When the log says that a module is installed, restart
-<strong>caddy</strong> on the <a href="/">dashboard</a>: until then its web address shows an
-empty page. <strong>Disabling</strong> a module (set its flag to <code>false</code> in
-<code>.env</code>, then <code>scripts/start-stack.sh --restart</code>) and deleting its data
-are deliberately kept command-line only (out of the web blast radius).</p>
-<table class=grid>
-<tr><th>module</th><th>state (.env)</th><th>flag</th><th>action</th></tr>
-{rows}
-</table>
-</div>"""
-    return render(f"catalog — {BRAND} admin", body)
+<header class=phead><p class=eyebrow>App catalog</p><h1>Add only what you'll use.</h1>
+<p class=lede>An install keeps going if you close this page: <a href="/logs/adminweb-async">read the install log</a>.
+When the log says that it is done, restart the <strong>web server</strong> (caddy) on the <a href="/">dashboard</a>.
+Until then the new address shows an empty page.</p></header>
+{cluster(off, "to add", "each one asks for your admin password")}
+{cluster(on, "on your server", "installing again is safe")}
+<p class=small style="margin-top:var(--s-6)">To switch an app off, set its <code>ENABLE_…</code> line in <code>.env</code> to <code>false</code> and run
+<code>scripts/start-stack.sh --restart</code> in Termux. That, and deleting its data, can't be done from the web on purpose.</p>"""
+    return render(f"apps — {BRAND} admin", body)
 
 
 @app.route("/catalog/install", methods=["POST"])
@@ -4560,7 +5267,7 @@ def _svg_health_strip(samples, cols=96, w=576, h=22):
     rects = []
     for i, b in enumerate(buckets):
         fill = ("var(--border)" if b is None
-                else "var(--dot-down)" if b == 1 else "var(--dot-up)")
+                else "var(--danger)" if b == 1 else "var(--accent)")
         rects.append(f'<rect x="{i * cw:.1f}" y="0" width="{cw + 0.6:.1f}" '
                      f'height="{h}" style="fill:{fill}"></rect>')
     return (f'<svg width="{w}" height="{h}" viewBox="0 0 {w} {h}" '
@@ -4945,7 +5652,7 @@ def danger_page():
     panic_html = "".join(_card(k) for k in panic_keys)
     other_html = "".join(_card(k) for k in other_keys if _script_present(k))
 
-    _hdr = "color:var(--muted);text-transform:uppercase;letter-spacing:.06em;font-size:.82rem;margin:1.4rem 0 .5rem"
+    _hdr = "color:var(--text-dim);text-transform:uppercase;letter-spacing:.06em;font-size:.82rem;margin:1.4rem 0 .5rem"
     body = f"""
 <div class="box danger-zone">
 <h2><span class=ico>⚠️</span> danger zone</h2>
@@ -4964,45 +5671,6 @@ def danger_page():
 
 
 # ---------- live updates via SSE ----------
-_SSE_SCRIPT = """<script>
-(function(){
-  var dot = document.getElementById("live-dot");
-  if (!window.EventSource) return;
-  var hist = [];
-  function set(id, t){ var el = document.getElementById(id); if (el) el.textContent = t; }
-  function html(id, h){ var el = document.getElementById(id); if (el) el.innerHTML = h; }
-  function spark(arr){
-    var ln = document.getElementById("k-load-ln"); if (!ln || arr.length < 2) return;
-    var w = 70, h = 24, mn = Math.min.apply(null, arr), mx = Math.max.apply(null, arr), rng = (mx - mn) || 1;
-    var pts = arr.map(function(v, i){
-      var x = (i / (arr.length - 1)) * w, y = h - 2 - ((v - mn) / rng) * (h - 4);
-      return x.toFixed(1) + "," + y.toFixed(1);
-    });
-    ln.setAttribute("d", "M" + pts.join(" "));
-    var ar = document.getElementById("k-load-ar");
-    if (ar) ar.setAttribute("d", "M" + pts.join(" ") + " " + w + "," + h + " 0," + h + "Z");
-  }
-  var ev = new EventSource("/events");
-  ev.onopen = function(){ if (dot) dot.style.opacity = "1"; };
-  ev.onerror = function(){ if (dot) dot.style.opacity = ".3"; };
-  ev.onmessage = function(e){
-    try {
-      var d = JSON.parse(e.data);
-      if (d.svc_html) html("svc-block", d.svc_html);
-      if (d.load) set("load-line", d.load);
-      if (d.mem_html) html("mem-line", d.mem_html);
-      if (d.load1 != null) set("k-load", d.load1);
-      if (d.mem_used_gb != null) set("k-ram", d.mem_used_gb);
-      if (d.mem_pct != null){ set("k-ram-pct", d.mem_pct);
-        var bar = document.getElementById("k-ram-bar"); if (bar) bar.style.width = d.mem_pct + "%"; }
-      if (d.load1 != null){ hist.push(parseFloat(d.load1)); if (hist.length > 20) hist.shift(); spark(hist); }
-      if (dot){ dot.style.opacity = ".35"; setTimeout(function(){ dot.style.opacity = "1"; }, 150); }
-    } catch(_) {}
-  };
-})();
-</script>
-"""
-
 # A short-TTL global cache so concurrent SSE streams SHARE one probe instead of
 # each forking; plus a per-session stream cap so one operator with several tabs
 # can't multiply the loops.
@@ -6191,7 +6859,7 @@ Thank you,
 <p class=small style="margin-top:.4rem">A pre-filled draft built from your own logs
 (+ the RDAP abuse contact, if found). Review, then send it yourself to the network's
 abuse contact. Nothing is sent automatically.</p>
-<textarea readonly rows=22 style="width:100%;font-family:var(--mono,monospace);
+<textarea readonly rows=22 style="width:100%;font-family:var(--font-mono);
  font-size:.82rem;padding:.7rem;margin-top:.5rem" onclick="this.select()">{e(report)}</textarea>
 <p class=small style="margin-top:.4rem">Click the text to select all, then copy.</p>
 </div>"""
@@ -6201,9 +6869,10 @@ abuse contact. Nothing is sent automatically.</p>
 @app.route("/events")
 @login_required
 def sse_events():
-    """Server-sent events for the dashboard — a small JSON payload each second
-    with just the bits that change."""
-    sid = session["csrf"]        # not the cookie: it is written again with each page
+    """Server-sent events for the dashboard: load and memory each second, the services
+    every fifth second and only if something changed."""
+    csrf, page = new_csrf(), request.args.to_dict()      # the stream runs outside of the request
+    sid = csrf                   # not the cookie: it is written again with each page
 
     def stream():
         with _SSE_SESSIONS_LOCK:
@@ -6214,29 +6883,22 @@ def sse_events():
             yield "retry: 30000\nevent: toomany\ndata: {}\n\n"
             return
         try:
-            i = 0
-            svc_html = ""
+            i, sent, have = 0, {}, page
             while True:
                 try:
                     q = _quick_metrics()
-                    mem_pct = q["mem_pct"]
-                    mem_line = (
-                        f'{human_bytes(q["mem_used"])} / {human_bytes(q["mem_total"])} '
-                        f'({mem_pct}%)<br>{_bar(mem_pct)}'
-                    )
+                    msg = {"load1": q["load1"], "mem_pct": q["mem_pct"], "mem_used_gb": f'{q["mem_used"]/1073741824:.1f}',
+                           "uptime": " ".join(q["uptime"].split()[:2])}
                     if i % 5 == 0:
                         s = gather_stats_cached()
-                        svc_html = "<br>".join(_service_row(x) for x in s["services"])
-                    payload = json.dumps({
-                        "ts": int(time.time()),
-                        "load": q["load"],
-                        "load1": q["load1"],
-                        "uptime": q["uptime"],
-                        "mem_html": mem_line,
-                        "mem_pct": mem_pct,
-                        "mem_used_gb": f'{q["mem_used"]/1073741824:.1f}',
-                        "svc_html": svc_html,
-                    })
+                        rows = service_list(s)
+                        b = s.get("battery") or {}
+                        msg.update(check=1, bad=sum(r["state"] in _BAD for r in rows), batt=html.unescape(_battery_words(b)),
+                                   temp=s.get("max_temp") or b.get("temp"), net=_net_html(s.get("net")))
+                        parts = {"alerts": _signed(_alerts_html(rows)), "path": _signed(_path_html(rows, csrf)), "svc": _states(rows)}
+                        msg.update({k: v for k, v in parts.items() if sent.get(k) != v and v["sig"] != have.get(k)})
+                        have, sent = {}, parts
+                    payload = json.dumps(msg)
                     yield f"data: {payload}\n\n"
                 except GeneratorExit:
                     return
@@ -6260,11 +6922,13 @@ def sse_events():
 
 
 # ---------- PWA assets (no auth — these must load to install) ----------
-# Full tile, with the mark inside the circle that launchers may cut out ("maskable").
+_ICON_LETTER = (BRAND.strip()[:1] or "p").upper()
 _ICON_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">'
-    '<rect width="512" height="512" fill="#0a0c12"/>'
-    f'<path transform="translate(115.15 119.2) scale(4.5)" fill="#40c8a0" fill-rule="evenodd" d="{LOGO_MARK_PATH}"/>'
+    '<rect width="512" height="512" rx="80" fill="#0a0c12"/>'
+    '<text x="256" y="340" font-family="ui-monospace,Menlo,monospace" '
+    f'font-size="280" font-weight="700" text-anchor="middle" fill="#e7e9ee">{html.escape(_ICON_LETTER)}</text>'
+    '<rect x="64" y="430" width="384" height="14" rx="4" fill="#40c8a0"/>'
     "</svg>"
 )
 
@@ -6279,6 +6943,13 @@ def pwa_icon():
 def admin_css():
     r = make_response(CSS)
     r.headers["Content-Type"] = "text/css; charset=utf-8"
+    r.headers["Cache-Control"] = "public,max-age=31536000,immutable"
+    return r
+
+@app.route("/admin.js")
+def admin_js():
+    r = make_response(PANEL_JS)
+    r.headers["Content-Type"] = "text/javascript; charset=utf-8"
     r.headers["Cache-Control"] = "public,max-age=31536000,immutable"
     return r
 

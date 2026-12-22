@@ -9,6 +9,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import socket
 import sys
 import tempfile
@@ -196,8 +197,9 @@ def test_the_dashboard_shows_a_panic_and_the_way_out(panic, mode, meaning):
 def test_what_a_panic_stopped_is_not_a_failure(panic, mode):
     panic(mode)
     text = page("/")
-    assert "open problems" not in text and "crash-looping" not in text and "dot down" not in text
-    assert "stopped by the panic" in text
+    assert "Open problems" not in text and "keeps crashing" not in text
+    assert not re.search(r'data-s="?(crash|down|bad)\b', text) and re.search(r'id="s-cloudflared" data-s="off"', text)
+    assert "Stopped by the panic" in text
     text = page("/problems")
     assert "not running" not in text and "probe failure" not in text and "endpoint probes failing" not in text
     text = page("/health")
@@ -277,7 +279,7 @@ def test_an_app_shows_up_without_a_panel_restart(env):
 def test_the_catalog_reads_env_like_the_scripts_do(env, line, on):
     env("ENABLE_APP_CATALOG=true", line)
     started("trilium")
-    row = next(r for r in page("/catalog").split("<tr>") if "ENABLE_TRILIUM" in r)
+    row = next(r for r in page("/catalog").split("<li ") if "ENABLE_TRILIUM" in r)
     assert ("pill ok" in row) is on
 
 
@@ -294,7 +296,8 @@ def test_the_catalog_names_only_what_exists(env):
     env("ENABLE_APP_CATALOG=true")
     text = page("/catalog")
     assert "restart adminweb" not in text and "panel restart" not in text
-    assert "<strong>caddy</strong> on the" in text and ">caddy</button>" in page("/")
+    assert "<strong>web server</strong> (caddy) on the" in text
+    assert 'value="restart-caddy"' in page("/") and 'aria-label="Restart Web server"' in page("/")
 
 
 def test_an_app_that_is_still_installing_is_not_a_failure(env, panel):
