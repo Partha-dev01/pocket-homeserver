@@ -66,8 +66,8 @@ in_debian() { proot-distro login debian -- bash -lc "$1"; }
 #   sha256sum navidrome_<ver>_linux_arm64.tar.gz
 # ), then re-run this script. Navidrome's data (db + cache) persists across
 # upgrades because it lives on $HOME/.pocket/navidrome.
-NAVIDROME_VER="${NAVIDROME_VER:-0.62.0}"
-NAVIDROME_SHA256="${NAVIDROME_SHA256:-842ed7f70c0dcfd85ef08427241c1327b13af9d025b43d0cedcd8c7e2c6b35b5}"
+NAVIDROME_VER="${NAVIDROME_VER:-0.65.0}"
+NAVIDROME_SHA256="${NAVIDROME_SHA256:-3f2a9348b882eff50c8317cbcf297793700e8a98a1a0d8b31473453c3db19dbb}"
 NAVIDROME_ARCH="arm64"
 NAVIDROME_TARBALL="navidrome_${NAVIDROME_VER}_linux_${NAVIDROME_ARCH}.tar.gz"
 NAVIDROME_URL="${NAVIDROME_URL:-https://github.com/navidrome/navidrome/releases/download/v${NAVIDROME_VER}/${NAVIDROME_TARBALL}}"
