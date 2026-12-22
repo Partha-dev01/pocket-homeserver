@@ -51,7 +51,7 @@ def _import_app():
 
 
 A = _import_app()
-PROBE = A._probe_http
+PROBE, PROC_ALIVE = A._probe_http, A._proc_alive
 
 
 @pytest.fixture(autouse=True)

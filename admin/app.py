@@ -1188,14 +1188,36 @@ def _probe_http(probe, timeout=5):
     return {"code": code, "latency_ms": latency, "ok": ok, "error": ""}
 
 
-def _proc_alive(pattern):
-    """Returns (alive_bool, pid_int_or_0)."""
+def _pgrep(*args):
+    p = subprocess.run(["pgrep", *args], capture_output=True, text=True, timeout=3)
+    return [int(pid) for pid in p.stdout.split()]
+
+
+def _argv(pid):
     try:
-        p = subprocess.run(["pgrep", "-f", pattern],
-                           capture_output=True, text=True, timeout=3)
-        if p.returncode == 0 and p.stdout.strip():
-            pid = int(p.stdout.strip().splitlines()[0])
-            return (True, pid)
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            return f.read().split(b"\0")
+    except OSError:
+        return []
+
+
+def _proc_alive(pattern):
+    """Returns (alive_bool, pid_int_or_0). `pgrep -f` also finds the supervisor
+    (`bash -c ... _sv NAME ...` in scripts/lib/common.sh), because its command line
+    holds the launch command. That one lives on while the app is down."""
+    try:
+        found = _pgrep("-f", pattern)
+        supervisors = [pid for pid in found if _argv(pid)[3:4] == [b"_sv"]]
+        for pid in found:
+            if pid not in supervisors:
+                return (True, pid)
+        # The app may have replaced its command line. Its supervisor runs either the
+        # app or, between two attempts, `sleep`.
+        for supervisor in supervisors:
+            for pid in _pgrep("-P", str(supervisor)):
+                argv = _argv(pid)
+                if argv and argv[0] != b"sleep" and argv[3:4] != [b"_sv"]:
+                    return (True, pid)
     except Exception:
         pass
     return (False, 0)
