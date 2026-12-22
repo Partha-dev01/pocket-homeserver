@@ -370,7 +370,7 @@ fi
 # ── Optional scheduled-backup daemon ──────────────────────────────────────────
 printf '\n'; say "── Scheduled backups (optional daemon) ────────────"
 say "A small supervised loop that wakes once a day and snapshots automatically: the"
-say "Matrix DB weekly (Sun, UTC) + the full userland on the 1st of the month (UTC),"
+say "Matrix DB every day + the full userland on the 1st of the month (UTC),"
 say "then applies retention. On-demand backups still work regardless. See docs/BACKUPS.md."
 ask_yn ENABLE_BACKUP_DAEMON "Enable the scheduled-backup daemon?" n
 BACKUP_DAEMON_HOUR="4"; BACKUP_DAEMON_HC_URL=""
@@ -532,9 +532,10 @@ ENABLE_SYNCTHING=${ENABLE_SYNCTHING}
 # ─── Productivity & security apps (optional) ────────────────────────────────
 # Wallabag/Trilium browser UIs sit behind normal Cloudflare Access. Vaultwarden +
 # Radicale use native/token auth and need a CF Access SERVICE-TOKEN exemption on
-# their hostname (not wired here). Vaultwarden's first account, Radicale's bcrypt
-# htpasswd, and Wallabag's admin are seeded from ADMIN_USER/ADMIN_PASSWORD — no
-# extra secrets here. See docs/VAULT.md, docs/DAV.md, docs/NOTES.md, docs/READLATER.md.
+# their hostname (not wired here). Radicale's bcrypt htpasswd and Wallabag's admin
+# are seeded from ADMIN_USER/ADMIN_PASSWORD — no extra secrets here. Vaultwarden's
+# first account is not seeded; docs/VAULT.md says how to create it. See also
+# docs/DAV.md, docs/NOTES.md, docs/READLATER.md.
 ENABLE_WALLABAG=${EN_WALLABAG}
 ENABLE_RADICALE=${EN_RADICALE}
 ENABLE_TRILIUM=${EN_TRILIUM}
@@ -705,7 +706,7 @@ ENABLE_OFFSITE_BACKUP=${ENABLE_OFFSITE_BACKUP}
 
 # ─── Scheduled backups (optional daemon) ────────────────────────────────────
 # When true, start-stack.sh supervises a loop that wakes once a day and snapshots
-# automatically (DB weekly Sun / DB+rootfs on the 1st, UTC), then applies retention.
+# automatically (DB daily / DB+rootfs on the 1st, UTC), then applies retention.
 ENABLE_BACKUP_DAEMON=${ENABLE_BACKUP_DAEMON}
 # Hour of day (UTC, 0-23) the daemon wakes to run any due snapshot.
 BACKUP_DAEMON_HOUR=${Q_BDHOUR}
