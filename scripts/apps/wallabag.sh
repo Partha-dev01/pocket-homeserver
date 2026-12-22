@@ -307,8 +307,7 @@ proot-distro login debian -- bash -lc "umask 077; cat > '${WB_DIR}/run-fpm.sh'" 
 #!/bin/bash
 # Runs INSIDE the Debian userland; started + kept alive by apps/wallabag.sh.
 # Serves Wallabag on ${WB_SOCK}; Caddy fronts TLS.
-mkdir -p -m 700 ${FPM_SOCK_DIR}
-exec ${WB_FPM_BIN} -R -F -y '${WB_FPM_CONF}'
+$(fpm_launch "${WB_FPM_BIN}" "${WB_FPM_CONF}")
 LAUNCH
 in_debian "chmod +x '${WB_DIR}/run-fpm.sh'" || die "failed to make ${WB_DIR}/run-fpm.sh executable"
 
@@ -374,7 +373,8 @@ ok "Wallabag vhost written + Caddyfile validates"
 
 # ── 10. Supervise php-fpm ────────────────────────────────────────────────────
 say "supervising Wallabag php-fpm (${WB_SOCK}; data on ${DB_BACKING})"
-restart_supervised wallabag -- \
+stop_fpm wallabag "${WB_FPM_CONF}"
+supervise wallabag -- \
   proot-distro login debian \
   --bind "${DB_BACKING}:${DB_MOUNT}" \
   -- bash "${WB_DIR}/run-fpm.sh"

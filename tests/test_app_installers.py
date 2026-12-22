@@ -44,9 +44,16 @@ if cmd[0] == "bash" and cmd[1].endswith(".sh"):      # a launcher that an instal
     cmd = ["bash", "-c", inside(open(cmd[1]).read())]
 os.execvp(cmd[0], cmd)
 """
+# Like the real one it leaves its process group and renames itself.
 FPM = r"""#!/usr/bin/env -S python3 -IS
 import os, re, signal, socket, sys
-conf = open(sys.argv[sys.argv.index("-y") + 1]).read()
+path = sys.argv[-1]
+if not sys.argv[0].startswith("-"):
+    code = open(sys.argv[0]).read()
+    title = "php-fpm: master process (%s)" % path.replace(os.environ["FAKE_ROOT"], "")
+    os.execv(sys.executable, [title, "-c", code.replace("sys.argv[0]", "'-'"), path])
+os.setsid()
+conf = open(path).read()
 get = lambda k: (re.search(r"^%s = (.*)$" % re.escape(k), conf, re.M) or [None, None])[1]
 where = get("listen")
 if where.startswith("/"):
@@ -69,6 +76,24 @@ print("ok")
 """
 
 
+# The installers look for php-fpm by name; keep them off the php-fpm of other tests.
+PGREP = r"""#!/usr/bin/env -S python3 -IS
+import os, re, signal, sys
+a = sys.argv[1:]
+if "-g" in a: os.execv("/usr/bin/pgrep", ["pgrep", *a])
+found = 1
+for pid in filter(str.isdigit, os.listdir("/proc")):
+    try:
+        cmd = open(f"/proc/{pid}/cmdline").read().replace("\0", " ")
+        mine = f"FAKE_ROOT={os.environ['FAKE_ROOT']}\0" in open(f"/proc/{pid}/environ").read()
+    except OSError: continue
+    if mine and int(pid) != os.getpid() and re.search(a[-1], cmd):
+        found = 0
+        if sys.argv[0].endswith("pkill"): os.kill(int(pid), getattr(signal, "SIG" + a[0][1:]))
+sys.exit(found)
+"""
+
+
 class Phone:
     def __init__(self, tmp):
         self.home, self.root, self.data = tmp / "home", tmp / "u", tmp / "data"
@@ -77,7 +102,8 @@ class Phone:
                   self.data / "binaries", self.state, tmp / "bin", self.repo / "config"):
             d.mkdir(parents=True)
         subprocess.run(["cp", "-r", str(REPO_ROOT / "scripts"), str(self.repo / "scripts")], check=True)
-        for name, text in {"proot-distro": PROOT, "php-fpm8.4": FPM, "php": PHP, "caddy": "#!/bin/sh\n"}.items():
+        for name, text in {"proot-distro": PROOT, "php-fpm8.4": FPM, "php": PHP, "caddy": "#!/bin/sh\n",
+                           "pgrep": PGREP, "pkill": PGREP}.items():
             (tmp / "bin" / name).write_text(text)
             (tmp / "bin" / name).chmod(0o755)
         self._preinstalled()
@@ -145,6 +171,7 @@ class Phone:
 def phone(tmp_path):
     p = Phone(tmp_path)
     yield p
+    subprocess.run([str(tmp_path / "bin/pkill"), "-KILL", "-f", "^php-fpm: "], env=p.env)
     for f in p.state.glob("*.pid"):
         try:
             os.killpg(int(f.read_text()), signal.SIGKILL)
@@ -157,34 +184,61 @@ def app(request):
     return APPS[request.param]
 
 
-def test_php_is_only_reachable_by_the_termux_user(phone, app):
-    script, service, vhost, name = app
-    phone.install(script)
-    sock = phone.root / f"run/pocket/{name}.sock"
-    assert stat.S_ISSOCK(sock.stat().st_mode) and stat.S_IMODE(sock.stat().st_mode) == 0o600
-    assert stat.S_IMODE(sock.parent.stat().st_mode) == 0o700
-    s = socket.socket(socket.AF_UNIX)
-    s.connect(str(sock))
-    s.close()
-    dial = re.findall(r"^\s*php_fastcgi (\S+)", phone.vhost(vhost), re.M)
-    assert dial == [f"unix//run/pocket/{name}.sock"]
-    assert not (phone.state / "caddy.pid").exists()      # start-stack.sh starts it, after the last app
-
-
 def test_the_socket_path_fits_behind_the_rootfs_path(app):
     termux = "/data/data/com.termux/files/usr/var/lib/proot-distro/containers/debian/rootfs"
     assert len(f"{termux}/run/pocket/{app[3]}.sock") < 108
 
 
-def test_a_rerun_on_a_running_stack_goes_live(phone, app):
-    script, service, _, _ = app
-    caddy = phone.start_caddy()
-    phone.bash(f'supervise {service} -- sleep 300')      # stands for the version from before
-    before = phone.pid(service)
+def free_port():
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        return s.getsockname()[1]
+
+
+def answers(port):
+    with socket.socket() as s:
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def wait_until(check):
+    for _ in range(200):
+        if check():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_upgrading_a_running_v110_takes_php_off_the_network(phone, app):
+    """One run per app, because an installer takes seconds: the old port is closed, only the
+    Termux user can open the socket, Caddy uses it, and no secret was on a command line."""
+    script, service, vhost, name = app
+    caddy, port = phone.start_caddy(), free_port()
+    d = phone.root / "opt" / name
+    (d / "php-fpm.conf").write_text(f"listen = 127.0.0.1:{port}\n")
+    (d / "run-fpm.sh").write_text(f"#!/bin/bash\nexec php-fpm8.4 -R -F -y '/opt/{name}/php-fpm.conf'\n")
+    phone.bash(f"supervise {service} -- proot-distro login debian -- bash {d}/run-fpm.sh")
+    assert wait_until(lambda: answers(port))
     phone.install(script)
-    assert phone.pid(service) != before
+    assert not answers(port)
+    sock = phone.root / f"run/pocket/{name}.sock"
+    assert stat.S_ISSOCK(sock.stat().st_mode) and stat.S_IMODE(sock.stat().st_mode) == 0o600
+    assert stat.S_IMODE(sock.parent.stat().st_mode) == 0o700
+    assert re.findall(r"^\s*php_fastcgi (\S+)", phone.vhost(vhost), re.M) == [f"unix//run/pocket/{name}.sock"]
     assert phone.pid("caddy") != caddy
-    assert "sleep" not in (phone.state / f"{service}.cmd").read_text()
+    for secret in phone.home.glob(".pocket/*/.pocket-secret"):
+        assert secret.read_text() not in phone.argv()
+
+
+def test_a_fresh_install_and_a_stop(phone):
+    env = Path(phone.env["POCKET_ENV"])
+    env.write_text(env.read_text().replace("pw-of-the-admin", '"it\'s \\$5"'))
+    phone.install("apps/freshrss.sh")
+    assert ["--password", "it's $5"] == phone.php_args("cli/create-user.php")[2:4]
+    assert "it's" not in phone.argv() and "it\\'s" not in phone.argv()
+    assert not (phone.state / "caddy.pid").exists()      # start-stack.sh starts it, after the last app
+    running = lambda: phone.bash("pgrep -f '^php-fpm: master'").returncode == 0  # noqa: E731
+    assert running()
+    phone.bash("unsupervise freshrss")
+    assert wait_until(lambda: not running())
 
 
 # ── vault: whose address the login limit counts ──────────────────────────────
@@ -200,11 +254,6 @@ class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 http.server.ThreadingHTTPServer(("127.0.0.1", int(os.environ["VAULTWARDEN_PORT"])), H).serve_forever()
 """
-
-
-def free_port():
-    with socket.create_server(("127.0.0.1", 0)) as s:
-        return s.getsockname()[1]
 
 
 @pytest.fixture
@@ -284,19 +333,6 @@ def test_mail_rerun_restarts_maddy_and_hides_passwords(phone):
     assert not [pw for pw in made.values() if pw in phone.argv()]
     conf = (phone.root / "opt/maddy/maddy.conf").read_text()
     assert 'entry "ingest@mail.my.example.org" "*"' in conf and not re.search(r"^[^#]*__\w+__", conf, re.M)
-
-
-def test_wallabag_app_secret_is_not_on_a_command_line(phone):
-    phone.install("apps/wallabag.sh")
-    assert (phone.home / ".pocket/wallabag/.pocket-secret").read_text() not in phone.argv()
-
-
-def test_freshrss_takes_any_admin_password(phone):
-    env = Path(phone.env["POCKET_ENV"])
-    env.write_text(env.read_text().replace("pw-of-the-admin", '"it\'s \\$5"'))
-    phone.install("apps/freshrss.sh")
-    assert ["--password", "it's $5"] == phone.php_args("cli/create-user.php")[2:4]
-    assert "it's" not in phone.argv() and "it\\'s" not in phone.argv()
 
 
 PLUGIN = r"""<?php

@@ -45,7 +45,6 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
-. "${POCKET_ROOT}/scripts/lib/edge.sh"
 
 load_env
 
@@ -343,7 +342,8 @@ ok "wrote the drain launcher"
 # ── 7. Supervise Maddy (in-proot) + the drain (native) ───────────────────────
 # The shared supervisor (respawn loop + identity-checked pidfile) runs the Maddy
 # launcher inside the userland with the state dir bind-mounted in.
-restart_supervised maddy -- \
+unsupervise maddy
+supervise maddy -- \
   proot-distro login debian \
   --bind "${MADDY_STATE_HOST}:${MADDY_STATE_USERLAND}" \
   -- bash "${MADDY_DIR}/run-maddy.sh"
@@ -352,7 +352,8 @@ restart_supervised maddy -- \
 # inside proot). The launcher was written + chmod 700 just above; the guard is a
 # belt-and-suspenders against a failed write.
 if [ -x "${DRAIN_LAUNCHER}" ]; then
-  restart_supervised mail-drain -- bash "${DRAIN_LAUNCHER}"
+  unsupervise mail-drain
+  supervise mail-drain -- bash "${DRAIN_LAUNCHER}"
 else
   warn "drain launcher missing/not executable (${DRAIN_LAUNCHER}) — mail-drain NOT supervised; re-run this step"
 fi

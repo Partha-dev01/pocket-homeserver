@@ -415,14 +415,14 @@ proot-distro login debian -- bash -lc "umask 077; cat > '${SM_WEBROOT}/run-fpm.s
 #!/bin/bash
 # Runs INSIDE the Debian userland; started + kept alive by steps/86-install-webmail.sh.
 # Serves SnappyMail on ${SM_SOCK}; Caddy fronts the public TLS edge.
-mkdir -p -m 700 ${FPM_SOCK_DIR}
-exec ${SM_FPM_BIN} -R -F -y '${SM_FPM_CONF}'
+$(fpm_launch "${SM_FPM_BIN}" "${SM_FPM_CONF}")
 LAUNCH
 in_debian "chmod +x '${SM_WEBROOT}/run-fpm.sh'" || die "failed to make ${SM_WEBROOT}/run-fpm.sh executable"
 
 # Supervise php-fpm with the large-volume data dir bind-mounted in (so the
 # SnappyMail data folder lands on ${DATA_DIR}).
-restart_supervised snappymail-fpm -- \
+stop_fpm snappymail-fpm "${SM_FPM_CONF}"
+supervise snappymail-fpm -- \
   proot-distro login debian \
   --bind "${SM_DATA_HOST}:${SM_DATA_USERLAND}" \
   -- bash "${SM_WEBROOT}/run-fpm.sh"

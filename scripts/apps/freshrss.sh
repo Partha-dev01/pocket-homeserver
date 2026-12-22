@@ -277,8 +277,7 @@ proot-distro login debian -- bash -lc "umask 077; cat > '${FR_DIR}/run-fpm.sh'" 
 #!/bin/bash
 # Runs INSIDE the Debian userland; started + kept alive by apps/freshrss.sh.
 # Serves FreshRSS on ${FR_SOCK}; Caddy fronts the public TLS edge.
-mkdir -p -m 700 ${FPM_SOCK_DIR}
-exec ${FR_FPM_BIN} -R -F -y '${FR_FPM_CONF}'
+$(fpm_launch "${FR_FPM_BIN}" "${FR_FPM_CONF}")
 LAUNCH
 in_debian "chmod +x '${FR_DIR}/run-fpm.sh'" || die "failed to make ${FR_DIR}/run-fpm.sh executable"
 
@@ -367,12 +366,14 @@ ok "Caddyfile still valid with the freshrss vhost added"
 # The shared supervisor (respawn loop + identity-checked pidfile) runs each
 # launcher inside the userland with the large-volume data dir bind-mounted in so
 # the SQLite DB + feed cache land on ${DATA_DIR}.
-restart_supervised freshrss -- \
+stop_fpm freshrss "${FR_FPM_CONF}"
+supervise freshrss -- \
   proot-distro login debian \
   --bind "${FR_DATA_HOST}:${FR_DATA_USERLAND}" \
   -- bash "${FR_DIR}/run-fpm.sh"
 
-restart_supervised freshrss-refresh -- \
+unsupervise freshrss-refresh
+supervise freshrss-refresh -- \
   proot-distro login debian \
   --bind "${FR_DATA_HOST}:${FR_DATA_USERLAND}" \
   -- bash "${FR_DIR}/run-refresh.sh"
