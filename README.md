@@ -83,8 +83,8 @@ You drive the whole thing from **one interactive menu**:
 - **Resumable installs** — every step is recorded, so re-runs are fast and an
   interrupted install picks up where it left off.
 - **Pinned + updatable** — every component version lives in one manifest
-  (`config/versions.env`); `pocket update` snapshots, bumps, verifies healthy, and
-  **auto-rolls-back** on failure. A read-only `doctor` preflight and four CI gates
+  (`config/versions.env`); `scripts/ops/update.sh` snapshots, bumps, checks that the new
+  version runs, and **rolls back** if not. A read-only `doctor` preflight and four CI gates
   (shellcheck / py_compile / leak-scan / `install --check`) guard every change.
   ([docs/UPDATING.md](docs/UPDATING.md))
 - **Survives reboots and crashes** — a per-service supervisor respawns crashed

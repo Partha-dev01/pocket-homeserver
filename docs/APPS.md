@@ -112,7 +112,7 @@ backend.
 - ⚠ **First run is very slow** — two `npm install`s plus a Next.js and a Nest
   build on a phone can take 15–40+ minutes. It is the heaviest step in the whole
   stack; the build caps the V8 heap so it can't OOM-kill the live stack. Re-runs
-  skip the build.
+  skip the build unless the pinned version changed.
 - ⚠ **Loopback-bind hardening:** upstream's backend defaults to `0.0.0.0` (all
   interfaces, i.e. LAN-exposed). The installer patches it to bind loopback,
   fail-closed — keep that patch on upgrades.
@@ -203,10 +203,10 @@ the userland behind the core Caddy.
     Caddy still sends other traffic through it. Take that route out first: the
     `forward_auth` block of the app, the filter routes
     ([FILTERS.md](FILTERS.md)), or the forms of [Pocket Pages](SITES.md).
-- **Upgrade:** bump the app's pinned version **and** its `sha256` in its installer
-  (never invent a hash — see [SECURITY.md](SECURITY.md)), **back up its
-  `${DATA_DIR}/<app>` data first**, then re-run the installer. Data persists on
-  the large volume across the upgrade.
+- **Upgrade:** `scripts/ops/update.sh <app> --to <version> --sha256 <hash> --confirm`
+  (never invent a hash — see [SECURITY.md](SECURITY.md)). It backs up the app's
+  data, installs the new version and goes back if that one does not run. See
+  [UPDATING.md](UPDATING.md).
 
 ## See also
 

@@ -29,28 +29,43 @@ scripts/ops/update.sh memos --to 0.30.0 --sha256 <hash> --confirm
 
 On `--confirm` it:
 
-1. backs up `config/versions.env` (to `…​.bak-<UTC>`),
-2. **(Matrix only)** snapshots the database first,
-3. writes the new pin,
-4. re-runs the component's install step — `fetch_verified` re-downloads and
-   verifies the new artifact **fail-closed** (a wrong `--sha256` aborts here),
-5. restarts the service and watches it for ~75 s,
-6. **rolls back automatically** (restores the old pin, reinstalls, restarts) if
-   the service crash-loops (goes `DEGRADED`).
+1. refuses to start if the app is off, a panic is active, or your `.env` pins the
+   same component (a pin there wins, so the new one would never be used),
+2. snapshots the Matrix database, or the app's own data if it has any,
+3. writes the new pin (the old `config/versions.env` is kept as `….bak-<UTC>`),
+4. re-runs the component's install step. `fetch_verified` checks the download
+   **fail-closed**, so a wrong `--sha256` stops here,
+5. asks the component for its version and fails if that is still the old one,
+6. restarts its services and watches them until each has run for 60 s without a
+   crash, or keeps crashing (`DEGRADED`). A crash loop can take a few minutes to
+   show.
+
+If a step fails, it puts the old pin and version back, checks that this one runs,
+and exits with an error that says how it ended. IT-Tools, Kavita and SnappyMail
+can't report their version; for them step 5 prints a note instead.
+
+> **v1.1.0 and older:** the tool reinstalled the version you already had and still
+> said "updated". If you used it before, compare `--list` with what the app itself
+> shows, and run the update again.
 
 ### Getting the new `sha256`
 
 Download the release artifact for **arm64 / aarch64** and run `sha256sum` on it,
-or copy it from the project's published checksums. Source/tag builds (Gatus,
-Pingvin, Linkding, SearXNG) have no `sha256` — they pin a git tag/ref, so omit
-`--sha256`.
+or copy it from the project's published checksums. Gatus, Pingvin, Linkding,
+SearXNG and Radicale have no `sha256` — they pin a git tag or a PyPI version, so
+omit `--sha256`. SearXNG has no releases: `--to master` fetches the newest commit,
+`--to <full commit SHA>` a fixed one.
+
+Vaultwarden has four pins that belong together; see [VAULT.md](VAULT.md).
 
 ## Tiers (how a rollback behaves)
 
 | Tier | Components | Rollback behaviour |
 |---|---|---|
-| binary / source | cloudflared, maddy, gatus, … | reinstalls the previous version + restarts |
-| app | memos, vikunja, freshrss, linkding, pingvin, snappymail | same — but these have on-disk data, so back it up (`scripts/ops/backup-all.sh`) before a major bump |
+| binary | cloudflared, maddy, dufs, tailscale | reinstalls the previous version + restarts |
+| app | memos, vikunja, freshrss, forgejo, adguard, … | same. The app's data is **snapshotted first**; if the old version can't read it any more, use `scripts/ops/restore-app.sh`. SnappyMail's data is only in the full backup (`scripts/ops/backup-all.sh`) |
+| source | pingvin, searxng | the new version is built while the old one keeps running, which needs room for a second copy. A rollback puts the old build back, with its database, in seconds |
+| source | linkding, gatus | rebuilt in place, and rebuilt again on a rollback |
 | static | element, it-tools | files re-deployed; no service to restart |
 | schema | Matrix (continuwuity) | the DB is **snapshotted first**. A downgrade after a schema migration is **not** auto-reversible — if the older build can't open the database, restore the snapshot with `scripts/ops/restore.sh` |
 
