@@ -131,9 +131,8 @@ sync_vhosts() {
 command -v termux-wake-lock >/dev/null 2>&1 && { termux-wake-lock 2>/dev/null || true; }
 
 # ── Launch commands (each runs inside the userland) ──────────────────────────
-# Matrix: bind the large-volume media dir into the userland so uploads land on
-# ${DATA_DIR} (the in-userland DB stays small). CONDUIT_CONFIG points at the
-# deployed conduwuit.toml.
+# Matrix: CONDUIT_CONFIG points at the deployed conduwuit.toml. The server doesn't use
+# the bound folder: it keeps uploads in /var/lib/conduwuit/db/media, in the userland.
 matrix_cmd=(
   proot-distro login debian
   --bind "${DATA_DIR}/media:/var/lib/conduwuit/media"

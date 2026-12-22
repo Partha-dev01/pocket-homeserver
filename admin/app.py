@@ -2436,7 +2436,7 @@ _BOT_SEND_ALLOWLIST = {
     "status",        # ops/status.sh output (read-only)
     "users",         # list users sharing a room with the operator (read-only)
     "private-list",  # list hidden users (read-only)
-    "invite-token",  # reveal current registration token (operator-only room; audited)
+    "invite-token",  # make one invite (operator-only room; audited)
     "whoami",        # bot identity (read-only)
     "help",          # command list (read-only)
 }
@@ -4688,7 +4688,7 @@ Generated passwords appear in that room's history — treat it as sensitive (doc
 {_form("suspend", "suspend (read-only)", "localpart or @user:server", "user")}
 {_form("unsuspend", "unsuspend", "localpart or @user:server", "user")}</div>
 <div class=box><h3>invite tokens</h3>{_form("invite", "mint tokens", "count (1–99)", "count")}
-<p class=small>Single-use, self-expiring registration tokens to hand out.</p></div>
+<p class=small>Each lets one person make one chat account, once. Closing registration cancels unused ones.</p></div>
 <div class=box><h3>deactivate (irreversible)</h3>
 {_form("deactivate", "deactivate", "localpart or @user:server", "user", danger=True, confirm=True)}
 <p class=small>Closes the account; retype the exact id to confirm.</p></div>
@@ -4748,7 +4748,7 @@ def users_op():
 <div class=box>
 <h2>{icon} {e(op)} {e(val)} → exit={rc}</h2>
 <pre>{e(out)}</pre>
-<p class=small>If a password was generated it is shown above (and in the admin room history).</p>
+<p class=small>Generated passwords and invites are shown above and in the admin room history.</p>
 <a href="/users">← users</a>
 </div>"""
     return render(f"user {op} — {BRAND} admin", body)

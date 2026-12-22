@@ -10,8 +10,8 @@ actions:
     bot never passes user input to a shell: each command maps to a FIXED argv,
     invoked with subprocess (no shell=True). stdout+stderr is posted back as a
     code block, truncated.
-  * a few in-process Matrix queries (list users sharing a room with the
-    operator, current registration token) over the loopback client-server API.
+  * an in-process Matrix query (list users sharing a room with the operator) over
+    the loopback client-server API.
   * the user-directory PRIVATE list (private-users.txt): list / add / remove
     MXIDs that should be hidden from directory search. Edited in-process — never
     via a shell — and each MXID is validated against a strict regex first.
@@ -105,6 +105,7 @@ COMMANDS = {
     "full-backup":    (["backup-all.sh"],                   900),
     "rotate-backups": (["rotate-backups.sh"],               60),
     "restart-stack":  (["../start-stack.sh", "--restart"],  180),
+    "invite-token":   (["user-invite.sh"],                  120),
 }
 
 # Commands worth recording in the audit trail (anything that mutates user state,
@@ -141,8 +142,6 @@ def handle(event):
         reply(help_text())
     elif cmd == "whoami":
         reply(f"I am the pocket-homeserver admin bot. Listening in room `{ADMIN_ROOM}`.")
-    elif cmd == "invite-token":
-        reply(cmd_invite_token())
     elif cmd == "users":
         out = cmd_users()
         if len(out) > 16384:
@@ -372,7 +371,6 @@ def help_text():
     for k in sorted(COMMANDS):
         lines.append(f"  !{k}")
     lines.extend([
-        "  !invite-token          — current registration token",
         "  !whoami                — bot identity",
         "  !users                 — users sharing rooms with the operator",
         "  !private-list          — list private (hidden-from-search) users",
@@ -385,22 +383,6 @@ def help_text():
 
 # ---- MXID validator (strict, to prevent file-injection via an argument) ------
 MXID_RE = re.compile(r"^@[A-Za-z0-9._=\-/]{1,64}:[A-Za-z0-9.\-]{1,255}$")
-
-
-# ---- registration token ------------------------------------------------------
-def cmd_invite_token():
-    """Reveal the current registration token from the 0600 secrets file
-    (${DATA_DIR}/secrets/registration-token.txt — the same file
-    ops/rotate-registration-token.sh writes). Only the operator can reach this
-    (handle()'s gate) and it is audited; the value is shown only in the private
-    admin-ops room."""
-    if not SECRETS_DIR:
-        return "⚠ DATA_DIR not set — can't locate the registration token file"
-    try:
-        with open(os.path.join(SECRETS_DIR, "registration-token.txt")) as f:
-            return f"**registration token** → `{f.read().strip()}`"
-    except Exception as e:
-        return f"⚠ couldn't read the registration token ({e})"
 
 
 # ---- private-user management (in-process, no shell) --------------------------

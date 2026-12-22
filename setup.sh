@@ -496,13 +496,12 @@ AUTHGW_BRAND=\${DOMAIN}
 ENABLE_ADMINBOT=${ENABLE_ADMINBOT}
 
 # ─── Matrix bootstrap (optional, idempotent; off by default) ────────────────
-# Runs AFTER the stack is up; needs registration opened first. See docs/BOOTSTRAP.md.
+# Runs AFTER the stack is up. See docs/BOOTSTRAP.md.
 ENABLE_BOOTSTRAP=${ENABLE_BOOTSTRAP}
 ADMIN_MATRIX_USER=${Q_MXADM}
 BOOTSTRAP_AVATARS=${BOOTSTRAP_AVATARS}
 # Matrix user management in the admin panel (drives the admin command room).
 ENABLE_USER_ADMIN=${ENABLE_USER_ADMIN}
-INVITE_TOKEN_DAYS=7
 MATRIX_SPACE_ALIAS=hub
 MATRIX_SPACE_NAME="Community Hub"
 MATRIX_SPACE_TOPIC="The landing space for community chat."

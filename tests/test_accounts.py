@@ -3,9 +3,11 @@
 The real scripts run against fake_homeserver.py, which answers like the real server.
 """
 import hashlib
+import importlib.util
 import json
 import os
 import pty
+import shutil
 import socket
 import subprocess
 import time
@@ -34,6 +36,7 @@ class Phone(Userland):
         self.env.update(MATRIX_HS_API=f"http://127.0.0.1:{port}", REGISTRATION_WAIT_SECS="8", POCKET_RESPAWN_MIN="1",
                         FAKE_SERVICE=f'case "$FAKE_CMD" in *conduwuit*) exec python3 "{REPO_ROOT}/tests/fake_homeserver.py" '
                                      f'"{self.toml}" {port} "{self.db}" ;; esac; exec sleep 300')
+        shutil.copy(REPO_ROOT / "pocket.sh", self.repo)
         self.ok("steps/40-install-matrix.sh")
 
     def start(self):
@@ -222,6 +225,35 @@ def test_a_server_that_missed_the_new_config_is_told_again(phone):
     phone.lib('. "$POCKET_ROOT/scripts/lib/registration.sh"; set_registration invites')
     token, = phone.invite()
     assert phone.register("bob", token)[0] == 200
+
+
+def test_the_menu_and_the_admin_bot_make_invites(phone, monkeypatch):
+    p = subprocess.run(["bash", str(phone.repo / "pocket.sh")], env=phone.env, input="12\n2\n\nb\nq\n", capture_output=True, text=True, timeout=60)
+    assert p.returncode == 0, p.stderr
+    first = phone.invites.read_text().split()[0]
+    assert first in p.stdout and phone.register("bob", first)[0] == 200
+
+    for name, value in {**phone.env, "BOT_TOKEN": "t", "ADMIN_ROOM": "!ops", "ADMIN_MXID": "@op:example.org",
+                        "POCKET_ROOT": str(phone.repo), "DATA_DIR": str(phone.data)}.items():
+        monkeypatch.setenv(name, value)
+    spec = importlib.util.spec_from_file_location("bot_under_test", phone.repo / "scripts/adminbot/bot.py")
+    bot = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bot)
+    said = []
+    monkeypatch.setattr(bot, "send", lambda text, html=None: said.append(text))
+    bot.handle({"sender": "@eve:example.org", "content": {"body": "!invite-token"}})
+    assert said == []
+    bot.handle({"sender": "@op:example.org", "content": {"body": "!invite-token"}})
+    second = phone.invites.read_text().splitlines()[1].split()[0]
+    assert second in said[-1] and phone.register("carol", second)[0] == 200
+
+
+def test_an_update_of_the_template_reaches_the_server(phone):
+    rendered = phone.repo / "config/rendered/conduwuit.toml"
+    rendered.write_text('[global]\nserver_name = "example.org"\nallow_registration = false\n')
+    os.utime(rendered, (1, 1))
+    phone.ok("steps/40-install-matrix.sh")
+    assert '[global.oauth]\ncompatibility_mode = "disabled"' in phone.toml.read_text()
 
 
 def test_a_failed_command_is_not_a_success(phone):

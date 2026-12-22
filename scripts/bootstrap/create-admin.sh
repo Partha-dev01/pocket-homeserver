@@ -100,8 +100,8 @@ else
   fi
   [ -n "${password}" ] || die "no password for @${name}:${SERVER_NAME}. Run this in a terminal, it asks for it: bash scripts/bootstrap/create-admin.sh"
 fi
-printf '%s' "${name}" | grep -Eq '^[a-z0-9][a-z0-9._=-]{0,63}$' \
-  || die "invalid name '${name}' — allowed: a-z 0-9 . _ = -  (1–64 characters, lowercase)"
+printf '%s' "${name}" | grep -Eq '^[a-z0-9._=/+-]{1,64}$' \
+  || die "invalid name '${name}' — allowed: a-z 0-9 . _ = - / +  (1–64 characters, lowercase)"
 if [ -z "${password}" ]; then
   password="$(openssl rand -hex 16)"
   keep="${password}"

@@ -164,7 +164,7 @@ def test_the_rest_of_the_config_survives(box):
     open_registration(box)
     box.run("ops/close-registration.sh")
     assert [line for line in box.toml.read_text().splitlines() if "registration" not in line] == before
-    assert box.toml.read_text().index("allow_registration") < box.toml.read_text().index("[global.media]")
+    assert box.toml.read_text().index("allow_registration") < box.toml.read_text().index("[global.oauth]")
 
 
 def test_the_terminal_menu_can_close_it(box):

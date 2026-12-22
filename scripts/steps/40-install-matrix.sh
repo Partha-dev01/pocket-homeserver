@@ -8,14 +8,13 @@
 #     as a fail-closed supply-chain check) into ${DATA_DIR}/binaries,
 #   - copies an existing database (ops/backup-db.sh) before changing its server,
 #   - installs it into the userland at /opt/conduwuit/conduwuit,
-#   - creates /var/lib/conduwuit/{db,media} in the userland and bind-mounts the
-#     media dir onto the large volume (${DATA_DIR}/media),
+#   - creates /var/lib/conduwuit/db in the userland, for database and uploaded files,
 #   - ensures the rendered conduwuit.toml exists (runs render-config.sh if missing)
 #     and deploys it into the userland at /etc/conduwuit/conduwuit.toml.
 #
 # Registration is closed on a new install. A re-run keeps it as it is: only
-# ops/rotate-registration-token.sh opens it and only ops/close-registration.sh
-# closes it.
+# ops/user-invite.sh and ops/rotate-registration-token.sh change that, and
+# ops/close-registration.sh closes it.
 #
 # Generalized from a working deployment; review before running on a fresh phone.
 
@@ -86,21 +85,20 @@ proot-distro login debian -- bash -lc 'cat > /opt/conduwuit/conduwuit.new && chm
 ver="$(userland_version '/opt/conduwuit/conduwuit --version')" || die "continuwuity does not run inside the userland — see the line above"
 ok "continuwuity: ${ver}"
 
-# ── 4. Create the data dirs + bind media onto the large volume ───────────────
-# The DB lives inside the userland (small, RocksDB). Media can be large, so it
-# lives on ${DATA_DIR} and is bind-mounted into the userland at runtime by the
-# start step (proot-distro login --bind ${DATA_DIR}/media:/var/lib/conduwuit/media).
-# We create both the in-userland mountpoint AND the backing dir on the volume.
-say "creating conduwuit data dirs (db in userland, media on the large volume)"
+# ── 4. Create the data dirs ──────────────────────────────────────────────────
+# Database and uploaded files are both in the userland, in db/ and db/media: this
+# server has no setting for the media folder. start-stack.sh still binds
+# ${DATA_DIR}/media, so both ends of that must exist, but nothing is written there.
+say "creating the server's data folders in the userland"
 in_debian 'mkdir -p /var/lib/conduwuit/db /var/lib/conduwuit/media' \
   || die "failed to create /var/lib/conduwuit/{db,media} in the userland"
 mkdir -p "${DATA_DIR}/media" || die "cannot create ${DATA_DIR}/media on the data volume"
-ok "media backing dir ready: ${DATA_DIR}/media (bind-mounted at start time)"
 
 # ── 5. Ensure + deploy the rendered conduwuit.toml ───────────────────────────
 RENDERED="${POCKET_ROOT}/config/rendered/conduwuit.toml"
-if [ ! -f "${RENDERED}" ]; then
-  say "rendered conduwuit.toml missing — running render-config.sh"
+# Also after an update that changed the template, if only this step is run again.
+if [ ! -f "${RENDERED}" ] || [ "${POCKET_ROOT}/config/conduwuit.toml.tmpl" -nt "${RENDERED}" ]; then
+  say "rendering conduwuit.toml"
   bash "${POCKET_ROOT}/scripts/render-config.sh" || die "render-config.sh failed"
 fi
 [ -f "${RENDERED}" ] || die "rendered conduwuit.toml still missing at ${RENDERED}"

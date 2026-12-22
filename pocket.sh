@@ -194,6 +194,26 @@ rotate_menu() {
   done
 }
 
+accounts_menu() {
+  load_cfg
+  while :; do
+    screen; banner
+    printf '  Chat accounts\n\n'
+    printf '   1) Make the first account        (the administrator; or connect an existing one)\n'
+    printf '   2) Invite one person             (works once)\n'
+    printf '   3) Close registration            (cancels unused invites; brief chat restart)\n'
+    printf '    b) back\n\n'
+    local c=""; read -r -p "  Choose: " c || c=""
+    case "$c" in
+      b|B|"") return ;;
+      1) run_action bash "$POCKET_ROOT/scripts/bootstrap/create-admin.sh" ;;
+      2) run_action bash "$POCKET_ROOT/scripts/ops/user-invite.sh" ;;
+      3) run_action bash "$POCKET_ROOT/scripts/ops/close-registration.sh" ;;
+      *) warn "not a valid choice: $c"; pause ;;
+    esac
+  done
+}
+
 logs_menu() {
   load_cfg
   local logs=() f
@@ -274,6 +294,7 @@ main_menu() {
     printf '   9) Rotate credentials\n'
     printf '  10) Update components            (versions + safe rollback)\n'
     printf '  11) Doctor / diagnostics         (read-only health + preflight)\n'
+    printf '  12) Chat accounts                (the first one, invites)\n'
     printf '    q) quit\n\n'
     local c=""; read -r -p "  Choose: " c || c=""
     case "$c" in
@@ -289,6 +310,7 @@ main_menu() {
       9) rotate_menu ;;
       10) update_menu ;;
       11) run_action bash "$POCKET_ROOT/scripts/ops/doctor.sh" ;;
+      12) accounts_menu ;;
       q|Q|"") clear 2>/dev/null || true; exit 0 ;;
       *) warn "not a valid choice: $c"; pause ;;
     esac

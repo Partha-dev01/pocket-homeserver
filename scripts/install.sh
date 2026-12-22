@@ -201,17 +201,20 @@ done
 run_step "start" "start-stack.sh"
 
 # Optional Matrix bootstrap — runs AFTER the stack is up, because it needs the
-# homeserver reachable AND registration opened (scripts/ops/rotate-registration-token.sh).
-# Deliberately NOT a core_step: it self-gates on ENABLE_BOOTSTRAP, is idempotent,
-# and is fail-soft here so an unprepared run (e.g. registration still closed) just
-# warns instead of aborting the install. See docs/BOOTSTRAP.md.
+# homeserver reachable. Deliberately NOT a core_step: it self-gates on
+# ENABLE_BOOTSTRAP, is idempotent, and is fail-soft here, so that a server that is
+# still starting just warns instead of aborting the install. See docs/BOOTSTRAP.md.
 if [ "$CHECK" -eq 0 ] && [ "${ENABLE_BOOTSTRAP:-false}" = "true" ] && [ -f "$HERE/steps/79-install-bootstrap.sh" ]; then
   say "=== bootstrap (optional) ==="
   bash "$HERE/steps/79-install-bootstrap.sh" \
-    || warn "Matrix bootstrap did not complete — the rest of the stack is up. Open registration (scripts/ops/rotate-registration-token.sh) then re-run, or run scripts/steps/79-install-bootstrap.sh by hand. See docs/BOOTSTRAP.md."
+    || warn "Matrix bootstrap did not complete — the rest of the stack is up. Try again with: bash scripts/steps/79-install-bootstrap.sh"
 fi
 
 ok "install plan complete (check=$CHECK force=$FORCE)"
+if [ "$CHECK" -eq 0 ] && [ ! -s "${DATA_DIR}/secrets/admin-credentials.env" ]; then
+  say "NEXT: your chat account, the administrator's: bash scripts/bootstrap/create-admin.sh"
+  say "      (If you have one already, the same command connects it, for invites and the Users page.)"
+fi
 # A re-run leaves registration as you set it, so say so while it is open.
 if [ "$CHECK" -eq 0 ] && [ "$(registration_state 2>/dev/null || true)" = "open" ]; then
   warn "Matrix registration is OPEN: anyone who has the token can create an account."

@@ -2,8 +2,8 @@
 #
 # ops/backup-db.sh — snapshot the Matrix homeserver database (conduwuit RocksDB).
 #
-# The DB lives INSIDE the Debian userland at /var/lib/conduwuit/db (media is on
-# the large volume and is NOT included here — back media up with the volume). For
+# The DB lives INSIDE the Debian userland at /var/lib/conduwuit/db. Files that people
+# uploaded are in db/media, so they are included and the archive grows with them. For
 # a consistent RocksDB snapshot we briefly STOP the homeserver (~tens of seconds
 # of chat downtime), tar+zstd the db/ directory, then bring it back.
 #

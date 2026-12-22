@@ -46,7 +46,10 @@ allow_incoming_presence = false
 allow_public_room_directory_over_federation = false
 allow_public_room_directory_without_auth    = false
 
-[global.media]
-# Media path is bind-mounted onto the large volume (${DATA_DIR}) at runtime.
-path             = "/var/lib/conduwuit/media"
-max_request_size = 52428800              # 50 MB per upload
+# Sign-in with name and password only. The server's other way, OAuth, sends people to
+# pages under https://${MATRIX_SERVER_NAME}/_continuwuity/, which nothing here serves:
+# Element then waited up to 30 seconds before it showed the password form.
+[global.oauth]
+compatibility_mode = "disabled"
+
+# Uploaded files are in database_path/media. The server has no setting for that folder.
