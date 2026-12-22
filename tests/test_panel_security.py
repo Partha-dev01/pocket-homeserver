@@ -163,3 +163,25 @@ def test_confirmed_danger_action_runs(fresh, key):
     assert fresh == []
     assert c.post(f"/confirm/{key}", data=form).status_code == 200
     assert fresh == [key]
+
+
+# ── /action ──────────────────────────────────────────────────────────────────
+
+def test_action_never_starts_an_installer(fresh):
+    c, csrf = signed_in()
+    installers = [k for k in A.SCRIPTS_OK if k.startswith("install-")]
+    assert installers
+    for key in installers:
+        assert c.post("/action", data={"_csrf": csrf, "cmd": key}).status_code == 400
+    assert fresh == []
+
+
+@pytest.mark.parametrize("cmd,feature", sorted(A.ACTION_NEEDS.items()))
+def test_action_respects_feature_flags(fresh, monkeypatch, cmd, feature):
+    c, csrf = signed_in()
+    monkeypatch.setitem(A.ENABLE, feature, False)
+    assert c.post("/action", data={"_csrf": csrf, "cmd": cmd}).status_code == 400
+    assert fresh == []
+    monkeypatch.setitem(A.ENABLE, feature, True)
+    assert c.post("/action", data={"_csrf": csrf, "cmd": cmd}).status_code == 200
+    assert fresh == [cmd]

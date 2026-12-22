@@ -284,7 +284,14 @@ APP_CATALOG = {
 for _ck, _cv in APP_CATALOG.items():
     # async = run detached + logged (a source build can take 15–40 min); the panel
     # worker is never blocked and the install survives the worker timeout.
-    SCRIPTS_OK[f"install-{_ck}"] = {"argv": [_cv[2]], "kind": "async"}
+    SCRIPTS_OK[f"install-{_ck}"] = {"argv": [_cv[2]], "kind": "install"}
+
+# Actions that belong to an optional feature: /action refuses them while it is off.
+ACTION_NEEDS = {
+    "offsite-push": "offsite",
+    "apply-proxy-routes": "proxy-routes",
+    "sites-apply-vhost": "sites",
+}
 
 # Danger metadata: impact + reversibility + a per-action confirmation phrase
 # (deliberately varied to defeat muscle-memory).
@@ -2291,6 +2298,14 @@ def action():
         log_audit("action", cmd=cmd, ok=False, reason="danger-needs-explicit-confirm")
         flash_msg("that command is danger-tier — use the danger page", "err")
         return redirect(url_for("danger_page"))
+    if spec["kind"] == "install":
+        # Installing asks for the password again, so it only runs from /catalog.
+        log_audit("action", cmd=cmd, ok=False, reason="install-needs-catalog")
+        abort(400, description="install modules from the catalog page")
+    feature = ACTION_NEEDS.get(cmd)
+    if feature and not ENABLE.get(feature):
+        log_audit("action", cmd=cmd, ok=False, reason="feature-disabled")
+        abort(400, description="that feature is not enabled")
     if cmd == "restart-stack":
         return redirect(url_for("confirm_action", action_key="restart-stack"))
     if spec["kind"] == "async":
