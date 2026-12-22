@@ -156,6 +156,17 @@ in_debian "mkdir -p ${DATA_MOUNT}" || die "failed to create the ${DATA_MOUNT} mo
 # install page, on every address.
 in_data() { proot-distro login debian --bind "${DATA_BACKING}:${DATA_MOUNT}" -- bash -lc "$1"; }
 
+# ── 4b. Stop a running Forgejo ───────────────────────────────────────────────
+# It would keep its old binary and config. One started by v1.1.0 has no config and
+# shows its install page to the whole network. `su` gives the server a session of
+# its own, so make sure that it is gone, not only its supervisor.
+unsupervise forgejo
+for sig in "" TERM KILL; do
+  [ -z "${sig}" ] || pkill "-${sig}" -f "${BIN} web --config" 2>/dev/null || true
+  for _ in $(seq 1 20); do pgrep -f "${BIN} web --config" >/dev/null 2>&1 || break 2; sleep 0.5; done
+done
+! pgrep -f "${BIN} web --config" >/dev/null 2>&1 || die "an old Forgejo is still running — stop it (or restart the phone) and re-run"
+
 # ── 5. Generate the SECRET_KEY + INTERNAL_TOKEN off-argv, persisted 0600 ─────
 # ┌── SECURITY-LOAD-BEARING ───────────────────────────────────────────────────
 # │ Forgejo needs a stable SECRET_KEY (cookie/2FA secret) and INTERNAL_TOKEN
@@ -210,11 +221,16 @@ fi
 # │ we KEEP it (never clobber operator edits / Forgejo rewrites) and only re-assert.
 # │ Keys verified against Forgejo's config cheat-sheet for the 15.x series.
 # └────────────────────────────────────────────────────────────────────────────
+set_up_by_page=""
 if in_data "[ -f '${APP_INI}' ]" \
    && in_data "grep -Eq '^[[:space:]]*HTTP_ADDR[[:space:]]*=[[:space:]]*127\.0\.0\.1[[:space:]]*\$' '${APP_INI}'"; then
   ok "existing hardened app.ini found (loopback bind) — keeping it"
 else
-  in_data "[ ! -f '${APP_INI}' ] || cp -p '${APP_INI}' '${APP_INI}.replaced'" || die "could not keep a copy of the old app.ini"
+  # A file here that isn't ours comes from the install page.
+  if in_data "[ -f '${APP_INI}' ]"; then
+    set_up_by_page=1
+    in_data "cp -p '${APP_INI}' '${APP_INI}.replaced'" || die "could not keep a copy of the old app.ini"
+  fi
   say "pre-seeding the hardened ${APP_INI} (chmod 600; loopback bind; registration off; no SSH)"
   # UNQUOTED heredoc so the shell expands our vars (incl. the two secrets from the
   # 0600 file). Written with umask 077 inside the userland; chmod 600 after.
@@ -307,6 +323,14 @@ SHOW_FOOTER_VERSION = false
 ; or "*") -- this repo's threat model never needs Forgejo to reach anything else.
 ALLOWED_HOST_LIST = loopback
 EOF
+  if [ -n "${set_up_by_page}" ]; then
+    # The install page puts repositories in a folder of its own. Go on using it, or
+    # they are listed but can't be opened.
+    in_data "
+      old=\$(sed -n '/^\[repository\]/,/^\[/s/^ROOT *= *//p' '${APP_INI}.replaced' | head -1)
+      case \"\$old\" in '${DATA_MOUNT}'/*) [ ! -d \"\$old\" ] || sed -i \"s|^ROOT = .*|ROOT = \$old|\" '${APP_INI}' ;; esac
+    " || die "could not take over the repository folder of the old app.ini"
+  fi
   in_data "chmod 600 '${APP_INI}' && chown '${FORGEJO_RUN_USER}:${FORGEJO_RUN_USER}' '${APP_INI}'" || true
   ok "wrote ${APP_INI} (chmod 600, HTTP_ADDR=127.0.0.1, INSTALL_LOCK=true, no SSH, registration off)"
 fi
@@ -559,6 +583,28 @@ if [ "${healthy}" -eq 1 ]; then
   ok "Forgejo answering on 127.0.0.1:${FORGEJO_PORT}"
 else
   warn "Forgejo not yet answering on :${FORGEJO_PORT} — check ${POCKET_LOG_DIR}/forgejo.log (the Go cold start + DB migration is slow; the supervisor keeps retrying)"
+fi
+
+# ── 12b. Somebody set it up through the open install page: say so ────────────
+# Its accounts and repositories are still there. Only the owner knows if they are
+# theirs, so nothing is removed.
+if [ -n "${set_up_by_page}" ]; then
+  forgejo_admin() {
+    proot-distro login debian --bind "${DATA_BACKING}:${DATA_MOUNT}" -- su -s /bin/bash "${FORGEJO_RUN_USER}" -c \
+      "'${BIN}' admin user $1 --config '${APP_INI}' --work-path '${DATA_MOUNT}'"
+  }
+  warn "This Forgejo was set up through its install page, which v1.1.0 left open to everyone on your network."
+  warn "If that was not you, somebody else has an administrator account here. Accounts with administrator rights:"
+  forgejo_admin "list --admin" >&2 2>/dev/null || warn "  (could not list them — use the command below)"
+  cat >&2 <<EOF
+    This script makes '${ADMIN_USER}', unless an account with that name was already there. If you don't know
+    one of them, remove it at https://${FORGEJO_HOST}/admin/users, and look through its repositories first.
+    List all accounts:
+      proot-distro login debian --bind ${DATA_BACKING}:${DATA_MOUNT} -- su -s /bin/bash ${FORGEJO_RUN_USER} \\
+        -c "${BIN} admin user list --config ${APP_INI} --work-path ${DATA_MOUNT}"
+    The old config is kept as ${DATA_BACKING}/app.ini.replaced. Forgejo has a new secret key now:
+    two-factor sign-in has to be set up again.
+EOF
 fi
 
 # ── 13. Closing notes (manual Cloudflare + first-admin + upgrades) ───────────
