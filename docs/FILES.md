@@ -39,6 +39,15 @@ outside this project; it is not something pocket-homeserver tries to own.
 
 ## Choosing: Dufs vs FileBrowser (mutually exclusive on `files.${DOMAIN}`)
 
+> **FileBrowser no longer gets updates.** Its authors archived the project on
+> 31 August 2026. The last version, which this installs, has published flaws that
+> nobody will fix, two of them High: a user without delete rights can delete folders
+> ([GHSA-c4fr-5f24-4wrj](https://github.com/filebrowser/filebrowser/security/advisories/GHSA-c4fr-5f24-4wrj)),
+> and a large subtitle file can use up the memory
+> ([GHSA-448h-jr2h-3vhp](https://github.com/filebrowser/filebrowser/security/advisories/GHSA-448h-jr2h-3vhp)).
+> Use Dufs for new installs. If you keep FileBrowser, give accounts only to people
+> you trust and leave Cloudflare Access on for `files.${DOMAIN}`.
+
 Both serve files from a browser on the **same hostname**, so you pick exactly one.
 Enabling both is a configuration error and the installer **dies fail-closed** rather
 than letting two apps fight over `files.${DOMAIN}`.
@@ -61,8 +70,7 @@ accounts to manage, and is read-only until you explicitly turn writes on.
 
 Use **FileBrowser** when you need *several* people with separate logins, per-user
 folders, or shareable links — at the cost of a small BoltDB to back up and no
-WebDAV mount. FileBrowser is in upstream maintenance-only mode (stable, no new
-features), which is fine for this use.
+WebDAV mount, and without security updates (see above).
 
 ## Syncthing — the large-data path
 
