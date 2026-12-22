@@ -1347,36 +1347,54 @@ def _probe_http(probe, timeout=5):
     return {"code": code, "latency_ms": latency, "ok": ok, "error": ""}
 
 
-def _pgrep(*args):
-    p = subprocess.run(["pgrep", *args], capture_output=True, text=True, timeout=3)
-    return [int(pid) for pid in p.stdout.split()]
+_PROCS = (0.0, {})            # when, {pid: argv}
+_PROCS_TTL = 1.0
+
+
+def _processes():
+    """The command line of every process. The dashboard asks about each app: one walk over
+    /proc a second instead of a pgrep for each of them."""
+    global _PROCS
+    now = time.monotonic()
+    if not _PROCS[1] or now - _PROCS[0] > _PROCS_TTL:
+        found = {int(pid): _argv(pid) for pid in _listdir("/proc") if pid.isdigit()}
+        _PROCS = (now, {pid: argv for pid, argv in found.items() if argv})
+    return _PROCS[1]
 
 
 def _argv(pid):
     try:
         with open(f"/proc/{pid}/cmdline", "rb") as f:
-            return f.read().split(b"\0")
+            return f.read().rstrip(b"\0").split(b"\0")
     except OSError:
         return []
 
 
+def _parent(pid):
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as f:
+            return int(f.read().rsplit(b")", 1)[1].split()[1])
+    except (OSError, IndexError, ValueError):
+        return 0
+
+
 def _proc_alive(pattern):
-    """Returns (alive_bool, pid_int_or_0). `pgrep -f` also finds the supervisor
+    """Returns (alive_bool, pid_int_or_0). The pattern also finds the supervisor
     (`bash -c ... _sv NAME ...` in scripts/lib/common.sh), because its command line
     holds the launch command. That one lives on while the app is down."""
     try:
-        found = _pgrep("-f", pattern)
-        supervisors = [pid for pid in found if _argv(pid)[3:4] == [b"_sv"]]
-        for pid in found:
-            if pid not in supervisors:
-                return (True, pid)
+        want, procs = re.compile(pattern.encode()), _processes()
+        supervisors = set()
+        for pid, argv in procs.items():
+            if want.search(b" ".join(argv)):
+                if argv[3:4] != [b"_sv"]:
+                    return (True, pid)
+                supervisors.add(pid)
         # The app may have replaced its command line. Its supervisor runs either the
         # app or, between two attempts, `sleep`.
-        for supervisor in supervisors:
-            for pid in _pgrep("-P", str(supervisor)):
-                argv = _argv(pid)
-                if argv and argv[0] != b"sleep" and argv[3:4] != [b"_sv"]:
-                    return (True, pid)
+        for pid, argv in procs.items() if supervisors else ():
+            if argv[0] != b"sleep" and argv[3:4] != [b"_sv"] and _parent(pid) in supervisors:
+                return (True, pid)
     except Exception:
         pass
     return (False, 0)
@@ -1535,6 +1553,20 @@ def gather_health():
 
 
 # ---------- stat gathering ----------
+_PROPS = {}
+
+
+def _getprop(name):
+    """An Android property. These two can't change while the panel runs, so ask once."""
+    if name not in _PROPS:
+        try:
+            p = subprocess.run(["getprop", name], capture_output=True, text=True, timeout=3)
+            _PROPS[name] = p.stdout.strip()
+        except Exception:
+            return "?"
+    return _PROPS[name] or "?"
+
+
 def gather_stats():
     """Collect device + stack stats. Best-effort — never raises."""
     s = {}
@@ -1647,14 +1679,7 @@ def gather_stats():
     s["net"] = _gather_net()
     s["net_source"] = _NET_SOURCE
 
-    # device
-    try:
-        p = subprocess.run(["getprop", "ro.product.model"], capture_output=True, text=True, timeout=3)
-        s["device"] = p.stdout.strip() or "?"
-        p2 = subprocess.run(["getprop", "ro.build.version.release"], capture_output=True, text=True, timeout=3)
-        s["android"] = p2.stdout.strip() or "?"
-    except Exception:
-        s["device"] = s["android"] = "?"
+    s["device"], s["android"] = _getprop("ro.product.model"), _getprop("ro.build.version.release")
 
     # kernel
     try:
