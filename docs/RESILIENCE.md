@@ -32,8 +32,9 @@ Every supervised service runs under `supervise()`, which now:
 - **Backs off exponentially** on rapid failures (`POCKET_RESPAWN_MIN` → …,
   doubling, capped at `POCKET_RESPAWN_MAX`) instead of a fixed 5 s — so a broken
   service can't hammer storage.
-- Treats a child that stays up `≥ POCKET_HEALTHY_SECS` as **healthy**: the
-  backoff resets and any degraded flag clears.
+- Treats a child that stays up `≥ POCKET_HEALTHY_SECS` as **healthy**: any
+  degraded flag clears at that moment, while it keeps running, and the backoff
+  resets.
 - After `POCKET_CRASHLOOP_FAILS` rapid failures it writes a **DEGRADED marker**
   (`${POCKET_STATE_DIR}/<service>.degraded`) and fires the optional one-shot
   alert. It keeps retrying at the capped interval (so it still self-heals if the
@@ -55,7 +56,8 @@ alone is unreliable. The DEGRADED marker is the reliable signal and is surfaced:
   badge. For the Matrix service specifically it adds *"DB may be corrupt; run
   scripts/ops/restore.sh"*.
 - **`/health` page**: the process row reads `CRASH-LOOPING ⚠`.
-- The marker clears automatically on a healthy run or on a manual restart
+- The marker clears by itself once the service has stayed up for
+  `POCKET_HEALTHY_SECS`, and on a manual restart or stop
   (`scripts/ops/restart.sh <service>` / the panel's restart button).
 
 ### 3. Optional crash-loop alerting (`POCKET_ALERT_CMD`)

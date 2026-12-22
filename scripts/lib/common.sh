@@ -147,11 +147,11 @@ run_once() {
 # mistaken for our service.
 #
 # Crash-loop safety: a child that stays up >= POCKET_HEALTHY_SECS (default 60s)
-# is "healthy" — the respawn backoff resets and any DEGRADED marker clears. A
-# child that keeps exiting fast is backed off exponentially (POCKET_RESPAWN_MIN
-# .. POCKET_RESPAWN_MAX, default 5s..300s) and, after POCKET_CRASHLOOP_FAILS
-# (default 5) rapid failures, the supervisor writes a machine-readable
-# "$name.degraded" marker (surfaced by the admin panel + status page) and fires
+# is "healthy" — any DEGRADED marker clears at that moment, and the next respawn
+# starts with the shortest delay again. A child that keeps exiting fast is backed
+# off exponentially (POCKET_RESPAWN_MIN .. POCKET_RESPAWN_MAX, default 5s..300s)
+# and, after POCKET_CRASHLOOP_FAILS (default 5) rapid failures, the supervisor
+# writes a machine-readable "$name.degraded" marker (surfaced by the admin panel + status page) and fires
 # the OPTIONAL one-shot POCKET_ALERT_CMD. This stops a corrupt-DB crash loop
 # from silently hammering storage for hours unnoticed — the failure mode behind
 # the RocksDB-corruption post-mortem (see docs/RESILIENCE.md).
@@ -183,18 +183,31 @@ supervise() {
     dmin="${POCKET_RESPAWN_MIN:-5}"; dmax="${POCKET_RESPAWN_MAX:-300}"
     loopn="${POCKET_CRASHLOOP_FAILS:-5}"
     delay="$dmin"; fails=0; degr=0
+    # While crash-looping, time each run beside the child: a recovered service may
+    # not exit for months, so its marker must clear while it runs. One sleep, no
+    # polling. Exits 0 only if it removed the marker.
+    clear_when_healthy() {
+      sleep "$healthy" & trap "kill $! 2>/dev/null; exit 1" TERM
+      wait $!; trap "" TERM
+      rm -f "$degraded" 2>/dev/null
+      echo "[$(date -u +%FT%TZ)] supervise:$name RECOVERED (was crash-looping)" >&2
+      exit 0
+    }
     while true; do
+      timer=""
+      if [ "$degr" = 1 ]; then clear_when_healthy & timer=$!; fi
       t0=$(date -u +%s)
       "$@"; rc=$?
       ran=$(( $(date -u +%s) - t0 ))
+      if [ -n "$timer" ]; then
+        kill "$timer" 2>/dev/null
+        # The timer decides: the marker is gone if and only if it finished.
+        if wait "$timer" 2>/dev/null; then degr=0 ran="$healthy"
+        elif [ "$ran" -ge "$healthy" ]; then ran=$(( healthy - 1 )); fi
+      fi
       if [ "$ran" -ge "$healthy" ]; then
-        # Healthy run — reset backoff + clear any crash-loop state.
+        # Healthy run — reset the backoff.
         delay="$dmin"; fails=0
-        if [ "$degr" = 1 ]; then
-          rm -f "$degraded" 2>/dev/null
-          echo "[$(date -u +%FT%TZ)] supervise:$name RECOVERED (was crash-looping)" >&2
-          degr=0
-        fi
       else
         fails=$(( fails + 1 ))
         echo "[$(date -u +%FT%TZ)] supervise:$name exited rc=$rc after ${ran}s (rapid fail #$fails) — retry in ${delay}s" >&2
@@ -244,7 +257,7 @@ unsupervise() {
   else
     ok "not running: $name"
   fi
-  rm -f "$pidfile"
+  rm -f "$pidfile" "$POCKET_STATE_DIR/$name.degraded"   # stopped on purpose is not crash-looping
 }
 
 # ── Reasons to leave a service stopped ───────────────────────────────────────
