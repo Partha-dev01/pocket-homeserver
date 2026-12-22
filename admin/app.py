@@ -1327,15 +1327,16 @@ def gather_health():
                         "expect": 200, "scheme": "http", "service": "cloudflared", "code": code, "ok": up,
                         "latency_ms": int((time.time() - t0) * 1000), "error": "" if up else note})
     for r in out["http"]:
-        r["stopped"] = _stopped_by_panic(r["service"], mode) and not r["ok"]
-        r["pending"] = not (r["ok"] or r["stopped"]) and _never_started(r["service"])
+        r["pending"] = not r["ok"] and _never_started(r["service"])
+        r["stopped"] = not (r["ok"] or r["pending"]) and _stopped_by_panic(r["service"], mode)
     for proc in HEALTH_PROCS:
         alive, pid = _proc_alive(proc["pattern"])
         halted = _stopped_by_panic(proc["name"], mode)
+        pending = not alive and _never_started(proc["name"])
         out["procs"].append({**proc, "alive": alive, "pid": pid,
                              "degraded": None if halted else _degraded_marker(proc["name"]),
-                             "stopped": halted and not alive, "survived": halted and alive,
-                             "pending": not (alive or halted) and _never_started(proc["name"])})
+                             "stopped": halted and not (alive or pending),
+                             "survived": halted and alive, "pending": pending})
     http = [r for r in out["http"] if not (r["stopped"] or r["pending"])]
     procs = [p for p in out["procs"] if not (p["stopped"] or p["pending"])]
     # A crash-looping service is NOT healthy even if pgrep caught it mid-respawn.
@@ -1344,6 +1345,7 @@ def gather_health():
     out["summary"] = {
         "http_ok": http_ok, "http_total": len(http),
         "proc_ok": proc_ok, "proc_total": len(procs),
+        "http_stopped": sum(r["stopped"] for r in out["http"]),
         "stopped": sum(p["stopped"] for p in out["procs"]),
         "pending": sum(p["pending"] for p in out["procs"]),
         "all_green": http_ok == len(http) and proc_ok == len(procs),
@@ -2116,7 +2118,9 @@ def _restart_buttons():
     mode = panic_mode()
     out = "".join(action_btn(k, l, "small") for k, l in btns
                   if not _stopped_by_panic(k[len("restart-"):], mode))
-    if not mode:
+    if mode:
+        out += " <span class=small>What the panic stopped can't be restarted until the panic ends.</span>"
+    else:
         out += ' <a href="/danger" class="btn danger small">full-stack restart…</a>'
     return out
 
@@ -2323,7 +2327,7 @@ def health_page():
 <h2><span class=ico>\U0001FA7A</span> health <span class="health-banner health-{overall_class}">{overall_label}</span></h2>
 <p class=small>probed {e(h['ts'])} · auto-refresh every 30s</p>
 <dl class=metrics style="margin-top:.4rem">
-<dt>HTTP probes</dt><dd>{s['http_ok']} / {s['http_total']} ok</dd>
+<dt>HTTP probes</dt><dd>{s['http_ok']} / {s['http_total']} ok{f", {s['http_stopped']} stopped by the panic" if s['http_stopped'] else ""}</dd>
 <dt>processes</dt><dd>{s['proc_ok']} / {s['proc_total']} alive{f", {s['stopped']} stopped by the panic" if s['stopped'] else ""}{f", {s['pending']} not started yet" if s['pending'] else ""}</dd>
 </dl>
 </div>

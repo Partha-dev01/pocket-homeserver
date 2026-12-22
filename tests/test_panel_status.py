@@ -225,6 +225,14 @@ def test_no_button_offers_what_a_panic_refuses(panic):
     assert 'value="restart-matrix"' not in page("/")
 
 
+def test_an_app_that_never_ran_was_not_stopped_by_the_panic(panic, env):
+    env("ENABLE_KAVITA=true", "ENABLE_MEMOS=true")
+    started("memos")
+    panic("hard")
+    procs = {p["name"]: p for p in (page("/health") and A.gather_health()["procs"])}
+    assert procs["memos"]["stopped"] and procs["kavita"]["pending"] and not procs["kavita"]["stopped"]
+
+
 def test_the_panel_and_the_launcher_agree_on_what_a_panic_stops():
     """start-stack.sh decides; the panel only repeats its rule."""
     text = (REPO_ROOT / "scripts/start-stack.sh").read_text(encoding="utf-8")
