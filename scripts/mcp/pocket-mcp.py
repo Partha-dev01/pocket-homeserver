@@ -67,6 +67,7 @@ except Exception:
     pass
 
 from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
 
 
 # ---------- config (from the environment + the repo .env) ----------
@@ -748,7 +749,12 @@ mcp = FastMCP(
     host=MCP_HTTP_BIND,        # HTTP transport binds the loopback Caddy fronts
     port=MCP_HTTP_PORT,
     streamable_http_path="/mcp",
-    json_response=True,        # request/response tool set — no SSE in v1 (spec §14)
+    json_response=True,        # request/response tool set, no event stream
+    # The SDK refuses other host names (a web page could lead a browser here). By itself it
+    # knows only the local ones, but Caddy passes on the public one.
+    transport_security=TransportSecuritySettings(
+        allowed_hosts=[f"{MCP_HTTP_HOST}.{DOMAIN}", "127.0.0.1:*", "localhost:*"],
+        allowed_origins=[f"https://{MCP_HTTP_HOST}.{DOMAIN}", "http://127.0.0.1:*", "http://localhost:*"]),
 )
 
 
