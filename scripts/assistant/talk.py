@@ -260,7 +260,8 @@ class Engine:
                 began, talk.waited = time.monotonic(), 0.0
                 said = self.use(talk, who, c, choice, levels, ask, allowed, seen)
                 spent += time.monotonic() - began - talk.waited
-                messages.append({"role": "tool", "tool_call_id": c["id"], "content": rules.framed(c["name"][:80], said, room)})
+                hint = rules.restart_hint(c["name"], self.args_of(c), said, ask) if "repair" in levels else ""
+                messages.append({"role": "tool", "tool_call_id": c["id"], "content": rules.framed(c["name"][:80], said, room) + hint})
             shorten(messages, room)
 
     def think(self, talk, choice, messages, tools, limit, who):
@@ -303,6 +304,13 @@ class Engine:
         except (Problem, ValueError, KeyError, IndexError, TypeError, RuntimeError, TimeoutError, OSError):
             pass
         return None
+
+    @staticmethod
+    def args_of(call):
+        try:
+            return rules.check_args(call["name"], json.loads(call["arguments"] or "{}"))[0]
+        except (KeyError, ValueError, TypeError, AttributeError, rules.Refused):
+            return {"app": "?"}
 
     # ── one tool call ──
     def use(self, talk, who, call, choice, levels, ask, allowed, seen):

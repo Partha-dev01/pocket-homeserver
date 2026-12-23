@@ -316,6 +316,19 @@ def test_an_order_in_a_log_is_only_text(a):
     assert a.pid("matrix") == before and not (a.state / "panic").exists()
 
 
+def test_the_model_hears_that_it_can_restart(a):
+    """The looking server says "the owner can, with restart.sh". A small model then only repeats that."""
+    code = ("import rules; rules.services = lambda: ['freshrss', 'matrix']\n"
+            "h = rules.restart_hint\n"
+            "said = 'the owner can restart it with: bash scripts/ops/restart.sh freshrss'\n"
+            "assert 'service freshrss. The owner is asked' in h('pocket_app', {'app': 'freshrss'}, said, True)\n"
+            "assert 'owner is asked' not in h('pocket_problems', {}, said, False) and 'freshrss' in h('pocket_problems', {}, said, False)\n"
+            "assert h('pocket_logs', {'log': 'x'}, said, True) == '' == h('pocket_app', {'app': 'memos'}, said, True)\n"
+            "assert h('pocket_problems', {}, 'scripts/ops/restart.sh sshd', True) == ''\n")
+    r = subprocess.run([sys.executable, "-c", code], cwd=a.root / "scripts/assistant", env={**a.env, "PYTHONDONTWRITEBYTECODE": "1"}, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+
+
 def test_a_job_restarts_only_what_the_check_finds_broken(a):
     before = a.pid("freshrss")
     run = a.run(a.job(RESTART, ("look", "repair")))

@@ -62,7 +62,7 @@ TOOLS = {
                         {"log": {**TEXT, "description": "for example freshrss, caddy, matrix"},
                          "lines": {**NUMBER, "description": "how many, at most 100"},
                          "contains": {**TEXT, "description": "only lines with this text"}}, ("log",)),
-    "pocket_backups_list": Tool("look", "List the backups", "List the backups", "Listed the backups", "The backups with size and time."),
+    "pocket_backups_list": Tool("look", "List the backups", "List the backups", "Listed the backups", "Which backups exist and when they were made. For every question about the last backup."),
     "pocket_backup_check": Tool("look", "Prove a backup", "Prove the backup of {app}", "Proved the backup of {app}",
                                 "Can the newest backup really be read back? Without an app: all of them.",
                                 {"app": {**TEXT, "description": "an app, or chat"}}, switch=True, minutes=15),
@@ -102,12 +102,12 @@ TOOLS = {
     "pocket_restart_stack": Tool("repair", "Restart everything", "Restart everything", "Restarted everything",
                                  "Restart the whole server. Only if several services are broken.", minutes=10),
     "pocket_backup_app": Tool("repair", "Back up one app", "Back up {app}", "Backed up {app}",
-                              "Back up the data of one app, or of all apps with \"all\".", APP, ("app",),
+                              "Make a new backup now, of one app, or of all apps with \"all\". Only if the owner wants a new one.", APP, ("app",),
                               what="{app} stops for a short time while its data is copied. Nothing is deleted.", minutes=15),
-    "pocket_backup_db": Tool("repair", "Back up the chat", "Back up the chat", "Backed up the chat", "Back up the chat.",
+    "pocket_backup_db": Tool("repair", "Back up the chat", "Back up the chat", "Backed up the chat", "Make a new backup of the chat now. Only if the owner wants a new one.",
                              what="The chat stops for some minutes while its database is copied. Nothing is deleted.", minutes=15),
     "pocket_backup_all": Tool("repair", "Back up the whole system", "Back up the whole system", "Backed up the whole system",
-                              "Full backup of the system. It can take an hour.",
+                              "Make a new full backup of the system now. It can take an hour. Only if the owner wants a new one.",
                               what="The chat stops while files are copied. A full backup can take an hour and needs several gigabytes.",
                               minutes=2),
     # ── update ──
@@ -329,6 +329,19 @@ MARKS = re.compile(r"<\||\|>|</?(?:tool_call|tool_response|tools|think|start_of_
 
 def plain(text):
     return MARKS.sub(lambda m: m[0][0] + " " + m[0][1:], text)
+
+
+def restart_hint(name, args, text, asks):
+    """The server that only looks says "the owner can restart it with restart.sh NAME", because it has no tool
+    for that. We have one, so say so, outside the frame. Only for what the question was about."""
+    if name not in ("pocket_problems", "pocket_app"):
+        return ""
+    known = services()
+    for service in re.findall(r"scripts/ops/restart\.sh ([\w-]+)", text):
+        if service in known and (name == "pocket_problems" or service.split("-")[0] == args["app"].split("-")[0]):
+            return (f"\nIf a restart can help, don't tell the owner how to do it: call pocket_restart_service with service {service}."
+                    + (" The owner is asked first." if asks else ""))
+    return ""
 
 
 def framed(name, text, most):
