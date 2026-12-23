@@ -80,7 +80,7 @@ fetch_verified "${SYNCTHING_URL}" "${SYNCTHING_LOCAL}" "${SYNCTHING_SHA256}"
 # dir is deterministic from the pinned version), then stream just that one file in.
 say "locating the syncthing binary inside the tarball"
 INNER="syncthing-linux-arm64-v${SYNCTHING_VER}/syncthing"
-tar -tzf "${SYNCTHING_LOCAL}" | grep -qxF "${INNER}" \
+tar -tzf "${SYNCTHING_LOCAL}" "${INNER}" >/dev/null 2>&1 \
   || die "could not find the top-level 'syncthing' binary (${INNER}) inside ${SYNCTHING_TGZ}"
 ok "binary in tarball: ${INNER}"
 

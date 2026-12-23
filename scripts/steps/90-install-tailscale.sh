@@ -126,9 +126,9 @@ INNER_DIR="tailscale_${TS_VER}_arm64"
 INNER_DAEMON="${INNER_DIR}/tailscaled"
 INNER_CLI="${INNER_DIR}/tailscale"
 say "locating tailscaled + tailscale inside the tarball"
-tar -tzf "${TS_LOCAL}" | grep -qxF "${INNER_DAEMON}" \
+tar -tzf "${TS_LOCAL}" "${INNER_DAEMON}" >/dev/null 2>&1 \
   || die "could not find the top-level 'tailscaled' (${INNER_DAEMON}) inside ${TS_TARBALL}"
-tar -tzf "${TS_LOCAL}" | grep -qxF "${INNER_CLI}" \
+tar -tzf "${TS_LOCAL}" "${INNER_CLI}" >/dev/null 2>&1 \
   || die "could not find the top-level 'tailscale' (${INNER_CLI}) inside ${TS_TARBALL}"
 ok "binaries in tarball: ${INNER_DAEMON}, ${INNER_CLI}"
 
