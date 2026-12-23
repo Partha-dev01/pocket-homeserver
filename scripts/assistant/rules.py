@@ -223,20 +223,26 @@ BUSY = {"restore": "a restore", "restore-app": "a restore", "update": "an update
 
 
 def busy():
-    """A backup, restore or update that runs now, whoever started it; or None."""
-    for pid in os.listdir("/proc"):
-        if not pid.isdigit():
-            continue
+    """A backup, restore or update of this installation that runs now, whoever started it; or None."""
+    root = os.path.realpath(base.ROOT) + os.sep
+    for pid in filter(str.isdigit, os.listdir("/proc")):
         try:
             with open(f"/proc/{pid}/cmdline", "rb") as f:
-                # Only the script itself: "bash", "/…/scripts/ops/x.sh". Not an editor or a grep.
-                words = f.read().split(b"\0")[:3]
+                words = f.read().decode("utf-8", "replace").split("\0")
         except OSError:
             continue
-        for word in words[:2]:
-            m = OPS.search(word.decode("utf-8", "replace"))
-            if m:
-                return BUSY.get(m[1] or m[2], "a backup")
+        # "bash", "/…/scripts/ops/x.sh". Not somebody who only reads the file.
+        if len(words) < 2 or os.path.basename(words[0]) not in ("bash", "sh"):
+            continue
+        m = OPS.search(words[1])
+        if not m:
+            continue
+        try:
+            if not os.path.realpath(os.path.join(os.readlink(f"/proc/{pid}/cwd"), words[1])).startswith(root):
+                continue
+        except OSError:
+            pass                 # better one refusal too many
+        return BUSY.get(m[1] or m[2], "a backup")
     return None
 
 

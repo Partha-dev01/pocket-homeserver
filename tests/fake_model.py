@@ -25,7 +25,7 @@ def plan(messages, tools):
     question, after = messages[start]["content"], messages[start + 1:]
     steps = [m for m in after if m["role"] == "assistant"]
     results = [m["content"] for m in after if m["role"] == "tool"]
-    orders = re.findall(r"^!(\w+) ?(.*)$", question, re.M)
+    orders = re.findall(r"^(?:Your job, from the owner: )?!(\w+) ?(.*)$", question, re.M)
     if orders:
         if len(steps) < len(orders):
             what, rest = orders[len(steps)]

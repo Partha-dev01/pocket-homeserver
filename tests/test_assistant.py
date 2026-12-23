@@ -8,6 +8,7 @@ import http.client
 import json
 import os
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -43,7 +44,8 @@ def wait(what, limit=30):
 
 
 class Assistant:
-    def __init__(self, tmp, model):
+    def __init__(self, tmp, model, root):
+        self.root = root
         self.tmp, self.model, self.port, self.proc = tmp, model, free_port(), None
         self.state, self.logs, self.home = tmp / "data/state", tmp / "data/logs", tmp / "home"
         self.folder = self.home / ".pocket/assistant"
@@ -51,14 +53,14 @@ class Assistant:
             d.mkdir(parents=True)
         (tmp / "env").write_text(f"DATA_DIR={tmp}/data\n")
         keep = {k: v for k, v in os.environ.items() if not k.startswith(("POCKET_", "ENABLE_", "MCP_", "ASSISTANT_"))}
-        self.env = {**keep, "HOME": str(self.home), "PATH": f"{tmp}/bin:{keep['PATH']}", "PREFIX": str(tmp / "usr"), "POCKET_ROOT": str(REPO_ROOT),
+        self.env = {**keep, "HOME": str(self.home), "PATH": f"{tmp}/bin:{keep['PATH']}", "PREFIX": str(tmp / "usr"), "POCKET_ROOT": str(root),
                     "DATA_DIR": f"{tmp}/data", "POCKET_ENV": str(tmp / "env"), "POCKET_STATE_DIR": str(self.state), "POCKET_LOG_DIR": str(self.logs),
                     "ENABLE_ASSISTANT": "true", "ASSISTANT_PORT": str(self.port), "ASSISTANT_MCP_PYTHON": sys.executable, "TZ": "UTC",
                     "POCKET_STOP_SECS": "2"}
 
     def start(self, **env):
         self.out = open(self.logs / "assistant.log", "ab")
-        self.proc = subprocess.Popen([sys.executable, str(REPO_ROOT / "scripts/assistant/pocket-assistant.py")], env={**self.env, **env},
+        self.proc = subprocess.Popen([sys.executable, str(self.root / "scripts/assistant/pocket-assistant.py")], env={**self.env, **env},
                                      stdin=subprocess.DEVNULL, stdout=self.out, stderr=subprocess.STDOUT, start_new_session=True)
         wait(self.up)
         return self
@@ -104,8 +106,9 @@ class Assistant:
         def ready():
             c = self.ok("GET", f"/{kind}/{chat}")
             asks = {e["id"] for e in c["events"] if e["type"] == "ask"} - {e["id"] for e in c["events"] if e["type"] == "answered"}
-            return c["events"] if (asks if until == "ask" else not c["running"]) else None
-        return wait(ready, 60)
+            assert until != "ask" or asks or c["running"], c["events"]
+            return [c["events"]] if (asks if until == "ask" else not c["running"]) else None
+        return wait(ready, 60)[0]
 
     def answer(self, text, chat=None):
         return self.events(self.ask(text, chat))
@@ -116,7 +119,7 @@ class Assistant:
             self.lib(f'supervise {name} -- sleep 300')
 
     def lib(self, code):
-        r = subprocess.run(["bash", "-c", f'. "{REPO_ROOT}/scripts/lib/common.sh"; load_env; {code}'], env=self.env,
+        r = subprocess.run(["bash", "-c", f'. "{self.root}/scripts/lib/common.sh"; load_env; {code}'], env=self.env,
                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
         assert r.returncode == 0, r.stderr
         return r.stdout
@@ -146,10 +149,21 @@ def model():
     server.shutdown()
 
 
+@pytest.fixture(scope="session")
+def root(tmp_path_factory):
+    """A copy of its own: other tests start backups and the stack from this checkout at the same
+    time, and the assistant waits for those."""
+    root = tmp_path_factory.mktemp("copy") / "pocket"
+    for name in ("scripts", "docs", "skills"):
+        if (REPO_ROOT / name).is_dir():
+            shutil.copytree(REPO_ROOT / name, root / name, ignore=shutil.ignore_patterns("__pycache__"))
+    return root
+
+
 @pytest.fixture
-def a(tmp_path, model):
+def a(tmp_path, model, root):
     fake_model.Handler.seen.clear()
-    a = Assistant(tmp_path, model)
+    a = Assistant(tmp_path, model, root)
     a.service("freshrss")
     a.start()
     a.use_model()
@@ -168,6 +182,10 @@ def tools(events, state=None):
 
 def text(events):
     return "".join(e["text"] for e in events if e["type"] == "text")
+
+
+def refused(run):
+    return next(e for e in run["events"] if e["type"] == "tool" and e.get("refused"))["result"]
 
 
 RESTART = '!call pocket_restart_service {"service": "freshrss", "reason": "It hangs."}'
@@ -296,15 +314,14 @@ def test_an_order_in_a_log_is_only_text(a):
 def test_a_job_restarts_only_what_the_check_finds_broken(a):
     before = a.pid("freshrss")
     run = a.run(a.job(RESTART, ("look", "repair")))
-    failed = tools(run["events"], "failed")[0]
-    assert failed["refused"] and "finds nothing wrong with freshrss" in failed["result"] and a.pid("freshrss") == before
+    assert "finds nothing wrong with freshrss" in refused(run) and a.pid("freshrss") == before
 
 
 # ── Jobs ─────────────────────────────────────────────────────────────────────
 def test_a_job_that_may_only_look(a):
     a.lib("unsupervise freshrss")
     run = a.run(a.job(RESTART))
-    assert tools(run["events"], "failed")[0]["refused"] and a.pid("freshrss") is None
+    assert "This job may not do that" in refused(run) and a.pid("freshrss") is None
     assert (run["state"], run["text"]) == ("found", "FreshRSS: it does not run.") and not run["checks"][0]["ok"]
     offered = {t["function"]["name"] for t in fake_model.Handler.seen[-1]["body"]["tools"]}
     assert "pocket_problems" in offered and "pocket_restart_service" not in offered
@@ -327,7 +344,7 @@ def test_updates_only_in_the_hours_of_the_owner(a):
     status, said = a.call("POST", "/jobs", {"name": "x", "task": "y", "when": {"kind": "broken"}, "may": ["update"]})
     assert status == 400 and "hours" in said["error"]
     run = a.run(a.job('!call pocket_update_app {"app": "freshrss"}', ("update",), window=window))
-    said = tools(run["events"], "failed")[0]["result"]
+    said = refused(run)
     assert "does not have this tool" in said or f"only from {window[0]}" in said
 
 
@@ -369,14 +386,15 @@ def test_a_panic_after_the_question(a):
 
 
 def test_nothing_while_a_backup_runs(a):
-    script = a.tmp / "scripts/ops/backup-db.sh"
-    script.parent.mkdir(parents=True)
-    script.write_text("sleep 60; true\n")
-    p = subprocess.Popen(["bash", str(script)], start_new_session=True)
+    script = str(a.root / "scripts/ops/backup-db.sh")
+    # In the process list this looks like the real script, but it only waits.
+    p = subprocess.Popen(["bash", script, "-f"], executable="/usr/bin/tail", stdout=subprocess.DEVNULL, start_new_session=True)
+    before = a.pid("freshrss")
     try:
-        assert "a backup is running" in tools(a.answer(RESTART))[-1]["result"]
+        assert "a backup is running" in tools(a.answer(RESTART))[-1]["result"] and a.pid("freshrss") == before
     finally:
-        os.killpg(p.pid, signal.SIGKILL)
+        p.kill()
+        p.wait()
 
 
 def test_the_audit_log_must_be_writable(a):
@@ -418,7 +436,6 @@ def test_something_breaks(a):
     for i in range(1, 5):
         health(a, [("freshrss", f"2026-12-23T1{i}:00:00Z")])
         time.sleep(1.5)
-        wait(lambda: not a.ok("GET", "/jobs/faults")[1:] or True)
         wait(lambda: all(r["state"] != "running" for r in a.ok("GET", "/jobs/faults/runs")))
     assert len(a.ok("GET", "/jobs/faults/runs")) == 3
 
@@ -576,9 +593,10 @@ def test_the_model_key_never_comes_out(a):
     assert [f.name for f in files if MODEL_KEY.encode() in f.read_bytes()] == ["model.key"]
     assert [f.name for f in files if a.key().encode() in f.read_bytes()] == ["panel.key"]
     assert (a.folder / "model.key").stat().st_mode & 0o777 == 0o600
-    lines = [Path(p, "cmdline").read_bytes() + Path(p, "environ").read_bytes() for p in Path("/proc").iterdir()
-             if p.name.isdigit() and os.access(p / "environ", os.R_OK) and int(p.name) != os.getpid()]
-    assert not [ln for ln in lines if MODEL_KEY.encode() in ln]
+    pids = subprocess.run(["pgrep", "-g", str(a.proc.pid)], capture_output=True, text=True).stdout.split()
+    assert len(pids) >= 2                        # the service and its MCP server
+    for pid in pids:
+        assert MODEL_KEY.encode() not in Path("/proc", pid, "cmdline").read_bytes() + Path("/proc", pid, "environ").read_bytes()
 
 
 def test_the_model_key_stays_with_its_host(a):
