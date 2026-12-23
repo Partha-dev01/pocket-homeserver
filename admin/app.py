@@ -40,6 +40,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -2145,9 +2146,14 @@ def _readings_html(s):
 
 
 # ---------- CSS + templates ----------
-# The mark. The only copy: /icon.svg is made from it. One path in the text colour, which --mark sets for each theme.
+# The mark. /icon.svg is made from it. One path in the text colour, which --mark sets for each theme.
 LOGO_MARK_SVG = '''<svg class=mark viewBox="0 0 64 64" aria-hidden=true>
 <path fill="currentColor" fill-rule="evenodd" d="M18 58.5a3.5 3.5 0 0 1-7 0V17A15 15 0 0 1 26 2H38A15 15 0 0 1 53 17V34A15 15 0 0 1 38 49H27a3.5 3.5 0 0 1 0-7H38A8 8 0 0 0 46 34V17A8 8 0 0 0 38 9H26A8 8 0 0 0 18 17ZM28 14h8a4 4 0 0 1 4 4v15a4 4 0 0 1-4 4h-8a4 4 0 0 1-4-4V18a4 4 0 0 1 4-4Zm.75 17.5a1.25 1.25 0 0 0 0 2.5h6.5a1.25 1.25 0 0 0 0-2.5Z"/></svg>'''
+# In a browser tab: a drawing of its own on a grid of 16, so that the gap around the phone stays open.
+TAB_ICON = "data:image/svg+xml," + urllib.parse.quote(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><style>path{fill:#1f8a6c}'
+    "@media(prefers-color-scheme:dark){path{fill:#40c8a0}}</style>"
+    '<path fill-rule="evenodd" d="M5 15a1 1 0 0 1-2 0V4A4 4 0 0 1 7 0H10A4 4 0 0 1 14 4V8A4 4 0 0 1 10 12H8a1 1 0 0 1 0-2H10A2 2 0 0 0 12 8V4A2 2 0 0 0 10 2H7A2 2 0 0 0 5 4ZM7 3h3a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"/></svg>')
 
 # The website's values under the website's names (pocket-site, src/styles/tokens.css).
 _THEME_SHARED = """
@@ -3363,7 +3369,7 @@ def render(title, body_html, hide_nav=False):
         '<meta name="apple-mobile-web-app-capable" content="yes">'
         f'<meta name="apple-mobile-web-app-title" content="{e(BRAND)}">'
         '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">'
-        '<link rel="icon" type="image/svg+xml" href="/icon.svg">'
+        f'<link rel="icon" type="image/svg+xml" href="{TAB_ICON}">'
         '<link rel="apple-touch-icon" href="/icon.svg">'
     )
     page = (f'<main class=door>{brand}{flashes}{body_html}</main>' if hide_nav else

@@ -8,6 +8,7 @@ import re
 import socket
 import threading
 import time
+from urllib.parse import unquote
 from xml.etree import ElementTree
 
 import pytest
@@ -288,6 +289,7 @@ def test_a_chart_shows_only_what_was_measured(env, monkeypatch):
 def test_the_icon_is_the_mark():
     svg = signed_in().get("/icon.svg").get_data(as_text=True)
     ElementTree.fromstring(svg)
+    ElementTree.fromstring(unquote(re.search(r'rel="icon"[^>]* href="data:image/svg\+xml,([^"]+)"', page("/"))[1]))
     shape = re.search(r' d="([^"]+)"', A.LOGO_MARK_SVG)[1]
     assert "var(" not in svg and 'color="#40c8a0"' in svg and shape in svg and shape in page("/")
 
