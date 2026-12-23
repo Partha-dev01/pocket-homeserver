@@ -155,7 +155,9 @@ def check_backups(facts, state, now):
         since = last or before.get(name, {}).get("missing_since") or iso(now)
         state["backups"][name] = {"file": os.path.basename(path), "time": last} if last else {"missing_since": since}
         age = now - epoch(since)
-        yield f"backup:{name}", age > DAY * (35 if name == "system" else days), last
+        late = age > DAY * (35 if name == "system" else days)
+        # A hard panic has stopped the scheduled backups as well.
+        yield f"backup:{name}", None if facts["panic"][0][0] == "hard" else late, last
 
 
 def check_results(state):
