@@ -63,7 +63,7 @@ in_debian() { proot-distro login debian -- bash -lc "$1"; }
 # source build — it distributes a Docker image — so there is no fetch_verified
 # pin here; integrity is the pinned git tag fetched over HTTPS from the canonical
 # repo. (Do NOT invent a sha256.)
-LINKDING_VERSION="${LINKDING_VERSION:-1.45.0}"
+LINKDING_VERSION="${LINKDING_VERSION:-1.47.0}"
 LINKDING_REPO="${LINKDING_REPO:-https://github.com/sissbruecker/linkding.git}"
 LINKDING_TAG="${LINKDING_TAG:-v${LINKDING_VERSION}}"
 
