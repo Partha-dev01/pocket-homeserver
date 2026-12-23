@@ -262,6 +262,15 @@ def test_a_restart_waits_for_a_yes(a):
     assert a.call("POST", "/chat/answer", {"chat": chat, "id": ask["id"], "allow": True})[0] == 409
 
 
+def test_before_a_new_backup_it_looks_at_the_old_ones(a):
+    """A small model wanted to make a backup when it was asked for the last one."""
+    events = a.answer("!call pocket_backup_db {}\n!say That was it.")
+    assert [t["name"] for t in tools(events, "done")] == ["pocket_backups_list"] and not [e for e in events if e["type"] == "ask"]
+    chat = a.ask("!call pocket_backup_db {}\n!call pocket_backup_db {}")
+    assert a.events(chat, "ask")[-1]["title"] == "Back up the chat?"
+    a.ok("POST", "/chat/stop", {"chat": chat})
+
+
 def test_a_no_changes_nothing(a):
     before = a.pid("freshrss")
     chat = a.ask(RESTART)
@@ -507,6 +516,18 @@ def test_next_time():
             "assert show({'kind': 'hours', 'hours': 6}, '2026-12-23 12:00') == '2026-12-23 18:00'\n") % str(REPO_ROOT / "scripts/assistant")
     r = subprocess.run([sys.executable, "-c", code], env={**os.environ, "TZ": "Europe/Berlin"}, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
+
+
+@pytest.mark.skipif(not (REPO_ROOT / "scripts/ops/alerts.sh").exists(), reason="needs scripts/ops/alerts.sh (v1.2)")
+def test_the_report_goes_to_the_owner(a):
+    job = a.job("!say All is well, see you tomorrow.", tell="always")
+    assert a.run(job)["told"] is None                      # no channel is set up
+    (a.tmp / "env").write_text((a.tmp / "env").read_text() + f"POCKET_ALERT_CMD='printf %s \"$POCKET_ALERT_TEXT\" > {a.tmp}/sent'\n")
+    assert a.run(job)["told"] is True
+    assert (a.tmp / "sent").read_text().startswith("Test: ") and "see you tomorrow" in (a.tmp / "sent").read_text()
+    (a.tmp / "sent").unlink()
+    a.ok("PATCH", f"/jobs/{job}", {"tell": "never"})
+    assert a.run(job)["told"] is None and not (a.tmp / "sent").exists()
 
 
 def test_problems_in_plain_words(a):

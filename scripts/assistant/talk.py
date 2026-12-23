@@ -347,6 +347,10 @@ class Engine:
             seen[key] = seen.get(key, 0) + 1
             if tool.level == "look" and seen[key] > 2:
                 raise rules.Refused("You have asked exactly this twice already. Use the answer you have.")
+            if name.startswith("pocket_backup") and tool.level != "look" and '["pocket_backups_list", {}]' not in seen:
+                # Small models want to make a backup when they are asked for the last one.
+                there = self.use(talk, who, {"name": "pocket_backups_list", "arguments": "{}"}, choice, levels, ask, allowed, seen)
+                return there + "\nNothing was backed up yet: these backups exist already. If that answers the question, answer. If a new one is wanted, call it again."
             if tool.level != "look":
                 if allowed:
                     allowed(name, args)

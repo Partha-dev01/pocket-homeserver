@@ -110,7 +110,7 @@ TOOLS = {
     "pocket_backup_all": Tool("repair", "Back up the whole system", "Back up the whole system", "Backed up the whole system",
                               "Make a new full backup of the system now. It can take an hour. Only if the owner wants a new one.",
                               what="The chat stops while files are copied. A full backup can take an hour and needs several gigabytes. " + OLD,
-                              minutes=2),
+                              minutes=2, rare=True),
     # ── update ──
     "pocket_update_app": Tool("update", "Update an app", "Update {app}", "Updated {app}",
                               "Update one app that pocket_updates has named.", APP, ("app",),
