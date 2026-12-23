@@ -57,15 +57,21 @@ The steps are under [Update from 1.1.0](#update-from-110), in the right order.
   confirm the token.
 - **Admin panel:** five wrong passwords from anybody locked you out, and the log showed no
   real addresses. Installers could be started without the password they ask for. Changing
-  the password now signs out all other sessions.
+  the password now signs out all other sessions, and signing out also ends copies of the
+  session. Every page that asks for the password has the same limit on wrong tries as the
+  sign-in; before, somebody with a stolen session could guess without end.
 - **Chat bots** acted on old messages after a restart, commands included.
 - **Vaultwarden:** visitors could get around the limit on wrong passwords.
 - **Pocket Pages forms:** the limit on submissions could be bypassed.
 - **Passwords** of several installers were visible to other programs for a moment. Only
   FreshRSS still needs that.
-<!-- Still coming, add when merged: Wallabag's default login after an interrupted first
-install; Vaultwarden running the old program after an update; first accounts of Navidrome,
-Kavita, Audiobookshelf and Trilium; whatever the panic and panel fixes change for the owner. -->
+<!-- WAITING (1) for wt/installs and wt/owner. Text is ready, use it when the fix is merged:
+- **Wallabag** kept its well-known login (`wallabag`/`wallabag`, an administrator) if its first
+  install was cut off. *What to do:* update. The installer closes it and names the accounts that
+  can sign in. Remove those you don't know.
+- **The first visitor of Navidrome became its administrator.** The installer now makes the
+  account before the app gets an address. *What to do:* check the users in Navidrome.
+  (Kavita, Audiobookshelf and Trilium: only if wt/owner does the same for them.) -->
 - **New versions that close published flaws:** Caddy 2.11.9, Matrix server (continuwuity)
   26.11.1, Element 1.12.38, cloudflared 2026.12.2, Syncthing 2.2.0, Tailscale 1.106.6,
   Hugo 0.172.4, Navidrome 0.65.0, Vikunja 2.9.1, Kavita 0.9.2, Audiobookshelf 2.38.0,
@@ -88,14 +94,20 @@ Kavita, Audiobookshelf and Trilium; whatever the panic and panel fixes change fo
   read a file, it makes no archive and names the file.
 - **The chat backup could copy a database that was still open.** It now waits until the
   chat server has ended.
+- **A long backup is no longer cut off.** Backups started by the admin bot, an MCP client or
+  the panel run in the background without a time limit. The bot posts the result, MCP writes
+  it to `mcp-async.log`, the panel to `adminweb-async.log`.
 - **Restore** checks both archives before it stops anything. New: `restore.sh --db-only`
   puts back only the chat.
 - **Mail** is kept on the phone's internal storage instead of the SD card, which can't hold
   a mail database safely.
 - Full backup and Pocket Pages work with proot-distro 5.
-<!-- Still coming, add when merged: a backup that was stopped half-way no longer blocks all
-later ones; a cut-off archive is noticed. Then shorten "Another backup appears to be in
-progress" in docs/TROUBLESHOOTING.md. -->
+<!-- WAITING (2) for wt/review-core. Text is ready, use it when the fix is merged:
+- **One stopped backup no longer blocks all later ones.** If Android ended a backup half-way,
+  a file it left behind stopped every backup after it, and nobody was told.
+- **A chat backup that is cut off, for example by a full card, is thrown away** and doesn't push
+  out good ones.
+- **A restore that fails puts the old system back** and starts it. -->
 
 ### Fixed
 
@@ -115,7 +127,10 @@ progress" in docs/TROUBLESHOOTING.md. -->
 - **Switching an app off works.** `ENABLE_X=false` and a stack restart stop it and take its
   address away. Before, it came back with every restart.
 - **Panel:** the buttons in the danger zone work (each ended with an error). Tunnel, crashed
-  apps and recovered apps are shown as they are. New apps appear without a reinstall.
+  apps and recovered apps are shown as they are. New apps appear without a reinstall. Several
+  open dashboard tabs no longer stop the panel.
+- **Running `setup.sh` again keeps your settings.** Before, pressing Enter through it switched
+  your apps off and emptied keys.
 - **Mail** goes to the mailbox it was addressed to instead of `inbox@`, is delivered again
   if Android stopped the program meanwhile, and signing in to webmail with a chat account
   works the first time.
@@ -123,8 +138,10 @@ progress" in docs/TROUBLESHOOTING.md. -->
 - Changing the tunnel token only reports success when the new tunnel is connected.
 - IT-Tools: the address of a single tool opens that tool.
 - AdGuard Home is no longer shown as down while it runs.
-<!-- Still coming, add when merged: own AdGuard rules and Vaultwarden mail settings survive an
-update; Gatus. -->
+<!-- WAITING (3) for wt/installs. Text is ready for Vaultwarden, use it when the fix is merged:
+- An update of Vaultwarden takes effect at once, and keeps the mail settings you added to its
+  file. Before, the old program went on running.
+  (AdGuard's own rules and Gatus: no code seen yet.) -->
 - MCP finds the backups, and no longer calls a switched-off app "down".
 
 ### Changed
