@@ -849,7 +849,7 @@ def env_set(key, value):
         try:
             with open(ENV_FILE, errors="replace") as f:
                 lines = f.readlines()
-        except OSError:
+        except FileNotFoundError:
             lines = []
         out, found = [], False
         for ln in lines:

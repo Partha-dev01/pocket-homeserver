@@ -185,6 +185,20 @@ def test_a_strange_theme_cookie_is_no_error():
     assert c.post("/theme", data={"_csrf": csrf}).status_code == 302
 
 
+# ── .env ─────────────────────────────────────────────────────────────────────
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read everything")
+def test_an_env_file_that_cannot_be_read_is_not_replaced(tmp_path, monkeypatch):
+    envf = tmp_path / ".env"
+    monkeypatch.setattr(A, "ENV_FILE", str(envf))
+    assert A.env_set("ENABLE_DUFS", True) and envf.read_text() == "ENABLE_DUFS=true\n"
+    envf.write_text("DOMAIN=example.org\n")
+    envf.chmod(0)
+    assert not A.env_set("ENABLE_DUFS", True)
+    envf.chmod(0o600)
+    assert envf.read_text() == "DOMAIN=example.org\n"
+
+
 # ── danger zone ──────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("key", [k for k in A.DANGER_META if A._script_present(k)])
