@@ -258,3 +258,57 @@ def test_every_service_and_address_knows_its_switch(name, gates):
 @pytest.mark.parametrize("name", UNKNOWN)
 def test_the_core_and_unknown_services_have_no_switch(name):
     assert _all_switches()[name] == []
+
+
+# ── in use, but off in .env: apps that were installed by running their script ──
+
+
+
+def script(stack, name, *args):
+    return subprocess.run(["bash", str(REPO_ROOT / "scripts" / name), *args], env={**stack.env, "ADMIN_PASSWORD": "x"},
+                          stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+
+
+def test_an_update_names_the_apps_it_would_stop(stack):
+    base = ("DOMAIN=example.org", "ADMIN_PASSWORD=x")
+    stack.install("memos", "gatus", "vikunja")
+    stack.config(*base, "ENABLE_VIKUNJA=true")
+    stack.run()
+    (stack.apps / "ittools.caddy").write_text(VHOST)
+    (stack.apps / "searxng.caddy").write_text("# mine\nhttp://x.example.org {\n}\n")            # not from an installer
+    stack.config(*base, "ENABLE_MEMOS=false", "ENABLE_ITTOOLS=false", "ENABLE_SEARXNG=false", "ENABLE_VIKUNJA=true")
+    # Installed and off for a long time: nothing to say.
+    stack.install("kavita")
+    stack.envfile.write_text(stack.envfile.read_text() + "ENABLE_KAVITA=false\n")
+
+    before = stack.running()
+    r = script(stack, "install.sh", "--force")
+    assert r.returncode != 0 and "nothing was done yet" in r.stderr
+    said = r.stderr
+    assert "memos (ENABLE_MEMOS=false)" in said and "ittools (ENABLE_ITTOOLS=false)" in said
+    assert not any(n in said for n in ("gatus", "vikunja", "kavita", "searxng"))
+    assert stack.running() == before
+
+    (stack.tmp / "bin/proot-distro").write_text("#!/bin/sh\nexit 0\n")
+    doctor = script(stack, "ops/doctor.sh").stdout
+    assert "memos is in use" in doctor and "ENABLE_MEMOS=true" in doctor and "kavita is installed and switched off" in doctor
+    check = script(stack, "install.sh", "--check")
+    assert check.returncode == 0 and "memos (ENABLE_MEMOS=false)" in check.stderr
+
+
+def test_an_owner_who_switched_an_app_off_is_not_stopped_for_long(stack):
+    stack.install("memos")
+    stack.run()
+    stack.config("ENABLE_MEMOS=false")
+    assert stack.lib("in_use_but_off").stdout == "ENABLE_MEMOS=false memos\n"
+    stack.run("--restart")
+    assert stack.lib("in_use_but_off").stdout == "" and stack.running() == set()
+
+
+def test_a_filter_that_the_chat_goes_through_is_not_named(stack):
+    """start-stack.sh leaves it on."""
+    (stack.caddy / "Caddyfile").write_text("handle /x {\n\treverse_proxy 127.0.0.1:8450\n}\n")
+    stack.install("media-filter")
+    stack.run()
+    stack.config("ENABLE_MEDIA_FILTER=false")
+    assert stack.lib("in_use_but_off").stdout == ""

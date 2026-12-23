@@ -81,26 +81,6 @@ start() {
 # ── Modules that are off ─────────────────────────────────────────────────────
 CADDY_DIR="$(debian_rootfs)/etc/caddy"
 
-# still_used NAME — rc 0 if Caddy sends traffic of something else through NAME: chat
-# through a filter, an app's sign-in through the gateway, site forms to the panel.
-# Without NAME that would answer with an error. Also rc 0 if the config can't be read.
-still_used() {
-  local target f files=("${CADDY_DIR}/Caddyfile")
-  case "$1" in
-    auth-gw)      target="forward_auth 127.0.0.1:${AUTHGW_PORT:-9095}" ;;
-    user-filter)  target="reverse_proxy 127.0.0.1:${USER_FILTER_PORT:-8449}" ;;
-    media-filter) target="reverse_proxy 127.0.0.1:${MEDIA_FILTER_PORT:-8450}" ;;
-    adminweb)     target="reverse_proxy 127.0.0.1:${ADMINWEB_PORT:-9000}" ;;
-    *) return 1 ;;
-  esac
-  [ -r "${files[0]}" ] || return 0
-  for f in "${CADDY_DIR}"/apps/*.caddy; do
-    [ ! -f "$f" ] || [ "$f" = "${CADDY_DIR}/apps/admin.caddy" ] || files+=("$f")
-  done
-  target="${target/#forward_auth /forward_auth (@[a-z]+ )?}"
-  grep -Eqs "^[^#]*${target//./\\.}([^0-9]|\$)" "${files[@]}"
-}
-
 # Take away the address of every module that is off, and give it back when the module
 # is on again. Files are renamed, never deleted, because owners edit them: Caddy only
 # reads *.caddy, and only when it starts. Files that no installer wrote are left alone.
@@ -110,7 +90,7 @@ sync_vhosts() {
   for f in "${CADDY_DIR}"/apps/*.caddy; do
     name="$(basename "$f" .caddy)"
     reason="$(module_off "${name}")" || continue
-    grep -Eq 'scripts/(apps|steps)/|docs/[A-Z_]+\.md|pocket-homeserver' "$f" || continue
+    our_vhost "$f" || continue
     mv -f "$f" "$f.off" && say "unpublished ${name} (${reason})"
   done
   for f in "${CADDY_DIR}"/apps/*.caddy.off; do

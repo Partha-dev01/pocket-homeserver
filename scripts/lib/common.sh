@@ -526,6 +526,64 @@ module_off() {
   return 1
 }
 
+# still_used NAME — rc 0 if Caddy sends traffic of something else through NAME: chat
+# through a filter, an app's sign-in through the gateway, site forms to the panel.
+# Without NAME that would answer with an error. Also rc 0 if the config can't be read.
+still_used() {
+  local target f dir files
+  dir="$(debian_rootfs)/etc/caddy"
+  files=("${dir}/Caddyfile")
+  case "$1" in
+    auth-gw)      target="forward_auth 127.0.0.1:${AUTHGW_PORT:-9095}" ;;
+    user-filter)  target="reverse_proxy 127.0.0.1:${USER_FILTER_PORT:-8449}" ;;
+    media-filter) target="reverse_proxy 127.0.0.1:${MEDIA_FILTER_PORT:-8450}" ;;
+    adminweb)     target="reverse_proxy 127.0.0.1:${ADMINWEB_PORT:-9000}" ;;
+    *) return 1 ;;
+  esac
+  [ -r "${files[0]}" ] || return 0
+  for f in "${dir}"/apps/*.caddy; do
+    [ ! -f "$f" ] || [ "$f" = "${dir}/apps/admin.caddy" ] || files+=("$f")
+  done
+  target="${target/#forward_auth /forward_auth (@[a-z]+ )?}"      # with a matcher since 1.1.1
+  grep -Eqs "^[^#]*${target//./\\.}([^0-9]|\$)" "${files[@]}"
+}
+
+# in_use_but_off — one line per module that runs or has an address although .env switches
+# it off, for example "ENABLE_MEMOS=false memos". The next restart takes it away. That
+# happens to apps that were installed by running their script by hand: up to v1.1.0 the
+# switch didn't matter for those.
+# shellcheck disable=SC2086
+in_use_but_off() (
+  unset ${!ENABLE_@} EXOBOT_UI MCP_TRANSPORT
+  load_env
+  shopt -s nullglob
+  {
+    for f in "$POCKET_STATE_DIR"/*.cmd; do
+      name="$(basename "$f" .cmd)"
+      reason="$(module_off "$name")" && _service_group "$name" >/dev/null && ! still_used "$name" || continue
+      printf '%s %s\n' "$reason" "$name"
+    done
+    for f in "$(debian_rootfs)"/etc/caddy/apps/*.caddy; do
+      name="$(basename "$f" .caddy)"
+      reason="$(module_off "$name")" && our_vhost "$f" && ! still_used "$name" || continue
+      printf '%s %s\n' "$reason" "$name"
+    done
+  } | sort -u
+)
+# our_vhost FILE — was this Caddy file written by an installer, not by the owner?
+our_vhost() { grep -Eq 'scripts/(apps|steps)/|docs/[A-Z_]+\.md|pocket-homeserver' "$1"; }
+# say_in_use_but_off — tell the owner what to do about each; rc 1 if there is none.
+say_in_use_but_off() {
+  local list line
+  list="$(in_use_but_off)"
+  [ -n "$list" ] || return 1
+  while IFS= read -r line; do
+    warn "in use, but switched off in .env: ${line#* } (${line%% *})"
+  done <<<"$list"
+  say "To keep one, change its line in .env to =true (MCP_TRANSPORT to http)."
+  say "To switch them off now: bash ${POCKET_ROOT}/scripts/start-stack.sh --restart"
+}
+
 # ── Crash-loop / DEGRADED state (raised by supervise's circuit breaker) ──────
 # is_degraded NAME    — rc 0 if the service is currently flagged crash-looping.
 # degraded_info NAME  — print the marker (service/rc/fails/since) if present.

@@ -159,6 +159,24 @@ if [ -n "${POCKET_STATE_DIR:-}" ] && [ -d "$POCKET_STATE_DIR" ]; then
 fi
 [ "$deg" -eq 0 ] && _p "no DEGRADED / crash-loop markers"
 
+# ── Things that go unnoticed ─────────────────────────────────────────────────
+_section "Switches, restores and backups"
+if [ -f "$envf" ] && [ -n "${DATA_DIR:-}" ]; then
+  while read -r reason name; do
+    [ -n "$name" ] || continue
+    _w "$name is in use, but .env says $reason, so the next restart takes it away. To keep it, change that line to ${reason%%=*}=$([ "${reason%%=*}" = MCP_TRANSPORT ] && echo http || echo true)"
+  done <<<"$(in_use_but_off)"
+  shopt -s nullglob
+  for f in "$POCKET_STATE_DIR"/*.cmd; do
+    name="$(basename "$f" .cmd)"
+    if reason="$(module_off "$name")" && ! _service_group "$name" >/dev/null; then _p "$name is installed and switched off in .env ($reason)"; fi
+  done
+  settings=("$BACKUP_DIR"/apps/settings-*.tar.zst.age)
+  shopt -u nullglob
+  if [ "${#settings[@]}" -gt 0 ]; then _p "settings and keys: last saved in $(basename "${settings[-1]}")"
+  else _w "your settings and keys (.env, secrets) are in no backup. To change that: bash scripts/ops/backup-settings.sh"; fi
+fi
+
 # ── Summary ──────────────────────────────────────────────────────────────────
 _section "Summary"
 printf '  %d ok, %s%d warn%s, %s%d FAIL%s\n' \

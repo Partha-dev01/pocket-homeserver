@@ -183,6 +183,10 @@ run_step() {   # run_step label relpath
   is_always "$label" || mark_done "$key"   # only reached if the step succeeded (set -e)
 }
 
+if say_in_use_but_off && [ "$FORCE" -eq 1 ]; then
+  die "nothing was done yet: --force restarts everything, and that would stop them"
+fi
+
 say "pocket-homeserver install plan for ${DOMAIN}  (check=$CHECK force=$FORCE)"
 for entry in "${core_steps[@]}"; do
   run_step "${entry%%:*}" "${entry#*:}"
