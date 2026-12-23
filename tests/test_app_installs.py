@@ -193,6 +193,19 @@ def test_trilium_installs_when_the_unpacking_says_nothing(box):
     assert "main.mjs" in launcher and "TRUSTEDREVERSEPROXY=loopback" in launcher    # `true` is not an address: it crashed
 
 
+def test_a_new_trilium_replaces_the_running_one(box):
+    """The old process went on without its files, and answered 500 to what it had not loaded yet."""
+    trilium_download(box)
+    box.lib("supervise trilium -- proot-distro login debian -- bash /opt/trilium/run.sh")
+    pid = lambda: (box.state / "trilium.pid").read_text()  # noqa: E731
+    old = pid()
+    install(box, "trilium")
+    new = pid()
+    assert new != old and box.running("trilium")
+    install(box, "trilium")                                # the same version again: it goes on
+    assert pid() == new
+
+
 FORGEJO = """#!/bin/bash
 case "$*" in *"generate secret"*) echo "new-$3" ;; --version) echo "forgejo version 9.9.9" ;; esac
 """

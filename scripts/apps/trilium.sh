@@ -110,6 +110,7 @@ ok "Trilium ${TRILIUM_VERSION} tarball ready at ${TRILIUM_LOCAL} ($(wc -c < "${T
 if in_debian "[ -f '${VERSION_STAMP}' ] && grep -qx '${TRILIUM_VERSION}' '${VERSION_STAMP}' 2>/dev/null"; then
   ok "Trilium ${TRILIUM_VERSION} already extracted at ${INSTALL_DIR}"
 else
+  unsupervise trilium || true                 # it can't go on without its files
   say "extracting Trilium ${TRILIUM_VERSION} into ${INSTALL_DIR}"
   proot-distro login debian -- bash -lc "
     set -e
