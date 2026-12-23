@@ -173,6 +173,7 @@ if [ -f "$envf" ] && [ -n "${DATA_DIR:-}" ]; then
   done
   settings=("$BACKUP_DIR"/apps/settings-*.tar.zst.age)
   shopt -u nullglob
+  if restore_unfinished; then _f "$(unfinished_help)"; fi
   if [ "${#settings[@]}" -gt 0 ]; then _p "settings and keys: last saved in $(basename "${settings[-1]}")"
   else _w "your settings and keys (.env, secrets) are in no backup. To change that: bash scripts/ops/backup-settings.sh"; fi
 fi

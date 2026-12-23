@@ -186,6 +186,7 @@ run_step() {   # run_step label relpath
 if say_in_use_but_off && [ "$FORCE" -eq 1 ]; then
   die "nothing was done yet: --force restarts everything, and that would stop them"
 fi
+refuse_half_system
 
 say "pocket-homeserver install plan for ${DOMAIN}  (check=$CHECK force=$FORCE)"
 for entry in "${core_steps[@]}"; do

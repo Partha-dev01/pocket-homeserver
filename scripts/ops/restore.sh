@@ -66,6 +66,7 @@ done
 # ── Only the Matrix database ──────────────────────────────────────────────────
 restore_db_only() {
   local dir="${OLD_ROOTFS}/var/lib/conduwuit" plain aside
+  refuse_half_system
   aside="${dir}/db.before-restore-$(date -u +%FT%H-%M-%SZ)"
   [ -n "$DB_BAK" ] || DB_BAK="$(latest_archive "${BACKUP_DIR}/db")"
   [ -n "$DB_BAK" ] && [ -f "$DB_BAK" ] || die "no db backup (looked in ${BACKUP_DIR}/db/*.tar.zst[.age]) — pass --db=<path>"
@@ -170,6 +171,20 @@ for pidfile in "${POCKET_STATE_DIR}"/*.pid; do running+=("$(basename "$pidfile" 
 shopt -u nullglob
 POCKET_DRAIN_SECS=0 unsupervise "${running[@]}" || die "a service does not stop — nothing was changed. To start the others again: bash ${POCKET_ROOT}/scripts/start-stack.sh"
 
+# A restore before this one was killed: what is there now is half a system. The one from
+# before it is what we go back to, so put that in its place first.
+if restore_unfinished; then
+  before="$(sed -n 2p "${POCKET_STATE_DIR}/restore-unfinished")"
+  half="${OLD_ROOTFS}.failed-${TS}"
+  [ ! -e "$OLD_ROOTFS" ] || mv "$OLD_ROOTFS" "$half" || die "rename failed — nothing was changed"
+  if [ -n "$before" ] && [ -d "$before" ]; then
+    mv -T "$before" "$OLD_ROOTFS" || die "could not put ${before} back in its place"
+  fi
+  rm -f "${POCKET_STATE_DIR}/restore-unfinished"
+  chmod -R u+rwX "$half" 2>/dev/null || true
+  rm -rf "$half"
+fi
+
 # 2) rename the existing rootfs aside as a rollback point (never delete).
 if [ -d "$OLD_ROOTFS" ]; then
   say "renaming ${OLD_ROOTFS}  →  ${BROKEN_ROOTFS}  (rollback point)"
@@ -184,7 +199,7 @@ fi
 # a system is left, and the chat server would make an empty database in it. It holds the
 # command that goes back.
 UNFINISHED="${POCKET_STATE_DIR}/restore-unfinished"
-printf '%s\n' "${go_back:+${go_back} && }rm $(printf '%q' "$UNFINISHED")" > "$UNFINISHED" || give_up "${STATE_UNWRITABLE}"
+printf '%s\n' "${go_back:+${go_back} && }rm $(printf '%q' "$UNFINISHED")" "${go_back:+${BROKEN_ROOTFS}}" > "$UNFINISHED" || give_up "${STATE_UNWRITABLE}"
 
 # 3) extract the rootfs tarball.
 say "extracting rootfs: $(basename "$ROOTFS_BAK")"

@@ -31,6 +31,7 @@ if is_held "$svc" || is_held _everything; then
 fi
 # A restart must not bring back what a panic stopped.
 if panic_stops "$svc"; then refuse_during_panic; fi
+[ "$svc" = "adminweb" ] || refuse_half_system
 
 # Started by the very service it restarts (the MCP server can do that), this script would
 # end with it. Go on in a session of its own; nobody reads the output any more.

@@ -60,15 +60,14 @@ if is_held _everything; then
   if [ "${AUTO}" -eq 1 ]; then say "a restore is running — starting nothing"; exit 0; fi
   die "a restore is running — wait for it to finish"
 fi
-if [ -s "${POCKET_STATE_DIR}/restore-unfinished" ]; then
-  die "a restore was interrupted, so the system is not complete. Run the restore again (scripts/ops/restore.sh), or go back to the system from before: $(cat "${POCKET_STATE_DIR}/restore-unfinished")"
-fi
-if [ "${RESTART}" -eq 1 ]; then refuse_during_panic; fi
+if [ "${RESTART}" -eq 1 ]; then refuse_during_panic; refuse_half_system; fi
 [ "${AUTO}" -eq 1 ] || panic_clear
 [ -z "$(panic_mode)" ] || warn "$(panic_mode) panic is active — end it with: bash ${POCKET_ROOT}/scripts/start-stack.sh"
 
 may_start() {
   if is_held "$1"; then say "leaving $1 stopped — a backup is copying its files"; return 1; fi
+  # The panel runs in Termux. With it, the owner sees that something is wrong.
+  if restore_unfinished && [ "$1" != "adminweb" ]; then return 1; fi
   ! panic_stops "$1"
 }
 # This script can run for minutes. A panic or a backup that begins in the meantime stops
@@ -261,4 +260,5 @@ done
 shopt -u nullglob
 
 echo
+if restore_unfinished; then die "only the admin panel was started: $(unfinished_help)"; fi
 ok "stack start complete (logs under ${POCKET_LOG_DIR})"

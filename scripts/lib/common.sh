@@ -181,6 +181,7 @@ drop_lock() { rm -f "$POCKET_STATE_DIR/$1.lock"; }
 # lock_backups — for the scripts in ops/ that write backups. They share one lock.
 lock_backups() {
   local rc=0
+  refuse_half_system
   take_lock .backup || rc=$?
   case "$rc" in
     0) ;;
@@ -583,6 +584,20 @@ say_in_use_but_off() {
   say "To keep one, change its line in .env to =true (MCP_TRANSPORT to http)."
   say "To switch them off now: bash ${POCKET_ROOT}/scripts/start-stack.sh --restart"
 }
+
+# ── A full restore that was interrupted ──────────────────────────────────────
+# restore.sh leaves this file if Android kills it half-way. Line 1 is the command that goes
+# back, line 2 the folder with the system from before. Until then nothing may use the
+# half-restored Debian system: the chat server would make an empty database in it, and a
+# backup of it would replace good ones. The panel doesn't need that system.
+restore_unfinished() { [ -s "$POCKET_STATE_DIR/restore-unfinished" ]; }
+unfinished_help() {
+  local file="$POCKET_STATE_DIR/restore-unfinished"
+  printf '%s' "a restore was interrupted, so the system is not complete. Run the restore again: bash ${POCKET_ROOT}/scripts/ops/restore.sh"
+  [ -z "$(sed -n 2p "$file")" ] \
+    || printf '\n    Or go back to the system from before: %s && bash %q' "$(head -n 1 "$file")" "${POCKET_ROOT}/scripts/start-stack.sh"
+}
+refuse_half_system() { if restore_unfinished; then die "$(unfinished_help)"; fi; }
 
 # ── Crash-loop / DEGRADED state (raised by supervise's circuit breaker) ──────
 # is_degraded NAME    — rc 0 if the service is currently flagged crash-looping.
