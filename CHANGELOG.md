@@ -7,6 +7,213 @@ and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2
 
 ## [Unreleased]
 
+## [1.1.1] - unreleased
+
+A security and repair release: **every install should update.** Some of it needs you, not
+only the update. The three most important things:
+
+1. **Forgejo or Kavita was on?** Strangers on your network could make themselves its
+   administrator. Update, then check who has an account.
+2. **You had no backup of your apps**, and very likely no full backup either. Make both now.
+3. **Many apps could not be installed at all**, and the update tool installed nothing.
+   Both work now.
+
+The steps are under [Update from 1.1.0](#update-from-110), in the right order.
+
+### Security: what was open, and what you have to do
+
+- **Forgejo showed its install page to your whole network** (port 3000). Whoever filled it
+  in became the administrator. *What to do:* the update closes the page. If somebody had
+  filled it in, the installer says so and lists the administrators; it removes nobody.
+  Remove accounts you don't know in Forgejo, under Site administration → User accounts.
+- **Kavita listened to your whole network** (port 5000), and the first visitor could become
+  its administrator. *What to do:* after the update, check the users in Kavita's settings.
+  Everybody has to sign in again.
+- **Any app on the phone could run code as your server** through the ports of FreshRSS and
+  webmail. They use a socket now that only Termux can open. *What to do:* update.
+- **Strangers could read the names, topics and member counts of public chat rooms**, among
+  them the hub and the rooms that the Matrix bootstrap makes. *What to do:* the new Caddy
+  and Matrix settings must be installed (steps 30 and 40); the update steps below do it.
+- **Chat registration stayed open.** The guide said that running the installer again closes
+  it. It did not. *What to do:* if you ever opened it, run
+  `bash scripts/ops/close-registration.sh`.
+- **The first visitor of a new Memos became its administrator**, and sign-up stayed open.
+  New installs are closed. An install with accounts is not changed. *What to do:* if the
+  installer warns about it, turn on *Disallow user registration* in Memos' settings.
+- **A panic stop undid itself.** The watchdog and every reboot started everything again
+  within 15 minutes. It now holds until you start the stack yourself. It also reaches a
+  tunnel that had lost its supervisor, cuts open connections after 3 seconds, and stops all
+  apps when an MCP client asks for it. The admin bot and MCP clients can't end a panic with
+  a restart.
+- **Webmail and sign-in:** a lookalike name such as `@bob_` could open another person's
+  mailbox, or be taken for another member by apps that use the sign-in gateway. A mailbox
+  could send mail as anybody on your domain, `admin@` included. A link to the gateway could
+  send people on to a foreign site. *What to do:* update. Members with such a name lose
+  webmail sign-in and get a new account in apps that match by e-mail address.
+- **Stickers:** whoever reached the sticker address could change every member's packs. *What
+  to do:* set `STICKER_IDENTITY_MODE=enforce` in `.env`. The old setup wizard wrote `log`.
+- **Honeypot:** with blocking on, any web page could get its visitors blocked on your
+  sites. Such hits are only recorded now. Blocking also stays off while Cloudflare can't
+  confirm the token.
+- **Admin panel:** five wrong passwords from anybody locked you out, and the log showed no
+  real addresses. Installers could be started without the password they ask for. Changing
+  the password now signs out all other sessions.
+- **Chat bots** acted on old messages after a restart, commands included.
+- **Vaultwarden:** visitors could get around the limit on wrong passwords.
+- **Pocket Pages forms:** the limit on submissions could be bypassed.
+- **Passwords** of several installers were visible to other programs for a moment. Only
+  FreshRSS still needs that.
+<!-- Still coming, add when merged: Wallabag's default login after an interrupted first
+install; Vaultwarden running the old program after an update; first accounts of Navidrome,
+Kavita, Audiobookshelf and Trilium; whatever the panic and panel fixes change for the owner. -->
+- **New versions that close published flaws:** Caddy 2.11.9, Matrix server (continuwuity)
+  26.11.1, Element 1.12.38, cloudflared 2026.12.2, Syncthing 2.2.0, Tailscale 1.106.6,
+  Hugo 0.172.4, Navidrome 0.65.0, Vikunja 2.9.1, Kavita 0.9.2, Audiobookshelf 2.38.0,
+  Forgejo 15.0.14, FreshRSS 1.31.0, Wallabag 2.6.18, SnappyMail 3.3.3, maddy 0.9.8,
+  Vaultwarden 1.38.0, Trilium 0.108.1, AdGuard Home 1.0.3, Radicale 3.9.3, Dufs 0.48.0,
+  Memos 0.31.0, Linkding 1.47.0, FileBrowser 2.63.23, MCP SDK 1.30.0.
+  - *Vikunja:* links to shared projects were readable by other users. Make new ones if you
+    don't trust everybody who has an account.
+  - *Wallabag:* look through the tagging rules of your users.
+  - *FileBrowser* is no longer developed and has known flaws that nobody will fix. Use Dufs
+    for new installs ([docs/FILES.md](docs/FILES.md)).
+
+### Your data
+
+- **New: backups of your apps.** Passwords, git, notes, bookmarks, mail and the rest are in
+  `~/.pocket`. No backup contained them, and the guide wrongly said that copying `DATA_DIR`
+  was enough. `scripts/ops/backup-apps.sh` saves each app, `restore-app.sh` puts one back.
+  The scheduled backups and the off-device copy include them.
+- **The full backup never worked while the server was running.** It does now. If it can't
+  read a file, it makes no archive and names the file.
+- **The chat backup could copy a database that was still open.** It now waits until the
+  chat server has ended.
+- **Restore** checks both archives before it stops anything. New: `restore.sh --db-only`
+  puts back only the chat.
+- **Mail** is kept on the phone's internal storage instead of the SD card, which can't hold
+  a mail database safely.
+- Full backup and Pocket Pages work with proot-distro 5.
+<!-- Still coming, add when merged: a backup that was stopped half-way no longer blocks all
+later ones; a cut-off archive is noticed. Then shorten "Another backup appears to be in
+progress" in docs/TROUBLESHOOTING.md. -->
+
+### Fixed
+
+- **The first chat account and invites work.** `scripts/bootstrap/create-admin.sh` makes the
+  first account, `scripts/ops/user-invite.sh` makes invites. Neither worked before, and on
+  a new install the chat server did not even start.
+- **These apps can be installed:** AdGuard Home, Audiobookshelf, Dufs, FileBrowser, Kavita
+  on Debian 13, Linkding, Radicale, Trilium, Wallabag. Before, their installers stopped with
+  an error or the app never ran. If one of them stopped you, run the installer again.
+- **`scripts/ops/update.sh` installs the new version.** Before, it reinstalled the old one
+  and said "updated". It now checks what is installed, waits until it runs, and goes back
+  if it doesn't. It can update twelve more components.
+- **After a restart the chat server could stay down** until somebody killed the old one.
+  Every stop now ends the program, by force if it hangs.
+- **The installer no longer waits for ever** at "registering the watchdog" when the
+  Termux:API app is missing. If yours hangs there, press Ctrl-C and update.
+- **Switching an app off works.** `ENABLE_X=false` and a stack restart stop it and take its
+  address away. Before, it came back with every restart.
+- **Panel:** the buttons in the danger zone work (each ended with an error). Tunnel, crashed
+  apps and recovered apps are shown as they are. New apps appear without a reinstall.
+- **Mail** goes to the mailbox it was addressed to instead of `inbox@`, is delivered again
+  if Android stopped the program meanwhile, and signing in to webmail with a chat account
+  works the first time.
+- **Stickers** can be added: the program behind them never started.
+- Changing the tunnel token only reports success when the new tunnel is connected.
+- IT-Tools: the address of a single tool opens that tool.
+- AdGuard Home is no longer shown as down while it runs.
+<!-- Still coming, add when merged: own AdGuard rules and Vaultwarden mail settings survive an
+update; Gatus. -->
+- MCP finds the backups, and no longer calls a switched-off app "down".
+
+### Changed
+
+- **Invites have no end date.** Each works once, until it is used or you close registration.
+  `INVITE_TOKEN_DAYS` has no effect any more. The admin bot's `!invite-token` makes an invite
+  instead of showing the shared token.
+- **A restart of the stack** stops everything together, then starts it.
+- **Chat:** pictures sent long ago may not show in very old chat apps, because links without
+  a sign-in are gone.
+- **Caddy** closes a transfer that stalls for a minute and refuses very long request headers.
+- **FreshRSS** no longer fetches feeds from local addresses. **Trilium** has scripts on the
+  server and the SQL console off by default. **Hugo** has Org-mode content off by default,
+  and no longer compiles Sass with LibSass.
+- An app that sends mail must send as the address it signs in with.
+
+### Update from 1.1.0
+
+Do this in Termux or over SSH, not from the admin panel. Take your time: some apps are built
+again, and the chat is offline for a while. Keep the phone on its charger.
+
+1. **Get the new version.**
+
+   ```sh
+   cd ~/pocket-homeserver        # or wherever you cloned it
+   git pull
+   ```
+
+   If git complains about `config/versions.env`, run `git checkout config/versions.env` and
+   `git pull` again. The new file has newer versions than yours.
+
+2. **Back up first.** Step 4 converts the databases of the chat server and of several apps.
+   The old versions can't read them afterwards.
+
+   ```sh
+   bash scripts/ops/backup-db.sh
+   bash scripts/ops/backup-apps.sh
+   ```
+
+3. **Look at `.env`:**
+   - An app you use must say `ENABLE_…=true`. One that says `false` will not start any more.
+   - Set `STICKER_IDENTITY_MODE=enforce`. If there is a line `STICKERPICKER_REF=master`,
+     delete it.
+   - Delete lines that set the version of a component, if you added any. They win over the
+     new versions.
+   - With mail: you need free internal storage for all your mail plus 200 MB.
+
+4. **Install, then restart.** Keep this order: the first command writes the new settings
+   that the second one installs.
+
+   ```sh
+   bash scripts/render-config.sh
+   bash scripts/install.sh --force
+   bash scripts/start-stack.sh --restart
+   ```
+
+   If one app stops the installer, set that app to `false` in `.env` and run the last two
+   commands again. You can look at that app later.
+
+   **The chat server can't go back** to the old version after this. The installer copies its
+   database first; [docs/UPDATING.md](docs/UPDATING.md#matrix-is-one-way) says how to use it.
+
+5. **Connect your chat administrator** and close what is open:
+
+   ```sh
+   bash scripts/bootstrap/create-admin.sh        # name and password of your first account
+   bash scripts/ops/close-registration.sh        # if you ever opened registration
+   ```
+
+6. **Check who has an account** in Forgejo, Kavita and Memos.
+
+7. **Make a full backup**, and copy it off the phone together with the others:
+
+   ```sh
+   bash scripts/ops/backup-all.sh
+   ```
+
+   [docs/BACKUPS.md](docs/BACKUPS.md#what-to-copy-off-the-phone) lists what else to copy.
+
+8. If you used `update.sh` before, compare `bash scripts/ops/update.sh --list` with what the
+   apps themselves show.
+
+### Known limits
+
+- This version was tested in Termux inside containers, not on many real phones. If something
+  is different on yours, please [open an issue](https://github.com/Partha-dev01/pocket-homeserver/issues).
+- Audiobookshelf, Pingvin, Linkding and Gatus are built on the phone, which can take up to an
+  hour each.
+
 ## [1.1.0] - 2026-07-19
 
 **Pocket Pages** — this release makes pocket-homeserver a place you can *publish
@@ -960,6 +1167,7 @@ productized from a real deployment that has run for ~20 users for months.
   per-service supervisor (crash-respawn) does ship.
 
 [Unreleased]: https://github.com/Partha-dev01/pocket-homeserver/compare/v1.1.0...HEAD
+[1.1.1]: https://github.com/Partha-dev01/pocket-homeserver/releases/tag/v1.1.1
 [1.1.0]: https://github.com/Partha-dev01/pocket-homeserver/releases/tag/v1.1.0
 [1.1.0-pre4]: https://github.com/Partha-dev01/pocket-homeserver/releases/tag/v1.1.0-pre4
 [1.1.0-pre3]: https://github.com/Partha-dev01/pocket-homeserver/releases/tag/v1.1.0-pre3
