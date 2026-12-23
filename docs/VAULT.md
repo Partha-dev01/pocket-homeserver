@@ -117,7 +117,7 @@ rootfs rebuild.
 |---|---|
 | **RAM (idle, estimate)** | ~50–90 MB (one Rust process + SQLite). |
 | **RAM (peak, estimate)** | ~150–250 MB during sync/import or many concurrent clients. |
-| **CPU / LMK / thermal** | Low at runtime. The heavy cost is the **source build, which we deliberately avoid** — the extract path has zero on-device build cost. |
+| **CPU / LMK / thermal** | Low at runtime. The heavy cost is the source build, which is why we extract the program instead. |
 | **Storage (estimate)** | ~30–40 MB installed (binary + web-vault on ext4). DB grows slowly; attachments are small. |
 | **Supply chain** | ⚠️ The genuine trade-off: **no upstream binary checksum**. Trust is rooted at the official image digest + a self-derived binary hash. Re-derive on every bump. |
 | **Upgrade fragility** | Medium: re-extract + re-hash binary AND version-matched web-vault each bump; one-way auto-migrations → back up first. |
@@ -141,5 +141,5 @@ dashboard add the public hostname **and** the service-token exemption for
 
 - [APP_AUTH.md](APP_AUTH.md) — the service-token vs login-gate distinction.
 - [SECURITY.md](SECURITY.md) — the loopback-only edge model + the body-size cap.
-- [BACKUPS.md](BACKUPS.md) — how to save the vault (do it before every upgrade).
-- [UPDATING.md](UPDATING.md) — version pins and how to change them.
+- [BACKUPS.md](BACKUPS.md): how to save the vault (do it before every upgrade).
+- [UPDATING.md](UPDATING.md): version pins and how to change them.

@@ -206,7 +206,7 @@ once with the flag off).
 |---|---|---|---|
 | `ENABLE_DUFS` | Dufs | `9117` | `files.${DOMAIN}` |
 | `ENABLE_FILEBROWSER` | FileBrowser | `9118` | `files.${DOMAIN}` |
-| `ENABLE_SYNCTHING` | Syncthing GUI | `8384` (loopback only); the sync port 22000 listens on all interfaces | — (none) |
+| `ENABLE_SYNCTHING` | Syncthing GUI | `8384` (loopback only); the sync port 22000 listens on all interfaces | none |
 
 `ENABLE_DUFS` and `ENABLE_FILEBROWSER` are **mutually exclusive** (both claim
 `files.${DOMAIN}`); enabling both fails the install.

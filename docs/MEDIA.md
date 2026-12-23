@@ -127,7 +127,7 @@ for native readers (Panels, Tachiyomi, Chunky). A self-contained .NET build
 > (so it survives). Add libraries in batches; scan while charging. Kavita serves files
 > directly (no transcode), which is the light path.
 
-## Photo gallery — not included
+## Photo gallery (not included)
 
 There is no photo gallery. **Photoview** was the candidate, but it cannot be bound to loopback safely on this stack,
 and loopback-only binding is a rule for every web app here (each backend
@@ -177,7 +177,7 @@ tag — exactly like [Pingvin Share](APPS.md#pingvin-share--file-sharing-shareDO
   (`$HOME/.pocket/audiobookshelf`); the audiobook library is read-mostly on the SD.
 
 > **Resource & Risk.** Estimates: ~150–300 MB RAM idle; library scans and (especially)
-> **on-the-fly transcoding** can take it to 400–700 MB+ and keep the CPU busy — transcoding is
+> **on-the-fly transcoding** can take it to 400–700 MB+ and keep the CPU busy. Transcoding is
 > the thermal/LMK heavy path and is **not** enabled (prefer client direct-play). The
 > **build itself** is the other heavy event (see above). The `sqlite3` native module
 > builds via `node-pre-gyp` (a glibc arm64 prebuilt, with `build-essential`+`python3`

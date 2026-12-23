@@ -109,10 +109,10 @@ precisely why only the DoH endpoint is viable.
 | Dimension | Assessment |
 |---|---|
 | **RAM (idle, estimate)** | Tens of MB (one Go binary). |
-| **CPU / thermal** | Low — no transcoding or scanning. |
+| **CPU / thermal** | Low: no transcoding or scanning. |
 | **Notable cost** | Periodic blocklist updates + query-log/stats writes; query logging and statistics kept at a conservative 24 h retention. The first blocklist download is a brief one-time spike. |
 | **Storage** | Small: config + work dir on ext4; bounded by the 24 h retention. |
-| **Scope limit** | ⚠️ **DoH-over-tunnel only — no LAN `:53` sinkhole** (privileged port + UDP can't cross the tunnel). |
+| **Scope limit** | ⚠️ **DoH-over-tunnel only, no LAN `:53` sinkhole** (privileged port + UDP can't cross the tunnel). |
 | **Auth boundary** | ⚠️ `/dns-query` needs a **CF Access path-exemption / service token** or DNS silently breaks; the UI sits behind the gate. |
 | **Upgrade fragility** | Low–medium: re-read the v0.107.74 plain-HTTP-DoH note on any bump across that boundary. |
 
@@ -144,4 +144,4 @@ dashboard add the public hostname `dns.${DOMAIN} -> http://localhost:${CADDY_POR
 
 - [APP_AUTH.md](APP_AUTH.md) — the `/dns-query` path-exemption vs login-gate.
 - [SECURITY.md](SECURITY.md) — the loopback-only edge model.
-- [UPDATING.md](UPDATING.md) — version pins and how to change them.
+- [UPDATING.md](UPDATING.md): version pins and how to change them.

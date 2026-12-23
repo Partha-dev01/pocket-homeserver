@@ -49,7 +49,7 @@ break-glass path if the edge is misbehaving.
 | **tokens** (`/tokens`) | reveal (password-gated) the Matrix registration token |
 | **logs** (`/logs`) | tail any service log, with a case-insensitive filter + line count |
 | **metrics** (`/metrics`) | sparklines + a 24h health strip (when `ENABLE_METRICS`) — see [OBSERVABILITY.md](OBSERVABILITY.md) |
-| **users** (`/users`) | list / create / reset-password / suspend / deactivate (when `ENABLE_USER_ADMIN`) — see [USERS.md](USERS.md) |
+| **users** (`/users`) | list / create / reset-password / suspend / deactivate (when `ENABLE_USER_ADMIN`): see [USERS.md](USERS.md) |
 | **problems** (`/problems`) | appears when a service is crash-looping or down: per-service detail + restart + a *run doctor* button |
 | **catalog** (`/catalog`) | one-click enable + install of an optional module (when `ENABLE_APP_CATALOG`) — see below |
 | **sites** (`/sites`) | drag-drop static-site deploys, live deploy log, rollback, QR share, guarded delete (when `ENABLE_SITES`) — see below |

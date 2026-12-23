@@ -127,6 +127,6 @@ admin console. To disable: set `ENABLE_TAILSCALE=false`, then run
 ## See also
 
 - [APP_AUTH.md](APP_AUTH.md) — the tailnet-bypasses-the-edge trust boundary.
-- [ADGUARD.md](ADGUARD.md) — the DNS-over-HTTPS resolver, and why it is not a `:53` one.
+- [ADGUARD.md](ADGUARD.md): the DNS-over-HTTPS resolver, and why it is not a `:53` one.
 - [SECURITY.md](SECURITY.md) — the loopback-only edge model this sits alongside.
-- [UPDATING.md](UPDATING.md) — version pins and how to change them.
+- [UPDATING.md](UPDATING.md): version pins and how to change them.

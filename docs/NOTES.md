@@ -77,8 +77,8 @@ Scripts that run on the server and the SQL console are off by default since Tril
 
 | Dimension | Assessment |
 |---|---|
-| **RAM (idle, estimate)** | ~120–220 MB (a persistent Node/Express + better-sqlite3 process) — heavier than the Go/PHP apps; upstream's stated minimum is 256 MB. |
-| **RAM (peak, estimate)** | ⚠️ **300–600 MB+** during the built-in **OCR** (image/PDF/Office text extraction) and spreadsheet note types, large imports, or FTS reindex. These are **heavy on-demand** ops — use them sparingly on a phone. |
+| **RAM (idle, estimate)** | ~120–220 MB (a persistent Node/Express + better-sqlite3 process), heavier than the Go/PHP apps; upstream's stated minimum is 256 MB. |
+| **RAM (peak, estimate)** | ⚠️ **300–600 MB+** during the built-in **OCR** (image/PDF/Office text extraction) and spreadsheet note types, large imports, or FTS reindex. These are **heavy on-demand** ops. Use them sparingly on a phone. |
 | **CPU / LMK / thermal** | Idle is benign. OCR / big import / reindex are the LMK + thermal hotspots; the supervisor backoff + WAL recover a kill cleanly. |
 | **Storage (estimate)** | ~250–350 MB installed (bundled Node + node_modules). `document.db` grows with notes/attachments (no SD offload). |
 | **Supply chain** | Strong: official CI-built, sha256-pinned first-party arm64 asset (no node-gyp). Source build is unsupported. |
@@ -105,5 +105,5 @@ disable: set `ENABLE_TRILIUM=false`, then run
 
 - [APP_AUTH.md](APP_AUTH.md) — the login-gate vs service-token distinction.
 - [SECURITY.md](SECURITY.md) — the loopback-only edge model + the ~100 MB body cap.
-- [BACKUPS.md](BACKUPS.md) — how to save `document.db`.
+- [BACKUPS.md](BACKUPS.md): how to save `document.db`.
 - [UPDATING.md](UPDATING.md) — version pins.

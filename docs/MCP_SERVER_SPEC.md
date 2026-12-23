@@ -7,7 +7,7 @@
 
 An optional **Model Context Protocol (MCP)** server lets an MCP
 client (Claude Desktop, Claude Code, the claude.ai web connector, or any other MCP host)
-observe and operate the stack through a fixed set of tools — "show me the
+observe and operate the stack through a fixed set of tools, for example "show me the
 stack status", "tail the Caddy log", "restart the linkding service", "back up the Matrix
 database now".
 
@@ -239,7 +239,7 @@ enabled, so a client never sees a tool it cannot call.
 | `pocket_restart_service` | `ops/restart.sh <svc>` | `<svc>` validated against the supervised set |
 | `pocket_backup_db` | `ops/backup-db.sh` | stop-matrix → tar → restart; returns artifact metadata |
 | `pocket_backup_all` | `ops/backup-all.sh` | full rootfs tar; returns artifact metadata; **synchronous** (SPEC-MCP-COMPLETION AD-2/OQ-1) |
-| `pocket_mint_invite_token` | `bootstrap/mint-invite-token.sh` | returns invites, each for one person (their purpose is to be shared); also the "invite" user-mgmt op — no separate `pocket_user_invite` exists (AD-6) |
+| `pocket_mint_invite_token` | `bootstrap/mint-invite-token.sh` | returns invites, each for one person (their purpose is to be shared); also the "invite" user-mgmt op; no separate `pocket_user_invite` exists (AD-6) |
 | `pocket_rotate_registration_token` | `ops/rotate-registration-token.sh` | returns **metadata only**, never the token |
 | `pocket_restart_stack` (v1.1.0) | `start-stack.sh --restart` | matrix, Caddy, cloudflared, then every app; refused during a panic; ends with everything running, hence OPERATE not DANGER |
 | `pocket_rotate_backups` (v1.1.0) | `ops/rotate-backups.sh` | prune to retention; no-op when nothing is due |
@@ -292,7 +292,7 @@ alone defaults to a 900 s budget), so:
    `lib-sites.sh`), audits, launches `site-deploy.sh` **detached** (`start_new_session`,
    output to `mcp-async.log`), and returns the job id immediately.
 2. The backing script owns the job state file (`job_start`/`job_done`/`job_fail` from the
-   sites pipeline) — the MCP layer never writes it.
+   sites pipeline); the MCP layer never writes it.
 3. `pocket_site_status(job_id)` validates the id shape, reads the state file — tolerating
    "doesn't exist yet" as `state: "running"` (the launch race window, mirroring the panel's
    shipped `/sites/job/<id>` behavior) — and attaches a redacted tail of the job's own log.
@@ -393,7 +393,7 @@ The parts, all off by default:
   cross-checked against the real supervised argv) + `ENABLE_MCP` in the enable map.
 - **`config` / Caddy** — `mcp.caddy` template (fresh subdomain host → `/etc/caddy/apps/*`,
   no core-vhost weave needed).
-- **`docs/MCP.md`** — the operator connect/runbook guide (this file is the *design*;
+- **`docs/MCP.md`**: the operator connect/runbook guide (this file is the *design*;
   `MCP.md` is the *how-to*).
 
 ## 13. Decisions

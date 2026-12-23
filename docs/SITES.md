@@ -31,6 +31,9 @@ dashboard again** — they are pure filesystem operations.
 - **Wildcard (recommended)**: add a Public Hostname `*.<your-domain>` →
   `http://localhost:8443`. Every future site is live the moment you deploy it.
   Explicit hostnames (`chat.`, `admin.`, …) keep outranking the wildcard.
+  ⚠ With the wildcard, **every app you install later is public at once**, at the next restart
+  of Caddy, even if you never add its name in the dashboard. Add a Cloudflare Access
+  policy for the app's address *before* you install it.
 - **Per-site**: add `<site>.<your-domain>` → `http://localhost:8443` for each
   site you deploy.
 

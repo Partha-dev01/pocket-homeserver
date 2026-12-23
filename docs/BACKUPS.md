@@ -53,7 +53,7 @@ at that moment, the copy can be incomplete.
 
 1. `${BACKUP_DIR}`, after a fresh run of all three scripts,
 2. `${DATA_DIR}/secrets` and the `.env` file,
-3. the folders with large files that you want to keep.
+3. whatever else in the table says **nothing** and matters to you, such as the large files.
 
 Keep the copy somewhere private: it contains passwords. The archives can be encrypted
 ([below](#encrypted-archives-age)), and [encrypted archives can go to online

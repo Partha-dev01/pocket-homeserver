@@ -11,7 +11,7 @@ single Android phone, with **no public IP and no inbound ports**. A Cloudflare
 Tunnel, opened *outbound* from the phone, is the only ingress: Cloudflare's edge
 terminates TLS and forwards each request through the tunnel to a reverse proxy
 (Caddy) that listens **only on loopback**. Everything else — the Matrix server,
-the apps, the admin panel — also binds to loopback and is reached through Caddy.
+the apps, the admin panel, also binds to loopback and is reached through Caddy.
 Syncthing is the exception: when enabled, its sync port listens on the local network.
 
 Because the phone dials out, the design works behind CGNAT and on mobile data.
@@ -112,7 +112,7 @@ password, registration token, Cloudflare Tunnel token, the auth-gateway RS256
 OIDC key, and the optional admin-bot token (see
 [RESTORE_AND_ROTATION.md](RESTORE_AND_ROTATION.md)). An optional scheduled backup daemon
 ([`scripts/ops/backup-daemon.sh`](../scripts/ops/backup-daemon.sh), gated on
-`ENABLE_BACKUP_DAEMON`) can run these automatically — the DB daily and the full
+`ENABLE_BACKUP_DAEMON`) can run these automatically: the DB daily and the full
 rootfs monthly (UTC) — supervised like any other service.
 
 ## Request flow

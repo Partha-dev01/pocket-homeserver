@@ -134,8 +134,8 @@ dashboard add the public hostname `git.${DOMAIN} -> http://localhost:${CADDY_POR
 
 - [APP_AUTH.md](APP_AUTH.md) — the service-token vs login-gate distinction.
 - [SECURITY.md](SECURITY.md) — the loopback-only edge model + the body-size cap.
-- [BACKUPS.md](BACKUPS.md) — how to save Forgejo's data.
-- [UPDATING.md](UPDATING.md) — version pins and how to change them.
+- [BACKUPS.md](BACKUPS.md): how to save Forgejo's data.
+- [UPDATING.md](UPDATING.md): version pins and how to change them.
 
 ## Git-push-to-deploy (Pocket Pages)
 

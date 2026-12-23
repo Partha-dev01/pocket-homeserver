@@ -89,7 +89,7 @@ re-run `radicale --verify-storage` afterward.
 |---|---|
 | **RAM (idle, estimate)** | ~30–45 MB (one Python process, no DB engine). |
 | **RAM (peak)** | Modest; spikes only on large `REPORT`/sync over big collections. `max_connections = 8` caps it. |
-| **CPU / LMK / thermal** | Low — one long-lived process, no background indexing. |
+| **CPU / LMK / thermal** | Low: one long-lived process, no background indexing. |
 | **Storage** | Tiny (flat `.ics`/`.vcf` on ext4). The SD card only ever holds cold backup tarballs. |
 | **Dependency risk** | The one native dep is **bcrypt** — installed from a prebuilt aarch64 wheel, fail-closed (never compiles). |
 | **Auth boundary** | ⚠️ DAV clients need a **CF Access service-token exemption** — never the interactive gate. |
@@ -113,4 +113,4 @@ hostname **and** the service-token exemption for `dav.${DOMAIN}`. To disable: se
 - [APP_AUTH.md](APP_AUTH.md) — the service-token vs login-gate distinction.
 - [ADMIN.md](ADMIN.md) — the `/dav` connect-card in the web admin panel.
 - [SECURITY.md](SECURITY.md) — the loopback-only edge model.
-- [BACKUPS.md](BACKUPS.md) — how to save the collections.
+- [BACKUPS.md](BACKUPS.md): how to save the collections.

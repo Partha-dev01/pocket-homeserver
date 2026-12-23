@@ -248,11 +248,11 @@ logic in the same watcher, reading the same Caddy log.
 RATE_JAIL_MODE=off       # off | alert | enforce   (default off)
 ```
 
-- **`off`** (default) — the detector does nothing.
+- **`off`** (default): the detector does nothing.
 - **`alert`** — when an IP trips the threshold, append a `rate-jail` line to the
   ledger and (if Matrix alerts are configured) post a dedicated *"auth-failure
   burst"* alert. **Never blocks.**
-- **`enforce`** — same as `alert`, **and** add a Cloudflare **managed challenge** for that
+- **`enforce`**: same as `alert`, **and** add a Cloudflare **managed challenge** for that
   IP. It only does this if you have also opted into blocking: the `honeypot-allow-blocking`
   marker, `cf-honeypot.env`, and a token that passes the check. Otherwise it only alerts.
 

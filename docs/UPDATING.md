@@ -9,9 +9,9 @@ Read the [CHANGELOG](../CHANGELOG.md) first: under each version it says what you
 do. Then, in Termux, in the `pocket-homeserver` folder:
 
 ```sh
+git pull                               # fetches the new files; installs nothing yet
 bash scripts/ops/backup-db.sh          # the chat
-bash scripts/ops/backup-apps.sh        # the apps (new in v1.1.1: run it after "git pull")
-git pull
+bash scripts/ops/backup-apps.sh        # the apps
 bash scripts/render-config.sh
 bash scripts/install.sh --force        # redoes every step; can take a while
 bash scripts/start-stack.sh --restart  # everything is unreachable for a moment
@@ -109,7 +109,7 @@ the converted database is kept next to it as `db.before-restore-<UTC>`.
 | Tier | Components | Rollback behaviour |
 |---|---|---|
 | binary | cloudflared, maddy, dufs, tailscale | reinstalls the previous version + restarts |
-| app | memos, vikunja, freshrss, forgejo, adguard, … | same. The app's data is **snapshotted first**; if the old version can't read it any more, use `scripts/ops/restore-app.sh`. SnappyMail's data is only in the full backup (`scripts/ops/backup-all.sh`) |
+| app | memos, vikunja, freshrss, forgejo, adguard, … | same. The app's data is **snapshotted first**; if the old version can't read it any more, use `scripts/ops/restore-app.sh`. SnappyMail's settings are in `${DATA_DIR}/snappymail`, which no backup saves: copy that folder yourself first |
 | source | pingvin, searxng | the new version is built while the old one keeps running, which needs room for a second copy. A rollback puts the old build back, with its database, in seconds |
 | source | linkding, gatus | rebuilt in place, and rebuilt again on a rollback |
 | static | element, it-tools, hugo | files re-deployed; no service to restart |

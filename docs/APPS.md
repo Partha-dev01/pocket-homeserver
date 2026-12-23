@@ -58,7 +58,7 @@ FileBrowser and Syncthing are described in [FILES.md](FILES.md).
 > details: [READLATER.md](READLATER.md), [DAV.md](DAV.md), [NOTES.md](NOTES.md),
 > [VAULT.md](VAULT.md), and [MEDIA.md](MEDIA.md) (the three media apps + a photo-gallery
 > note + the Jellyfin "why docs-only" note). The media **library** can be on the SD card.
-> Several speak **native/token auth** —
+> Several speak **native/token auth**:
 > **Vaultwarden, Radicale**, and the media apps' **Subsonic / OPDS / mobile** clients —
 > and need a Cloudflare Access **service-token** (or a per-path bypass) rather than the
 > interactive login gate (see [APP_AUTH.md](APP_AUTH.md)).
@@ -88,8 +88,13 @@ Every app follows the same model, so once you understand one you understand all:
 ## How they're protected
 
 By default the public hostname is gated at the edge by **Cloudflare Access**, and
-apps that have their own login keep it (registration is disabled — you create the
-first account, not the public). Optionally you can put the **Matrix-SSO gateway**
+apps that have their own login keep it. Nobody can sign up by themselves.
+
+> ⚠ **Navidrome, Kavita, Audiobookshelf and Trilium make their first visitor the
+> administrator.** Add the Cloudflare Access policy *before* the public hostname, then open
+> the app at once and create your account or password.
+
+Optionally you can put the **Matrix-SSO gateway**
 in front instead, for one login across all your apps. Both are explained in
 **[APP_AUTH.md](APP_AUTH.md)** — each app's vhost ships a commented `forward_auth`
 block showing exactly where the gateway hooks in.

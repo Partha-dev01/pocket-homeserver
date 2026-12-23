@@ -68,9 +68,9 @@ To upgrade, run `scripts/ops/update.sh wallabag --to <version> --sha256 <hash> -
 | Dimension | Assessment |
 |---|---|
 | **RAM (idle)** | Low — `pm = ondemand` means no resident php-fpm children when idle. |
-| **RAM (peak, estimate)** | ⚠️ Medium–high: each request boots the full Symfony kernel (~80–150 MB/worker). `memory_limit = 384M`, `pm.max_children = 3`. Large OPML/Pocket **imports and exports** are documented OOM offenders — they are the realistic peak. |
+| **RAM (peak, estimate)** | ⚠️ Medium–high: each request boots the full Symfony kernel (~80–150 MB/worker). `memory_limit = 384M`, `pm.max_children = 3`. Large OPML/Pocket **imports and exports** are documented OOM offenders and the realistic peak. |
 | **CPU / LMK / thermal** | The `cache:clear` warmup and a big import are the CPU-bound moments; steady-state browsing is light. |
-| **Storage (estimate)** | ~250–400 MB extracted Symfony tree + warmed prod cache, all on ext4. Articles (HTML + small images) are stored in the DB/fs — modest. |
+| **Storage (estimate)** | ~250–400 MB extracted Symfony tree + warmed prod cache, all on ext4. Articles (HTML + small images) are stored in the DB/fs and stay small. |
 | **Checksum** | Upstream ships only MD5; the repo pins its **own sha256** fail-closed. |
 | **Upgrade fragility** | ⚠️ The strongest caveat: mandatory `db:migrate` + `cache:clear` each bump, with a **backup-before-migrate**; SQLite migrations are fragile. |
 | **Auth boundary** | Browser UI = the login gate is fine; the **REST API / mobile app / extension need a service-token exemption**. |
@@ -94,6 +94,6 @@ set `ENABLE_WALLABAG=false`, then run
 
 - [APP_AUTH.md](APP_AUTH.md) — browser-gate vs the OAuth-API service-token exemption.
 - [SECURITY.md](SECURITY.md) — the loopback-only edge model + the ~100 MB body cap.
-- [BACKUPS.md](BACKUPS.md) — how to save the database; the install script only copies it
+- [BACKUPS.md](BACKUPS.md): how to save the database; the install script only copies it
   before a migration.
 - [APPS.md](APPS.md) — the FreshRSS php-fpm sibling pattern.
