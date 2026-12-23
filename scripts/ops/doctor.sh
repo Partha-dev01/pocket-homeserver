@@ -11,6 +11,8 @@
 # Usage:
 #   scripts/ops/doctor.sh            # run all checks, advisory (always exit 0)
 #   scripts/ops/doctor.sh --strict   # exit non-zero if any check FAILED (CI/hooks)
+#   scripts/ops/doctor.sh --json     # the same checks for a program to read
+#                                    # {"ok":N,"warn":N,"fail":N,"checks":[{"section","level","text"}]}
 #
 # It runs advisory at the end of install.sh (fail-soft), from ./pocket.sh, or any
 # time you want a health snapshot.
@@ -18,18 +20,24 @@
 set -uo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
 
-STRICT=0
-case "${1:-}" in
-  "")        ;;
-  --strict)  STRICT=1 ;;
-  *) die "usage: doctor.sh [--strict]" ;;
-esac
+STRICT=0 JSON=0
+for arg in "$@"; do
+  case "$arg" in
+    --strict)  STRICT=1 ;;
+    --json)    JSON=1 ;;
+    *) die "usage: doctor.sh [--strict] [--json]" ;;
+  esac
+done
+# With --json only the document goes to stdout, whatever a check or .env prints.
+if [ "$JSON" -eq 1 ]; then exec 3>&1 1>/dev/null; fi
 
-pass_n=0 warn_n=0 fail_n=0
-_p() { printf '  %s[ ok ]%s %s\n' "$_c_grn" "$_c_rst" "$*"; pass_n=$((pass_n + 1)); }
-_w() { printf '  %s[warn]%s %s\n' "$_c_ylw" "$_c_rst" "$*"; warn_n=$((warn_n + 1)); }
-_f() { printf '  %s[FAIL]%s %s\n' "$_c_red" "$_c_rst" "$*"; fail_n=$((fail_n + 1)); }
-_section() { printf '\n%s== %s ==%s\n' "$_c_blu" "$*" "$_c_rst"; }
+pass_n=0 warn_n=0 fail_n=0 section="" checks=()
+_json() { local s="${1//\\/\\\\}"; s="${s//\"/\\\"}"; printf '"%s"' "${s//[[:cntrl:]]/ }"; }
+_note() { [ "$JSON" -eq 0 ] || checks+=("{\"section\":$(_json "$section"),\"level\":\"$1\",\"text\":$(_json "$2")}"); }
+_p() { printf '  %s[ ok ]%s %s\n' "$_c_grn" "$_c_rst" "$*"; _note ok "$*"; pass_n=$((pass_n + 1)); }
+_w() { printf '  %s[warn]%s %s\n' "$_c_ylw" "$_c_rst" "$*"; _note warn "$*"; warn_n=$((warn_n + 1)); }
+_f() { printf '  %s[FAIL]%s %s\n' "$_c_red" "$_c_rst" "$*"; _note fail "$*"; fail_n=$((fail_n + 1)); }
+_section() { section="$*"; printf '\n%s== %s ==%s\n' "$_c_blu" "$*" "$_c_rst"; }
 
 on_termux() { [ -n "${TERMUX_VERSION:-}" ] || [ -d /data/data/com.termux ]; }
 
@@ -185,6 +193,10 @@ if [ -n "${POCKET_STATE_DIR:-}" ] && [ -d "$POCKET_STATE_DIR" ]; then
   shopt -u nullglob
 fi
 [ "$deg" -eq 0 ] && _p "no DEGRADED / crash-loop markers"
+if [ -n "${POCKET_STATE_DIR:-}" ]; then
+  [ -z "$(panic_mode)" ] \
+    || _w "a $(panic_mode) panic is active, so services are stopped on purpose. End it with: bash ${POCKET_ROOT}/scripts/start-stack.sh"
+fi
 
 # ── Things that go unnoticed ─────────────────────────────────────────────────
 _section "Switches, restores and backups"
@@ -207,6 +219,10 @@ if [ -f "$envf" ] && [ -n "${DATA_DIR:-}" ]; then
 fi
 
 # ── Summary ──────────────────────────────────────────────────────────────────
+if [ "$JSON" -eq 1 ]; then
+  printf '{"ok":%d,"warn":%d,"fail":%d,"checks":[\n%s\n]}\n' "$pass_n" "$warn_n" "$fail_n" \
+    "$(IFS=$'\n'; printf '%s' "${checks[*]}" | sed '$!s/$/,/')" >&3
+fi
 _section "Summary"
 printf '  %d ok, %s%d warn%s, %s%d FAIL%s\n' \
   "$pass_n" "$_c_ylw" "$warn_n" "$_c_rst" "$_c_red" "$fail_n" "$_c_rst"

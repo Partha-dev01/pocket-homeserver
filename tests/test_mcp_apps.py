@@ -22,6 +22,7 @@ http://%s.example.org:8443 {
 # Runs what is meant for the userland with /opt in the test's folder.
 PROOT = """#!/bin/bash
 echo x >> "$FAKE_ROOT/logins"
+[ "$1" = login ] || exit 0
 while [ "$1" != "--" ]; do shift; done; shift
 args=(); for a in "$@"; do args+=("${a//\\/opt\\//$FAKE_ROOT/opt/}"); done
 exec "${args[@]}"
@@ -480,3 +481,19 @@ def test_an_app_that_is_not_installed(phone):
     phone.service("memos")
     with pytest.raises(ValueError, match="is not installed. Installed: .*memos"):
         mcpmod.pocket_app("freshrss")
+
+
+# ── doctor ───────────────────────────────────────────────────────────────────
+
+def test_doctor_gives_only_what_needs_attention(phone):
+    phone.env.write_text("DOMAIN=example.org\nCF_TUNNEL_TOKEN=x\nADMIN_PASSWORD=" + "correct-horse\n")
+    short, full = (json.loads(mcpmod.pocket_doctor(full=f)) for f in (False, True))
+    assert short["ok"] == full["ok"] > 0 and short["fail"] + short["warn"] == len(short["checks"])
+    assert {c["level"] for c in short["checks"]} <= {"warn", "fail"} and "ok" in {c["level"] for c in full["checks"]}
+    assert "correct-horse" not in json.dumps(full)
+
+
+def test_doctor_that_breaks_says_so(phone, monkeypatch):
+    monkeypatch.setattr(mcpmod, "_run_ops", lambda *a, **k: (127, "bash: no such thing"))
+    with pytest.raises(RuntimeError, match="no such thing"):
+        mcpmod.pocket_doctor()

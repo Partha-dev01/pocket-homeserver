@@ -464,7 +464,7 @@ _OPS_ALLOWLIST = frozenset((
 ))
 
 
-def _run_ops(script_name, *args, timeout=OPS_TIMEOUT_DEFAULT):
+def _run_ops(script_name, *args, timeout=OPS_TIMEOUT_DEFAULT, stderr=True):
     """Run an ALLOWLISTED backing script with a FIXED argv; capture output.
 
     `script_name` is one of _OPS_ALLOWLIST; `*args` are positional args the tool
@@ -486,7 +486,7 @@ def _run_ops(script_name, *args, timeout=OPS_TIMEOUT_DEFAULT):
         # instead of an implicit property of how the server happens to run.
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
                             stdin=subprocess.DEVNULL)
-        return p.returncode, (p.stdout or "") + (p.stderr or "")
+        return p.returncode, (p.stdout or "") + ((p.stderr or "") if stderr else "")
     except subprocess.TimeoutExpired:
         return -1, f"timed out after {timeout}s"
     except Exception as ex:
@@ -1592,15 +1592,19 @@ def pocket_restore_describe() -> str:
 
 
 @mcp.tool()
-def pocket_doctor() -> str:
-    """Read-only preflight/self-test (storage tiers, Termux integration, service
-    liveness, DEGRADED markers). Never changes anything. Wraps ops/doctor.sh
-    (--strict is deliberately never passed — MCP always gets the advisory,
-    always-exit-0 report; the exit code is not useful to an MCP client, the
-    TEXT is)."""
-    _audit("pocket_doctor")
-    rc, out = _run_ops("ops/doctor.sh", timeout=60)
-    return _redact(out) if out.strip() else f"doctor.sh produced no output (rc={rc})"
+def pocket_doctor(full: bool = False) -> str:
+    """Checks how the phone is set up: .env, storage, the Debian userland, the watchdog that
+    restarts services, ports, a panic or a backup that was cut off. Returns the warnings and
+    failures with their fix; full=true adds the checks that passed. Changes nothing. Can take
+    20 seconds. For apps that don't answer use pocket_problems."""
+    _audit("pocket_doctor", full=full)
+    rc, out = _run_ops("ops/doctor.sh", "--json", timeout=60, stderr=False)
+    try:
+        doc = json.loads(out)
+    except ValueError:
+        raise RuntimeError(f"doctor.sh gave no result (exit code {rc}): {_redact(out)[-400:]}")
+    checks = [{**c, "text": _redact(c["text"])} for c in doc["checks"] if full or c["level"] != "ok"]
+    return _rows({"ok": doc["ok"], "warn": doc["warn"], "fail": doc["fail"], "checks": checks})
 
 
 _METRICS_MAX_SAMPLES = 500   # fixed cap (§13 OQ-4 resolution) — bound a client
