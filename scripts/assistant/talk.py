@@ -35,8 +35,11 @@ class Talk:
     def save(self):
         with self.lock:
             # clean_all: a title is the owner's question, and somebody may paste a key into it.
-            base.save(f"{self.kind}s/{self.id}.json", base.clean_all({
-                "id": self.id, "title": self.title, "at": self.at, "n": self.n, "running": self.running, "more": self.more, "events": self.joined()}))
+            try:
+                base.save(f"{self.kind}s/{self.id}.json", base.clean_all({
+                    "id": self.id, "title": self.title, "at": self.at, "n": self.n, "running": self.running, "more": self.more, "events": self.joined()}))
+            except OSError as e:          # storage full: the answer goes on in memory
+                base.log(f"{self.id} could not be saved: {e.strerror}")
 
     def joined(self):
         """Pieces of text that follow each other as one, with the number of the last."""
@@ -49,7 +52,7 @@ class Talk:
         return out
 
     @classmethod
-    def read(cls, kind, ident):
+    def read(cls, kind, ident, repair=False):
         if not base.ID.fullmatch(ident):
             return None
         d = base.load(f"{kind}s/{ident}.json", {})
@@ -58,7 +61,9 @@ class Talk:
         t = cls(kind, d["title"], d.get("more"), d["id"])
         t.at, t.events, t.n = d["at"], d["events"], d["n"]
         if d.get("running"):
-            t.interrupted()
+            t.running, t.doing = True, "Looks how it ended"        # cut off; recover() is on its way
+            if repair:
+                t.interrupted()
         return t
 
     def interrupted(self):
@@ -72,8 +77,8 @@ class Talk:
                 ended = AFTER_START(e["t"])          # a backup or restart that went on without us
             self.add("tool", **data | {"state": "done" if ended and ended[0] else "failed", "title": rules.title(e["name"], e["args"], True),
                                        "result": ended[1] if ended else "The assistant was restarted meanwhile. Look whether it was done."})
+        self.running = False
         self.add("error", text="The assistant was restarted in the middle of this answer.", todo="Ask again.", code="interrupted")
-        self.save()
 
     def open_tools(self):
         ended = {e["id"] for e in self.events if e["type"] == "tool" and e["state"] != "running"}
@@ -519,6 +524,8 @@ class Chats:
                 raise Problem("busy", "An answer is still running.", "Wait for its end, or stop it.", 409)
             text = text.strip()
             t = Talk("chat", base.one_line(text, 80)) if ident is None else self.get(str(ident))
+            if t.running:
+                raise Problem("busy", "This chat was cut off, and the assistant still looks how it ended.", "Try again in a moment.", 409)
             t.stop.clear()
             t.running, t.at, self.now = True, int(time.time()), t
             t.add("user", text=text)
@@ -574,7 +581,8 @@ class Chats:
     def recover(self):
         """After a start: answers that were cut off get an end."""
         for ident in stored("chats"):
-            Talk.read("chat", ident)
+            if not (self.now and self.now.id == ident):
+                Talk.read("chat", ident, repair=True)
 
 
 def stored(folder):

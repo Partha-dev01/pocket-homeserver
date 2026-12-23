@@ -38,8 +38,9 @@ _secrets = set()
 
 
 def hide(value):
-    """From now on, clean() removes this value from everything that goes out."""
-    if value and len(value) >= 4:
+    """From now on, clean() removes this value from everything that goes out. Not a short one: "ollama"
+    is a usual key for a program that wants none."""
+    if value and len(value) >= 12:
         _secrets.add(value)
 
 

@@ -346,9 +346,13 @@ def test_a_job_that_may_repair(a):
 def test_updates_only_in_the_hours_of_the_owner(a):
     hour = time.gmtime().tm_hour
     window = [f"{(hour + 2) % 24:02d}:00", f"{(hour + 3) % 24:02d}:00"]
-    status, said = a.call("POST", "/jobs", {"name": "x", "task": "y", "when": {"kind": "broken"}, "may": ["update"]})
+    new = {"name": "x", "task": "y", "when": {"kind": "broken"}, "may": ["update"]}
+    status, said = a.call("POST", "/jobs", new)
     assert status == 400 and "hours" in said["error"]
-    run = a.run(a.job('!call pocket_update_app {"app": "freshrss"}', ("update",), window=window))
+    status, said = a.call("POST", "/jobs", {**new, "when": {"kind": "day", "at": "10:00"}, "window": ["23:00", "05:00"]})
+    assert status == 400 and "starts at 10:00" in said["error"]           # it could never update anything
+    assert a.call("POST", "/jobs", {**new, "when": {"kind": "day", "at": "01:00"}, "window": ["23:00", "05:00"]})[0] == 201
+    run = a.run(a.job('!call pocket_update_app {"app": "freshrss"}', ("update",), window=window, when={"kind": "broken"}))
     said = refused(run)
     assert "does not have this tool" in said or f"only from {window[0]}" in said
 
@@ -681,6 +685,34 @@ def test_connect(a):
     assert said["may"] == "Other AI programs can only look." and said["clients"][0]["copy"].startswith("claude mcp add")
     said = a.ok("POST", "/connect/test")
     assert said["ok"] and {"pocket_problems"} <= {t["name"] for t in said["tools"]} and "pocket_restart_service" not in {t["name"] for t in said["tools"]}
+
+
+# ── The installer ────────────────────────────────────────────────────────────
+def test_the_installer(tmp_path, root):
+    a = Assistant(tmp_path, None, root)
+    (tmp_path / "env").write_text(f"DATA_DIR={tmp_path}/data\nENABLE_ASSISTANT=true\nASSISTANT_PORT={a.port}\nTZ=Europe/Berlin\n"
+                                  f"CF_TUNNEL_TOKEN=not-for-the-assistant\nexport OTHER_PASSWORD='nor this'\n")
+    python = a.home / "pocket-mcp/.venv/bin/python"
+    python.parent.mkdir(parents=True)
+    python.write_text(f'#!/bin/bash\nexec "{sys.executable}" "$@"\n')
+    python.chmod(0o755)
+    env = {k: v for k, v in a.env.items() if not k.startswith(("ASSISTANT_", "ENABLE_")) and k not in ("TZ", "DATA_DIR", "POCKET_ROOT")}
+
+    def install():
+        r = subprocess.run(["bash", str(root / "scripts/steps/91-install-assistant.sh")], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90)
+        assert r.returncode == 0, r.stderr
+        return r.stdout + r.stderr, a.key(), a.pid("assistant")
+    try:
+        said, key, first = install()
+        assert key not in said and len(key) > 30 and (a.folder / "panel.key").stat().st_mode & 0o777 == 0o600
+        assert a.ok("GET", "/state")["mcp"] == {"ok": None, "error": None}
+        pids = subprocess.run(["pgrep", "-g", str(first), "-f", "pocket-assistant.py"], capture_output=True, text=True).stdout.split()
+        environ = Path("/proc", pids[-1], "environ").read_bytes()
+        assert b"not-for-the-assistant" not in environ and b"nor this" not in environ and b"TZ=Europe/Berlin" in environ
+        _, again, second = install()
+        assert again == key and second != first and a.ok("GET", "/state")          # new settings need a new process
+    finally:
+        a.lib("unsupervise assistant")
 
 
 # ── Off by default ───────────────────────────────────────────────────────────

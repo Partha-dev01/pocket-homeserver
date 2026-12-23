@@ -70,6 +70,9 @@ def checked(job, new):
         w = out["window"]
         if not isinstance(w, list) or len(w) != 2 or not all(isinstance(x, str) and CLOCK.fullmatch(x) for x in w) or w[0] == w[1]:
             raise bad("A job that may update needs the hours in which it may do that.")
+        at = out["when"]["at"]
+        if at and not rules.in_window(w, time.strptime(at, "%H:%M")):
+            raise bad(f"The job starts at {at}, but may update only from {w[0]} to {w[1]}. Choose a time in these hours.")
     else:
         out["window"] = None
     if "tell" in new:
@@ -441,7 +444,9 @@ class Jobs:
         for run in talks.stored("runs"):
             d = base.load(f"runs/{run}.json", {})
             if d.get("running"):
-                t = talks.Talk.read("run", run)
+                if self.now and self.now.id == run:
+                    continue
+                t = talks.Talk.read("run", run, repair=True)
                 text = "The assistant was restarted in the middle of this run. It is not repeated by itself."
                 t.more.update(state="failed", text=text)
                 t.save()
