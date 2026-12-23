@@ -2092,7 +2092,7 @@ def logout():
 def theme_toggle():
     if not csrf_ok(): abort(403)
     cur = request.cookies.get("theme", "auto")
-    nxt = {"auto": "dark", "dark": "light", "light": "auto"}[cur]
+    nxt = {"auto": "dark", "dark": "light"}.get(cur, "auto")
     resp = make_response(redirect(request.referrer or url_for("dashboard")))
     resp.set_cookie("theme", nxt, max_age=60*60*24*365, samesite="Strict", httponly=False)
     return resp

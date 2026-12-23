@@ -178,6 +178,13 @@ def test_one_live_stream_per_session(monkeypatch):
         r.close()
 
 
+def test_a_strange_theme_cookie_is_no_error():
+    """Any site on a neighbouring subdomain can set one."""
+    c, csrf = signed_in()
+    c.set_cookie("theme", "x")
+    assert c.post("/theme", data={"_csrf": csrf}).status_code == 302
+
+
 # ── danger zone ──────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("key", [k for k in A.DANGER_META if A._script_present(k)])
