@@ -5,6 +5,8 @@ Uses the throwaway panel of test_panel_status.py.
 """
 import json
 import re
+import socket
+import threading
 import time
 
 import pytest
@@ -109,6 +111,117 @@ def test_asking_for_json_opens_no_other_door():
     assert A.app.test_client().post("/action", data={"cmd": "restart-matrix"}, headers=accept).status_code == 302
 
 
+# ── "check now" ──────────────────────────────────────────────────────────────
+
+STREAM = {"Accept": "text/event-stream"}
+
+
+@pytest.fixture
+def apps(env, cloudflared, monkeypatch):
+    env("ENABLE_MEMOS=true", "ENABLE_FRESHRSS=true", "ENABLE_ITTOOLS=true")
+    started("memos", "freshrss", "freshrss-refresh")
+    monkeypatch.setattr(A, "_CHECK_LAST", 0.0)
+    page("/")
+
+
+def check(**form):
+    r = signed_in().post("/check", data={"_csrf": csrf(), **form}, headers=STREAM)
+    assert r.status_code == 200 and r.mimetype == "text/event-stream"
+    return r.response
+
+
+def messages(answer):
+    got = [json.loads(m.decode().removeprefix("data: ")) for m in answer]
+    return {m["k"]: m for m in got if "k" in m}, got[-1]
+
+
+def test_a_check_brings_the_answer_of_every_app(apps, monkeypatch):
+    def probe(p, timeout=5):
+        code = {"notes.ci.example.org": 502, "rss.ci.example.org": 302}.get(p["host"], 200)
+        error = "timed out" if p["host"].startswith("tools.") else ""
+        return {"code": 0 if error else code, "latency_ms": 12, "ok": code == 200 and not error, "error": error}
+    monkeypatch.setattr(A, "_probe_http", probe)
+    got, last = messages(check())
+    assert last == {"end": 1, "pause": A._CHECK_PAUSE_S}
+    assert {k for k, r in got.items() if not r["ok"]} == {"memos", "ittools"}
+    assert "502" in got["memos"]["say"] and got["ittools"]["say"] == "timed out"
+    assert got["freshrss"] == {"k": "freshrss", "ok": True, "ms": 12, "say": ""} and got["cloudflared"]["ok"]
+
+
+def test_only_the_owner_can_ask(apps, monkeypatch):
+    monkeypatch.setattr(A, "_probe_http", lambda *a, **k: pytest.fail("asked"))
+    c = signed_in()
+    assert A.app.test_client().post("/check", headers=STREAM).status_code == 302
+    assert c.post("/check", data={"_csrf": "wrong"}, headers=STREAM).status_code == 403
+    assert c.post("/check", data={"_csrf": csrf(), "app": "../x"}, headers=STREAM).status_code == 400
+    assert c.post("/check", data={"_csrf": csrf(), "app": "ittools"}, headers=STREAM).status_code == 400   # nothing to restart
+    assert c.post("/check", data={"_csrf": csrf()}).headers["Location"] == "/health"                       # without the script
+    assert c.get("/check").status_code == 405
+
+
+def test_checks_do_not_pile_up(apps):
+    first = check()
+    next(first)                                              # it runs, and nobody has read the rest yet
+    assert messages(check()) == ({}, {"wait": 3})
+    assert messages(check(app="memos"))[0]["memos"]["ok"]    # a restarted app doesn't wait for the others
+    assert messages(first)[1]["end"]
+    assert 0 < messages(check())[1]["wait"] <= A._CHECK_PAUSE_S
+
+
+def test_a_closed_page_ends_its_check(apps, monkeypatch):
+    first = check()
+    next(first)
+    first.close()
+    monkeypatch.setattr(A, "_CHECK_LAST", 0.0)
+    assert messages(check())[1].get("end")
+
+
+def test_an_app_that_hangs_holds_up_nobody(apps, monkeypatch):
+    with socket.create_server(("127.0.0.1", 0)) as s:       # takes the connection and says nothing
+        monkeypatch.setattr(A, "CADDY_BIND", "127.0.0.1")
+        monkeypatch.setattr(A, "CADDY_PORT", s.getsockname()[1])
+        monkeypatch.setattr(A, "_ASK_TIMEOUT_S", .6)
+        fine = A._probe_http
+        monkeypatch.setattr(A, "_probe_http", lambda p, timeout=5: (T.PROBE if p["host"].startswith("notes.") else fine)(p, timeout))
+        t0 = time.time()
+        answer = check()
+        order = [json.loads(m.decode()[6:]) for m in answer]
+    assert time.time() - t0 < 3
+    assert order[-1].get("end") and order[-2]["k"] == "memos" and not order[-2]["ok"] and "timed out" in order[-2]["say"]
+    assert all(m["ok"] for m in order[:-2])
+
+
+def test_a_restarted_app_is_asked_until_it_answers(apps, monkeypatch):
+    asked, real = [], time.sleep
+    monkeypatch.setattr(A, "_probe_http", lambda p, timeout=5: asked.append(p["host"]) or {
+        "code": 200 if len(asked) > 2 else 502, "latency_ms": 5, "ok": len(asked) > 2, "error": ""})
+    monkeypatch.setattr(A.time, "sleep", lambda s: real(.01))
+    got, last = messages(check(app="memos"))
+    assert got["memos"]["ok"] and last["end"] and asked == ["notes.ci.example.org"] * 3
+    monkeypatch.setattr(A, "_CHECK_WAIT_S", 0)
+    monkeypatch.setattr(A, "_probe_http", lambda p, timeout=5: {"code": 0, "latency_ms": 1, "ok": False, "error": "connection refused"})
+    assert messages(check(app="memos"))[0]["memos"]["say"] == "connection refused"
+
+
+@pytest.mark.parametrize("mode", ["soft", "hard"])
+def test_a_check_in_a_panic_asks_only_what_runs(apps, monkeypatch, mode):
+    asked = []
+    monkeypatch.setattr(A, "_probe_http", lambda p, timeout=5: asked.append(p["host"]) or {
+        "code": 0 if mode == "hard" else 200, "latency_ms": 1, "ok": mode == "soft", "error": "connection refused" if mode == "hard" else ""})
+    monkeypatch.setattr(A, "tunnel_status", lambda: (False, "not running"))
+    (T.STATE / "panic").write_text(mode + "\n")
+    try:
+        assert ("action=/check" in page("/")) == (mode == "soft")
+        got, last = messages(check())
+    finally:
+        (T.STATE / "panic").unlink()
+    assert last["end"] and not got["cloudflared"]["ok"]
+    if mode == "soft":
+        assert got["memos"]["ok"] and got["freshrss"]["ok"]
+    else:
+        assert asked == ["localhost"] and set(got) == {"cloudflared", "caddy"}
+
+
 # ── the stream ───────────────────────────────────────────────────────────────
 
 def first_message(query=""):
@@ -132,7 +245,7 @@ def test_the_stream_sends_only_what_the_page_does_not_have(env, cloudflared):
     assert quiet["check"] and not set(sig) & set(quiet)
     (T.STATE / "memos.degraded").write_text("service=memos\trc=1\tfails=5\tsince=2026-12-22T03:12:00Z\n")
     loud = first_message(query)
-    assert loud["svc"]["all"]["memos"][0] == "crash" and "keeps crashing" in loud["alerts"]["html"] and loud["bad"] == 1
+    assert loud["svc"]["all"]["memos"][0] == "crash" and "keeps crashing" in loud["path"]["html"] and loud["bad"] == 1
     assert "Problems" in loud["nav"]["html"] and "Problems" not in text      # the tab comes without a reload
 
 

@@ -41,6 +41,8 @@ import sys
 import threading
 import time
 import urllib.request
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from functools import wraps
 
@@ -1408,6 +1410,7 @@ def _proc_alive(pattern):
 # Cloudflare. It logs that port when it starts and tries these first. Its log says
 # when a connection was made, but not reliably whether it is still there.
 TUNNEL_METRICS_PORTS = (20241, 20242, 20243, 20244, 20245)
+_TUNNEL_PLACE_RE = re.compile(rb"Registered tunnel connection connIndex=(\d+)[^\n]*? location=(\w+)")
 _TUNNEL_PORT_RE = re.compile(rb"Starting metrics server on \S*:(\d+)/metrics")
 
 
@@ -1429,6 +1432,17 @@ def _tunnel_connections():
         finally:
             conn.close()
     return None
+
+
+def _tunnel_places():
+    """The Cloudflare locations of the connections since cloudflared started, from its log."""
+    try:
+        with open(os.path.join(LOGS, "cloudflared.log"), "rb") as f:
+            f.seek(max(0, os.fstat(f.fileno()).st_size - 512 * 1024))
+            tail = f.read().rsplit(b"Starting metrics server on ", 1)[-1]
+    except OSError:
+        return []
+    return sorted(set(place.decode() for place in dict(_TUNNEL_PLACE_RE.findall(tail)).values()))
 
 
 def tunnel_status():
@@ -1530,6 +1544,8 @@ def gather_health():
                         "expect": 200, "scheme": "http", "service": "cloudflared", "code": code, "ok": up,
                         "latency_ms": int((time.time() - t0) * 1000), "error": "" if up else note})
     for r in out["http"]:
+        if r["service"] != "caddy" and r["service"] in SERVICES:
+            _remember(r["service"], r["ok"], r["latency_ms"], r["error"] or "")
         r["pending"] = not r["ok"] and _never_started(r["service"])
         r["stopped"] = not (r["ok"] or r["pending"]) and _stopped_by_panic(r["service"], mode)
     with _one_look():
@@ -1559,6 +1575,7 @@ def gather_health():
 
 # ---------- stat gathering ----------
 _PROPS = {}
+_WEB_MS = deque(maxlen=18)      # how long the web server took to answer, last looks
 
 
 def _getprop(name):
@@ -1699,7 +1716,11 @@ def gather_stats():
     if ENABLE["auth-gw"]:
         port_checks.append(("auth-gw", int(AUTHGW_PORT) if str(AUTHGW_PORT).isdigit() else 9095))
     for name, port in port_checks:
-        s["services"].append({"name": name, "port": port, "up": _port_open(port),
+        t0 = time.perf_counter()
+        up = _port_open(port)
+        if name == "caddy" and up:
+            _WEB_MS.append(round((time.perf_counter() - t0) * 1000, 1))
+        s["services"].append({"name": name, "port": port, "up": up, "ms": round((time.perf_counter() - t0) * 1000, 1),
                                "degraded": _degraded_marker(name)})
 
     up, note = tunnel_status()
@@ -1867,7 +1888,8 @@ def service_list(stats):
         label, icon, sub, kind, about = SERVICES.get(name, (name, "gear", "", "job", ""))
         state, words, detail = _state_of(name, x)
         cmd = f"restart-{name}"
-        rows.append({"key": name, "name": label, "icon": icon, "host": f"{sub}.{DOMAIN}" if sub else "", "kind": kind,
+        lines = re.search(r"(\d+) connection", x.get("note") or "")
+        rows.append({"key": name, "lines": int(lines[1]) if lines and state == "up" else 0, "name": label, "icon": icon, "host": f"{sub}.{DOMAIN}" if sub else "", "kind": kind,
                      "about": about, "state": state, "words": words, "detail": detail,
                      "cmd": cmd if cmd in SCRIPTS_OK and name != "adminweb" and state not in ("off", "bad", "new") and
                      not _stopped_by_panic(name, mode) else ""})
@@ -1915,31 +1937,28 @@ def _service_item(r, csrf):
     key = e(r["key"])
     tech = "" if r["name"].lower().replace("-", "") == r["key"].replace("-", "") else f' <small>{key}</small>'
     adr = (_host_link(r["host"]) if r["host"] else '<a href="/sites">your sites</a>' if r["key"] == "sites" else e(r["about"].split(".")[0]))
-    return (f'<li class=svc id="s-{key}" data-s="{r["state"]}"><span class=chip>{_ico(r["icon"])}</span>'
+    return (f'<li class=svc id="s-{key}" data-s="{r["state"]}" data-about="{e(r["about"])}"><span class=chip>{_ico(r["icon"])}</span>'
             f'<span class=who><b>{e(r["name"])}</b>{tech}</span><span class=st><i class=dot></i><span class=stt>{r["words"]}</span></span>'
             f'<span class=adr title="{e(r["host"] or r["about"])}">{adr}</span><span class=why><span>{r["detail"]}</span><a href="/logs/{key}">Log</a></span>'
             f'{_restart_form(r, csrf)}</li>')
 
 
 def _alerts_html(rows):
-    """The banners above the dashboard: a panic, and what is broken."""
-    bad = [r for r in rows if r["state"] in _BAD]
+    """The banners above the dashboard: a panic, and what is broken and has no place in the path below."""
+    broken = [r for r in rows if r["kind"] == "app" and r["state"] in _BAD]
+    seen = [r["key"] for r in broken[:2]] + ["cloudflared", "caddy"]
+    bad = [r for r in rows if r["state"] in _BAD and r["key"] not in seen]
     out = _panic_banner()
     if bad:
-        if len(bad) == 1:
-            text = f"<strong>{_sentence(bad[0])}.</strong>"
-        else:
-            text = (f'<strong>{len(bad)} problems.</strong> '
-                    + ", ".join(_sentence(r) for r in bad[:3])
-                    + (f" and {len(bad) - 3} more" if len(bad) > 3 else "") + ".")
-        out += (f'<div class="flash err row" role=status>{_ico("alert")}<span class=grow>{text}</span>'
+        text = ", ".join(_sentence(r) for r in bad[:3]) + (f" and {len(bad) - 3} more" if len(bad) > 3 else "")
+        out += (f'<div class="flash err row" role=status>{_ico("alert")}<span class=grow><strong>{text}.</strong></span>'
                 '<a href="/problems">Open problems</a></div>')
     return out
 
 
 def _path_html(rows, csrf):
-    """The way a visitor takes: internet, tunnel, web server, apps. The page's script sends a light along it
-    after every check; `data-l` says where it has to stop."""
+    """The way a visitor takes: internet, tunnel, web server, apps. `data-l` says where the light has to stop.
+    The page's script draws the light and opens the details; without it these are plain boxes, lines and links."""
     by = {r["key"]: r for r in rows}
     tunnel, web = by["cloudflared"], by["caddy"]
     apps = [r for r in rows if r["kind"] == "app"]
@@ -1953,52 +1972,56 @@ def _path_html(rows, csrf):
     l3 = "idle" if l2 != "ok" else "ok" if up else cut(apps[0])
 
     def link(n, state):
-        return (f'<div class="plink l{n}" data-l={state}><span class=run><i class=beam></i></span>'
-                f'<svg class="ic tip" viewBox="0 0 18 18" aria-hidden="true"><path d="M7 4.5 11.5 9 7 13.5"/></svg>{_ico("cross", "stop")}</div>')
+        return f'<div class="plink l{n}" data-l={state}>{_ico("cross", "stop")}</div>'
 
-    def node(r, ident, tech, name=None):
-        button = (_restart_form(r, csrf, "small") if r["state"] in _BAD else
-                  '<a class="btn small" href="/confirm/end-panic">End the panic…</a>' if r["state"] == "off" and ident == "tunnel" else "")
-        detail = f' <span class=small>{r["detail"]}</span>' if r["detail"] else ""
-        return (f'<div class="pnode p-{ident}" style="--n:n-{ident}" data-s={r["state"]}><i class=ring></i><div class=hd><span class=chip>{_ico(r["icon"])}</span>'
-                f'<span><b>{e(name or r["name"])}</b><span class=tech>{tech}</span></span></div>'
-                f'<span class=say>{r["words"]}{detail}</span>{button}</div>')
+    def node(key, icon, href, name, tech, state, inner):
+        return (f'<div class="pnode p-{key}" data-k={key} data-s={state}><i class=ring></i>'
+                f'<a class=hd href="{href}"><span class=chip>{_ico(icon)}</span><span><b>{name}</b><span class=tech>{tech}</span></span></a>{inner}</div>')
+
+    def base(r, key, tech, live):
+        if r["state"] == "up":
+            inner = live
+        elif r["state"] == "off":
+            inner = "<span class=say>stopped by the panic</span>" + (
+                '<a class="btn small" href="/confirm/end-panic">End the panic…</a>' if key == "tunnel" else "")
+        else:
+            means = "Your public addresses don't work. The apps keep running." if key == "tunnel" else "No address works until it is back."
+            inner = f'<span class=say>{r["words"]}</span><span class="small">{means}</span>{_restart_form(r, csrf, "small")}'
+        return node(key, r["icon"], f'#s-{r["key"]}', r["name"], tech, r["state"], inner)
+    n = tunnel["lines"]
+    strands = "".join(f'<i{" class=on" if i < n else ""}><b></b></i>' for i in range(max(4, min(n, 8))))
+    hosts = len({r["host"] for r in rows if r["host"] and r["state"] != "new"})
     if not up and apps[0]["state"] == "off":
         summary, state = "stopped by the panic", "off"
     else:
-        summary, state = (f"all {up} running" if up == len(apps) else f"{up} of {len(apps)} running"), "up" if up else "down"
+        summary, state = f"<span id=n-up class=roll>{up}</span> of {len(apps)} running", "up" if up else "down"
     picos = "".join(
-        f'<a class=pico href="#s-{e(r["key"])}" data-s={r["state"]} title="{e(r["name"])}: {html.unescape(r["words"])}">'
-        f'<i></i>{_ico(r["icon"])}<span class=sr>{e(r["name"])}: {r["words"]}</span></a>' for r in apps)
+        f'<a class=pico href="#s-{e(r["key"])}" data-k="{e(r["key"])}" data-s={r["state"]} title="{e(r["name"])}: {html.unescape(r["words"])}">'
+        f'{_ico(r["icon"])}<i></i><span class=sr>{e(r["name"])}: {r["words"]}</span></a>' for r in apps)
     fails = ""
-    for i, r in enumerate(broken[:2]):
-        # Each one gets a branch of its own; the light ends at the cross.
-        fails += (f'<div class=fork style="grid-row:1/{i + 3};--n:n-fork{i}"><i class=beam></i>{_ico("cross", "stop")}</div>'
-                  f'<div class=pfail style="grid-row:{i + 2};--n:n-{e(r["key"])}"><span class=chip>{_ico(r["icon"])}</span>'
-                  f'<span class=txt><b>{_sentence(r)}</b><span>{r["detail"]}</span></span>'
-                  f'<a href="/logs/{e(r["key"])}">Log</a>{_restart_form(r, csrf, "small")}</div>')
-    first = next((r for r in (tunnel, web) if r["state"] != "up"), None)
-    if first:                               # beside the node on a wide screen, below the path on a phone
-        off = first["state"] == "off"
-        fails = (f'<div class="pfail narrow{" held" if off else ""}" style="--n:n-first"><span class=chip>{_ico(first["icon"])}</span>'
-                 f'<span class=txt><b>{"Stopped by the panic" if off else _sentence(first)}</b><span>{"Your public addresses don’t work until it ends." if off else first["detail"]}</span></span>'
-                 + ('<a class="btn small" href="/confirm/end-panic">End the panic…</a>' if off else
-                    f'<a href="/logs/{e(first["key"])}">Log</a>{_restart_form(first, csrf, "small")}') + "</div>") + fails
+    for i, r in enumerate(broken[:2]):      # each one gets a branch of its own that ends at the cross
+        fails += (f'<div class=fork data-k="{e(r["key"])}" style="grid-row:1/{i + 3}">{_ico("cross", "stop")}</div>'
+                  f'<div class=pfail data-k="{e(r["key"])}" style="grid-row:{i + 2}"><span class=chip>{_ico(r["icon"])}</span>'
+                  f'<span class=txt><b>{_sentence(r)}</b><span>{r["detail"]}{" · " if r["detail"] else ""}<a href="/logs/{e(r["key"])}">Log</a></span></span>'
+                  f'{_restart_form(r, csrf, "small")}</div>')
     if len(broken) > 2:
         fails += f'<p class="pmore small"><a href="/problems">and {len(broken) - 2} more</a></p>'
     bad = sum(r["state"] in _BAD for r in rows)
-    pill = (f'<span class="pill down">{_n(bad, "problem")}</span>' if bad else
+    pill = (f'<a class="pill down" href="/problems">{_n(bad, "problem")}</a>' if bad else
             '<span class="pill warn">stopped on purpose</span>' if panic_mode() else
             '<span class="pill ok">all running</span>' if all(r["state"] == "up" for r in rows) else
             '<span class="pill">not everything has started</span>')
-    return f"""<header><h2>From the internet to your apps</h2>{pill}</header>
+    check = "" if l1 == "held" and l2 == "idle" and not up else (
+        f'<form class=ask-all method=post action=/check><input type=hidden name=_csrf value="{e(csrf)}">'
+        f'<button class=small type=submit>{_ico("pulse")}<span>Check now</span></button></form>')
+    return f"""<header><h2>From the internet to your apps</h2><span class=told role=status></span>{pill}{check}</header>
 <div class=pway>
-<div class="pnode pout" style="--n:n-net"><i class=ring></i><div class=hd><span class=chip>{_ico("globe")}</span><span><b>Internet</b><span class=tech>visitors</span></span></div></div>
+{node("net", "globe", "/health", "Internet", "visitors", "out", "")}
 {link(1, l1)}
-<div class=phome><span class=where>on your phone</span>
-{node(tunnel, "tunnel", "cloudflared")}{link(2, l2)}{node(web, "web", "caddy")}{link(3, l3)}
-<div class="pnode p-apps" style="--n:n-apps" data-s={state}><i class=ring></i><div class=hd><span class=chip>{_ico("grid")}</span><span><b>Your apps</b><span class=tech>{summary}</span></span></div>
-<div class=picos>{picos}</div></div>
+<div class="phome f{min(2, len(broken))}"><span class=where>on your phone</span>
+{base(tunnel, "tunnel", "cloudflared", f'<span class=say>connected</span><div class=strands aria-hidden=true>{strands}</div><span class=fact>{_n(n, "connection") if n else ""}</span>')}{link(2, l2)}
+{base(web, "web", "caddy", f'<span class=say>running</span><div class=bars aria-hidden=true></div><span class="fact ms" data-n="{hosts} {"address" if hosts == 1 else "addresses"}"></span>')}{link(3, l3)}
+{node("apps", "grid", "#svc", "Your apps", summary, state, f"<div class=picos>{picos}</div>")}
 {fails}</div></div>"""
 
 
@@ -2027,8 +2050,7 @@ def _history(slots=96, span=86400):
     out = {k: v for k, v in out.items() if sum(x is not None for x in v) > 1}
     if out:
         out["start"], out["step"] = int(start), span // slots
-        out["crash_min"] = round(sum(1 for s in samples if (s.get("deg") or 0) > 0 and s.get("ts", 0) >= start)
-                                 * (samples[-1]["ts"] - samples[0]["ts"]) / max(1, len(samples) - 1) / 60)
+        out["crashed"] = sum(1 for s in samples if (s.get("deg") or 0) > 0 and s.get("ts", 0) >= start)
     return out
 
 
@@ -2065,10 +2087,10 @@ def _tiles_html(s):
     if h.get("deg"):
         cells = "".join(f'<i{"" if a is None and b is None else " class=b" if (a or 0) + (b or 0) > 0 else " class=g"}></i>'
                         for a, b in zip(h["deg"][::2], h["deg"][1::2]))
-        said = f'{h["crash_min"]} min of crashes' if h["crash_min"] else "no crashes"
-        crashes = f'<div class=cells role=img aria-label="last 24 hours: {said}">{cells}</div><p class="cap keep"><span>last 24 h</span><span>{said}</span></p>'
+        said = "red: an app kept crashing" if h["crashed"] else "no app crashed"
+        crashes = f'<div class=cells role=img aria-label="last 24 hours: {said}">{cells}</div><p class="cap whole"><span>last 24 h, {said}</span></p>'
     else:
-        crashes = '<div class="cells fill" aria-hidden=true>' + "<i></i>" * 48 + "</div><p class=cap><span>checks since you opened this page</span></p>"
+        crashes = '<div class="cells fill" aria-hidden=true>' + "<i></i>" * 48 + '</div><p class="cap whole"><span>one bar for each check since you opened this page</span></p>'
     load = s.get("load", "?")
     b = s.get("battery") or {}
     heat = s.get("max_temp") or (b.get("temp") if isinstance(b.get("temp"), (int, float)) else 0)
@@ -2290,56 +2312,80 @@ main { padding-block:var(--s-5) var(--s-8) }
   letter-spacing:var(--tracking-wide); text-transform:uppercase }
 .eyebrow::before { content:""; width:1.6em; height:1px; background:linear-gradient(90deg,var(--accent),transparent) }
 
-/* ===== the path from the internet to the apps ===== */
-.path { padding:var(--s-4) var(--s-5) var(--s-5); margin-bottom:var(--s-4) }
-.path>header { display:flex; align-items:center; justify-content:space-between; gap:var(--s-3); flex-wrap:wrap; margin-bottom:var(--s-4) }
-.path h2 { font-size:var(--fs-md) }
-.pway { display:grid; grid-template-columns:160px 52px minmax(0,1fr) }
-.phome { position:relative; display:grid; grid-template-columns:minmax(0,1fr) 44px minmax(0,1fr) 44px minmax(0,2.35fr);
-  padding:var(--s-5) var(--s-4) var(--s-4); border:1px dashed var(--accent-dim); border-radius:20px; background:color-mix(in srgb,var(--accent) 3%,transparent) }
-.phome>.where { position:absolute; top:-.95em; left:var(--s-4); padding:.3em .85em; border-radius:var(--r-pill); border:1px dashed var(--accent-dim);
+/* ===== the path from the internet to the apps. The lines here are for a page without the script, which draws its own. ===== */
+.path { position:relative; padding:var(--s-4) var(--s-5) var(--s-5); margin-bottom:var(--s-4) }
+.path>* { position:relative }
+.path>header { display:flex; align-items:center; gap:var(--s-2) var(--s-3); flex-wrap:wrap; margin-bottom:var(--s-4); min-height:36px }
+.path h2 { margin-right:auto; font-size:var(--fs-md) }
+.path .told { color:var(--text-dim); font-size:var(--fs-xs); font-variant-numeric:tabular-nums; transition:opacity var(--dur) }
+.path a.pill:hover { text-decoration:none; border-color:var(--danger) }
+.pway { position:relative; display:grid; grid-template-columns:160px 60px minmax(0,1fr) }
+.phome { position:relative; display:grid; grid-template-columns:minmax(0,1.05fr) 52px minmax(0,1.05fr) 52px minmax(0,2.3fr); grid-template-rows:auto;
+  padding:26px var(--s-4) var(--s-4); border:1px dashed color-mix(in srgb,var(--accent-dim) 75%,transparent); border-radius:22px; background:color-mix(in srgb,var(--accent) 3%,transparent) }
+.phome>.where { position:absolute; top:-.95em; left:var(--s-4); padding:.3em .85em; border-radius:var(--r-pill); border:1px dashed var(--accent-dim); z-index:3;
   background:color-mix(in srgb,var(--accent) 10%,var(--bg-elev)); color:var(--accent-bright); font-family:var(--font-mono); font-size:var(--fs-xs); line-height:1.2; letter-spacing:var(--tracking-wide); text-transform:uppercase }
 .pnode { position:relative; display:flex; flex-direction:column; gap:var(--s-2); min-width:0; padding:var(--s-4); border:1px solid var(--glass-border); border-radius:var(--r-lg);
-  background:var(--surface); transition:border-color var(--dur-slow) var(--ease),background-color var(--dur-slow) var(--ease) }
-.pnode .hd { display:flex; align-items:center; gap:var(--s-3); min-width:0 }
-.pnode b { display:block; font-size:var(--fs-base); font-weight:600; letter-spacing:var(--tracking-tight); line-height:1.25 }
+  background:color-mix(in srgb,var(--surface) 80%,transparent); transition:border-color var(--dur-slow) var(--ease),background-color var(--dur-slow) var(--ease),opacity var(--dur) var(--ease),box-shadow var(--dur) var(--ease) }
+.pnode .hd { display:flex; align-items:center; gap:var(--s-3); min-width:0; color:inherit } .pnode .hd:hover { text-decoration:none } .pnode .hd>span:last-child { min-width:0 }
+.pnode .hd::after { content:""; position:absolute; inset:0; border-radius:inherit } .pnode .hd:focus-visible { outline:0 } .pnode .hd:focus-visible::after { outline:2px solid var(--accent-bright); outline-offset:2px; border-radius:var(--r-lg) }
+.pnode .hd>span>b { display:block; font-size:var(--fs-base); font-weight:600; letter-spacing:var(--tracking-tight); line-height:1.25 }
 .pnode .tech { display:block; color:var(--text-muted); font-family:var(--font-mono); font-size:var(--fs-xs); line-height:1.35; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-.pnode .hd>span:last-child { min-width:0 }
-.pnode .btn,.pnode .act { align-self:start; margin-top:auto } .pnode .say .small { display:block }
-.pnode .say { color:var(--text-dim); font-size:var(--fs-sm); line-height:1.4 }
-.pnode[data-s=up] { border-color:var(--accent-dim); background:color-mix(in srgb,var(--accent) 5%,var(--surface)) }
-.pnode[data-s=up] .tech { color:var(--accent-bright) }
-.pnode .ring { position:absolute; inset:-1px; border:1px solid var(--accent-bright); border-radius:inherit; opacity:0; pointer-events:none; box-shadow:0 0 24px color-mix(in srgb,var(--accent) 22%,transparent) }
-.pout .chip,[data-s=off]>.hd>.chip,[data-s=new]>.hd>.chip { color:var(--text-dim); background:var(--surface-2); border-color:var(--border) }
-.pnode[data-s=down],.pnode[data-s=crash],.pnode[data-s=bad],.pfail { border-color:color-mix(in srgb,var(--danger) 55%,transparent); background:color-mix(in srgb,var(--danger) 8%,var(--surface)) }
+.pnode .say { color:var(--text-dim); line-height:1.4 } .pnode .fact { display:flex; justify-content:space-between; gap:var(--s-2); color:var(--text-muted); font-size:var(--fs-xs); line-height:1.3; font-variant-numeric:tabular-nums; white-space:nowrap } .pnode .ms { color:var(--accent-bright) }
+.pnode .btn,.pnode .act { position:relative; z-index:1; align-self:start; margin-top:auto }
+.pnode[data-s=up] { border-color:color-mix(in srgb,var(--accent-dim) 70%,transparent); background:color-mix(in srgb,color-mix(in srgb,var(--accent) 6%,var(--surface)) 82%,transparent) } .pnode[data-s=up] .tech { color:var(--accent-bright) }
+.pnode[data-s=off] { border-style:dashed; border-color:var(--border) }
+.p-net { align-self:start; margin-top:26px } .p-net .chip,:is([data-s=off],[data-s=new])>.hd>.chip { color:var(--text-dim); background:var(--surface-2); border-color:var(--border) }
+.pnode:is([data-s=down],[data-s=crash],[data-s=bad]),.pfail { border-color:color-mix(in srgb,var(--danger) 55%,transparent); background:color-mix(in srgb,var(--danger) 9%,var(--surface)) }
 :is([data-s=down],[data-s=crash],[data-s=bad])>.hd>.chip,.pfail .chip { color:var(--danger); background:color-mix(in srgb,var(--danger) 12%,transparent); border-color:color-mix(in srgb,var(--danger) 35%,transparent) }
 :is([data-s=down],[data-s=crash],[data-s=bad])>.say { color:var(--danger) }
-.plink { position:relative; align-self:start; height:2px; margin-top:calc(var(--s-4) + 15px) } .pway>.plink { margin-top:calc(var(--s-5) + var(--s-4) + 16px) }
-.pway>.pout { align-self:start; margin-top:calc(var(--s-5) + 1px) }
-.plink::before { content:""; position:absolute; inset:0 5px; border-radius:2px; background:var(--accent-dim); opacity:.75; transition:background-color var(--dur-slow) var(--ease),opacity var(--dur-slow) var(--ease) }
-.plink .tip { position:absolute; right:2px; top:-8px; width:18px; height:18px; color:var(--accent-dim); stroke-width:1.5 }
-.plink .run { position:absolute; inset:0 5px; overflow:clip; border-radius:2px }
-.plink .beam { position:absolute; inset:0; opacity:0; transform:translateX(-100%); background:linear-gradient(90deg,transparent 20%,var(--accent-bright) 92%,#fff) }
-.plink[data-l=idle]::before { background:var(--border); opacity:1 } .plink[data-l=idle] .tip { color:var(--scroll) }
-.plink[data-l=cut]::before { opacity:1; background:repeating-linear-gradient(90deg,var(--danger) 0 5px,transparent 5px 10px) }
-.plink[data-l=cut] .tip { display:none } .plink .stop { display:none }
-.plink[data-l=held]::before { opacity:1; background:repeating-linear-gradient(90deg,var(--warning) 0 5px,transparent 5px 10px) } .plink[data-l=held] .tip { display:none }
-.stop { position:absolute; right:-9px; top:50%; z-index:1; width:18px; height:18px; margin-top:-9px; padding:2px; border-radius:50%; color:var(--on-danger); background:var(--danger); stroke-width:2.6 }
-.plink[data-l=cut] .stop,.plink[data-l=held] .stop { display:block } .plink[data-l=held] .stop { background:var(--warning); color:#231603 }
-.picos { display:flex; flex-wrap:wrap; gap:6px } .pico { position:relative; display:grid; place-items:center; width:32px; height:32px; border-radius:var(--r-md); color:var(--accent-bright);
-  background:color-mix(in srgb,var(--accent) 9%,transparent); border:1px solid color-mix(in srgb,var(--accent) 20%,transparent); transition:transform var(--dur) var(--ease),background-color var(--dur) var(--ease) }
-.pico:hover { transform:translateY(-2px); background:color-mix(in srgb,var(--accent) 18%,transparent) } .pico .ic { width:17px; height:17px }
-.pico i { position:absolute; inset:-1px; border-radius:inherit; background:var(--accent); opacity:0 }
-.pico:is([data-s=down],[data-s=crash],[data-s=bad]) { color:var(--danger); background:color-mix(in srgb,var(--danger) 12%,transparent); border-color:color-mix(in srgb,var(--danger) 45%,transparent) }
-.pico:is([data-s=down],[data-s=crash],[data-s=bad])::after { content:"!"; position:absolute; right:-5px; top:-6px; width:15px; height:15px; border-radius:50%; background:var(--danger); color:var(--on-danger); font:700 11px/15px var(--font-sans); text-align:center }
+/* a box lights up when the light passes it; its edge also catches the light that follows the pointer */
+.pnode .ring { position:absolute; inset:-1px; border:1px solid var(--accent-bright); border-radius:inherit; opacity:0; pointer-events:none; box-shadow:0 0 22px color-mix(in srgb,var(--accent) 30%,transparent),inset 0 0 18px color-mix(in srgb,var(--accent) 14%,transparent); transition:opacity var(--dur) var(--ease) }
+.pnode::before,.pfail::before { content:""; position:absolute; inset:-1px; padding:1px; border-radius:inherit; pointer-events:none; opacity:var(--near,0); transition:opacity .4s; background:radial-gradient(130px circle at var(--ex,0) var(--ey,0),var(--accent-bright),transparent 75%);
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0); -webkit-mask-composite:xor; mask-composite:exclude }
+.halo { position:absolute!important; left:0; top:0; width:440px; height:440px; margin:-220px 0 0 -220px; border-radius:50%; pointer-events:none; opacity:0; transition:opacity .5s var(--ease); background:radial-gradient(closest-side,color-mix(in srgb,var(--accent) 17%,transparent),color-mix(in srgb,var(--accent) 6%,transparent) 45%,transparent) }
+.beam-box { position:absolute!important; inset:0; overflow:hidden; border-radius:inherit; pointer-events:none } .wire { position:absolute; inset:0; z-index:2; width:100%; height:100%; pointer-events:none }
+/* tunnel: one strand for each live connection to Cloudflare. Web server: its last answer times. */
+.strands { flex:1; display:flex; flex-direction:column; justify-content:space-evenly; gap:5px; min-height:34px } .strands i { position:relative; display:block; height:2px; border-radius:2px; overflow:clip; background:var(--border) } .strands i.on { background:color-mix(in srgb,var(--accent) 42%,transparent) }
+.strands b { position:absolute; inset:0; opacity:0; background:linear-gradient(90deg,transparent 30%,var(--accent-bright) 95%) }
+.bars { flex:1; display:flex; align-items:flex-end; gap:3px; min-height:34px } .bars i { flex:1; min-height:3px; border-radius:2px; background:var(--accent); opacity:.55; transform-origin:50% 100% } .bars i:last-child { opacity:1; background:var(--accent-bright) } .bars i.none { background:var(--border); opacity:1 }
+/* the apps */
+.picos { display:flex; flex-wrap:wrap; gap:12px 10px; padding-top:var(--s-2) } .pico { position:relative; z-index:1; display:grid; place-items:center; width:36px; height:36px; border-radius:var(--r-md); color:var(--accent-bright);
+  background:color-mix(in srgb,var(--accent) 10%,var(--surface)); border:1px solid color-mix(in srgb,var(--accent) 26%,transparent); transition:transform var(--dur) var(--ease),background-color var(--dur-slow) var(--ease),border-color var(--dur-slow) var(--ease),color var(--dur-slow) var(--ease),opacity var(--dur) var(--ease),box-shadow var(--dur) var(--ease) }
+.pico:hover,.pico.lit { transform:translateY(-2px); text-decoration:none; background:color-mix(in srgb,var(--accent) 22%,var(--surface)); border-color:var(--accent-bright); box-shadow:0 4px 18px color-mix(in srgb,var(--accent) 30%,transparent) }
+.pico .ic { width:19px; height:19px; transition:opacity var(--dur-fast) } .pico>i { position:absolute; inset:-1px; border-radius:inherit; background:var(--accent-bright); opacity:0; pointer-events:none }
+.pico .t { position:absolute; inset:0; display:grid; place-content:center; font:600 10px/1.05 var(--font-mono); font-style:normal; text-align:center; opacity:0; transition:opacity var(--dur-fast) } .pico.told .ic { opacity:0 } .pico.told .t { opacity:1 }
+.pico.asked { opacity:.55 }
+.pico:is([data-s=down],[data-s=crash],[data-s=bad],.mute) { color:var(--danger); background:color-mix(in srgb,var(--danger) 13%,var(--surface)); border-color:color-mix(in srgb,var(--danger) 50%,transparent) }
+.pico:is([data-s=down],[data-s=crash],[data-s=bad],.mute)::after { content:"!"; position:absolute; right:-6px; top:-7px; width:16px; height:16px; border-radius:50%; background:var(--danger); color:var(--on-danger); font:700 11px/16px var(--font-sans); text-align:center }
+.pico.mute { color:var(--warning); background:color-mix(in srgb,var(--warning) 12%,var(--surface)); border-color:color-mix(in srgb,var(--warning) 45%,transparent) } .pico.mute::after { background:var(--warning); color:#231603 }
 .pico:is([data-s=off],[data-s=new]) { color:var(--text-muted); background:var(--surface-2); border-color:var(--border) }
-.p-tunnel { grid-area:1/1 } .l2 { grid-area:1/2 } .p-web { grid-area:1/3 } .l3 { grid-area:1/4 } .p-apps { grid-area:1/5 }
-.fork { grid-column:4; position:relative; margin:calc(var(--s-4) + 16px) -1px 32px 12px; border:solid var(--danger); border-width:0 0 2px 2px; border-radius:0 0 0 14px; opacity:.9; border-style:dashed }
-.fork .beam { position:absolute; left:-2px; top:0; width:2px; height:26px; opacity:0; background:linear-gradient(180deg,transparent,var(--accent-bright)) }
-.fork .stop { top:auto; bottom:-10px }
-.pfail { grid-column:5; display:flex; align-items:center; gap:var(--s-3); min-height:64px; margin-top:var(--s-3); padding:var(--s-2) var(--s-3) var(--s-2) var(--s-4); border:1px solid color-mix(in srgb,var(--danger) 55%,transparent); border-radius:var(--r-lg) }
-.pfail .txt { flex:1; min-width:0; line-height:1.35 } .pfail b { font-weight:600; letter-spacing:var(--tracking-tight) } .pfail .txt span { display:block; color:var(--text-dim); font-size:var(--fs-xs) }
-.pfail.narrow { display:none } .pfail form,.pfail .btn { flex:none } .pmore { grid-column:5; margin:var(--s-2) 0 0 }
+.pico.busy::before,.pfail.busy .chip::before { content:""; position:absolute; inset:-5px; border-radius:50%; background:conic-gradient(transparent 25%,var(--accent-bright)); -webkit-mask:radial-gradient(closest-side,transparent calc(100% - 3px),#000 calc(100% - 2px)); mask:radial-gradient(closest-side,transparent calc(100% - 3px),#000 calc(100% - 2px)); animation:turn .9s linear infinite }
+.pfail .chip { position:relative }
+/* lines without the script */
+.plink { position:relative; align-self:start; height:2px; margin-top:calc(var(--s-4) + 16px) } .pway>.plink { margin-top:calc(26px + var(--s-4) + 16px) }
+.plink::before { content:""; position:absolute; inset:0 5px; border-radius:2px; background:var(--accent-dim) } .plink[data-l=idle]::before { background:var(--border) }
+.plink[data-l=cut]::before { background:repeating-linear-gradient(90deg,var(--danger) 0 5px,transparent 5px 10px) } .plink[data-l=held]::before { background:repeating-linear-gradient(90deg,var(--warning) 0 5px,transparent 5px 10px) }
+.stop { position:absolute; right:-9px; top:50%; z-index:3; width:18px; height:18px; margin-top:-9px; padding:2px; border-radius:50%; color:var(--on-danger); background:var(--danger); stroke-width:2.6 }
+.plink .stop { display:none } .plink:is([data-l=cut],[data-l=held]) .stop { display:block } .plink[data-l=held] .stop { background:var(--warning); color:#231603 }
+.p-tunnel { grid-area:1/1/-1/2 } .l2 { grid-area:1/2 } .p-web { grid-area:1/3/-1/4 } .l3 { grid-area:1/4 } .p-apps { grid-area:1/5 } .phome.f1 { grid-template-rows:auto auto } .phome.f2 { grid-template-rows:auto auto auto }
+.fork { grid-column:4; position:relative; margin:calc(var(--s-4) + 16px) -1px 34px 16px; border:2px dashed var(--danger); border-width:0 0 2px 2px; border-radius:0 0 0 14px } .fork .stop { top:auto; bottom:-10px }
+.pfail { grid-column:5; position:relative; display:flex; align-items:center; gap:var(--s-3); min-height:68px; margin-top:var(--s-3); padding:var(--s-2) var(--s-3) var(--s-2) var(--s-4); border:1px solid color-mix(in srgb,var(--danger) 55%,transparent); border-radius:var(--r-lg); transition:background-color .7s var(--ease),border-color .7s var(--ease),opacity .3s,transform .3s }
+.pfail .txt { flex:1; min-width:0; line-height:1.35 } .pfail b { font-weight:600; letter-spacing:var(--tracking-tight) } .pfail .txt span { display:block; color:var(--text-dim); font-size:var(--fs-xs) } .pfail form { flex:none } .pmore { grid-column:5; margin:var(--s-2) 0 0 }
+.pfail i.throb,.pnode i.throb { position:absolute; inset:-1px; border-radius:inherit; pointer-events:none; box-shadow:0 0 26px color-mix(in srgb,var(--danger) 38%,transparent); animation:throb 2.6s var(--ease-in-out) infinite } @keyframes throb { 0%,100% { opacity:.15 } 50% { opacity:1 } }
+.pfail.well { border-color:var(--accent); background:color-mix(in srgb,var(--accent) 9%,var(--surface)) } .pfail.well .chip { color:var(--accent-bright); background:color-mix(in srgb,var(--accent) 12%,transparent); border-color:color-mix(in srgb,var(--accent) 35%,transparent) } .pfail.well :is(.throb,form) { display:none }
+/* with the script */
+.fx .plink::before,.fx .stop { opacity:0 } .fx .fork { border-color:transparent }
+.path.pick .pnode:not(.lit),.path.pick .pico:not(.lit),.path.pick .pfail:not(.lit) { opacity:.38 } .path.pick .p-apps:not(.lit) { opacity:1 } .path.pick .pnode.lit { border-color:var(--accent-bright); box-shadow:0 0 26px color-mix(in srgb,var(--accent) 20%,transparent) }
+.path.rise .pnode,.path.rise .pico,.path.rise .pfail,.path.rise .where { opacity:0; transform:translateY(6px) } .path.rise .up { opacity:1!important; transform:none!important; transition:opacity .4s var(--ease),transform .5s var(--ease) }
+/* what is it, how is it, what can I do */
+.pop { position:absolute; z-index:90; width:min(312px,calc(100vw - 24px)); padding:var(--s-4); border:1px solid color-mix(in srgb,var(--accent-dim) 80%,transparent); border-radius:var(--r-lg); background:color-mix(in srgb,var(--bg-elev) 94%,transparent); -webkit-backdrop-filter:var(--glass-blur); backdrop-filter:var(--glass-blur); box-shadow:0 18px 44px -10px rgba(0,0,0,.55),0 0 0 1px color-mix(in srgb,var(--accent) 8%,transparent);
+  opacity:0; transform:translateY(6px) scale(.985); visibility:hidden; pointer-events:none; transition:opacity var(--dur-fast) var(--ease),transform var(--dur) var(--ease),visibility 0s .15s }
+.pop.show { opacity:1; transform:none; visibility:visible; transition-delay:0s } .pop.pinned { pointer-events:auto; border-color:var(--accent-bright) } .pop.wrong { border-color:color-mix(in srgb,var(--danger) 60%,transparent) }
+.pop .hd { display:flex; align-items:center; gap:var(--s-3) } .pop .hd b { font-size:var(--fs-base); letter-spacing:var(--tracking-tight); line-height:1.2 } .pop .hd small { display:block; color:var(--text-muted); font-family:var(--font-mono); font-size:var(--fs-xs); font-weight:400; letter-spacing:0 }
+.pop .st { display:flex; align-items:center; gap:.6em; margin-left:auto; color:var(--text-dim); font-size:var(--fs-xs); white-space:nowrap } .pop.wrong .st { color:var(--danger) } .pop.wrong .chip { color:var(--danger); background:color-mix(in srgb,var(--danger) 12%,transparent); border-color:color-mix(in srgb,var(--danger) 35%,transparent) }
+.pop p { margin:var(--s-2) 0 0; color:var(--text-dim); font-size:var(--fs-xs); line-height:1.5 } .pop p.adr { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-family:var(--font-mono) } .pop .ans { color:var(--text) }
+.pop .does { display:none; flex-wrap:wrap; gap:var(--s-2); margin-top:var(--s-3) } .pop.pinned .does { display:flex; animation:settle var(--dur) var(--ease) } .pop.quiet .does { animation:none } .pop .tap { color:var(--text-muted) } .pop.pinned .tap { display:none }
+.pop .btn,.pop button { padding:.62em 1em; font-size:var(--fs-xs) }
 
 /* ===== tiles ===== */
 .tiles { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:var(--s-4); margin-bottom:var(--s-4) }
@@ -2359,7 +2405,7 @@ main { padding-block:var(--s-5) var(--s-8) }
 .chart.at .pt { opacity:1 } .chart.at .rule { opacity:.5 } .chart.at .now { opacity:0 }
 .cells { display:flex; gap:2px; height:22px; margin:auto 0 0 } .cells i { flex:1; border-radius:2px; background:var(--border) } .cells i.g { background:var(--accent); opacity:.8 } .cells i.b { background:var(--danger) }
 .cap { display:flex; justify-content:space-between; gap:var(--s-2); margin:var(--s-2) 0 0; color:var(--text-muted); font-size:var(--fs-xs); line-height:1.35; font-variant-numeric:tabular-nums; white-space:nowrap }
-.cap>* { overflow:hidden; text-overflow:ellipsis }
+.cap>* { overflow:hidden; text-overflow:ellipsis } .cap.whole { white-space:normal }
 
 /* ===== services and readings ===== */
 .duo { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,1fr); gap:var(--s-4); align-items:start } .duo>*,.side>* { margin:0 }
@@ -2394,9 +2440,9 @@ main { padding-block:var(--s-5) var(--s-8) }
 .foot .live { display:inline-flex; align-items:center; gap:.7em } .foot .dot { margin:0; width:8px; height:8px }
 
 /* ===== catalog ===== */
-.phead { margin:var(--s-4) 0 var(--s-6) } .phead h1 { margin-top:var(--s-3); font-size:var(--fs-xl) }
-.cluster { display:flex; align-items:baseline; flex-wrap:wrap; gap:var(--s-1) var(--s-3); margin:var(--s-6) 0 var(--s-4); font-size:var(--fs-md) }
-.cluster .num { color:var(--accent-bright); font-family:var(--font-mono); font-size:var(--fs-lg); font-weight:700 } .cluster small { color:var(--text-muted); font-size:var(--fs-sm); font-weight:400; letter-spacing:0 }
+.phead { margin:0 0 var(--s-5) } .phead h1 { font-size:var(--fs-lg) } .phead .lede { margin-top:var(--s-2); max-width:86ch; font-size:var(--fs-sm) }
+.cluster { display:flex; align-items:baseline; flex-wrap:wrap; gap:var(--s-1) var(--s-3); margin:var(--s-5) 0 var(--s-3); font-size:var(--fs-md) }
+.cluster small { color:var(--text-muted); font-size:var(--fs-sm); font-weight:400; letter-spacing:0 }
 .apps { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:var(--s-4); margin:0; padding:0; list-style:none }
 .app { display:flex; flex-direction:column; gap:var(--s-3); padding:var(--s-5); transition:border-color var(--dur) var(--ease),transform var(--dur) var(--ease) }
 .app:hover { border-color:var(--accent-dim) }
@@ -2472,6 +2518,7 @@ details>summary.small { cursor:pointer; padding:var(--s-1) 0 }
 
 /* ===== first load of a session: one second, once ===== */
 .intro .settle { animation:rise .55s var(--ease) both; animation-delay:calc(var(--i,0)*55ms) } @keyframes rise { from { opacity:0; transform:translateY(14px) } }
+.intro .path:not(.fx) :is(.pnode,.pfail,.plink) { animation:hold 1.6s linear } @keyframes hold { 0%,99% { opacity:0 } }
 .intro .bar>span { animation:fill .8s .25s var(--ease) both } @keyframes fill { from { transform:scaleX(0) } }
 .intro .chart .clip,.intro .cells { animation:out .9s .25s var(--ease-in-out) both } .intro .chart .clip>div { animation:in .9s .25s var(--ease-in-out) both } .intro .chart { overflow-x:clip } .intro .chart .now { animation:pop .3s 1.05s var(--ease) both }
 @keyframes out { from { transform:translateX(-100%) } } @keyframes in { from { transform:translateX(100%) } } @keyframes pop { from { opacity:0 } } .intro .cells { animation-name:rise }
@@ -2490,20 +2537,21 @@ details>summary.small { cursor:pointer; padding:var(--s-1) 0 }
 /* ===== narrower ===== */
 @media (max-width:1080px) { .brand .sub { display:none } .tab,.more>summary { padding-inline:.55em } .duo { grid-template-columns:minmax(0,1fr) } .side { position:static } .side:last-child { grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr)); align-items:start } .apps { grid-template-columns:1fr 1fr } .tiles { grid-template-columns:1fr 1fr } }
 @media (max-width:980px) { .brand .word { display:none } .door .word { display:block } .grid2 { grid-template-columns:1fr }
-  .pway { grid-template-columns:minmax(0,1fr) 30px minmax(0,3.6fr) } .phome { grid-template-columns:minmax(0,1fr) 30px minmax(0,1fr) 30px minmax(0,1fr); padding-inline:var(--s-2) } .pnode .btn,.pnode .act,.pnode .say .small { display:none } .pfail.narrow { display:flex } .pfail.held { border-color:color-mix(in srgb,var(--warning) 45%,transparent); background:color-mix(in srgb,var(--warning) 7%,var(--surface)) } .pfail.held .chip { color:var(--warning); background:color-mix(in srgb,var(--warning) 12%,transparent); border-color:color-mix(in srgb,var(--warning) 35%,transparent) } .pfail.narrow::before { display:none }
-  .pnode { align-items:center; text-align:center; gap:var(--s-1); padding:var(--s-3) var(--s-1); border-color:transparent!important; background:none!important } .pnode .hd { flex-direction:column; gap:6px } .pnode b { font-size:var(--fs-sm) } .pnode .tech,.picos { display:none } .p-apps .tech { display:block; margin-top:3px; font:400 var(--fs-xs)/1.4 var(--font-sans); white-space:normal; color:var(--text-dim)!important } .pnode .say { font-size:var(--fs-xs) } .pnode .hd>.chip { width:44px; height:44px } .pnode .ring { inset:var(--s-3) auto auto 50%; width:44px; height:44px; margin-left:-22px; border-radius:var(--r-md) }
-  .pway>.pout { margin-top:var(--s-5); padding-block:var(--s-3) } .pway,.phome { container-type:inline-size } .plink { margin-inline:-8px; margin-inline:calc(26px - (100cqw - 60px)/6); margin-top:calc(var(--s-3) + 21px) } .pway>.plink { margin-inline:-10px 0; margin-inline:calc(26px - (100cqw - 30px)/9.2) 2px; margin-top:calc(var(--s-5) + var(--s-3) + 22px) } .plink .tip { display:none }
-  .fork { display:none } .pfail,.pmore { grid-column:1/-1 } .pfail { position:relative; background:color-mix(in srgb,var(--danger) 8%,var(--surface)) } .pfail::before { content:""; position:absolute; right:calc(16.6% - 12px); top:-13px; height:12px; border-left:2px dashed var(--danger) } }
+  /* the path goes down the page: internet, then the phone with tunnel and web server side by side, then the apps */
+  .pway { grid-template-columns:minmax(0,1fr) } .p-net { margin:0; padding-block:var(--s-3); align-self:auto } .pway>.plink.l1 { width:2px; height:34px; margin:0 0 0 59px } .plink.l1::before { inset:3px 0 } .plink.l1 .stop,.plink.l3 .stop { right:-8px; top:50% }
+  .phome { grid-template-columns:minmax(0,1fr) 34px minmax(0,1fr); padding:26px 14px 14px 26px } .p-tunnel { grid-area:1/1 } .l2 { grid-area:1/2 } .p-web { grid-area:1/3 } .plink.l3 { grid-area:2/3; width:2px; height:26px; margin:0 0 0 31px } .plink.l3::before { inset:3px 0 } .p-apps { grid-area:3/1/4/-1 }
+  .phome>.where { left:82px } .fork { display:none } .pfail,.pmore { grid-column:1/-1; grid-row:auto!important } .phome.phome { grid-template-rows:none }
+  }
 @media (max-width:720px) {
   .wrap { padding-inline:var(--s-4) } main { padding-block:var(--s-3) calc(96px + env(safe-area-inset-bottom)) } :root { --nav-h:56px } .acts { margin-left:auto } .brand .word { display:block }
   .nav { position:fixed; inset:auto 0 0; z-index:100; display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:0; margin:0; padding:6px var(--s-2) calc(6px + env(safe-area-inset-bottom)); background:var(--bg-elev); border-top:1px solid var(--border) }
   .tab.wide { display:none } .menu .slim { display:grid } .more { position:static } .more>summary { width:100% }
   .tab,.more>summary { flex-direction:column; justify-content:center; gap:3px; min-height:50px; padding:4px 0; font-size:.72rem; line-height:1.2 } .tab .ic,.more .dots { display:block; width:21px; height:21px } .more>summary .chev { display:none } .tab .at,.more .at { inset:0 1px }
   .menu { position:fixed; inset:auto var(--s-3) calc(72px + env(safe-area-inset-bottom)); width:auto; max-height:70svh; overflow-y:auto; transform-origin:88% 100%; animation-name:lift } @keyframes lift { from { opacity:0; transform:translateY(12px) scale(.98) } } .menu a { min-height:52px }
-  button,.btn { min-height:44px } .acts .bare { width:44px; height:44px } .box { padding:var(--s-4) } .path { padding:var(--s-4) var(--s-3) var(--s-3) } .path>header { padding-inline:var(--s-1) }
-  .tiles { gap:var(--s-3) } .tile { padding:var(--s-3) } .tile .val { font-size:1.35rem } .tile .val small { display:block; margin:0; font-size:var(--fs-xs); line-height:1.4 } .tile .cap:not(.keep) :nth-child(2),.tile .cap.keep :first-child { display:none }
+  button,.btn { min-height:44px } .acts .bare { width:44px; height:44px } .box { padding:var(--s-4) } .path { padding:var(--s-4) var(--s-3) var(--s-3) } .path .told { order:9; flex-basis:100% } .path .told:empty { display:none } .path h2 { flex:1 0 100%; font-size:var(--fs-md) } .path>header form { margin-left:auto } .path>header form button { min-height:40px } .path>header { min-height:0; margin-bottom:var(--s-3) } .pico { width:44px; height:44px } .pico .ic { width:21px; height:21px } .picos { gap:12px 9px }
+  .tiles { gap:var(--s-3) } .tile { padding:var(--s-3) } .tile .val { font-size:1.35rem } .tile .val small { display:block; margin:0; font-size:var(--fs-xs); line-height:1.4 } .tile .cap :nth-child(2) { display:none }
   .svcs { grid-template-columns:minmax(0,1fr) } .svc { min-height:62px; grid-template-columns:34px minmax(0,1fr) auto 44px } .svc .who small { display:none } .svc .act button { width:44px; height:44px; border-color:var(--glass-border) }
-  .apps { grid-template-columns:1fr } .app { padding:var(--s-4) } .app .end:empty { display:none } .ask:not([open])>summary { padding-inline:1.7em } .app .end,.ask input { min-height:44px } .ask input,.ask button,.ask[open]>summary { height:44px } .ask[open]>summary { width:44px } .ask form { right:52px } .pfail { flex-wrap:wrap; padding:var(--s-3); gap:var(--s-2) var(--s-3) } .pfail .txt { flex:1 0 calc(100% - 60px) } .pfail>a:not(.btn) { margin-left:auto; padding:var(--s-3) } .pfail>.btn { margin-left:auto } .path h2 { font-size:var(--fs-base) } .flash.row .grow { flex:1 1 10rem }
+  .apps { grid-template-columns:1fr } .app { padding:var(--s-4) } .app .end:empty { display:none } .ask:not([open])>summary { padding-inline:1.7em } .app .end,.ask input { min-height:44px } .ask input,.ask button,.ask[open]>summary { height:44px } .ask[open]>summary { width:44px } .ask form { right:52px } .flash.row .grow { flex:1 1 10rem }
   input[type=password],input[type=text],select { min-height:44px; font-size:1rem } .phead { margin-bottom:var(--s-5) } .foot { padding-inline:var(--s-4) } td.path { max-width:160px } .box>table,.box>form>table { display:block; overflow-x:auto }
 }
 @media (prefers-reduced-motion:reduce) { *,*::before,*::after { animation-duration:.001ms!important; animation-delay:0s!important; animation-iteration-count:1!important; transition-duration:.001ms!important } }
@@ -2530,7 +2578,7 @@ var intro = H.classList.contains("intro");
 if (intro) setTimeout(function () { H.classList.remove("intro"); }, 2600);
 
 /* ---- times: the server writes UTC, the reader wants their own clock ---- */
-function clock(ms) { return new Date(ms).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}); }
+function clock(ms, s) { return new Date(ms).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: s ? "2-digit" : undefined, hourCycle: "h23"}); }
 function localTimes(root) {
   $$("time[datetime]", root).forEach(function (t) {
     var d = new Date(t.dateTime);
@@ -2544,7 +2592,7 @@ localTimes();
 function roll(el, to) {
   to = String(to);
   if (!el || el._to === to) return;
-  var from = el._to; el._to = to;
+  var from = el._to || el.textContent; el._to = to;
   if (still()) { el.textContent = to; el._dg = null; return; }
   if (!el._dg || from.replace(/\d/g, "0") !== to.replace(/\d/g, "0")) {
     el.textContent = ""; el._dg = []; el._sr = el.appendChild(D.createElement("span")); el._sr.className = "sr";
@@ -2617,39 +2665,458 @@ function Chart(box) {
 var charts = {};
 $$(".chart").forEach(function (b) { charts[b.id] = Chart(b); });
 
-/* ---- the light on the path: runs once after a check, and stops where the check failed ---- */
-function light() {
-  var path = $("#path"); if (!path || still()) return;
-  var links = $$(".plink", path), nodes = $$(".pnode", path), t = 0, step = 380;
-  function ring(n, d) { if (n) $(".ring", n).animate([{opacity: 0}, {opacity: .85, offset: .3}, {opacity: 0}], {duration: 900, delay: d, easing: "ease-out"}); }
-  ring(nodes[0], 0); t = 160;
-  for (var i = 0; i < links.length; i++) {
-    var l = links[i].dataset.l; if (l === "idle") return;
-    $(".beam", links[i]).animate(l === "ok" ?
-      [{opacity: 0, transform: "translateX(-100%)"}, {opacity: 1, offset: .25}, {opacity: 1, offset: .75}, {opacity: 0, transform: "translateX(100%)"}] :
-      [{opacity: 0, transform: "translateX(-100%)"}, {opacity: 1, transform: "translateX(-40%)", offset: .6}, {opacity: 0, transform: "translateX(-12%)"}],
-      {duration: l === "ok" ? 620 : 900, delay: t, easing: "cubic-bezier(.65,0,.35,1)"});
-    if (l !== "ok") return;
-    t += step; ring(nodes[i + 1], t);
+/* ---- the path card -------------------------------------------------------------------------
+   One canvas draws the lines and the light. Its loop runs only while something moves: a check, a
+   pointer, a repair. A light always stands for a question that goes out or an answer that came. */
+var svcBox = $("#svc"), ANS = (svcBox && data(svcBox, "ans")) || {};
+function stamp(s) { return clock(s * 1000); }
+var Path = (function () {
+  var root = $("#path"), cv = D.createElement("canvas"), g = cv.getContext && cv.getContext("2d");
+  if (!root || !g) return null;
+  var halo = D.createElement("div"), under = D.createElement("div"), way, W = 0, H = 0, tall = false, pal = {}, dot,
+      S = {}, routes = {}, forks = {}, bed = [], lights = [], rings = [], sparks = [], jobs = [], raf = 0, last = 0,
+      sel = null, flowAt = 0, asking = false, words = "", quiet = 0, held = {}, later = null, webMs = (svcBox && data(svcBox, "web")) || [];
+  halo.className = "halo"; under.className = "beam-box"; under.appendChild(halo); cv.className = "wire"; cv.setAttribute("aria-hidden", "true");
+  function node(k) { return $(".pnode[data-k=" + k + "]", root); }
+  function app(k) { return $('.pico[data-k="' + k + '"]', root); }
+
+  /* -- lines: rounded polylines, one point every 3 px -- */
+  function line(p, r, s) {
+    var x = [], y = [], i, a = p[0];
+    function to(b) { var n = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / 3)); for (var j = 0; j < n; j++) { x.push(a[0] + (b[0] - a[0]) * j / n); y.push(a[1] + (b[1] - a[1]) * j / n); } a = b; }
+    for (i = 1; i < p.length; i++) {
+      var c = p[i], d = p[i + 1];
+      if (!d) { to(c); break; }
+      var l1 = Math.hypot(c[0] - a[0], c[1] - a[1]), l2 = Math.hypot(d[0] - c[0], d[1] - c[1]), q = Math.min(r, l1 / 2, l2 / 2);
+      if (q < 1) { to(c); continue; }
+      to([c[0] - (c[0] - a[0]) / l1 * q, c[1] - (c[1] - a[1]) / l1 * q]);
+      var e = [c[0] + (d[0] - c[0]) / l2 * q, c[1] + (d[1] - c[1]) / l2 * q], n = Math.max(2, Math.round(q / 2));
+      for (var j = 0; j < n; j++) { var t = j / n, u = 1 - t; x.push(u * u * a[0] + 2 * u * t * c[0] + t * t * e[0]); y.push(u * u * a[1] + 2 * u * t * c[1] + t * t * e[1]); }
+      a = e;
+    }
+    x.push(a[0]); y.push(a[1]);
+    return {x: x, y: y, n: x.length - 1, s: s || "ok", from: 0, to: 1, lit: 0, want: 0, soft: 0, mend: 0, cross: 1, flick: 0};
   }
-  $$(".pico[data-s=up] i", path).forEach(function (p, i) { p.animate([{opacity: 0}, {opacity: .55}, {opacity: 0}], {duration: 520, delay: t + 60 + i * 26}); });
-  $$(".fork", path).forEach(function (f) {
-    if (!f.clientHeight) return;
-    $(".beam", f).animate([{opacity: 0, transform: "none"}, {opacity: 1, offset: .2}, {opacity: 1, offset: .7}, {opacity: 0, transform: "translateY(" + (f.clientHeight - 26) + "px)"}],
-      {duration: 700, delay: t - step + 200, easing: "cubic-bezier(.65,0,.35,1)"});
+  function measure() {
+    var o = way.getBoundingClientRect(), k = Math.min(2, devicePixelRatio || 1);
+    W = o.width; H = o.height; if (!W) return;
+    cv.width = Math.round(W * k); cv.height = Math.round(H * k); g.setTransform(k, 0, 0, k, 0, 0);
+    function R(el) { var r = el.getBoundingClientRect(); return {l: r.left - o.left, r: r.right - o.left, t: r.top - o.top, b: r.bottom - o.top, x: (r.left + r.right) / 2 - o.left, y: (r.top + r.bottom) / 2 - o.top}; }
+    var net = R(node("net")), tun = R(node("tunnel")), web = R(node("web")), all = R(node("apps")), tc = R($(".chip", node("tunnel"))), wc = R($(".chip", node("web"))),
+        y = Math.round(tc.y) + .5, tx = all.l + 8.5, rows = {}, state = {};
+    $$(".plink", root).forEach(function (l, i) { state["l" + (i + 1)] = l.dataset.l; });
+    tall = all.t > web.b;
+    var mid = Math.round((web.b + all.t) / 2) + .5, x3 = Math.round(wc.x) + .5, x1 = Math.round(tc.x) + .5,
+        start = tall ? [[x3, web.b + 1], [x3, mid], [tx, mid]] : [[web.r + 1, y], [tx, y]];
+    S = {l1: line(tall ? [[x1, net.b + 1], [x1, tun.t - 1]] : [[net.r + 1, y], [tun.l - 1, y]], 0, state.l1), l2: line([[tun.r + 1, y], [web.l - 1, y]], 0, state.l2)};
+    routes = {}; forks = {}; bed = [];
+    $$(".pico", root).forEach(function (el) {
+      var p = R(el), ry = Math.round(p.t - 6) + .5, bad = /^(down|crash|bad)$/.test(el.dataset.s);
+      (rows[ry] = rows[ry] || []).push(p.x);
+      routes[el.dataset.k] = line(start.concat([[tx, ry], [p.x, ry], [p.x, p.t]]), 7, state.l3);
+      var up = line([[p.x, ry], [p.x, p.t]], 0, bad ? "bad" : state.l3); up.soft = 1; bed.push(up);
+    });
+    var ys = Object.keys(rows).map(Number).sort(function (a, b) { return a - b; });
+    S.l3 = line(start.concat([[tx, ys[ys.length - 1] || y]]), 7, state.l3);
+    ys.forEach(function (ry) { var l = line([[tx, ry], [Math.max.apply(0, rows[ry]), ry]], 0, state.l3); l.soft = 1; bed.push(l); });
+    $$(".pfail", root).forEach(function (el, i) {
+      var f = R(el), x = tall ? all.l - 12.5 - i * 6 : web.r + 19.5 - i * 7, fy = Math.round(f.y) + .5;
+      forks[el.dataset.k] = line(tall ? [[tx, mid], [x, mid], [x, fy], [f.l, fy]] : [[x, y], [x, fy], [f.l, fy]], 12, state.l3 === "ok" || state.l3 === "cut" ? "bad" : "idle");
+      forks[el.dataset.k].lead = line(tall ? start : [[web.r + 1, y], [x, y]], 7);
+    });
+    if (sel) aim(sel);
+    kick();
+  }
+  function colours() {
+    var c = getComputedStyle(D.documentElement), v = function (n) { return c.getPropertyValue(n).trim(); };
+    pal = {accent: v("--accent"), bright: v("--accent-bright"), dim: v("--accent-dim"), danger: v("--danger"), warn: v("--warning"), border: v("--border"), dark: c.colorScheme !== "light"};
+    dot = D.createElement("canvas"); dot.width = dot.height = 64;
+    var q = dot.getContext("2d"), r = q.createRadialGradient(32, 32, 0, 32, 32, 32);
+    r.addColorStop(0, pal.dark ? "#fff" : pal.bright); r.addColorStop(.12, pal.bright); r.addColorStop(.3, pal.accent + "66"); r.addColorStop(1, pal.accent + "00");
+    q.fillStyle = r; q.fillRect(0, 0, 64, 64);
+  }
+
+  /* -- drawing -- */
+  function stroke(l, a, b, w, c, al) {
+    if (al <= .004 || b <= a) return;
+    g.globalAlpha = Math.min(1, al); g.lineWidth = w; g.strokeStyle = c; g.beginPath();
+    var i = Math.floor(a), f = a - i, j = Math.floor(b);
+    g.moveTo(l.x[i] + ((l.x[i + 1] === undefined ? l.x[i] : l.x[i + 1]) - l.x[i]) * f, l.y[i] + ((l.y[i + 1] === undefined ? l.y[i] : l.y[i + 1]) - l.y[i]) * f);
+    for (i++; i <= j; i++) g.lineTo(l.x[i], l.y[i]);
+    if (b > j && j < l.n) g.lineTo(l.x[j] + (l.x[j + 1] - l.x[j]) * (b - j), l.y[j] + (l.y[j + 1] - l.y[j]) * (b - j));
+    g.stroke();
+  }
+  function draw(l, now) {
+    var a = l.n * l.from, b = l.n * l.to, k = l.soft ? .42 : 1, back = sel ? 1 - .72 * (1 - l.lit) : 1, up = l.lit;
+    if (!l.soft) stroke(l, 0, l.n, 6, pal.border, .28 * back);                                      /* the track */
+    stroke(l, 0, l.n, 1, pal.border, (l.soft ? .75 : .9) * back);
+    if (l.s === "ok") {
+      stroke(l, a, b, 9, pal.accent, (.045 + .10 * up) * k * back); stroke(l, a, b, 4.5, pal.accent, (.10 + .22 * up) * k * back);   /* the glow */
+      stroke(l, a, b, 1.6 + .7 * up, up > .5 ? pal.bright : pal.accent, (.62 + .38 * up) * (l.soft ? .55 + .45 * up : 1) * back);   /* the core */
+    } else if (l.s === "bad" || l.s === "cut" || l.s === "held") {
+      var c = l.s === "held" ? pal.warn : pal.danger, m = l.n * l.mend, f = now < l.flick ? (Math.random() < .35 ? .18 : .55 + Math.random() * .45) : .9;
+      g.setLineDash([5, 5]); stroke(l, m, l.n * l.to, l.soft ? 1.5 : 2, c, f * (sel && !l.lit ? .4 : 1)); g.setLineDash([]);
+      if (!l.soft) stroke(l, m, l.n * l.to, 8, c, .09 * f);
+      if (m > 0) { stroke(l, 0, m, 9, pal.accent, .12); stroke(l, 0, m, 4.5, pal.accent, .3); stroke(l, 0, m, 2.2, pal.bright, 1); }
+      if (!l.soft && l.to === 1 && l.cross > 0) cross(l.x[l.n], l.y[l.n], c, l.cross);
+    }
+  }
+  function cross(x, y, c, al) {
+    g.globalAlpha = al; g.fillStyle = c; g.beginPath(); g.arc(x, y, 9, 0, 7); g.fill();
+    g.strokeStyle = pal.dark ? "#1c0609" : "#fff"; g.lineWidth = 2.2; g.beginPath(); g.moveTo(x - 3, y - 3); g.lineTo(x + 3, y + 3); g.moveTo(x + 3, y - 3); g.lineTo(x - 3, y + 3); g.stroke();
+  }
+  function frame(now) {
+    raf = 0;
+    var dt = Math.min(50, now - (last || now)), live = false, i; last = now;
+    jobs = jobs.filter(function (j) {
+      j.t += dt; var t = Math.min(1, j.t / j.ms); if (j.fn) j.fn(j.ease ? 1 - Math.pow(1 - t, 3) : t);
+      if (t < 1) return true; if (j.end) later_.push(j.end); return false;
+    });
+    later_.splice(0).forEach(function (f) { f(); });
+    if (sel && !still() && now - flowAt > pace(sel)) { flowAt = now; stream(sel); }
+    g.clearRect(0, 0, W, H); g.lineCap = "round"; g.lineJoin = "round";
+    function one(l) { var d = l.want - l.lit; if (Math.abs(d) > .01) { l.lit += d * Math.min(1, dt / 90); live = true; } else l.lit = l.want; draw(l, now); if (now < l.flick) live = true; }
+    bed.forEach(one); one(S.l3); one(S.l1); one(S.l2); if (sel && routes[sel] && !forks[sel]) one(routes[sel]); for (i in forks) one(forks[i]);
+    g.globalCompositeOperation = pal.dark ? "lighter" : "source-over";
+    lights = lights.filter(function (l) {
+      var p = l.path; l.p += l.v * dt / 3; if (l.p >= l.stop && !l.there) { l.there = true; l.p = l.stop; if (l.end) later_.push(l.end); }
+      if (l.there) { l.p = l.stop; l.tail -= l.v * dt; } if (l.tail <= 0) return false;
+      for (var s = 0; s < 7; s++) stroke(p, Math.max(0, l.p - (s + 1) * l.tail / 21), Math.max(0, l.p - s * l.tail / 21), l.w * (1 - s * .1), s < 2 ? l.head : l.c, Math.pow(1 - s / 7, 1.7) * l.al);
+      if (!l.there) { g.globalAlpha = l.al; i = Math.min(p.n, Math.round(l.p)); g.drawImage(dot, p.x[i] - l.r, p.y[i] - l.r, l.r * 2, l.r * 2); }
+      return true;
+    });
+    rings = rings.filter(function (r) {
+      r.t += dt; var t = r.t / r.ms; if (t >= 1) return false; if (t < 0) return true;
+      var e = 1 - Math.pow(1 - t, 3); g.globalAlpha = (1 - t) * (1 - t) * r.al; g.strokeStyle = r.c; g.lineWidth = 2.6 * (1 - t) + .4; g.beginPath(); g.arc(r.x, r.y, r.a + (r.b - r.a) * e, 0, 7); g.stroke(); return true;
+    });
+    sparks = sparks.filter(function (s) {
+      s.t += dt; if (s.t >= s.ms) return false; s.vy += .00042 * dt; s.x += s.vx * dt; s.y += s.vy * dt; var t = 1 - s.t / s.ms;
+      g.globalAlpha = t; g.strokeStyle = t > .7 ? "#ffe9c9" : t > .4 ? pal.warn : pal.danger; g.lineWidth = 1.5 * t + .3; g.beginPath(); g.moveTo(s.x, s.y); g.lineTo(s.x - s.vx * 34, s.y - s.vy * 34); g.stroke(); return true;
+    });
+    g.globalCompositeOperation = "source-over"; g.globalAlpha = 1;
+    later_.splice(0).forEach(function (f) { f(); });
+    if (live || jobs.length || lights.length || rings.length || sparks.length || (sel && !still())) kick(); else last = 0;
+  }
+  var later_ = [];
+  function kick() { if (!raf && S.l1) raf = requestAnimationFrame(frame); }
+  function job(ms, fn, end, ease) { if (still()) { if (fn) fn(1); if (end) end(); kick(); return; } jobs.push({t: 0, ms: ms, fn: fn, end: end, ease: ease}); kick(); }
+  function wait(ms, end) { job(ms, null, end); }
+  function send(l, o, end) {
+    if (still()) { if (end) end(); return; }
+    o = o || {}; lights.push({path: l, p: 0, stop: l.n * (o.stop || 1), v: o.v || .55, tail: o.tail || 90, w: o.w || 2.6, r: o.r || 15, al: o.al || 1, c: o.c || pal.accent, head: o.head || pal.bright, end: end}); kick();
+  }
+  function ring(x, y, a, b, c, ms, al) { if (!still()) { rings.push({x: x, y: y, a: a, b: b, c: c || pal.bright, ms: ms || 900, t: 0, al: al || .9}); kick(); } }
+  function ringAt(el, b, c, ms) { var o = way.getBoundingClientRect(), r = el.getBoundingClientRect(); ring((r.left + r.right) / 2 - o.left, (r.top + r.bottom) / 2 - o.top, r.width / 2, b, c, ms); }
+
+  /* -- what happens at the stations -- */
+  function glow(k) { var n = node(k); if (n && !still()) $(".ring", n).animate([{opacity: 0}, {opacity: 1, offset: .22}, {opacity: 0}], {duration: 850, easing: "ease-out"}); if (k === "tunnel") strands(); if (k === "web") bar(true); }
+  function strands() { if (!still()) $$(".strands .on b", root).forEach(function (b, i) { b.animate([{opacity: 0, transform: "translateX(-100%)"}, {opacity: 1, offset: .3}, {opacity: 1, offset: .75}, {opacity: 0, transform: "translateX(100%)"}], {duration: 620, delay: i * 60, easing: "cubic-bezier(.5,0,.3,1)"}); }); }
+  function bar(grow) {
+    var b = $(".bars", root), t = $(".p-web .ms", root); if (!b) return;
+    var top = Math.max.apply(0, webMs.concat([1])), h = "", i;
+    for (i = 0; i < 18; i++) { var v = webMs[i - 18 + webMs.length]; h += v == null ? "<i class=none></i>" : '<i style="height:' + Math.round(14 + 86 * v / top) + '%"></i>'; }
+    b.innerHTML = h; if (t) t.textContent = webMs.length ? "answers in " + num(webMs[webMs.length - 1]) : "";
+    if (grow && webMs.length && !still()) b.lastChild.animate([{transform: "scaleY(0)"}, {transform: "none"}], {duration: 420, easing: "cubic-bezier(.22,1,.36,1)"});
+  }
+  function num(ms) { return ms >= 1000 ? (ms / 1000).toFixed(1) + " s" : (ms < 10 && ms % 1 ? ms.toFixed(1) : Math.round(ms)) + " ms"; }
+  function snuff(l) {                                       /* the light goes out at the break */
+    var x = l.x[l.n], y = l.y[l.n], warm = l.s === "held"; if (still() || l.s === "ok") return;
+    l.flick = performance.now() + (warm ? 0 : 750); ring(x, y, 7, 24, warm ? pal.warn : pal.danger, 520, .7);
+    for (var i = 0; i < (warm ? 3 : 11); i++) { var a = Math.PI * (.75 + Math.random() * 1.1), v = .03 + Math.random() * .11; sparks.push({x: x - 6, y: y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - .02, t: 0, ms: 330 + Math.random() * 420}); }
+    kick();
+  }
+  function flash(el, to) { if (!still()) $("i", el).animate([{opacity: 0}, {opacity: to || .5}, {opacity: 0}], {duration: 560, easing: "ease-out"}); }
+
+  /* -- the light of a finished check -- */
+  function beat() {
+    if (still() || asking || !S.l1 || root.classList.contains("rise")) return;
+    var o = {v: .62, tail: 80};
+    glow("net");
+    send(S.l1, o, function () {
+      if (S.l1.s !== "ok") return snuff(S.l1);
+      glow("tunnel"); wait(210, function () { send(S.l2, o, function () {
+        if (S.l2.s !== "ok") return snuff(S.l2);
+        glow("web"); wait(170, function () {
+          Object.keys(forks).forEach(function (k) { var f = forks[k]; send(f.lead, {v: .62, tail: 40}, function () { send(f, {v: .5, tail: 60, c: pal.warn}, function () { snuff(f); }); }); });
+          if (S.l3.s !== "ok") return snuff(S.l3);
+          send(S.l3, {v: .62, tail: 80}); 
+          Object.keys(routes).forEach(function (k) { var el = app(k); if (el.dataset.s === "up") wait(routes[k].n * 3 / .62, function () { flash(el, .32); }); });
+        });
+      }); });
+    });
+  }
+
+  /* the words beside the button and on it; the card may be replaced in between */
+  function label() {
+    var b = $(".ask-all button", root), t = $(".told", root), off = asking || Date.now() < quiet;
+    if (t && t.textContent !== words) t.textContent = words;
+    if (b) { b.disabled = off; $("span", b).textContent = asking ? "Checking\u2026" : off ? "Checked" : "Check now"; }
+  }
+  function walk(k, o, end) { var f = forks[k]; if (f) send(f.lead, o, function () { send(f, o, end); }); else send(routes[k], o, end); }
+
+  /* -- check now: the light waits at each station until the real answer is there -- */
+  function ask(form) {
+    var told = $(".told", root), got = {}, open = {}, over = false, dead = false, left = 0, good = 0, total = 0, slow = null;
+    if (asking) return;
+    asking = true; pop.close(); words = ""; told.textContent = ""; label();
+    function need(k, fn) { if (got[k] || over) fn(got[k] || {k: k, ok: false, say: "no answer"}); else open[k] = fn; }
+    function finish(text, pause) {
+      if (dead) return;
+      dead = true; asking = false; words = text; quiet = Date.now() + (pause || 10) * 1000; label(); $$(".pico.asked", root).forEach(function (el) { el.classList.remove("asked"); });
+      setTimeout(label, (pause || 10) * 1000 + 50); setTimeout(function () { if (words === text) { words = ""; label(); } }, 14000);
+      rest();
+    }
+    function answer(el, r) {
+      if (dead) return;
+      var k = el.dataset.k, t = $(".t", el) || el.appendChild(D.createElement("em")); t.className = "t"; el.classList.remove("asked"); el.classList.toggle("mute", !r.ok && el.dataset.s === "up");
+      total++; if (r.ok) { good++; flash(el, .85); ringAt(el, 34, pal.bright, 620); if (r.ms != null && (!slow || r.ms > slow.ms)) slow = r; }
+      else if (forks[k]) snuff(forks[k]);
+      else if (!still()) { var o = way.getBoundingClientRect(), b = el.getBoundingClientRect(); snuff({x: [b.left - o.left + 18], y: [b.top - o.top], n: 0, s: "bad"}); }
+      if (r.ok && r.ms != null) { t.textContent = r.ms >= 1000 ? (r.ms / 1000).toFixed(1) + "\ns" : Math.round(r.ms) + "\nms"; t.style.whiteSpace = "pre"; el.classList.add("told"); setTimeout(function () { el.classList.remove("told"); }, 4200); }
+      if (--left === 0) finish(good + " of " + total + " answered" + (S.l1.s === "cut" ? " here, but the tunnel is down" : slow ? ", slowest " + nameOf(slow.k) + " with " + num(slow.ms) : ""), 10);
+    }
+    function fan() {
+      var els = $$(".pico", root).filter(function (el) { return !/^(off|new)$/.test(el.dataset.s); }); left = els.length;
+      if (!left) return finish("nothing to ask", 10);
+      els.forEach(function (el, i) {
+        el.classList.add("asked");
+        wait(i * 14, function () { walk(el.dataset.k, {v: .75, tail: 60, w: 2, r: 11}, function () {
+          need(el.dataset.k, function (r) { wait(still() ? 0 : 60 + Math.min(1500, (r.ms || 0) * 4), function () { answer(el, r); }); });    /* slowed down, so that the eye can follow */
+        }); });
+      });
+    }
+    post("/check", new URLSearchParams(new FormData(form)), function (r) {
+      if (r.wait) { over = true; open = {}; return finish("just checked, again in " + r.wait + " s", r.wait); }
+      if (r.end) { over = true; Object.keys(open).forEach(function (k) { open[k]({k: k, ok: false, say: "no answer"}); }); return; }
+      if (!r.k) return; got[r.k] = r; ANS[r.k] = [r.ok, r.ms, r.say, Date.now() / 1000]; if (open[r.k]) { var f = open[r.k]; delete open[r.k]; f(r); }
+    }, function (code) { if (!over) { over = true; open = {}; finish(code ? "the panel refused it, reload the page" : "the connection broke, try again", 3); } });
+    glow("net");
+    send(S.l1, {v: .5, tail: 110}, function () { need("cloudflared", function (r) {
+      if (dead) return; if (r.ok) glow("tunnel"); else snuff(S.l1);
+      wait(r.ok ? 260 : 700, function () { (r.ok ? send : function (l, o, f) { f(); })(S.l2, {v: .5, tail: 110}, function () { need("caddy", function (q) {
+        if (dead) return; if (!q.ok) { snuff(S.l2); return finish("the web server doesn't answer", 5); } glow("web"); wait(240, fan);
+      }); }); });
+    }); });
+  }
+
+  /* -- repair, stop, start -- */
+  function heal(k, ms, end) {
+    var f = forks[k], card = $('.pfail[data-k="' + k + '"]', root), el = app(k), n = $("#n-up");
+    function well() {
+      if (card) { card.classList.add("well"); $("b", card).textContent = nameOf(k) + " is back"; $(".txt span", card).textContent = ms == null ? "it runs again" : "answered in " + num(ms); ringAt($(".chip", card), 74, pal.bright, 1100); }
+      if (el) { el.dataset.s = "up"; el.classList.remove("mute"); bed.forEach(function (b) { if (b.s === "bad") b.s = "ok"; }); flash(el, .9); ringAt(el, 70, pal.bright, 1200); ringAt(el, 110, pal.accent, 1700); }
+      if (n) roll(n, Number(n._to || n.textContent) + 1);
+      wait(2100, end);
+    }
+    if (still()) { well(); return; }
+    glow("web"); if (!f) { send(routes[k] || S.l3, {v: .6}, well); return; }
+    send(f.lead, {v: .4, tail: 40}, function () { f.cross = 1; send(f, {v: .3, tail: 50}); job(f.n * 3 / .3, function (t) { f.mend = t; f.cross = Math.max(0, 1 - Math.max(0, t - .7) * 3.4); }, function () { send(routes[k], {v: .6, tail: 90}); well(); }); });
+  }
+  function states(r) { var o = {}; $$(".pnode[data-k],.pico[data-k]", r).forEach(function (n) { o[n.dataset.k] = n.dataset.s; }); return o; }
+  var ORDER = ["l1", "tunnel", "l2", "web", "l3", "apps"];
+  function relay(keys, state, lines, end) {                /* one station after the other, from the internet inwards */
+    var i = 0;
+    (function next() {
+      if (i >= ORDER.length) { if (end) wait(260, end); return; }
+      var k = ORDER[i++], l = S[k];
+      if (l) { if (lines[k] === undefined) return next(); if (state === "off") job(130, function (t) { l.from = t; if (k === "l3") bed.forEach(function (b) { b.from = t; }); }, next); else { l.s = lines[k]; l.to = 0; job(170, function (t) { l.to = t; }, next); } return; }
+      if (k === "apps") { var all = $$(".pico", root).filter(function (p) { return keys[p.dataset.k]; }); if (state === "up") bed.forEach(function (b) { b.s = b.s === "bad" ? "bad" : lines.l3 || "idle"; }); all.forEach(function (p, j) { wait(j * 38, function () { p.dataset.s = keys[p.dataset.k]; if (state === "up") flash(p, .8); }); }); if (keys.apps) node("apps").dataset.s = keys.apps; return wait(all.length * 38 + 60, next); }
+      if (keys[k]) { node(k).dataset.s = keys[k]; if (state === "up") glow(k); return wait(150, next); }
+      next();
+    })();
+  }
+
+  /* -- a new version of the card from the server: show the way from the old state to the new one -- */
+  function fresh(part) { root.innerHTML = part.html; root.dataset.sig = part.sig; localTimes(root); $$("form.act", root).forEach(function (f) { paint(f.cmd.value); }); mount(); }
+  function busy() { return asking || Object.keys(held).length > 0 || root.classList.contains("rise"); }
+  function rest() { if (!later || busy()) return false; var p = later; later = null; if (p.sig === root.dataset.sig) return false; apply(p, []); return true; }
+  function settle(part, todo) { part = later || part; later = null; change((todo || []).concat(function () { fresh(part); pop.again(); }), function () { if (!rest()) beat(); }); }
+  /* `todo`: the other changes of this moment. They must not wait for a sequence of the card. */
+  function apply(part, todo) {
+    if (!part) return change(todo, beat);
+    if (busy()) { later = part; return change(todo); }
+    var t = D.createElement("div"); t.innerHTML = part.html;
+    var was = states(root), will = states(t), lines = {}, off = {}, on = {}, back = [];
+    $$(".plink", t).forEach(function (l, i) { lines["l" + (i + 1)] = l.dataset.l; });
+    Object.keys(will).forEach(function (k) {
+      if (will[k] === "off" && was[k] !== "off") off[k] = "off"; if (was[k] === "off" && will[k] !== "off") on[k] = will[k];
+      if (/^(down|crash|bad)$/.test(was[k]) && will[k] === "up" && routes[k]) back.push(k);
+    });
+    if (still()) return settle(part, todo);
+    if (off.tunnel) { held.relay = 1; pop.close(); change(todo); return relay(off, "off", {l1: 1, l2: 1, l3: 1}, function () { delete held.relay; settle(part); }); }
+    if (on.tunnel) { held.relay = 1; pop.close(); return change(todo.concat(function () {
+      fresh(part); Object.keys(on).forEach(function (k) { var n = app(k) || node(k); if (n) n.dataset.s = "off"; }); Object.keys(S).forEach(function (k) { S[k].s = "idle"; }); bed.forEach(function (b) { b.s = "idle"; });
+    }), function () { relay(on, "up", lines, function () { delete held.relay; measure(); if (!rest()) beat(); }); }); }
+    if (back.length) { held.heal = 1; change(todo); var i = 0; return (function next() { if (i < back.length) { var k = back[i++]; heal(k, (ANS[k] || [])[1], next); } else { delete held.heal; settle(part); } })(); }
+    settle(part, todo);
+  }
+  /* after a restart: ask the app itself until it answers, then mend the line */
+  function revive(key, token, done) {
+    var r0 = null, again = 0; held[key] = 1;
+    (function go() { post("/check", new URLSearchParams({_csrf: token, app: key}), function (r) { if (r.k) r0 = r; else if (r.wait) again++; }, function () {
+      if (!r0 && again && again < 10) { setTimeout(go, 3000); return; }
+      var r = r0 || {ok: false, say: "the connection broke"}; ANS[key] = [r.ok, r.ms, r.say, Date.now() / 1000];
+      function end() { delete held[key]; if (later && !busy()) settle(later); }
+      var el = app(key), sick = el && /^(down|crash|bad)$/.test(el.dataset.s); done(r);
+      if (!r.ok) return end();
+      if (sick) heal(key, r.ms, end); else { if (el && routes[key]) { send(routes[key], {v: .7}, function () { flash(el, .9); ringAt(el, 70); }); } end(); }
+    }); })();
+  }
+
+  /* -- first load: the path builds itself from left to right -- */
+  function build() {
+    root.classList.add("rise");
+    [S.l1, S.l2, S.l3].concat(bed, Object.keys(forks).map(function (k) { return forks[k]; })).forEach(function (l) { l.to = 0; });
+    function show(el) { if (el) el.classList.add("up"); }
+    function grow(l, ms, end) { job(ms, function (t) { l.to = t; }, end); if (l.s === "ok") send(l, {v: l.n * 3 / ms, tail: 60}); }
+    show(node("net")); $(".where", root).classList.add("up");
+    wait(120, function () { grow(S.l1, 170, function () { show(node("tunnel")); if (S.l1.s === "ok") glow("tunnel"); wait(110, function () { grow(S.l2, 170, function () { show(node("web")); if (S.l2.s === "ok") glow("web"); wait(90, function () {
+      show(node("apps")); grow(S.l3, 260); bed.forEach(function (b) { wait(200, function () { job(260, function (t) { b.to = t; }); }); });
+      $$(".pico", root).forEach(function (p, i) { wait(170 + i * 24, function () { show(p); if (p.dataset.s === "up") flash(p, .5); }); });
+      wait(420, function () { Object.keys(forks).forEach(function (k) { job(240, function (t) { forks[k].to = t; }, function () { snuff(forks[k]); }); }); $$(".pfail", root).forEach(show); });
+      wait(900, function () { root.classList.remove("rise"); $$(".up", root).forEach(function (n) { n.classList.remove("up"); }); if (S.l1.s !== "ok") snuff(S.l1); rest(); });
+    }); }); }); }); });
+  }
+
+  /* -- pointing at a part: its whole way lights up, the rest steps back -- */
+  function aim(k) {
+    [S.l1, S.l2, S.l3].concat(bed).forEach(function (l) { l.want = 0; }); Object.keys(forks).forEach(function (f) { forks[f].want = 0; });
+    if (!k || k === "net") return; S.l1.want = 1; if (k === "tunnel") return; S.l2.want = 1; if (k === "web") return;
+    if (k === "apps") { S.l3.want = 1; bed.forEach(function (l) { l.want = 1; }); return; }
+    if (forks[k]) forks[k].want = 1; else if (routes[k]) { routes[k].lit = routes[k].lit || 0; routes[k].want = 1; }
+  }
+  function pick(k) {
+    if (k === sel) return; sel = k; flowAt = 0; root.classList.toggle("pick", !!k); $$(".lit", root).forEach(function (n) { n.classList.remove("lit"); });
+    if (k) {
+      var on = {net: 1, tunnel: k !== "net", web: k !== "net" && k !== "tunnel", apps: k !== "net" && k !== "tunnel" && k !== "web"};
+      Object.keys(on).forEach(function (n) { if (on[n]) node(n).classList.add("lit"); }); if (app(k)) { app(k).classList.add("lit"); var c = $('.pfail[data-k="' + k + '"]', root); if (c) c.classList.add("lit"); }
+      if (k === "apps") $$(".pico", root).forEach(function (p) { p.classList.add("lit"); });
+    }
+    if (S.l1) aim(k); kick();
+  }
+  function pace(k) { var a = ANS[k === "tunnel" ? "cloudflared" : k === "web" ? "caddy" : k]; return 950 + Math.min(2200, ((a && a[1]) || 20) * 5); }       /* a slow app sends its light less often */
+  function stream(k) {
+    var o = {v: .6, tail: 75, al: .9}, list = k === "net" ? [] : k === "tunnel" ? [S.l1] : k === "web" ? [S.l1, S.l2] : [S.l1, S.l2, k === "apps" ? S.l3 : forks[k] || routes[k]];
+    (function next() { var l = list.shift(); if (!l || sel !== k) return; send(l.lead || l, o, function () { if (l.s !== "ok") { if (l.lead) send(l, {v: .5, tail: 50, c: pal.warn}, function () { snuff(l); }); else snuff(l); return; } wait(90, next); }); })();
+  }
+
+  /* -- the light behind the glass follows the pointer; edges near it catch some -- */
+  var px = 0, py = 0, moving = 0;
+  function shine() {
+    moving = 0; var o = root.getBoundingClientRect(); halo.style.transform = "translate(" + (px - o.left) + "px," + (py - o.top) + "px)";
+    $$(".pnode,.pfail", root).forEach(function (n) { var r = n.getBoundingClientRect(), dx = Math.max(r.left - px, 0, px - r.right), dy = Math.max(r.top - py, 0, py - r.bottom), near = Math.max(0, 1 - Math.hypot(dx, dy) / 110);
+      if (near) { n.style.setProperty("--ex", px - r.left + "px"); n.style.setProperty("--ey", py - r.top + "px"); } n.style.setProperty("--near", near.toFixed(2)); });
+  }
+  root.addEventListener("pointermove", function (e) { if (calm.matches) return; px = e.clientX; py = e.clientY; halo.style.opacity = 1; if (!moving) moving = requestAnimationFrame(shine); });
+  root.addEventListener("pointerleave", function () { halo.style.opacity = 0; $$(".pnode,.pfail", root).forEach(function (n) { n.style.setProperty("--near", 0); }); });
+
+  function mount() {
+    way = $(".pway", root); root.insertBefore(under, root.firstChild); way.appendChild(cv); root.classList.add("fx"); bar();
+    $$(".pfail,.pnode[data-s=down],.pnode[data-s=crash]", root).forEach(function (n) { var t = D.createElement("i"); t.className = "throb"; n.insertBefore(t, n.firstChild); });
+    $$(".pico", root).forEach(function (p) { var a = ANS[p.dataset.k]; p.removeAttribute("title"); p.classList.toggle("mute", !!a && !a[0] && p.dataset.s === "up"); });
+    label(); measure(); if (sel) { var k = sel; sel = null; pick(k); }
+  }
+  colours();
+  var self = {apply: apply, beat: beat, pick: pick, ask: ask, revive: revive, build: build, mount: mount, app: app, node: node, num: num,
+    web: function (ms) { webMs.push(ms); if (webMs.length > 18) webMs.shift(); }, theme: function () { colours(); kick(); }, busy: function () { return asking; }};
+  new ResizeObserver(function () { if (way && Math.abs(way.clientWidth - W) + Math.abs(way.clientHeight - H) > 1) measure(); }).observe(root);
+  matchMedia("(prefers-color-scheme: light)").addEventListener("change", function () { colours(); kick(); });
+  D.addEventListener("visibilitychange", function () {
+    last = 0; if (!D.hidden) return;
+    var open = lights.filter(function (l) { return !l.there; }).concat(jobs), due = later_.splice(0); lights = []; jobs = []; sparks = []; rings = [];
+    due.forEach(function (f) { f(); }); open.forEach(function (x) { if (x.fn) x.fn(1); if (x.end) x.end(); });
   });
+  return self;
+})();
+function nameOf(k) { var r = D.getElementById("s-" + k); return r ? $(".who b", r).textContent : k; }
+/* a POST whose answer comes in pieces */
+function post(url, body, each, end) {
+  fetch(url, {method: "POST", body: body, headers: {Accept: "text/event-stream"}, credentials: "same-origin"}).then(function (r) {
+    if (r.redirected) { location.href = "/login"; return; }
+    if (!r.ok || !r.body) throw r.status;
+    var rd = r.body.getReader(), dec = new TextDecoder(), buf = "";
+    return rd.read().then(function more(x) {
+      if (x.done) return end(); buf += dec.decode(x.value, {stream: true}); var p = buf.split("\n\n"); buf = p.pop();
+      p.forEach(function (m) { try { each(JSON.parse(m.replace(/^data: /, ""))); } catch (_) {} }); return rd.read().then(more);
+    });
+  }).catch(function (x) { end(typeof x === "number" ? x : 0); });
 }
-if (intro) setTimeout(light, 420);
+
+/* ---- the details of a part: what is it, how is it, what can I do ---- */
+var ABOUT = {net: ["Internet", "visitors", "Visitors reach your addresses through Cloudflare. No port of this phone is open to them."],
+  tunnel: ["Tunnel", "cloudflared", "This phone calls Cloudflare and keeps the line open. Every visit comes back down that line."],
+  web: ["Web server", "caddy", "Takes every visit and hands it to the right app, by its address."]};
+var pop = (function () {
+  var el = D.createElement("div"), at = null, pinned = false, timer = 0, by = null;
+  el.className = "pop"; el.setAttribute("role", "dialog"); el.setAttribute("aria-label", "Details"); el.id = "pop";
+  function row(k) { return D.getElementById("s-" + ({tunnel: "cloudflared", web: "caddy"}[k] || k)); }
+  function add(tag, cls, text, to) { var n = (to || el).appendChild(D.createElement(tag)); if (cls) n.className = cls; if (text) n.textContent = text; return n; }
+  function fill(k, src) {
+    var r = row(k), a = ABOUT[k], s = r ? r.dataset.s : "up", bad = /^(down|crash|bad)$/.test(s), link = r && $(".adr a", r), ans = ANS[{tunnel: "cloudflared", web: "caddy"}[k] || k];
+    el._seen = seen(k); el.textContent = ""; el.classList.toggle("wrong", bad); el.dataset.s = s;
+    var hd = add("div", "hd"), chip = add("span", "chip", "", hd); chip.innerHTML = $("svg", src).outerHTML; $("svg", chip).setAttribute("class", "ic");
+    var b = add("b", "", a ? a[0] : $(".who b", r).textContent, hd), tech = a ? a[1] : r ? r.id.slice(2) : ""; if (tech.toLowerCase() !== b.textContent.toLowerCase()) add("small", "", tech, b);
+    if (r) { var st = add("span", "st", "", hd); add("i", "dot", "", st); add("span", "", $(".stt", r).textContent, st); }
+    if (link && !a) { var p = add("p", "adr"); p.appendChild(link.cloneNode(true)); } add("p", "", a ? a[2] : r ? r.dataset.about : "");
+    if (bad && $(".why span", r).textContent) add("p", "ans", $(".why span", r).textContent);
+    if (k === "tunnel" && s === "up") { var n = $$(".strands .on", D).length, pl = svcBox.dataset.places; add("p", "ans", n + (n === 1 ? " live connection" : " live connections") + (pl ? " to " + pl : "")); }
+    if (k === "web" && s === "up") add("p", "ans", "Looks after " + $(".p-web .fact").dataset.n);
+    if (k !== "net") add("p", "ans", !ans ? "Not asked yet. \u201cCheck now\u201d asks." : ans[0] ? (ans[1] == null ? "Runs, seen at " : "Answered in " + Path.num(ans[1]) + " at ") + stamp(ans[3]) : (ans[2] || "No answer") + ", at " + stamp(ans[3]));
+    var does = add("div", "does"), x;
+    if (k === "net") { x = add("a", "btn small", "All checks", does); x.href = "/health"; }
+    if (link && !a) { x = add("a", "btn small primary", "Open", does); x.href = link.href; if (link.target) { x.target = "_blank"; x.rel = "noopener"; } }
+    if (r) { x = add("a", "btn small", "Log", does); x.href = "/logs/" + encodeURIComponent(r.id.slice(2)); var f = $("form.act", r); if (f) { f = does.appendChild(f.cloneNode(true)); $("button", f).className = "small"; paint(f.cmd.value); } }
+    add("p", "tap", matchMedia("(hover: hover)").matches ? "Click to keep it open" : "");
+  }
+  /* Under the part. If its red box is there: above the part, or under that box. */
+  function place(src) {
+    var b = src.getBoundingClientRect(), red = $('#path .pfail[data-k="' + at + '"]'), low = red ? red.getBoundingClientRect().bottom : b.bottom, w = el.offsetWidth, h = el.offsetHeight, m = 12,
+        x = Math.min(D.documentElement.clientWidth - w - m, Math.max(m, b.left + b.width / 2 - w / 2)), above = b.top - h - 10 > 70, fits = low + 10 + h < innerHeight - 70, under = red ? !above : fits || !above;
+    el.style.left = x + scrollX + "px"; el.style.top = (under ? low + 10 : b.top - h - 10) + scrollY + "px"; el.style.transformOrigin = (b.left + b.width / 2 - x) + "px " + (under ? "0" : "100%");
+  }
+  function open(k, src, pin) {
+    clearTimeout(timer); if (!Path || Path.busy()) return; if (!el.parentNode) D.body.appendChild(el);
+    if (at !== k || !el.classList.contains("show")) { el.classList.remove("quiet"); fill(k, src); }
+    at = k; by = src; pinned = !!pin; el.classList.toggle("pinned", pinned); el.classList.add("show"); place(src); Path.pick(k); src.setAttribute("aria-expanded", "true");
+  }
+  function close() { clearTimeout(timer); if (!at) return; at = null; pinned = false; el.classList.remove("show", "pinned"); if (by) by.removeAttribute("aria-expanded"); if (Path) Path.pick(null); }
+  function part(t) { t = t.closest && t.closest("#path .pico,#path .pnode"); return t && t.dataset.k !== "apps" && !(t.closest(".rise")) ? t : null; }
+  if (Path) {
+    D.addEventListener("pointerover", function (e) { if (e.pointerType === "touch" || pinned) return; var t = part(e.target); clearTimeout(timer); if (t && t.dataset.k !== at) timer = setTimeout(function () { open(t.dataset.k, $(".chip", t) || t); }, at ? 40 : 90); else if (!t && at) timer = setTimeout(close, 180);
+      if (!t && !at) { var red = !Path.busy() && e.target.closest && e.target.closest("#path .pfail"); Path.pick(red ? red.dataset.k : null); } });      /* the red box lights up its way too */
+    D.addEventListener("focusin", function (e) { var t = part(e.target); if (t && e.target.matches(":focus-visible") && !pinned) open(t.dataset.k, $(".chip", t) || t); else if (at && !el.contains(e.target) && !t) close(); });
+    D.addEventListener("click", function (e) {
+      var t = part(e.target); if (e.ctrlKey || e.metaKey || e.target.closest("#path .btn,#path form")) return;
+      if (t) { e.preventDefault(); if (pinned && at === t.dataset.k) return close(); open(t.dataset.k, $(".chip", t) || t, true); if (!e.detail) { var f = $(".does a,.does button", el); if (f) f.focus(); } }
+      else if (at && !el.contains(e.target)) close();
+    });
+    D.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && at) { var b = by; close(); if (b) (b.closest("a") || b).focus(); return; }
+      var i = {ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1}[e.key], p = i && D.activeElement && D.activeElement.classList.contains("pico") && D.activeElement;
+      if (p) { var all = $$("#path .pico"), n = all[(all.indexOf(p) + i + all.length) % all.length]; e.preventDefault(); pinned = false; n.focus(); }
+    });
+    addEventListener("resize", function () { if (at) place(by); });
+  }
+  function seen(k) { var r = row(k); return (r ? r.dataset.s + $(".stt", r).textContent + $(".why", r).textContent : "") + JSON.stringify(ANS[k] || ""); }
+  return {close: close, again: function () {
+    if (!at) return; if (!by.isConnected) { by = Path.app(at) || $(".chip", Path.node(at)); if (!by) return close(); by.setAttribute("aria-expanded", "true"); }
+    if (el._seen !== seen(at)) { var i = $$("a,button", el).indexOf(D.activeElement); el.classList.add("quiet"); fill(at, by); if (i >= 0) ($$("a,button", el)[i] || by).focus(); }
+    place(by);
+  }};
+})();
+if (Path) { Path.mount(); if (intro && !still()) Path.build(); }
 
 /* ---- restart in place. The result is the script's exit code, never a timer ---- */
 var say = D.body.appendChild(D.createElement("p")); say.className = "sr"; say.setAttribute("role", "status");
-var state = {}, TEXT = {busy: "Restarting\u2026", ok: "Restarted", err: "Failed", wait: "Reconnecting\u2026"};
+var state = {}, TEXT = {busy: "Restarting\u2026", ok: "Restarted", err: "Failed", wait: "Waiting\u2026"};
 function same(cmd) { return $$("form.act").filter(function (f) { return f.cmd.value === cmd; }); }
 function paint(cmd) {
   same(cmd).forEach(function (f) {
     var s = state[cmd]; if (s) f.dataset.b = s === "wait" ? "busy" : s; else delete f.dataset.b;
     $(".lb", f).textContent = TEXT[s] || "Restart";
   });
+  var key = cmd.replace("restart-", ""), busy = state[cmd] === "busy" || state[cmd] === "wait";
+  $$('.pico[data-k="' + key + '"],.pfail[data-k="' + key + '"]').forEach(function (n) { n.classList.toggle("busy", busy); });
 }
 function set(cmd, s) { if (s) state[cmd] = s; else delete state[cmd]; paint(cmd); }
 function shut(el) { el.style.opacity = 0; el.style.transform = "translateY(-6px)"; setTimeout(function () { el.remove(); }, calm.matches ? 0 : 160); }
@@ -2658,13 +3125,16 @@ function shutButton(el) {
   b.innerHTML = '<svg class=ic viewBox="0 0 18 18"><path d="M5 5l8 8M13 5l-8 8"/></svg>';
   b.onclick = function () { shut(el); }; el.insertBefore(b, el.firstChild);
 }
-function complain(key, name, out) {
+function complain(key, title, out) {
   var row = D.getElementById("s-" + key), m = D.createElement("div"); if (!row) return;
   $$(".msg", row).forEach(function (x) { x.remove(); });
   m.className = "msg"; m.innerHTML = "<strong></strong><pre></pre><a>Open the log</a>";
-  m.children[0].textContent = name + " was not restarted."; m.children[1].textContent = out || "The script gave no reason.";
+  m.children[0].textContent = title; m.children[1].textContent = out || "The script gave no reason.";
   m.children[2].href = "/logs/" + encodeURIComponent(key); shutButton(m); row.appendChild(m);
 }
+D.addEventListener("submit", function (e) {
+  if (Path && e.target.classList.contains("ask-all")) { e.preventDefault(); Path.ask(e.target); }
+});
 D.addEventListener("submit", function (e) {
   var f = e.target; if (!f.classList || !f.classList.contains("act") || !window.fetch) return;
   e.preventDefault();
@@ -2677,9 +3147,14 @@ D.addEventListener("submit", function (e) {
       if (r.redirected) { location.href = "/login"; throw 0; }
       return r.ok ? r.json() : {ok: false, out: "The panel refused it (" + r.status + "). Reload the page and try again."};
     }).then(function (r) {
-      set(cmd, r.ok ? "ok" : "err"); say.textContent = name + (r.ok ? " restarted" : " was not restarted");
-      if (!r.ok) complain(key, name, r.out);
-      setTimeout(function () { set(cmd, ""); }, 6000);
+      function done(ok, words) { set(cmd, ok ? "ok" : "err"); say.textContent = words; setTimeout(function () { set(cmd, ""); }, 6000); }
+      if (!r.ok) { done(false, name + " was not restarted"); return complain(key, name + " was not restarted.", r.out); }
+      if (!Path || !Path.app(key)) return done(true, name + " restarted");
+      set(cmd, "wait"); say.textContent = name + " was restarted, waiting for its answer";     /* the script is done, the app may need a while */
+      Path.revive(key, f._csrf.value, function (a) {
+        done(a.ok, name + (a.ok ? " is back" : " doesn't answer"));
+        if (!a.ok) complain(key, name + " was restarted, but it doesn't answer yet.", a.say);
+      });
     }).catch(function (x) {
       if (x === 0) return;
       /* This page comes through the tunnel and the web server. If one of them restarts, the answer is lost,
@@ -2692,13 +3167,14 @@ D.addEventListener("submit", function (e) {
 var es = null, foot = $("#live"), tries = 0;
 function live(on, text) { if (foot) { foot.dataset.s = on ? "up" : "off"; $("span", foot).textContent = text; } }
 function text(id, t) { var el = D.getElementById(id); if (el && t != null && el.textContent !== t) el.textContent = t; }
-/* All changes of one moment in one transition: a second one would cancel the first. */
+/* All changes of one moment in one transition: a second one cancels the first. */
+var changing = 0;
 function change(todo, after) {
-  function end() { H.classList.remove("vt"); if (after) after(); }
   function go() { todo.forEach(function (f) { f(); }); }
   if (!todo.length) return after && after();
-  if (!D.startViewTransition || still()) { go(); return end(); }
-  H.classList.add("vt"); var v = D.startViewTransition(go), no = function () {};
+  if (!D.startViewTransition || still()) { go(); return after && after(); }
+  function end() { if (!--changing) H.classList.remove("vt"); if (after) after(); }
+  changing++; H.classList.add("vt"); var v = D.startViewTransition(go), no = function () {};
   v.ready.catch(no); v.updateCallbackDone.catch(no); v.finished.then(end, end);
 }
 function news(el, part) { return el && part && el.dataset.sig !== part.sig; }
@@ -2732,15 +3208,17 @@ function message(e) {
   if (charts["c-load"]) charts["c-load"].push(d.load1);
   if (charts["c-mem"]) charts["c-mem"].push(d.mem_pct);
   if (!d.check) return;
-  tries = 0; live(true, "live, last check " + new Date().toLocaleTimeString());
+  tries = 0; live(true, "live, last check " + clock(Date.now(), 1));
   if (d.temp) { roll($("#k-temp"), String(Math.round(d.temp))); if (charts["c-temp"]) charts["c-temp"].push(d.temp); }
   text("k-batt", d.batt); if (d.net != null && $("#k-net").innerHTML !== d.net) $("#k-net").innerHTML = d.net;
   if (d.svc) { $("#svc").dataset.sig = d.svc.sig; services(d.svc.all); }
   Object.keys(state).forEach(function (c) { if (state[c] === "wait" && !d.svc) { var r = D.getElementById("s-" + c.replace("restart-", ""));
     if (r && r.dataset.s === "up") { set(c, "ok"); setTimeout(function () { set(c, ""); }, 6000); } } });
-  var todo = [];
-  [["#alerts", d.alerts], ["#path", d.path], [".nav", d.nav]].forEach(function (x) { var el = $(x[0]); if (news(el, x[1])) todo.push(function () { put(el, x[1]); }); });
-  change(todo, light);
+  var todo = [], alerts = $("#alerts"), nav = $(".nav");
+  if (news(alerts, d.alerts)) todo.push(function () { put(alerts, d.alerts); });
+  if (news(nav, d.nav)) todo.push(function () { put(nav, d.nav); });
+  if (Path) { if (d.web_ms != null) Path.web(d.web_ms); Path.apply(news($("#path"), d.path) ? d.path : null, todo); pop.again(); }
+  else { if (news($("#path"), d.path)) todo.push(function () { put($("#path"), d.path); }); change(todo); }
   var fill = $(".cells.fill"); if (fill) { fill.removeChild(fill.firstChild); fill.appendChild(D.createElement("i")).className = d.bad ? "b" : "g"; }
 }
 function open() {
@@ -2779,7 +3257,7 @@ if (theme && window.fetch) theme.addEventListener("submit", function (e) {
   var sys = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark", is = H.dataset.theme || sys, to = is === "dark" ? "light" : "dark",
       body = new URLSearchParams(new FormData(theme)); body.set("to", to === sys ? "auto" : to);
   fetch("/theme", {method: "POST", body: body, credentials: "same-origin", redirect: "manual"});
-  function go() { if (to === sys) delete H.dataset.theme; else H.dataset.theme = to; }
+  function go() { if (to === sys) delete H.dataset.theme; else H.dataset.theme = to; if (Path) Path.theme(); }
   if (!D.startViewTransition || still()) return go();
   var v = D.startViewTransition(go), no = function () {}; v.ready.catch(no); v.finished.catch(no);
 });
@@ -3163,7 +3641,7 @@ def dashboard():
 {_tiles_html(s)}
 <div class=duo>
 <div class=side>
-<section class="box settle" id=svc data-sig={_states(rows)["sig"]} style="--i:4"><h2><span class=chip>{_ico("pulse")}</span>Services</h2>
+<section class="box settle" id=svc data-sig={_states(rows)["sig"]} data-ans="{e(json.dumps(_ANSWERS))}" data-web="{e(json.dumps(list(_WEB_MS)))}" data-places="{e(", ".join(_tunnel_places()))}" style="--i:4"><h2><span class=chip>{_ico("pulse")}</span>Services</h2>
 {_services_html(rows, csrf)}
 </section>
 {tools if short else ""}
@@ -3854,15 +4332,15 @@ def catalog():
     off = [k for k in APP_CATALOG if k not in on]
 
     def cluster(keys, title, note):
-        return (f'<h2 class=cluster><span class=num>{len(keys):02d}</span>{title}<small>{note}</small></h2>'
+        return (f'<h2 class=cluster>{title}<small>{_n(len(keys), "app")}, {note}</small></h2>'
                 f'<ul class=apps>{"".join(_catalog_card(k, csrf) for k in keys)}</ul>') if keys else ""
     body = f"""
-<header class=phead><p class=eyebrow>App catalog</p><h1>Add only what you'll use.</h1>
+<header class=phead><h1>Apps</h1>
 <p class=lede>An install keeps going if you close this page: <a href="/logs/adminweb-async">read the install log</a>.
 When the log says that it is done, restart the <strong>web server</strong> (caddy) on the <a href="/">dashboard</a>.
 Until then the new address shows an empty page.</p></header>
-{cluster(off, "to add", "each one asks for your admin password")}
-{cluster(on, "on your server", "installing again is safe")}
+{cluster(off, "Not installed", "installing asks for your admin password")}
+{cluster(on, "On your server", "installing again is safe")}
 <p class=small style="margin-top:var(--s-6)">To switch an app off, set its <code>ENABLE_…</code> line in <code>.env</code> to <code>false</code> and run
 <code>scripts/start-stack.sh --restart</code> in Termux. That, and deleting its data, can't be done from the web on purpose.</p>"""
     return render(f"apps — {BRAND} admin", body)
@@ -5694,6 +6172,106 @@ def danger_page():
     return render(f"danger zone — {BRAND} admin", body)
 
 
+# ---------- "check now": ask every app through the web server, once ----------
+_ANSWERS = {}                # service -> [answered, ms, what went wrong, when]: what the last question brought
+_CHECK_LOCK = threading.Lock()
+_CHECKING = set()            # what is being asked right now: "" for everything, or one restarted app
+_CHECK_PAUSE_S = 10          # between two full checks, whoever asks
+_CHECK_LAST = 0.0
+_CHECK_WAIT_S = 25           # how long a restarted app may take until it answers
+_ASK_TIMEOUT_S = 8           # for one request
+
+
+def _remember(service, ok, ms, problem=""):
+    _ANSWERS[service] = [bool(ok), ms, problem, int(time.time())]
+    return {"k": service, "ok": bool(ok), "ms": ms, "say": problem}
+
+
+def _ask(row, pattern):
+    """One request to the app's own address, through the web server on this phone. Any answer of the app
+    counts, a login page too; 5xx is the web server saying that nobody is there."""
+    key = row["key"]
+    if not row["host"]:
+        if key in _STATIC_APPS:
+            return _remember(key, True, None)
+        alive = _proc_alive(pattern)[0]
+        return _remember(key, alive, None, "" if alive else "not running")
+    service = "caddy" if key == "matrix" else key           # the probe that goes to the chat through Caddy
+    probe = next((p for p in HEALTH_HTTP_PROBES if p["service"] == service and p["scheme"] == "loopback"),
+                 {"name": key, "service": key, "scheme": "loopback", "host": row["host"], "path": "/", "expect": 200})
+    r = _probe_http(probe, timeout=_ASK_TIMEOUT_S)
+    ok = r["ok"] or (not r["error"] and 200 <= r["code"] < 500)
+    return _remember(key, ok, r["latency_ms"], "" if ok else r["error"] or f"its page answers with error {r['code']}")
+
+
+def _check_all():
+    """Yields one result after the other, in the order in which the answers come in."""
+    t0 = time.time()
+    up, note = tunnel_status()
+    yield _remember("cloudflared", up, int((time.time() - t0) * 1000), "" if up else note)
+    r = _probe_http({"scheme": "loopback", "host": "localhost", "path": "/", "expect": 200}, timeout=_ASK_TIMEOUT_S)
+    yield _remember("caddy", r["code"], r["latency_ms"], "" if r["code"] else r["error"])
+    if not r["code"]:
+        return
+    rows = [r for r in service_list(gather_stats_cached()) if r["kind"] == "app" and r["state"] not in ("off", "new")]
+    patterns = {p["name"]: p["pattern"] for p in HEALTH_PROCS}
+    pool = ThreadPoolExecutor(max_workers=6)
+    try:
+        for job in as_completed([pool.submit(_ask, row, patterns.get(row["key"], "")) for row in rows]):
+            yield job.result()
+    finally:                 # the page was closed: don't ask the rest
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
+def _check_one(key):
+    """After a restart: ask this app once a second until it answers."""
+    end, row = time.time() + _CHECK_WAIT_S, None
+    pattern = next((p["pattern"] for p in HEALTH_PROCS if p["name"] == key), "")
+    _label, _icon, sub, _kind, _about = SERVICES[key]
+    row = {"key": key, "host": f"{sub}.{DOMAIN}" if sub else ""}
+    while True:
+        r = _ask(row, pattern)
+        if r["ok"] or time.time() > end:
+            yield r
+            return
+        time.sleep(1)
+
+
+@app.route("/check", methods=["POST"])
+@login_required
+def check_now():
+    if not csrf_ok(): abort(403)
+    if request.headers.get("Accept") != "text/event-stream":     # without the panel's script
+        return redirect(url_for("health_page"))
+    key = request.form.get("app", "")
+    if key and (key not in SERVICES or f"restart-{key}" not in SCRIPTS_OK):
+        abort(400, description="unknown app")
+
+    def stream():
+        global _CHECK_LAST
+        with _CHECK_LOCK:
+            wait = 0 if key else max(0, round(_CHECK_LAST + _CHECK_PAUSE_S - time.time()))
+            if not wait and key in _CHECKING:
+                wait = 3
+            if not wait:
+                _CHECKING.add(key)
+        if wait:
+            yield f"data: {json.dumps({'wait': wait})}\n\n"
+            return
+        try:
+            for r in (_check_one(key) if key else _check_all()):
+                yield f"data: {json.dumps(r)}\n\n"
+            yield f"data: {json.dumps({'end': 1, 'pause': _CHECK_PAUSE_S})}\n\n"
+        finally:
+            with _CHECK_LOCK:
+                _CHECKING.discard(key)
+                if not key:
+                    _CHECK_LAST = time.time()
+    r = make_response(stream(), 200)
+    r.headers.update({"Content-Type": "text/event-stream", "Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+    return r
+
+
 # ---------- live updates via SSE ----------
 # A short-TTL global cache so concurrent SSE streams SHARE one probe instead of
 # each forking; plus a per-session stream cap so one operator with several tabs
@@ -5704,6 +6282,7 @@ _STATS_TTL = 4.0
 _SSE_SESSIONS = {}
 _SSE_SESSIONS_LOCK = threading.Lock()
 _SSE_MAX_PER_SESSION = 1
+_CHECK_EVERY = 5             # seconds between two looks at the services
 
 
 def gather_stats_cached(ttl=_STATS_TTL):
@@ -6913,11 +7492,12 @@ def sse_events():
                     q = _quick_metrics()
                     msg = {"load1": q["load1"], "mem_pct": q["mem_pct"], "mem_used_gb": f'{q["mem_used"]/1073741824:.1f}',
                            "uptime": " ".join(q["uptime"].split()[:2])}
-                    if i % 5 == 0:
+                    if i % _CHECK_EVERY == 0:
                         s = gather_stats_cached()
                         rows = service_list(s)
                         b = s.get("battery") or {}
-                        msg.update(check=1, bad=sum(r["state"] in _BAD for r in rows), batt=html.unescape(_battery_words(b)),
+                        web = next((x for x in s["services"] if x["name"] == "caddy"), {})
+                        msg.update(check=1, web_ms=web.get("ms") if web.get("up") else None, bad=sum(r["state"] in _BAD for r in rows), batt=html.unescape(_battery_words(b)),
                                    temp=s.get("max_temp") or b.get("temp"), net=_net_html(s.get("net")))
                         parts = {"nav": _signed(_nav_html("/")), "alerts": _signed(_alerts_html(rows)), "path": _signed(_path_html(rows, csrf)), "svc": _states(rows)}
                         msg.update({k: v for k, v in parts.items() if sent.get(k) != v and v["sig"] != have.get(k)})

@@ -199,7 +199,7 @@ def test_what_a_panic_stopped_is_not_a_failure(panic, mode):
     text = page("/")
     assert "Open problems" not in text and "keeps crashing" not in text
     assert not re.search(r'data-s="?(crash|down|bad)\b', text) and re.search(r'id="s-cloudflared" data-s="off"', text)
-    assert "Stopped by the panic" in text
+    assert "stopped by the panic" in text
     text = page("/problems")
     assert "not running" not in text and "probe failure" not in text and "endpoint probes failing" not in text
     text = page("/health")
