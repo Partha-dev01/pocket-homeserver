@@ -60,6 +60,9 @@ if is_held _everything; then
   if [ "${AUTO}" -eq 1 ]; then say "a restore is running — starting nothing"; exit 0; fi
   die "a restore is running — wait for it to finish"
 fi
+if [ -s "${POCKET_STATE_DIR}/restore-unfinished" ]; then
+  die "a restore was interrupted, so the system is not complete. Run the restore again (scripts/ops/restore.sh), or go back to the system from before: $(cat "${POCKET_STATE_DIR}/restore-unfinished")"
+fi
 if [ "${RESTART}" -eq 1 ]; then refuse_during_panic; fi
 [ "${AUTO}" -eq 1 ] || panic_clear
 [ -z "$(panic_mode)" ] || warn "$(panic_mode) panic is active — end it with: bash ${POCKET_ROOT}/scripts/start-stack.sh"

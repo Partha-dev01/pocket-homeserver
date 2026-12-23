@@ -146,6 +146,20 @@ DB_PLAIN="$(maybe_decrypt "$DB_BAK")" || exit 1
 assert_tar_safe "$ROOTFS_PLAIN" || die "rootfs tarball failed its safety scan — nothing was changed"
 assert_tar_safe "$DB_PLAIN" || die "db tarball failed its safety scan — nothing was changed"
 
+# give_up REASON — put the system from before back and start it.
+give_up() {
+  warn "$1"
+  [ -n "$go_back" ] || die "the restore failed, and there was no system before it to go back to"
+  [ ! -e "$OLD_ROOTFS" ] || mv "$OLD_ROOTFS" "${OLD_ROOTFS}.failed-${TS}"
+  mv -T "$BROKEN_ROOTFS" "$OLD_ROOTFS" || die "the restore failed. Go back to the system from before by hand: $go_back"
+  rm -f "$UNFINISHED"
+  chmod -R u+rwX "${OLD_ROOTFS}.failed-${TS}" 2>/dev/null || true
+  rm -rf "${OLD_ROOTFS}.failed-${TS}"
+  release_service _everything
+  bash "${POCKET_ROOT}/scripts/start-stack.sh" --auto || warn "stack start reported a problem"
+  die "the restore failed (see above). The system from before is back"
+}
+
 # 1) stop supervised services (whatever is running on this host).
 say "stopping supervised services"
 hold_service _everything
@@ -159,9 +173,17 @@ POCKET_DRAIN_SECS=0 unsupervise "${running[@]}" || die "a service does not stop 
 if [ -d "$OLD_ROOTFS" ]; then
   say "renaming ${OLD_ROOTFS}  →  ${BROKEN_ROOTFS}  (rollback point)"
   mv "$OLD_ROOTFS" "$BROKEN_ROOTFS" || die "rename failed (is something still holding the rootfs open?)"
+  go_back="$(printf 'rm -rf %q && mv %q %q' "$OLD_ROOTFS" "$BROKEN_ROOTFS" "$OLD_ROOTFS")"
 else
   warn "no existing rootfs at ${OLD_ROOTFS} — fresh-restore mode"
+  go_back=""
 fi
+
+# While this file exists, start-stack.sh starts nothing: if Android kills this script, half
+# a system is left, and the chat server would make an empty database in it. It holds the
+# command that goes back.
+UNFINISHED="${POCKET_STATE_DIR}/restore-unfinished"
+printf '%s\n' "${go_back:+${go_back} && }rm $(printf '%q' "$UNFINISHED")" > "$UNFINISHED" || give_up "${STATE_UNWRITABLE}"
 
 # 3) extract the rootfs tarball.
 say "extracting rootfs: $(basename "$ROOTFS_BAK")"
@@ -169,38 +191,39 @@ mkdir -p "$OLD_ROOTFS"
 # The archive's single top-level 'debian/' is dropped, so one archive restores onto
 # either proot-distro layout.
 if ! tar --zstd --no-same-owner --strip-components=1 -C "$OLD_ROOTFS" -xf "$ROOTFS_PLAIN"; then
-  die "rootfs extract failed — rollback via: rm -rf ${OLD_ROOTFS} && mv ${BROKEN_ROOTFS} ${OLD_ROOTFS}"
+  give_up "rootfs extract failed"
 fi
 
 # Post-extract sanity: the conduwuit binary must be present + executable.
 # (A half-extracted tarball leaves a rootfs dir that "exists" but cannot boot.)
 say "verifying critical rootfs paths"
 [ -x "${OLD_ROOTFS}/opt/conduwuit/conduwuit" ] \
-  || die "post-extract check FAILED — ${OLD_ROOTFS}/opt/conduwuit/conduwuit missing or not executable. Rollback: rm -rf ${OLD_ROOTFS} && mv ${BROKEN_ROOTFS} ${OLD_ROOTFS}"
+  || give_up "post-extract check FAILED — ${OLD_ROOTFS}/opt/conduwuit/conduwuit missing or not executable"
 ok "rootfs integrity OK (conduwuit binary present)"
 
 # 4) extract the DB tarball into the restored rootfs.
 say "extracting db: $(basename "$DB_BAK")"
 mkdir -p "${OLD_ROOTFS}/var/lib/conduwuit"
 if ! ( cd "${OLD_ROOTFS}/var/lib/conduwuit" && tar --zstd --no-same-owner -xf "$DB_PLAIN" ); then
-  die "db extract failed — rollback via: rm -rf ${OLD_ROOTFS} && mv ${BROKEN_ROOTFS} ${OLD_ROOTFS}"
+  give_up "db extract failed"
 fi
-[ -d "${OLD_ROOTFS}/var/lib/conduwuit/db" ] || die "db dir missing after extract"
+[ -d "${OLD_ROOTFS}/var/lib/conduwuit/db" ] || give_up "db dir missing after extract"
 
 # Post-extract DB sanity: RocksDB always writes a tiny CURRENT pointer; a
 # half-extracted DB will fail to open. Cheap to check without opening RocksDB.
 [ -f "${OLD_ROOTFS}/var/lib/conduwuit/db/CURRENT" ] \
-  || die "post-extract check FAILED — db/CURRENT missing (incomplete db tarball). Rollback: rm -rf ${OLD_ROOTFS} && mv ${BROKEN_ROOTFS} ${OLD_ROOTFS}"
+  || give_up "post-extract check FAILED — db/CURRENT missing (incomplete db tarball)"
 ok "db integrity OK (CURRENT present)"
 
 ok "extraction complete"
 
 # 5) bring the stack back up (start-stack re-supervises core + every installed app).
 say "starting the stack"
+rm -f "$UNFINISHED"
 release_service _everything
 bash "${POCKET_ROOT}/scripts/start-stack.sh" || warn "stack start reported a problem — check ${POCKET_LOG_DIR}/matrix.log"
 
 echo
 ok "restore done"
 say "app data (passwords, git, notes, …) is restored separately: scripts/ops/restore-app.sh <app>"
-say "rollback if needed:  rm -rf ${OLD_ROOTFS} && mv ${BROKEN_ROOTFS} ${OLD_ROOTFS}"
+[ -z "$go_back" ] || say "rollback if needed:  $go_back"
