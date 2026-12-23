@@ -46,6 +46,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import zipfile
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
@@ -1839,6 +1840,8 @@ _ICONS = {
     "chevron": '<path d="M5.2 7.2 9 11l3.8-3.8"/>',
     "restart": '<path d="M14.7 9a5.7 5.7 0 1 1-1.65-4.05M14.7 3.2v3.2h-3.2"/>',
     "up": '<path d="M9 14.5v-11M4.8 7.7 9 3.5l4.2 4.2"/>',
+    "down": '<path d="M9 3.5v8M5.5 8.3 9 11.8l3.5-3.5M4 14.5h10"/>',
+    "pause": '<path d="M6.5 4.5v9M11.5 4.5v9"/>',
     "check": '<path d="M4.2 9.5 7.5 12.8 13.8 5.6"/>',
     "cross": '<path d="M5 5l8 8M13 5l-8 8"/>',
     "leave": '<path d="M10.5 3.8H5a1 1 0 0 0-1 1v8.4a1 1 0 0 0 1 1h5.5M8 9h7M12.6 6.6 15 9l-2.4 2.4"/>',
@@ -10110,7 +10113,7 @@ _PARTS = (("/assistant", "Chat"), ("/assistant/jobs", "Jobs"), ("/assistant/skil
 
 
 def _assistant_page(title, body):
-    here = next((h for h, _ in reversed(_PARTS) if request.path.startswith(h) and (h != "/assistant" or request.path == h)), "")
+    here = next((h for h, _ in _PARTS[1:] if request.path.startswith(h)), "/assistant/jobs" if request.path.startswith("/assistant/runs") else "/assistant")
     parts = "".join(f'<a class="part{" on" if h == here else ""}" href="{h}"{" aria-current=page" if h == here else ""}>'
                     f'{"<i class=at></i>" if h == here else ""}{label}</a>' for h, label in _PARTS)
     return render(f"{title} — {BRAND} admin",
@@ -10122,14 +10125,19 @@ def _notice(kind, icon, text, more=""):
     return f'<div class="flash {kind} row" role=status>{_ico(icon)}<span class=grow>{text}</span>{more}</div>'
 
 
+def _assistant_state():
+    """The state of the service. During a hard panic it is stopped, or is about to be."""
+    return (0, {}) if panic_mode() == "hard" else _engine("GET", "/state")
+
+
 def _assistant_notices(status, st, csrf):
     """What keeps it from working, the most important first, each with the way out."""
-    if panic_mode() == "hard" or (not status and _stopped_by_panic("assistant")):
+    if panic_mode() == "hard":
         return _panic_banner() + _notice("warn", "alert", "<strong>The assistant is stopped too.</strong> It comes back when the panic ends.")
     if not status:
         if _never_started("assistant"):
-            return _notice("warn", "alert", "<strong>The assistant is still being set up,</strong> or its installer failed.",
-                           '<a href="/logs/adminweb-async">Read the install log</a>')
+            return ('<div id=setup data-fresh=4>' + _notice("warn", "clock", "<strong>The assistant is being set up.</strong> That takes some minutes, and this page shows when it "
+                    "is ready. If it takes much longer, its installer has failed.", '<a href="/logs/adminweb-async">Read the install log</a>') + "</div>")
         button = _restart_form({"cmd": "restart-assistant", "name": "the assistant"}, csrf, "small")
         return _notice("err", "alert", "<strong>The assistant isn't running.</strong> Your server works without it.",
                        f'<a href="/logs/assistant">Log</a><span id=s-assistant>{button}</span>')
@@ -10157,7 +10165,7 @@ def _model_card(model):
     good = model.get("reachable")
     words = ("answers" + (f", the last time in {round(sec)} s" if sec else "")) if good else "doesn't answer"
     leaves = (f'<p class=small>{e(model["leaves"])}</p>' if model.get("leaves") else
-              '<p class=small>Nothing you ask or it reads leaves your home.</p>')
+              '<p class=small>What you ask and what it reads stay at home.</p>')
     return f"""<section class=box><h2><span class=chip>{_ico("bot")}</span>Its model<a class="btn small push" href="/assistant/model">Change</a></h2>
 <p class=mname><b>{e(model.get("name") or "")}</b><small>{_WHERE.get(where, "")}</small></p>
 <p class=st data-s={"up" if good else "down"}><i class=dot></i>{words}</p>{leaves}</section>"""
@@ -10264,8 +10272,8 @@ def assistant_switch_on():
     wrote = env_set("ENABLE_ASSISTANT", True)
     started = wrote and run_script_detached("install-assistant")[0]
     log_audit("assistant-switch-on", ok=bool(started), enable_written=wrote)
-    flash_msg("The assistant is being set up. That takes a few minutes; this page tells you when it is ready." if started else
-              "The assistant could not be switched on: " + ("its installer did not start." if wrote else ".env could not be written."), "ok" if started else "err")
+    if not started:
+        flash_msg("The assistant could not be switched on: " + ("its installer did not start." if wrote else ".env could not be written."), "err")
     return redirect(url_for("assistant_chat"))
 
 
@@ -10275,7 +10283,7 @@ def assistant_chat():
     if not ENABLE.get("assistant"):
         return _assistant_page("assistant", _first_steps(None))
     csrf = new_csrf()
-    status, st = _engine("GET", "/state")
+    status, st = _assistant_state()
     notices = _assistant_notices(status, st, csrf)
     if not status:
         return _assistant_page("assistant", notices)
@@ -10368,18 +10376,507 @@ def assistant_chat_delete(ident):
     return redirect(url_for("assistant_chat", new=1))
 
 
+# ---- jobs: each one is a sentence ----
+_DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+_CLOCK_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
+_STATE_WORDS = {"ok": ("up", "All fine"), "found": ("found", "Found something"), "failed": ("down", "Failed"), "skipped": ("off", "Skipped"), "running": ("busy", "Running now")}
+
+
+def _oclock(t):
+    return t[1:] if (t or "").startswith("0") else t or ""
+
+
+def _when_words(w):
+    kind, at = w.get("kind"), w.get("at") or "00:00"
+    if kind == "day":
+        return f'Every {"morning" if "04" <= at[:2] < "11" else "evening" if at[:2] >= "18" else "night" if at[:2] < "04" else "day"} at {_oclock(at)}'
+    if kind == "week":
+        return f"Every {_DAYS[(w.get('day') or 1) - 1]} at {_oclock(at)}"
+    if kind == "hours":
+        return "Every hour" if w.get("hours") == 1 else f"Every {w.get('hours')} hours"
+    return "When something breaks"
+
+
+def _may_words(job):
+    words = ["look"]
+    if "repair" in job["may"]:
+        words += ["restart services", "make backups"]
+    if "update" in job["may"]:
+        words.append("update apps" + (" between {} and {}".format(*map(_oclock, job["window"])) if job.get("window") else ""))
+    return "only look" if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
+
+
+def _minutes(window):
+    if not window:
+        return set()
+    a, b = (int(t[:-3]) * 60 + int(t[-2:]) for t in window)
+    return {m % 1440 for m in range(a, b if b > a else b + 1440)}
+
+
+def _needs_password(new, old=None):
+    """A job that repairs or updates works while nobody watches. Whoever has only got hold of a session must not be able
+    to make one, change what it does, widen it or switch it on. Taking something away never needs the password."""
+    if not set(new["may"]) & {"repair", "update"}:
+        return False
+    if old is None or set(new["may"]) - set(old["may"]) or _minutes(new.get("window")) - _minutes(old.get("window")):
+        return True
+    if new.get("on", True) and not old["on"]:
+        return True
+    keep = lambda j: (j["task"], {k: v for k, v in j["when"].items() if v})
+    return keep(new) != keep(old)
+
+
+def _job_from_form(f):
+    """(job, "") or (what was typed, what is wrong with it)."""
+    kind, may = f.get("kind"), ["look"] + [m for m in ("repair", "update") if f.get("may_" + m)]
+    at = _CLOCK_RE.match((f.get("at_week") if kind == "week" else f.get("at") or "").strip()) if kind in ("day", "week") else None
+    ends = [_CLOCK_RE.match((f.get(k) or "").strip()) for k in ("win_from", "win_to")]
+    hhmm = lambda m: f"{int(m[1]):02d}:{m[2]}"
+    task = " ".join((f.get("task") or "").split()).rstrip(".")[:1000]
+    job = {"name": " ".join((f.get("name") or "").split())[:60] or task[:1].upper() + task[1:60], "task": task, "when": {"kind": kind}, "may": may, "window": None,
+           "tell": f.get("tell") if f.get("tell") in ("always", "found", "never") else "found"}
+    if at:
+        job["when"]["at"] = hhmm(at)
+    if kind == "week":
+        job["when"]["day"] = f.get("day", 0, int)
+    if kind == "hours":
+        job["when"]["hours"] = f.get("hours", 0, int)
+    if "update" in may and all(ends):
+        job["window"] = [hhmm(m) for m in ends]
+    if not task:
+        return job, "Say what the job should do."
+    if kind not in ("day", "week", "hours", "broken") or (kind in ("day", "week") and not at) or (kind == "week" and not 1 <= job["when"]["day"] <= 7) \
+            or (kind == "hours" and not 1 <= job["when"]["hours"] <= 168):
+        return job, "The time isn't right. Write it like 7:00; the hours go from 1 to 168."
+    if "update" in may and (not job["window"] or job["window"][0] == job["window"][1]):
+        return job, "Say between which hours it may update apps, for example from 2:00 to 5:00."
+    if job["window"] and at and int(at[1]) * 60 + int(at[2]) not in _minutes(job["window"]):
+        return job, (f'It starts at {_oclock(hhmm(at))}, but may update apps only between {_oclock(job["window"][0])} and {_oclock(job["window"][1])}. '
+                     "Choose hours that fit together.")
+    return job, ""
+
+
+def _job_form(csrf, job=None, wrong="", fresh=False):
+    """One sentence with gaps. Which gaps are there depends on the first one; that is CSS, so it works without the script."""
+    ident = job.get("id") if job else None
+    j = job or {"name": "", "task": "", "when": {"kind": "day", "at": "07:00"}, "may": ["look"], "window": None, "tell": "found"}
+    w, tag = j["when"], e(ident or "new")
+    pick = lambda name, now, items, label: (f'<select name={name} aria-label="{label}">' +
+                                            "".join(f'<option value="{e(v)}"{" selected" if v == now else ""}>{e(t)}</option>' for v, t in items) + "</select>")
+    win = j.get("window") or ["02:00", "05:00"]
+    clock = lambda name, v, label: f'<input type=text name={name} value="{e(_oclock(v))}" size=4 maxlength=5 inputmode=numeric aria-label="{label}">'
+    box = lambda m, text: f'<label class=tickbox><input type=checkbox name=may_{m} value=1{" checked" if m in j["may"] else ""}><span>{text}</span></label>'
+    err = f'<p class="flash err" role=alert>{e(wrong)}</p>' if wrong else ""
+    return f"""<form method=post action="/assistant/jobs{f"/{tag}/change" if ident else ""}" class="block mad" id="form-{tag}"><input type=hidden name=_csrf value="{e(csrf)}">{err}
+<p class=line>{pick("kind", w.get("kind"), (("day", "Every day at"), ("week", "Every week on"), ("hours", "Every few hours, every"), ("broken", "When something breaks")), "When")}
+<span class=g-day>{clock("at", w.get("at") if w["kind"] == "day" else "07:00", "Time")}</span><span class=g-week>{pick("day", w.get("day") or 7, tuple(enumerate(_DAYS, 1)), "Day")} at {clock("at_week", w.get("at") if w["kind"] == "week" else "04:00", "Time")}</span><span
+class=g-hours><input type=text name=hours value="{e(w.get("hours") or 6)}" size=3 maxlength=3 inputmode=numeric aria-label="Hours"> hours</span></p>
+<p class=line><textarea name=task rows=2 maxlength=1000 aria-label="What it should do" placeholder="look at everything and tell me what is wrong" required>{e(j["task"])}</textarea></p>
+<fieldset><legend>What it may do without asking you</legend>
+<label class=tickbox><input type=checkbox checked disabled><span>look at everything</span></label>
+{box("repair", "restart a service and make a backup, at most twice an hour for the same service")}
+{box("update", "update apps, after a fresh backup")}<span class=g-win>between {clock("win_from", win[0], "From")} and {clock("win_to", win[1], "To")}</span></fieldset>
+<p class=line>Send me a message {pick("tell", j.get("tell") or "found", (("found", "when it found something"), ("always", "every time"), ("never", "never, I read it here")), "Message")}</p>
+<p class="line opt">Name <input type=text name=name value="{e(j["name"])}" maxlength=60 placeholder="Morning report" aria-label="Name"></p>
+<div class=g-pw><label for="pw-{tag}">Admin password</label><input id="pw-{tag}" type=password name=password autocomplete=current-password>
+<p class=small>Such a job changes things while nobody watches. That is why it asks who you are.</p></div>
+<div class=go><button class=primary type=submit>{"Save" if ident else "Create the job"}</button><span class=small>Times are those of the phone.</span></div></form>"""
+
+
+def _job_button(action, do, label, csrf, cls="small", **fields):
+    more = "".join(f'<input type=hidden name={k} value="{e(v)}">' for k, v in fields.items())
+    return f'<form method=post action="{action}"><input type=hidden name=_csrf value="{e(csrf)}">{more}<button class="{cls}" type=submit aria-label="{e(label)}">{do}</button></form>'
+
+
+def _run_line(run, link=True):
+    state, words = _STATE_WORDS.get(run.get("state"), ("off", "Unknown"))
+    text = run.get("text") or words
+    took = f', {max(1, round(run["ms"] / 1000))} s' if run.get("ms") else ""
+    out = f'<span class=st data-s={state}><i class=dot></i><span>{e(text)}</span></span><small>{_stamp(run["at"])}{took}</small>'
+    return f'<a class=run href="/assistant/runs/{e(run["run"])}">{out}</a>' if link and _ID_RE.match(run["run"]) else f"<span class=run>{out}</span>"
+
+
+def _job_card(j, csrf, draft=None, wrong=""):
+    ident, on, path = e(j["id"]), j["on"], f'/assistant/jobs/{e(j["id"])}'
+    icon = {"broken": "alert", "week": "calendar"}.get(j["when"]["kind"], "clock")
+    if j.get("running"):
+        now, buttons = _run_line({"run": j["running"], "at": time.time(), "state": "running"}), _job_button(path + "/stop", "Stop", f'Stop {j["name"]}', csrf)
+    else:
+        now, buttons = "", _job_button(path + "/run", "Run now", f'Run {j["name"]} now', csrf)
+    if on:
+        switch = _job_button(path + "/switch", "Switch off", f'Switch off {j["name"]}', csrf, on="")
+    elif _needs_password({**j, "on": True}, j):
+        switch = _password_form(path + "/switch", "Switch on", j["name"], csrf, "<input type=hidden name=on value=1>")
+    else:
+        switch = _job_button(path + "/switch", "Switch on", f'Switch on {j["name"]}', csrf, "small primary", on="1")
+    nxt = ("" if not on else e(j["blocked"]) if j.get("blocked") else _stamp(j["next"]) if j.get("next") else
+           "as soon as something breaks" if j["when"]["kind"] == "broken" else "")
+    drop = "" if j.get("ready") else _job_button(path + "/delete", "Delete this job", f'Delete {j["name"]}', csrf, "small danger")
+    facts = (f'<div><dt>May</dt><dd>{e(_may_words(j))}</dd></div>' + (f"<div><dt>Next</dt><dd>{nxt}</dd></div>" if nxt else "") +
+             f'<div><dt>{"Now" if now else "Last"}</dt><dd>{now or (_run_line(j["last"]) if j.get("last") else "has not run yet")}</dd></div>')
+    return f"""<li class="job glass{"" if on else " idle"}" id="job-{ident}"><div class=hd><span class="chip big">{_ico(icon)}</span><div><h3>{e(j["name"])}</h3>
+<p class=sentence><b>{e(_when_words(j["when"]))}</b>, {e(j["task"])}.</p></div><span class="pill{" ok" if on else ""}">{"on" if on else "off"}</span></div>
+<dl>{facts}</dl>
+<div class=end>{switch}{buttons}<a class="btn small" href="{path}">All runs</a></div>
+<details class=edit{" open" if draft else ""}><summary>{_ico("chevron", "chev")}Change it</summary>{_job_form(csrf, {**(draft or j), "id": j["id"]}, wrong)}{drop}</details></li>"""
+
+
+def _jobs_page(draft=None, wrong=""):
+    """`draft`: a job that could not be saved, with what is wrong about it; nothing typed gets lost."""
+    csrf = new_csrf()
+    if not ENABLE.get("assistant"):
+        return _assistant_page("jobs", _first_steps(None))
+    status, st = _assistant_state()
+    notices = _assistant_notices(status, st, csrf)
+    if not status:
+        return _assistant_page("jobs", notices)
+    jobs, paused = st.get("jobs") or [], st.get("paused")
+    if paused == "owner":
+        bar = _notice("warn", "pause", "<strong>All jobs are paused.</strong> None of them runs until you let them go on.",
+                      _job_button("/assistant/pause", "Go on", "Let the jobs go on", csrf, "small primary", on=""))
+        pause = ""
+    else:
+        bar, pause = "", _job_button("/assistant/pause", _ico("pause") + "Pause all jobs", "Pause all jobs", csrf, "", on="1") if any(j["on"] for j in jobs) else ""
+    edit = draft.get("id") if draft else None
+    new = _job_form(csrf, None if edit else draft, "" if edit else wrong)
+    cards = "".join(_job_card(j, csrf, *((draft, wrong) if j["id"] == edit else ())) for j in jobs)
+    on = sum(j["on"] for j in jobs)
+    busy = " data-fresh=3" if any(j.get("running") for j in jobs) else ""
+    body = f"""{notices}{bar}<header class=jobs-head><p class=lede>A job runs without you. It does what its sentence says, and no more than it may. Afterwards you read here what it found.</p>{pause}</header>
+<h2 class=cluster>Your jobs<small>{on} of {len(jobs)} switched on</small></h2>
+<ul class="joblist{" paused" if paused else ""}" id=joblist{busy}>{cards}</ul>
+<h2 class=cluster id=new>A new job</h2><section class="glass job newjob">{new}</section>"""
+    return _assistant_page("jobs", body)
+
+
+@app.route("/assistant/jobs", methods=["GET", "POST"])
+@login_required
+def assistant_jobs():
+    if request.method == "GET":
+        return _jobs_page()
+    _assistant_on()
+    if not csrf_ok(): abort(403)
+    job, wrong = _job_from_form(request.form)
+    return _save_job(job, wrong)
+
+
+def _save_job(job, wrong, old=None):
+    ident = old["id"] if old else None
+    note = {"job": job["name"], "may": " ".join(job["may"])}
+    if not wrong and _needs_password({**job, "on": old["on"] if old else True}, old) and not confirm_password(request.form.get("password", "")):
+        log_audit("assistant-job-save", ok=False, reason="bad-password", **note)
+        wrong = "Wrong admin password. The job was not saved." if request.form.get("password") else "This job may change things, so it needs your admin password."
+    if not wrong:
+        status, got = _engine(*(("PATCH", f"/jobs/{ident}") if old else ("POST", "/jobs")), job)
+        log_audit("assistant-job-save", ok=0 < status < 400, **note)
+        if 0 < status < 400:
+            flash_msg(f'{job["name"]}: {"saved" if old else "created and switched on"}.')
+            return redirect("/assistant/jobs" + (f'#job-{got["id"]}' if _ID_RE.match(str(got.get("id"))) else ""))
+        wrong = f'{got["error"]} {got.get("todo") or ""}'
+    return _jobs_page({**job, "id": ident}, wrong), 400
+
+
+def _the_job(ident):
+    status, jobs = _engine("GET", "/jobs")
+    if not status:
+        abort(make_response(_assistant_page("jobs", _assistant_notices(0, {}, new_csrf())), 502))
+    return next((j for j in jobs if j["id"] == _id_or_404(ident)), None) or abort(404)
+
+
+@app.route("/assistant/jobs/<ident>")
+@login_required
+def assistant_runs(ident):
+    _assistant_on()
+    job = _the_job(ident)
+    status, runs = _engine("GET", f'/jobs/{job["id"]}/runs')
+    items = "".join(f"<li>{_run_line(r)}</li>" for r in runs) if status == 200 else ""
+    return _assistant_page("jobs", f"""<p class=back><a href="/assistant/jobs">All jobs</a></p>
+<section class=box id=runs{" data-fresh=3" if job.get("running") else ""}><h2>{e(job["name"])}</h2><p class=sentence><b>{e(_when_words(job["when"]))}</b>, {e(job["task"])}.</p>
+<ul class=runs>{items or "<li class=small>It has not run yet.</li>"}</ul></section>""")
+
+
+@app.route("/assistant/jobs/<ident>/<do>", methods=["POST"])
+@login_required
+def assistant_job_do(ident, do):
+    _assistant_on()
+    if do not in ("change", "switch", "run", "stop", "delete"):
+        abort(404)
+    if not csrf_ok(): abort(403)
+    old = _the_job(ident)
+    path, back = f'/jobs/{old["id"]}', f'/assistant/jobs#job-{old["id"]}'
+    if do == "change":
+        return _save_job(*_job_from_form(request.form), old)
+    if do == "switch":
+        on = request.form.get("on") == "1"
+        if _needs_password({**old, "on": on}, old) and not confirm_password(request.form.get("password", "")):
+            log_audit("assistant-job-switch", job=old["name"], on=on, ok=False, reason="bad-password")
+            flash_msg(f'Wrong admin password. {old["name"]} stays off.', "err")
+            return redirect(back)
+        status, got = _engine("PATCH", path, {"on": on})
+        done = f'{old["name"]} is switched {"on" if on else "off"}.'
+    elif do == "delete":
+        status, got = _engine("DELETE", path)
+        done, back = f'{old["name"]} is deleted.', "/assistant/jobs"
+    else:
+        status, got = _engine("POST", f"{path}/{do}", {})
+        done = f'{old["name"]} is running now.' if do == "run" else f'{old["name"]} was stopped.'
+    ok = 0 < status < 400
+    log_audit(f"assistant-job-{do}", job=old["name"], ok=ok, **({"on": on} if do == "switch" else {}))
+    flash_msg(done if ok else f'{got["error"]} {got.get("todo") or ""}', "ok" if ok else "err")
+    return redirect(back)
+
+
+@app.route("/assistant/pause", methods=["POST"])
+@login_required
+def assistant_pause():
+    _assistant_on()
+    if not csrf_ok(): abort(403)
+    on = request.form.get("on") == "1"
+    status, got = _engine("POST", "/pause", {"on": on})
+    log_audit("assistant-pause", on=on, ok=0 < status < 400)
+    if not 0 < status < 400:
+        flash_msg(f'{got["error"]} {got.get("todo") or ""}', "err")
+    return redirect(url_for("assistant_jobs"))
+
+
+def _change_tools(st):
+    return e(json.dumps([t["name"] for k in ("repair", "update") for t in (st.get("levels") or {}).get(k, ())]))
+
+
+@app.route("/assistant/runs/<ident>")
+@login_required
+def assistant_run(ident):
+    _assistant_on()
+    status, run = _engine("GET", f"/runs/{_id_or_404(ident)}")
+    if status != 200:
+        if status: abort(404)
+        return _assistant_page("jobs", _assistant_notices(0, {}, new_csrf()))
+    _code, st = _engine("GET", "/state")
+    why = {"late": "It should have run while the phone was off.", "broken": "Something broke, so it started.", "owner": "You started it by hand."}.get(run.get("by"), "")
+    told = {True: "A message was sent to you.", False: "The message to you could not be sent."}.get(run.get("told"), "")
+    checks = "".join(f'<li><span class=st data-s={"up" if c.get("ok") else "down"}><i class=dot></i><span>{e(c.get("text") or c.get("id"))}</span></span></li>' for c in run.get("checks") or [])
+    plain = "\n\n".join(e(x) for x in _transcript(run.get("events") or []))
+    return _assistant_page("jobs", f"""<p class=back><a href="/assistant/jobs">All jobs</a></p>
+<section class=box id=run{" data-fresh=2" if run.get("running") else ""}><h2>{e(run.get("title") or "A run")}</h2>
+<p class=runline>{_run_line({"run": "", "at": run["at"], "state": run.get("state"), "text": run.get("text"), "ms": run.get("ms")}, False)}</p>
+{f"<p class=small>{why} {told}</p>" if why or told else ""}
+{f"<h3>Checked without the AI</h3><ul class=checks>{checks}</ul>" if checks else ""}
+<h3>What the assistant did</h3><div class=log data-run="{e(json.dumps({"events": run.get("events") or []}))}" data-change="{_change_tools(st)}"></div>
+<noscript><pre>{plain or "Nothing."}</pre></noscript></section>""")
+
+
+def _transcript(events):
+    """The same without the script, as plain text."""
+    out, text = [], ""
+    for ev in events:
+        if ev["type"] == "text":
+            text += ev["text"]
+            continue
+        if text:
+            out.append(text)
+            text = ""
+        if ev["type"] == "tool" and ev["state"] != "running":
+            out.append(f'[{ev["title"]}: {ev["state"]}]\n{ev.get("result") or ""}')
+        elif ev["type"] == "error":
+            out.append(f'{ev["text"]} {ev.get("todo") or ""}')
+    return out + ([text] if text else [])
+
+
+# ---- skills: files of the product, so the page has them also while the assistant is off ----
+def _skills():
+    out, root = [], os.path.join(POCKET_ROOT, "skills")
+    for name in sorted(_listdir(root)):
+        text = read_file(os.path.join(root, name, "SKILL.md")) if _ID_RE.match(name) else ""
+        head = re.match(r"---\n(.*?)\n---\n(.*)", text, re.S)
+        if head:
+            about = re.search(r"^description:\s*(.+(?:\n[ \t]+.+)*)", head[1], re.M)
+            title = re.search(r"^#\s+(.+)", head[2], re.M)
+            out.append({"id": name, "title": title[1] if title else name.replace("-", " ").capitalize(),
+                        "when": " ".join(about[1].split()).strip("\"'>|") if about else "", "text": re.sub(r"\A\s*#\s+.+\n+", "", head[2]).strip(), "raw": text})
+    return out
+
+
+@app.route("/assistant/skills")
+@login_required
+def assistant_skills():
+    skills = _skills()
+    items = "".join(f"""<li class=glass id="skill-{e(s["id"])}"><details><summary><span class="chip big">{_ico("page")}</span><span class=who><h3>{e(s["title"])}</h3><span>{e(s["when"])}</span></span>{_ico("chevron", "chev")}</summary>
+<div class=words data-md>{e(s["text"])}</div></details></li>""" for s in skills)
+    if not skills:
+        return _assistant_page("skills", '<div class=box><p>There are no skill files on this phone. They come with the next update of pocket-homeserver, in the folder <code>skills</code>.</p></div>')
+    return _assistant_page("skills", f"""<header class=jobs-head><p class=lede>A skill is a page of instructions for an AI: what to look at first, which command helps, what never to do.
+The assistant reads the one it needs. Your own AI can use the same files, and you can read them too.</p>
+<a class=btn href="/assistant/skills.zip">{_ico("down")}Download all</a></header><ul class=skills>{items}</ul>""")
+
+
+@app.route("/assistant/skills.zip")
+@login_required
+def assistant_skills_zip():
+    pack = io.BytesIO()
+    with zipfile.ZipFile(pack, "w", zipfile.ZIP_DEFLATED) as z:
+        for s in _skills():
+            z.writestr(f'skills/{s["id"]}/SKILL.md', s["raw"])
+    r = make_response(pack.getvalue())
+    r.headers.update({"Content-Type": "application/zip", "Content-Disposition": "attachment; filename=pocket-homeserver-skills.zip"})
+    return r
+
+
+# ---- slow questions: they run beside the requests, so that none of the four threads waits for them ----
+_LATER, _LATER_LOCK = {}, threading.Lock()
+
+
+def _later(key, job, **note):
+    """One at a time for each key. The page asks for the result with _LATER.get(key)."""
+    with _LATER_LOCK:
+        if _LATER.get(key, {}).get("busy"):
+            return
+        mine = _LATER[key] = {"busy": True, "at": time.time(), "got": None, **note}
+
+    def run():
+        try:
+            mine["got"] = job()
+        except Exception:
+            mine["got"] = 0, dict(_ASSISTANT_GONE)
+        mine["busy"] = False
+    threading.Thread(target=run, daemon=True).start()
+
+
+def _waiting(since, what):
+    return (f'<p class="st wait" data-s=busy><i class=dot></i><span>{what} Since {max(0, round(time.time() - since))} s.</span></p>'
+            '<noscript><p class=small>Load the page again for the result.</p></noscript>')
+
+
+_LEVEL_WORDS = (("look", "Look", "search", ""), ("repair", "Restart, back up", "restart", ""), ("update", "Update an app", "up", ""),
+                ("never", "More, that the assistant on this page never uses", "lock", " warn"))
+
+
+@app.route("/assistant/connect")
+@login_required
+def assistant_connect():
+    csrf = new_csrf()
+    if not ENABLE.get("assistant"):
+        return _assistant_page("connect", _first_steps(None))
+    status, st = _assistant_state()
+    if not status:
+        return _assistant_page("connect", _assistant_notices(status, st, csrf))
+    status, got = _engine("GET", "/connect")
+    if status != 200:
+        return _assistant_page("connect", _notice("err", "alert", e(got["error"])))
+    t, seen = _LATER.get("connect"), ""
+    if t and t["busy"]:
+        seen = _waiting(t["at"], "The MCP server is being started.")
+    elif t:
+        code, r = t["got"]
+        if code == 200 and r.get("ok"):
+            groups = "".join(f'<li><span class="chip{cls}">{_ico(icon)}</span><span><b>{name}</b><small>{e(", ".join(x["title"] for x in r["tools"] if x["level"] == lv))}</small></span></li>'
+                             for lv, name, icon, cls in _LEVEL_WORDS if any(x["level"] == lv for x in r["tools"]))
+            seen = (f'<p class=st data-s=up><i class=dot></i><span>It works. The server started in {r["ms"] / 1000:.1f} s and offers {_n(len(r["tools"]), "tool")}.</span></p>'
+                    f'<ul class=may>{groups}</ul>')
+        else:
+            seen = f'<p class=st data-s=down><i class=dot></i><span><b>{e(r.get("error") or "It did not start.")}</b> {e(r.get("todo") or "")}</span></p>'
+    cards = "".join(f"""<section class="box client" id="c-{e(c["id"])}"><h2><span class=chip>{_ico({"claude-code": "terminal", "claude-ai": "globe"}.get(c["id"], "plug"))}</span>{e(c["name"])}</h2>
+<ol>{"".join(f"<li>{e(x)}</li>" for x in c["steps"])}</ol>{f'<div class=copy><pre>{e(c["copy"])}</pre><button class=small type=button data-copy hidden>Copy</button></div>' if c.get("copy") else ""}</section>""" for c in got["clients"])
+    return _assistant_page("connect", f"""<header class=jobs-head><p class=lede>Do you use another AI program already? It can look after this server too, with the same tools and skills. {e(got.get("may") or "")}</p></header>
+<section class=box id=test{" data-fresh=1" if t and t["busy"] else ""}><h2><span class=chip>{_ico("plug")}</span>Does it work?{_job_button("/assistant/connect/test", "Test it", "Test the MCP server", csrf, "small push")}</h2>
+{seen or "<p class=small>The test starts the MCP server the way your AI program does, and asks it what it offers. It changes nothing.</p>"}</section>
+<div class="cardgrid clients">{cards}</div>""")
+
+
+@app.route("/assistant/connect/test", methods=["POST"])
+@login_required
+def assistant_connect_test():
+    _assistant_on()
+    if not csrf_ok(): abort(403)
+    log_audit("assistant-connect-test")
+    _later("connect", lambda: _engine("POST", "/connect/test", {}, 90))
+    return redirect(url_for("assistant_connect") + "#test")
+
+
+_PLACES = (("phone", "phone", "On this phone", "Nothing leaves the phone. A model that fits on it is small: it answers slowly, often after a minute, and it makes mistakes."),
+           ("network", "server", "On another computer at home", "Nothing leaves your home. Works with Ollama, LM Studio and llama.cpp. That computer has to be on when you ask."),
+           ("provider", "globe", "At a provider on the internet", "Quick and good. Your questions, and what the assistant reads to answer them (names of apps, versions, lines of logs), "
+            "are sent to the provider. That may cost money."))
+
+
+@app.route("/assistant/model", methods=["GET", "POST"])
+@login_required
+def assistant_model():
+    _assistant_on()
+    if request.method == "POST":
+        return _save_model()
+    csrf = new_csrf()
+    status, st = _assistant_state()
+    if not status:
+        return _assistant_page("model", _assistant_notices(status, st, csrf))
+    model, t, seen, names = st.get("model") or {}, _LATER.get("model"), "", ""
+    now = {k: model.get(k) for k in ("where", "address", "name")}
+    if t:
+        now = t["draft"] or now
+        if t["busy"]:
+            seen = _waiting(t["at"], "The model is being tested. On a phone that can take some minutes.")
+        else:
+            code, r = t["got"]
+            good = code == 200 and r.get("ok")
+            words = r.get("text") or r.get("error") or ""
+            seen = f'<p class=st data-s={"up" if good else "down"}><i class=dot></i><span><b>{e(words)}</b> {e(r.get("todo") or "")}</span></p>'
+            if good and t["saved"]:
+                seen += '<div class=go><a class="btn primary" href="/assistant">Ask your server something</a></div>'
+            names = "".join(f'<option value="{e(n)}">' for n in r.get("names") or [])
+        seen = f'<section class=box id=test{" data-fresh=2" if t["busy"] else ""}><h2><span class=chip>{_ico("pulse")}</span>{"Your choice is saved" if t["saved"] else "Only a test, nothing is saved yet"}</h2>{seen}</section>'
+    where = now.get("where") or "network"
+    cards = "".join(f"""<label class="place glass"><input type=radio name=where value={k}{" checked" if k == where else ""}><span class="chip big">{_ico(icon)}</span><span><b>{name}</b><span>{about}</span></span></label>"""
+                    for k, icon, name, about in _PLACES)
+    stored = model.get("key_set")
+    return _assistant_page("model", f"""<p class=back><a href="/assistant">Chat</a></p><h2 class=cluster>Which model shall answer?</h2>{seen}
+<form method=post class="block model" action="/assistant/model"><input type=hidden name=_csrf value="{e(csrf)}"><div class=places>{cards}</div>
+<section class="box g-adr"><label for=m-adr>Address</label><input id=m-adr type=text name=address value="{e(now.get("address") or "" if where != "phone" else "")}" placeholder="http://192.168.1.20:11434/v1" autocomplete=off spellcheck=false>
+<label for=m-name>Name of the model</label><input id=m-name type=text name=name value="{e(now.get("name") or "" if where != "phone" else "")}" placeholder="qwen3:4b" list=m-names autocomplete=off spellcheck=false><datalist id=m-names>{names}</datalist>
+<label for=m-key>Key <small>{"One is stored. Leave this empty to keep it." if stored else "Only if the address asks for one."}</small></label><input id=m-key type=password name=key autocomplete=off>
+<p class=small>The key is kept in a file on this phone and is never shown again.</p>
+{'<label class=tickbox><input type=checkbox name=forget value=1><span>Delete the stored key</span></label>' if stored else ""}</section>
+<section class=box><label for=m-pw>Admin password</label><input id=m-pw type=password name=password autocomplete=current-password required>
+<p class=small>The model reads what the assistant sees. That is why only you may choose it.</p>
+<div class=go><button class=primary type=submit name=do value=save>Save and test</button><button type=submit name=do value=test>Only test</button></div></section></form>""")
+
+
+def _save_model():
+    if not csrf_ok(): abort(403)
+    f, back = request.form, url_for("assistant_model")
+    where = f.get("where")
+    if where not in ("phone", "network", "provider"):
+        abort(400)
+    if not f.get("password") or not confirm_password(f["password"]):
+        log_audit("assistant-model", ok=False, reason="bad-password")
+        flash_msg("Wrong admin password. The model was not changed.", "err")
+        return redirect(back)
+    draft = {"where": where, "address": None, "name": None}
+    if where != "phone":
+        draft.update(address=(f.get("address") or "").strip()[:500], name=(f.get("name") or "").strip()[:200])
+    body = {**draft, "key": "" if f.get("forget") else (f.get("key") or "").strip() or None}
+    if f.get("do") == "save":
+        status, got = _engine("POST", "/model", body, 15)
+        log_audit("assistant-model", where=where, address=draft["address"], name=draft["name"], ok=0 < status < 400)      # never the key
+        if not 0 < status < 400:
+            flash_msg(f'{got["error"]} {got.get("todo") or ""}', "err")
+            _LATER.pop("model", None)
+            return redirect(back)
+        body = {}
+    _later("model", lambda: _engine("POST", "/model/test", body, 310), draft=draft, saved=not body)
+    return redirect(back)
+
+
 _ASSISTANT_CSS = r"""
 .as-head { display:flex; align-items:center; gap:var(--s-3) var(--s-5); flex-wrap:wrap; margin:0 0 var(--s-4) } .as-head h1 { font-size:var(--fs-lg) }
 .parts { display:flex; gap:2px; margin-left:auto } .part { position:relative; padding:.45em .95em; border-radius:var(--r-md); color:var(--text-dim); font-weight:500; text-align:center; white-space:nowrap }
 .part:hover { color:var(--text); background:var(--surface-2); text-decoration:none } .part.on { color:var(--accent-bright); background:none }
 .part .at { position:absolute; inset:0; z-index:-1; border-radius:var(--r-md); background:color-mix(in srgb,var(--accent) 12%,transparent); border:1px solid color-mix(in srgb,var(--accent) 30%,transparent) }
-.box h2 .push { margin-left:auto } .flash.row a { font-weight:600 }
+.box h2 .push,.box h2 form { margin:0 0 0 auto } .flash.row a { font-weight:600 }
 
 /* ===== the chat ===== */
 .talk { --card:color-mix(in srgb,var(--surface) 55%,var(--bg)); align-items:stretch }
 .talk>.side { align-self:start }
-.chat { display:flex; flex-direction:column; min-width:0; min-height:calc(100svh - var(--nav-h) - 150px); padding:var(--s-5) var(--s-5) 0 }
-.log { flex:1; display:flex; flex-direction:column; gap:var(--s-5); min-width:0 }
+.chat { display:flex; flex-direction:column; min-width:0; align-self:start; padding:var(--s-5) var(--s-5) 0 }
+.log { flex:1; display:flex; flex-direction:column; gap:var(--s-5); min-width:0; font-size:var(--fs-base) }
 .hello { display:grid; justify-items:center; gap:var(--s-2); margin:auto; padding:var(--s-5) 0; text-align:center } .hello[hidden] { display:none }
 .hello h2 { margin-top:var(--s-2); font-size:var(--fs-md) } .hello p { margin:0; color:var(--text-dim) }
 .tries { display:grid; gap:var(--s-2); width:min(30rem,100%); margin-top:var(--s-4) }
@@ -10389,7 +10886,7 @@ _ASSISTANT_CSS = r"""
 .it { display:grid; grid-template-columns:32px minmax(0,1fr); gap:var(--s-3); align-items:start } .it>.body { display:grid; gap:var(--s-3); min-width:0; padding-top:4px }
 .it>.chip { position:relative } .it.busy>.chip::before { content:""; position:absolute; inset:-5px; border-radius:50%; background:conic-gradient(transparent 25%,var(--accent-bright));
   -webkit-mask:radial-gradient(closest-side,transparent calc(100% - 3px),#000 calc(100% - 2px)); mask:radial-gradient(closest-side,transparent calc(100% - 3px),#000 calc(100% - 2px)); animation:turn .9s linear infinite } .it.busy>.chip { border-radius:50% }
-.words { overflow-wrap:anywhere } .words>* { margin:0 } .words>*+* { margin-top:.7em } .words ul,.words ol { padding-left:1.3em } .words li+li { margin-top:.25em } .words b { font-weight:600 } .words pre { font-size:var(--fs-xs) }
+.words { overflow-wrap:anywhere } .words>* { margin:0 } .words>*+* { margin-top:.7em } .words ul,.words ol { padding-left:1.3em } .words li+li,.words li>ul { margin-top:.25em } .words ul { list-style-type:disc } .words b { font-weight:600 } .words pre { font-size:var(--fs-xs) }
 .mean { margin:0; color:var(--text-muted); font-size:var(--fs-xs); font-variant-numeric:tabular-nums } .aside { margin:0; color:var(--text-muted); font-size:var(--fs-xs) }
 
 /* one line for each look; while it runs a light goes along it, afterwards it can be opened */
@@ -10423,6 +10920,38 @@ _ASSISTANT_CSS = r"""
 .field button { flex:none; width:40px; height:40px; min-height:0; padding:0 } .field button .ic { width:19px; height:19px } .field .halt i { width:12px; height:12px; border-radius:3px; background:currentColor } .field [hidden] { display:none }
 .chat.still .go { opacity:.4; box-shadow:none }
 
+/* ===== jobs ===== */
+.jobs-head { display:flex; align-items:center; gap:var(--s-3) var(--s-5); flex-wrap:wrap; margin-bottom:var(--s-4) } .jobs-head .lede { flex:1 1 22rem; max-width:84ch; margin:0 auto 0 0; font-size:var(--fs-sm) }
+.joblist,.skills,.runs,.checks { display:grid; gap:var(--s-3); margin:0; padding:0; list-style:none } .job { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--s-3); padding:var(--s-4) var(--s-5) }
+.job:target { border-color:var(--accent-dim) } .job .hd { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:var(--s-3) var(--s-4); align-items:start } .job h3 { color:var(--text-dim); font-size:var(--fs-xs); font-weight:600; letter-spacing:0; line-height:1.5 }
+.sentence { margin:0; font-size:var(--fs-base); line-height:1.5; overflow-wrap:anywhere } .sentence b { color:var(--accent-bright); font-weight:600 }
+.job.idle .chip.big { color:var(--text-muted); background:var(--surface-2); border-color:var(--border) } .job.idle .sentence b { color:var(--text) }
+.job dl { display:grid; gap:var(--s-1); margin:0 0 0 calc(40px + var(--s-4)); font-size:var(--fs-sm) } .job dl>div { display:grid; grid-template-columns:3.2rem minmax(0,1fr); gap:var(--s-2) } .job dt { color:var(--text-muted) } .job dd { min-width:0; margin:0; color:var(--text-dim); overflow-wrap:anywhere }
+.run { display:flex; align-items:baseline; flex-wrap:wrap; gap:0 var(--s-3); color:var(--text) } a.run:hover { text-decoration:none; color:var(--accent-bright) } .run small { color:var(--text-muted); font-size:var(--fs-xs) }
+.run .st,.checks .st { display:inline-flex; align-items:baseline; gap:.7em; margin:0; color:inherit; font-size:inherit } .st .dot { flex:none } .st[data-s=found] .dot { background:var(--warning); border-radius:2px; box-shadow:0 0 0 3px color-mix(in srgb,var(--warning) 18%,transparent) }
+.st[data-s=busy] .dot { background:conic-gradient(transparent 25%,var(--accent-bright)); box-shadow:none; animation:turn .9s linear infinite; -webkit-mask:radial-gradient(closest-side,transparent calc(100% - 3px),#000 calc(100% - 2px)); mask:radial-gradient(closest-side,transparent calc(100% - 3px),#000 calc(100% - 2px)); width:12px; height:12px }
+.job .end { position:relative; display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2); min-height:40px; margin-left:calc(40px + var(--s-4)) } .job .end .ask[open]~* { visibility:hidden }
+.job .edit { margin-left:calc(40px + var(--s-4)) } .edit>summary { display:inline-flex; align-items:center; gap:var(--s-2); padding:var(--s-1) 0; color:var(--text-dim); font-size:var(--fs-xs); font-weight:600; cursor:pointer; list-style:none } .edit>summary::-webkit-details-marker { display:none } .edit>summary:hover { color:var(--accent-bright) } .edit>summary .ic { width:14px; height:14px; transition:transform var(--dur) var(--ease) } .edit[open]>summary .ic { transform:rotate(180deg) }
+.joblist.paused .job { opacity:.62 } .joblist.paused .job:is(:hover,:focus-within) { opacity:1 }
+/* a sentence with gaps */
+form.mad { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--s-3); margin:0; font-size:var(--fs-base) } .mad .line { margin:0; line-height:2.5 } .mad select,.mad input[type=text],.mad textarea { margin:0; padding:.35em .6em; border-color:color-mix(in srgb,var(--accent-dim) 60%,var(--border)); color:var(--accent-bright); font-size:inherit; font-weight:600 }
+.mad select { cursor:pointer } .mad textarea { display:block; width:100%; line-height:1.5; resize:vertical } .mad textarea::placeholder,.mad input::placeholder { font-weight:400 } .mad input[size] { width:auto; text-align:center }
+.mad fieldset { display:grid; gap:var(--s-2); min-width:0; margin:0; padding:0; border:0 } .mad legend { margin-bottom:var(--s-2); padding:0 } .tickbox { display:flex; align-items:center; gap:var(--s-3); cursor:pointer; line-height:1.45 } .tickbox input { flex:none; width:20px; height:20px; margin:0; accent-color:var(--accent) } .tickbox:has(:disabled) { color:var(--text-dim); cursor:default }
+.g-win { padding-left:32px } .mad .opt { color:var(--text-dim) } .mad .go,.model .go { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2) var(--s-4) } .g-pw { padding:var(--s-4); border:1px solid color-mix(in srgb,var(--warning) 45%,transparent); border-radius:var(--r-md); background:color-mix(in srgb,var(--warning) 7%,transparent) } .g-pw label { display:block; margin-bottom:var(--s-2); font-weight:600; font-size:var(--fs-sm) } .g-pw input { width:min(22rem,100%) } .g-pw p { margin:var(--s-2) 0 0 }
+.mad:not(:has([name=kind] [value=day]:checked)) .g-day,.mad:not(:has([name=kind] [value=week]:checked)) .g-week,.mad:not(:has([name=kind] [value=hours]:checked)) .g-hours,.mad:not(:has([name=may_update]:checked)) .g-win,.mad:not(:has([name=may_repair]:checked,[name=may_update]:checked)) .g-pw { display:none }
+.back { margin:0 0 var(--s-3) } .back a::before { content:"\2190\00a0\00a0" } .runs>li { padding:var(--s-2) 0; border-top:1px solid color-mix(in srgb,var(--border) 70%,transparent) } .runs { gap:0; margin-top:var(--s-4) } .runline { margin:0 0 var(--s-2) } .checks { gap:var(--s-1) }
+
+/* ===== skills, connect, model ===== */
+.skills>li { padding:0 } .skills summary { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:var(--s-4); padding:var(--s-4) var(--s-5); cursor:pointer; list-style:none; border-radius:var(--r-lg) } .skills summary::-webkit-details-marker { display:none } .skills summary:hover h3 { color:var(--accent-bright) }
+.skills h3 { font-size:var(--fs-base); line-height:1.4 } .skills .who>span { color:var(--text-dim) } .skills .chev { width:16px; height:16px; color:var(--text-muted); transition:transform var(--dur) var(--ease) } .skills details[open] .chev { transform:rotate(180deg) }
+.skills .words { margin:0 var(--s-5) var(--s-5) calc(40px + var(--s-4) + var(--s-5)); max-width:76ch; color:var(--text-dim); white-space:pre-wrap } .skills .words:has(>*) { white-space:normal } .skills .words b { color:var(--text) }
+.client ol { margin:0; padding-left:1.3em; color:var(--text-dim) } .clients { margin-top:var(--s-4) } .cardgrid.clients { grid-template-columns:repeat(auto-fit,minmax(min(440px,100%),1fr)) } .copy { position:relative; margin-top:var(--s-3) } .copy pre { margin:0; padding:var(--s-3) 5.5rem var(--s-3) var(--s-4); color:var(--text); font-size:var(--fs-xs) } .copy button { position:absolute; right:6px; top:6px } .copy button[hidden] { display:none }
+#test .st { display:flex; align-items:baseline; gap:.8em; font-size:var(--fs-sm); margin:0 } #test .may li { display:flex; align-items:center; gap:var(--s-3); padding:var(--s-2) 0 } #test .may small { display:block; line-height:1.45 }
+.places { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:var(--s-4) } .place { display:grid; grid-template-columns:auto minmax(0,1fr); gap:var(--s-3); padding:var(--s-4) var(--s-5) var(--s-5); cursor:pointer; transition:border-color var(--dur) var(--ease),background-color var(--dur) var(--ease) } .place:hover { border-color:var(--accent-dim) }
+.place input { position:absolute; opacity:0; pointer-events:none } .place b { display:block; margin:.45em 0 var(--s-2); font-size:var(--fs-base); font-weight:600; line-height:1.3 } .place span>span { color:var(--text-dim); font-size:var(--fs-sm); line-height:1.5 } .place:has(:checked) { border-color:var(--accent-bright); background:color-mix(in srgb,var(--accent) 9%,var(--surface)) } .place:has(:focus-visible) { outline:2px solid var(--accent-bright); outline-offset:2px }
+.model .box>label:not(.tickbox) { display:block; margin:var(--s-4) 0 var(--s-1); font-weight:600 } .model label small { color:var(--text-muted); font-weight:400 } .model .box>label:first-child { margin-top:0 } .model .box>input { width:min(34rem,100%); margin:0 } .model .box p { margin:var(--s-2) 0 0 } .go:has(>.btn),.model .box .go { margin-top:var(--s-4) } .model .tickbox { margin-top:var(--s-3) }
+.model:has([value=phone]:checked) .g-adr { display:none }
+
 /* beside it */
 .mname { display:grid; margin:0; line-height:1.35 } .mname b { font-family:var(--font-mono); font-weight:600; overflow-wrap:anywhere } .mname small { color:var(--text-muted); font-size:var(--fs-xs) }
 .side .st { display:flex; align-items:center; gap:.7em; margin:var(--s-2) 0; color:var(--text-dim); font-size:var(--fs-xs) }
@@ -10435,12 +10964,13 @@ _ASSISTANT_CSS = r"""
 .chats>li { display:flex; align-items:center; gap:var(--s-2) } .chats a { flex:1; min-width:0; padding:var(--s-2) 0; color:var(--text) } .chats a:hover { text-decoration:none } .chats a:hover b,.chats .on b { color:var(--accent-bright) } .chats b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:500 }
 .twice button { width:34px; height:34px; min-height:0; padding:0 } .twice button span { display:none } .twice.sure button { width:auto; padding:0 .8em; color:var(--danger) } .twice.sure button .ic { display:none } .twice.sure button span { display:inline }
 @media (prefers-reduced-motion:no-preference) { .parts .at { view-transition-name:part } ::view-transition-group(part) { animation-duration:320ms; animation-timing-function:var(--ease) } }
-@media (max-width:1080px) { .chat { min-height:min(640px,calc(100svh - var(--nav-h) - 150px)) } }
 @media (max-width:720px) {
   .as-head { margin-bottom:var(--s-3) } .as-head h1 { font-size:var(--fs-md) } .parts { width:100%; margin:0; display:grid; grid-template-columns:repeat(4,1fr) } .part { padding:0 2px; line-height:44px }
   .chat { min-height:calc(100svh - var(--nav-h) - 196px); padding:var(--s-4) var(--s-3) 0 } .say { bottom:calc(62px + env(safe-area-inset-bottom)); margin-inline:calc(-1*var(--s-3)); padding:var(--s-3) var(--s-3) }
   .it { grid-template-columns:28px minmax(0,1fr); gap:var(--s-2) } .it>.chip { width:28px; height:28px } .it>.body { padding-top:2px } .me { max-width:88% } .looks summary { min-height:44px; gap:var(--s-2) } .seen { padding-left:var(--s-3) }
   .qu { margin-left:-36px; padding:var(--s-4) } .qu dl { grid-template-columns:minmax(0,1fr); gap:0 } .qu dd+dt { margin-top:var(--s-2) } .qu .does { display:grid; grid-template-columns:1fr 1fr } .qu .does button { min-width:0; min-height:48px } .qu .fine { grid-column:1/-1 }
+  .job { padding:var(--s-4) } .job .hd { gap:var(--s-3) } .job :is(dl,.end,.edit),.job .edit { margin-left:0 } .mad .line { line-height:2.9 } .mad select,.mad input[type=text] { min-height:44px } .tickbox { min-height:44px } .edit>summary { min-height:44px } .job .end>form,.job .end>.btn { flex:1 1 auto } .job .end>form button { width:100% }
+  .skills summary { gap:var(--s-3); padding:var(--s-4) } .skills .words { margin:0 var(--s-4) var(--s-4) } .places { grid-template-columns:minmax(0,1fr); gap:var(--s-3) } .place { padding:var(--s-3) var(--s-4) var(--s-4) } .copy pre { padding:var(--s-3) var(--s-3) 60px }  .copy button { top:auto; bottom:8px } .jobs-head>form,.jobs-head>form button,.jobs-head>.btn { width:100% } .back a { display:inline-block; line-height:44px } .back { margin:0 }
   .field button { width:44px; height:44px } .field textarea { height:44px; padding-block:11px } .tries button { min-height:48px } .twice button { width:44px; height:44px }
 }
 """
@@ -10479,6 +11009,7 @@ function format(box, src) {
     if (/^\s*```/.test(l)) { if (pre) pre = null; else { pre = el("pre", "", ""); out.appendChild(pre); } list = para = null; return; }
     if (pre) { pre.textContent += (pre.textContent ? "\n" : "") + l; return; }
     var item = /^\s*([-*\u2022]|\d+[.)])\s+(.*)$/.exec(l), head = /^#{1,6}\s+(.*)$/.exec(l);
+    if (item && list && list.lastChild && /^\s{2,}/.test(l)) { var kid = list.lastChild.lastChild; if (!kid || kid.localName !== "ul") kid = list.lastChild.appendChild(el("ul")); inline(kid.appendChild(el("li")), item[2]); return; }
     if (item) { var tag = /\d/.test(item[1]) ? "ol" : "ul"; if (!list || list.localName !== tag) { list = el(tag); if (tag === "ol") list.start = parseInt(item[1], 10); out.appendChild(list); } inline(list.appendChild(el("li")), item[2]); para = null; return; }
     if (!l.trim()) { para = null; return; }
     if (head) { inline(out.appendChild(el("p")).appendChild(el("b")), head[1]); list = para = null; return; }
@@ -10588,10 +11119,13 @@ function Talk(log, change, live) {
 }
 
 /* a run of a job, to read */
-$$(".log[data-run]").forEach(function (log) {
-  var d = JSON.parse(log.dataset.run), t = Talk(log, JSON.parse(log.dataset.change || "[]"), {});
-  d.events.forEach(t.add); t.quiet = false;
-});
+function runs(root) {
+  $$(".log[data-run]", root).forEach(function (log) {
+    var d = JSON.parse(log.dataset.run), t = Talk(log, JSON.parse(log.dataset.change || "[]"), {}); d.events.forEach(t.add);
+    if (!d.events.length) log.appendChild(el("p", "aside", "Nothing yet."));
+  });
+}
+runs();
 
 var chat = $("#chat");
 if (chat) (function () {
@@ -10638,7 +11172,7 @@ if (chat) (function () {
       asking = false; fails = 0; take(d); if (d.running) timer = setTimeout(poll, talk.question ? 1500 : 450);
     }, function (x) {
       asking = false; if (x === 0) return; fails++; if (x && x.code === "not_found") { mode(false); return note(x); }
-      status(); if (fails > 8) { fails = 0; mode(false); return note({error: x.error || "The connection broke.", todo: x.todo || "Load the page again."}); }
+      status(); if (fails > 16) { fails = 0; mode(false); return note({error: x.error || "The connection broke.", todo: x.todo || "Load the page again."}); }
       timer = setTimeout(poll, Math.min(8000, 700 * fails));
     });
   }
@@ -10661,10 +11195,40 @@ if (chat) (function () {
   if (matchMedia("(pointer:fine)").matches) field.focus({preventScroll: true});
 })();
 
+/* the service was restarted from the notice above: show the page again */
+var again = $("#s-assistant form.act");
+if (again && window.MutationObserver) new MutationObserver(function () { if (again.dataset.b === "ok") setTimeout(function () { location.reload(); }, 1200); }).observe(again, {attributes: true});
 /* a second click deletes */
-$$("form.twice").forEach(function (f) {
-  f.addEventListener("submit", function (e) { if (f.classList.contains("sure")) return; e.preventDefault(); f.classList.add("sure"); setTimeout(function () { f.classList.remove("sure"); }, 4000); });
+D.addEventListener("submit", function (e) {
+  var f = e.target; if (!f.classList.contains("twice") || f.classList.contains("sure")) return;
+  e.preventDefault(); f.classList.add("sure"); setTimeout(function () { f.classList.remove("sure"); }, 4000);
 });
+/* copy the lines for another program */
+$$("[data-copy]").forEach(function (b) {
+  b.hidden = false;
+  b.addEventListener("click", function () {
+    var pre = b.previousElementSibling, r = D.createRange();
+    function ok() { b.textContent = "Copied"; setTimeout(function () { b.textContent = "Copy"; }, 2500); }
+    function mark() { r.selectNodeContents(pre); var s = getSelection(); s.removeAllRanges(); s.addRange(r); try { if (D.execCommand("copy")) return ok(); } catch (_) {} b.textContent = "Marked, copy it"; }
+    if (navigator.clipboard) navigator.clipboard.writeText(pre.textContent).then(ok, mark); else mark();
+  });
+});
+/* a part of the page that is still waiting for something: ask for the page again and put the new part in its place */
+function fresh() {
+  var x = $("[data-fresh]"); if (!x) return;
+  setTimeout(function () {
+    if (D.hidden || $("details.edit[open],details.ask[open]", x)) return fresh();
+    fetch(location.href, {credentials: "same-origin"}).then(function (r) { if (r.url.indexOf("/login") > 0) { location.href = "/login"; throw 0; } return r.text(); }).then(function (t) {
+      var n = new DOMParser().parseFromString(t, "text/html").getElementById(x.id); if (!n) return location.reload();
+      var open = $$(".looks,.look", x).map(function (d) { return d.open; }); x.replaceWith(D.importNode(n, true)); x = D.getElementById(n.id);
+      runs(x); $$(".looks,.look", x).forEach(function (d, i) { if (open[i]) d.open = true; }); times(x); fresh();
+    }).catch(function (e) { if (e !== 0) fresh(); });
+  }, 1000 * x.dataset.fresh);
+}
+function times(root) {
+  $$("time[datetime]", root).forEach(function (t) { var d = new Date(t.dateTime); t.textContent = (d.toDateString() === new Date().toDateString() ? "" : d.toLocaleDateString([], {day: "numeric", month: "short"}) + ", ") + clock(d / 1000); });
+}
+fresh();
 })();
 """
 _ASSISTANT_JS = _ASSISTANT_JS.replace("ICONS[name]", "(" + json.dumps({k: _ico(k) for k in ("bot", "check", "cross", "lock", "search", "alert", "chevron")}) + ")[name]")

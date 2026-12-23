@@ -25,14 +25,33 @@ LOG = """2026-12-23 20:41:07 [php-fpm] WARNING: failed to open the feeds databas
 2026-12-23 20:41:12 freshrss: exit 1, start 5 of 5 failed"""
 
 
+READY = (("morning", "Morning report", "look at everything and tell me what is wrong", {"kind": "day", "at": "07:00"}),
+         ("backups", "Backup check", "check that the last backups are complete and can be brought back", {"kind": "week", "at": "04:00", "day": 7}),
+         ("faults", "Look after faults", "find out why, repair it if you may, and tell me what you did", {"kind": "broken"}),
+         ("updates", "Look for updates", "look which apps have a new version and tell me what changes", {"kind": "week", "at": "09:00", "day": 1}))
+CLIENTS = [
+    {"id": "claude-code", "name": "Claude Code", "steps": ["Run this on the computer where Claude Code is installed."],
+     "copy": "claude mcp add pocket -- ssh -p 8022 phone.example.org pocket-homeserver/scripts/mcp/run-mcp.sh"},
+    {"id": "claude-desktop", "name": "Claude Desktop", "steps": ["Open Settings, then Developer, then Edit Config.", "Add this and start Claude Desktop again."],
+     "copy": '{\n  "mcpServers": {\n    "pocket": {\n      "command": "ssh",\n      "args": ["-p", "8022", "phone.example.org", "pocket-homeserver/scripts/mcp/run-mcp.sh"]\n    }\n  }\n}'},
+    {"id": "claude-ai", "name": "claude.ai", "steps": ["It needs an address on the internet. Set MCP_TRANSPORT=http in .env and run scripts/steps/87-install-mcp.sh first."], "copy": None},
+    {"id": "other", "name": "Any other AI program", "steps": ["It has to support MCP over stdio. Give it this command."],
+     "copy": "ssh -p 8022 phone.example.org pocket-homeserver/scripts/mcp/run-mcp.sh"}]
+
+
 class FakeAssistant:
-    def __init__(self, port=0, key="test-key", pace=0.0, broken=lambda: True, repair=lambda: None):
-        self.key, self.pace, self.broken, self.repair = key, pace, broken, repair
+    def __init__(self, port=0, key="test-key", pace=0.0, broken=lambda: True, repair=lambda: None, zone=0):
+        self.key, self.pace, self.broken, self.repair, self.zone = key, pace, broken, repair, zone      # zone: seconds before UTC, the panel's process runs in UTC
         self.lock, self.stopped, self.answers = threading.RLock(), set(), {}
         self.paused, self.mcp = None, {"ok": True, "error": ""}
         self.model = {"where": "network", "name": "qwen3:4b", "address": "http://192.168.1.20:11434/v1", "key_set": False, "reachable": True,
                       "tools": True, "seconds": 6.4, "error": None, "leaves": None, "checked": int(time.time())}
         self.chats, self.runs, self.jobs, self.seen, self.problems = {}, {}, {}, [], []
+        self.test = {"ok": True, "reachable": True, "tools": True, "name": "qwen3:4b", "names": ["qwen3:4b", "gemma3:1b"], "ms": 3100,
+                     "text": "It answers and can use tools.", "todo": None}
+        for ident, name, task, when in READY:
+            self.jobs[ident] = {"id": ident, "name": name, "task": task, "ready": True, "when": {"at": None, "day": None, "hours": None, **when},
+                                "may": ["look"], "window": None, "tell": "found", "on": False, "next": None, "running": None, "blocked": None, "last": None}
         self.server = ThreadingHTTPServer(("127.0.0.1", port), self._handler())
         self.server.daemon_threads = True
         self.port = self.server.server_address[1]
@@ -119,7 +138,7 @@ class FakeAssistant:
         self.nap(c, 1.2)
         self.say(c, "FreshRSS can't start because an old copy of it still holds its port, `9112`. It tried five times and then gave up. Your feeds are not damaged.\n\nA restart ends the old copy first and should fix it.")
         self.nap(c, .6)
-        if not self.ask(c, "Restart FreshRSS?", "FreshRSS is stopped and started again. Its page is away for about ten seconds. No data is changed and no other app is touched.",
+        if not self.ask(c, "Restart FreshRSS?", "FreshRSS can't be used for about half a minute. Its data is not touched.",
                         "An old process still holds the port. Restarting ends it and starts FreshRSS again."):
             self.nap(c, .8)
             self.say(c, "All right, I changed nothing. You can restart it yourself on the dashboard.")
@@ -176,7 +195,106 @@ class FakeAssistant:
                 return 200, {**{k: v for k, v in c.items() if k != "events"}, "next": len(c["events"]), "events": c["events"][after:]}
         return self.more(method, path, d) or no
 
+    # ---- jobs, model, other clients ----
+    def was(self, job, state, text, ago, ms, events=(), checks=(), by="time", told=None):
+        """A run that is over."""
+        at, ident = int(time.time()) - ago, f"r-{len(self.runs) + 1}"
+        self.runs[ident] = {"id": ident, "title": job["name"], "at": at, "running": False, "doing": None, "job": job["id"], "state": state, "text": text, "ms": ms, "by": by,
+                            "told": told, "checks": list(checks), "events": [{"n": i + 1, "t": at + i, **ev} for i, ev in enumerate(events)]}
+        job["last"] = self.line(self.runs[ident])
+        return ident
+
+    @staticmethod
+    def line(r):
+        return {"run": r["id"], "at": r["at"], "state": r["state"], "text": r["text"], "ms": r["ms"]}
+
+    def run(self, job):
+        ident = self.was(job, "running", None, 0, None, by="owner")
+        r, job["running"] = self.runs[ident], ident
+        job["last"] = next((self.line(x) for x in reversed(list(self.runs.values())) if x["job"] == job["id"] and x is not r), None)
+        r.update(running=True, doing="Thinking")
+
+        def work():
+            t0 = time.time()
+            try:
+                self.nap(r, .8)
+                bad = self.broken()
+                r["checks"] = [{"id": "apps", "ok": not bad, "text": "FreshRSS does not answer." if bad else "Every app answers."},
+                               {"id": "backup", "ok": True, "text": "The last backup is from today."}]
+                self.tool(r, "pocket_problems", "Looked for problems", {}, "freshrss: keeps crashing" if bad else "no problems")
+                self.nap(r, 1)
+                self.say(r, "FreshRSS keeps crashing. I may only look, so I changed nothing." if bad else "Everything is fine.")
+                r.update(state="found" if bad else "ok", text="FreshRSS does not answer." if bad else "Nothing is wrong.")
+                self.add(r, "done", reason="end", text=None)
+            except InterruptedError:
+                r.update(state="failed", text="You stopped it.")
+                self.add(r, "done", reason="stopped", text=None)
+            r.update(running=False, doing=None, ms=int((time.time() - t0) * 1000))
+            job.update(running=None, last=self.line(r))
+        threading.Thread(target=work, daemon=True).start()
+        return ident
+
+    def change(self, job, d):
+        job.update({k: v for k, v in d.items() if k in ("name", "task", "may", "window", "tell", "on")})
+        if "when" in d:
+            job["when"] = {"at": None, "day": None, "hours": None, **d["when"]}
+        w = job["when"]
+        job["next"] = None if not job["on"] or w["kind"] == "broken" else int(time.time()) + 3600 * (w["hours"] or 0)
+        if job["next"] and not w["hours"]:
+            now = int(time.time()) + self.zone
+            hour, minute = map(int, w["at"].split(":"))
+            at = now - now % 86400 + hour * 3600 + minute * 60
+            while at <= now or (w["day"] and time.gmtime(at).tm_wday + 1 != w["day"]):
+                at += 86400
+            job["next"] = at - self.zone
+        return job
+
     def more(self, method, path, d):
+        if path == "/jobs" and method == "GET":
+            return 200, list(self.jobs.values())
+        if path == "/jobs":
+            if "fail" in d["task"]:
+                return 400, {"error": "The task is not clear.", "todo": "Write it in other words.", "code": "bad_request"}
+            job = {"id": f"j-{len(self.jobs) + 1}", "ready": False, "running": None, "blocked": None, "last": None, "on": True}
+            self.jobs[job["id"]] = job
+            return 201, self.change(job, d)
+        m = re.fullmatch(r"/jobs/([\w-]+)(?:/(run|stop|runs))?", path)
+        if m and m[1] in self.jobs:
+            job = self.jobs[m[1]]
+            if m[2] == "runs":
+                return 200, [self.line(r) for r in sorted(self.runs.values(), key=lambda r: -r["at"]) if r["job"] == job["id"]]
+            if m[2] == "run":
+                if self.paused or any(j["running"] for j in self.jobs.values()):
+                    return 409, {"error": "All jobs are paused." if self.paused else "A job is running already.", "todo": None, "code": "busy"}
+                return 202, {"run": self.run(job)}
+            if m[2] == "stop":
+                self.stopped.add(job["running"])
+                return 200, {"ok": True}
+            if method == "PATCH":
+                return 200, self.change(job, d)
+            if method == "DELETE":
+                return (403, {"error": "A ready-made job can't be deleted.", "todo": "Switch it off.", "code": "not_allowed"}) if job["ready"] else (200, {"ok": bool(self.jobs.pop(m[1]))})
+        if path == "/pause":
+            self.paused = "owner" if d["on"] else None
+            for j in self.jobs.values():
+                j["blocked"] = "All jobs are paused." if d["on"] else None
+            return 200, {"paused": self.paused}
+        if path == "/model":
+            if d["where"] == "provider" and not (d["address"] or "").startswith("https://"):
+                return 400, {"error": "A provider needs an address that begins with https.", "todo": "Copy it from the provider's page.", "code": "bad_request"}
+            self.model.update(where=d["where"], name=d["name"] or "qwen2.5-3b-instruct", address=d["address"] or "http://127.0.0.1:8081/v1", reachable=True, error=None, seconds=6.4,
+                              key_set=bool(d["key"]) or (d["key"] is None and bool(self.model["key_set"])),
+                              leaves="Your questions and what the assistant reads to answer them (names of apps, versions, log lines) are sent to api.example.com." if d["where"] == "provider" else None)
+            return 200, self.model
+        if path == "/model/test":
+            time.sleep(3 * self.pace)
+            return 200, self.test
+        if path == "/connect":
+            return 200, {"clients": CLIENTS, "may": "Other AI programs can only look."}
+        if path == "/connect/test":
+            time.sleep(2.4 * self.pace)
+            tools = [{**t, "level": k} for k, v in LEVELS.items() for t in v if k == "look"]
+            return 200, {"ok": True, "ms": 2400, "tools": tools, "error": None, "todo": None}
         return None
 
     def _handler(fake):
