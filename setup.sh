@@ -21,10 +21,25 @@ EXAMPLE="$POCKET_ROOT/.env.example"
 
 [ -t 0 ] || warn "stdin is not a terminal — reading scripted answers; input won't be hidden"
 
+# ── The present settings, when this is not the first run ─────────────────────
+# They are the defaults of the questions. Otherwise Enter would mean "no" for an app
+# that is on, and the next start stops an app that is off and removes its address.
+declare -A OLD=() ASKED=()
+if [ -f "$ENV_OUT" ]; then
+  mapfile -d '' -t _kv < <(env -i HOME="$HOME" PATH="$PATH" bash -c 'set -a; . "$1" >/dev/null 2>&1; env -0' _ "$ENV_OUT")
+  for _l in "${_kv[@]}"; do OLD["${_l%%=*}"]="${_l#*=}"; done
+fi
+# env_name VAR — sets _k to the .env name that an answer ends up in, and notes that it was asked.
+env_name() {
+  case "$1" in EN_*) _k="ENABLE_${1#EN_}" ;; AGE_RECIPIENT) _k=BACKUP_AGE_RECIPIENT ;; *) _k="$1" ;; esac
+  ASKED["$_k"]=1
+}
+
 # ── tiny prompt helpers ──────────────────────────────────────────────────────
 # ask VAR "Prompt" [default] — read a line; empty input takes the default.
 ask() {
-  local __v="$1" prompt="$2" def="${3:-}" ans=""
+  local __v="$1" prompt="$2" def="${3:-}" ans="" _k
+  env_name "$__v"; def="${OLD[$_k]:-$def}"
   if [ -n "$def" ]; then
     read -r -p "$prompt [$def]: " ans || ans=""
     ans="${ans:-$def}"
@@ -33,19 +48,21 @@ ask() {
   fi
   printf -v "$__v" '%s' "$ans"
 }
-# ask_secret VAR "Prompt" — no echo; entered twice and must match.
+# ask_secret VAR "Prompt" — no echo; entered twice and must match. Empty keeps the present one.
 ask_secret() {
-  local __v="$1" prompt="$2" a="" b=""
+  local __v="$1" prompt="$2" a="" b="" _k
+  env_name "$__v"; [ -z "${OLD[$_k]:-}" ] || prompt="$prompt, empty = keep the present one"
   while true; do
     read -rs -p "$prompt: " a || a=""; printf '\n' >&2
     read -rs -p "  confirm: " b || b=""; printf '\n' >&2
     if [ "$a" != "$b" ]; then warn "entries didn't match — try again"; continue; fi
-    printf -v "$__v" '%s' "$a"; return 0
+    printf -v "$__v" '%s' "${a:-${OLD[$_k]:-}}"; return 0
   done
 }
 # ask_yn VAR "Prompt" default(y|n) — sets VAR to the string "true" or "false".
 ask_yn() {
-  local __v="$1" prompt="$2" def="${3:-n}" ans="" hint
+  local __v="$1" prompt="$2" def="${3:-n}" ans="" hint _k
+  env_name "$__v"; case "${OLD[$_k]:-}" in true) def=y ;; false) def=n ;; esac
   case "$def" in [yY]*) hint="[Y/n]";; *) hint="[y/N]";; esac
   read -r -p "$prompt $hint: " ans || ans=""
   ans="${ans:-$def}"
@@ -54,14 +71,16 @@ ask_yn() {
 # ask_lines VAR "Prompt" — collect zero or more entries (one per line) until a blank
 # line; sets VAR to the entries joined by single spaces (the PROXY_ROUTES list shape).
 ask_lines() {
-  local __v="$1" prompt="$2" line="" acc=""
+  local __v="$1" prompt="$2" line="" acc="" _k
+  env_name "$__v"
+  [ -z "${OLD[$_k]:-}" ] || printf 'Now: %s\nA blank line at once keeps that.\n' "${OLD[$_k]}" >&2
   printf '%s (one per line; blank line to finish):\n' "$prompt" >&2
   while true; do
     read -r -p "  > " line || line=""
     [ -z "$line" ] && break
     acc="${acc:+$acc }$line"
   done
-  printf -v "$__v" '%s' "$acc"
+  printf -v "$__v" '%s' "${acc:-${OLD[$_k]:-}}"
 }
 # envq VALUE — single-quote a value so .env can be sourced verbatim, even if it
 # contains spaces, $, ", backticks or single quotes.
@@ -268,7 +287,8 @@ if [ "$EN_TAILSCALE" = "true" ]; then
   warn "file: $DATA_DIR/secrets/tailscale.env  (line:  TS_AUTHKEY=tskey-auth-...). Anything"
   warn "reached over the tailnet BYPASSES Cloudflare Access — lock your tailnet ACL down."
 fi
-ask_yn EN_JAIL         "Rate/brute-force jailer extending the honeypot (ALERT-only by default)?"    n
+_jail=n; case "${OLD[RATE_JAIL_MODE]:-off}" in off|"") ;; *) _jail=y ;; esac
+ask_yn EN_JAIL         "Rate/brute-force jailer extending the honeypot (ALERT-only by default)?"    "$_jail"
 ask_yn EN_APP_CATALOG  "In-panel app catalog: enable/install modules from the admin UI?"           n
 [ "$EN_APP_CATALOG" = "true" ] && warn "The catalog runs ALLOWLISTED install scripts from the web panel (danger-confirmed, secret-redacted logs). Keep the panel behind Cloudflare Access + a strong admin password."
 
@@ -409,8 +429,10 @@ ask_yn ENABLE_METRICS "Enable the metrics sampler?" n
 say ""
 say "If a service crash-loops, fire ONE alert. Pick a channel:"
 say "  1) none   2) ntfy.sh push   3) healthchecks.io ping   4) Matrix message"
-POCKET_ALERT_CMD=""; _alert_kind=""; _want_matrix_alert=false
-ask _alert_kind "Alert channel [1-4]" "1"
+POCKET_ALERT_CMD=""; _alert_kind=""; _want_matrix_alert=false; _keep=1
+if [ -n "${OLD[POCKET_ALERT_CMD]:-}" ]; then _keep=5; say "  5) keep the present one"; fi
+ask _alert_kind "Alert channel [1-$((_keep > 4 ? 5 : 4))]" "$_keep"
+[ "$_alert_kind" = 5 ] || ASKED[POCKET_ALERT_CMD]=1
 case "$_alert_kind" in
   2) ask _ntfy "ntfy topic URL (e.g. https://ntfy.sh/your-topic)"
      # Single-quote the part with $POCKET_ALERT_* so those stay LITERAL in .env and
@@ -441,7 +463,11 @@ Q_ABSLIB=$(envq "$ABS_LIBRARY_DIR")
 # BYO routes contain '=' + spaces → must be envq-quoted. Jailer mode derives from EN_JAIL
 # (ALERT-only when enabled; never auto-blocks until the operator promotes to 'enforce').
 Q_PROXY_ROUTES=$(envq "$PROXY_ROUTES")
-JAILMODE=off; [ "${EN_JAIL:-false}" = "true" ] && JAILMODE=alert
+JAILMODE=off
+if [ "${EN_JAIL:-false}" = "true" ]; then
+  JAILMODE=alert; [ "${OLD[RATE_JAIL_MODE]:-}" != "enforce" ] || JAILMODE=enforce
+fi
+ASKED[RATE_JAIL_MODE]=1
 
 umask 077
 tmp="$ENV_OUT.tmp.$$"
@@ -724,6 +750,27 @@ POCKET_METRICS_BATTERY=true
 # / \$POCKET_ALERT_RC / \$POCKET_ALERT_FAILS in the environment. Empty = no alert.
 POCKET_ALERT_CMD=${Q_ALERTCMD}
 EOF
+# ── Take over what was not asked ─────────────────────────────────────────────
+# A line of the previous .env stays as it was written, so that a ${DOMAIN} in it still
+# follows the domain. A value over several lines is written anew.
+if [ "${#OLD[@]}" -gt 0 ]; then
+  declare -A LINE=()
+  while IFS= builtin read -r _l; do
+    [[ "$_l" =~ ^(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)= ]] || continue
+    _k="${BASH_REMATCH[2]}"
+    [ -n "${OLD[$_k]+x}" ] || continue                    # inside a value over several lines
+    case "$_l" in STICKERPICKER_REF=master|STICKER_IDENTITY_MODE=log) continue ;; esac   # the old wizard's, not a choice
+    bash -n <<<"$_l" 2>/dev/null || _l="$_k=$(envq "${OLD[$_k]}")"
+    [ -n "${ASKED[$_k]:-}" ] || LINE["$_k"]="$_l"
+  done < "$ENV_OUT"
+  while IFS= builtin read -r _l; do
+    _k="${_l%%=*}"
+    if [[ "$_l" == *=* && "$_k" != *[!A-Za-z0-9_]* && -n "${LINE[$_k]:-}" ]]; then _l="${LINE[$_k]}"; unset "LINE[$_k]"; fi
+    printf '%s\n' "$_l"
+  done < "$tmp" > "$tmp.2"
+  [ "${#LINE[@]}" -eq 0 ] || { printf '\n# ─── Kept from your previous .env ───\n'; printf '%s\n' "${LINE[@]}" | sort; } >> "$tmp.2"
+  mv -f "$tmp.2" "$tmp"
+fi
 mv -f "$tmp" "$ENV_OUT"
 chmod 600 "$ENV_OUT"
 ok "wrote $ENV_OUT (0600)"

@@ -99,3 +99,71 @@ def test_the_first_account_is_made_by_create_admin(tmp_path):
     for text in (r.stderr, template):
         assert "scripts/bootstrap/create-admin.sh" in text
         assert "rotate-registration-token" not in text
+
+
+def again(envf, **answers):
+    """Run it a second time. What isn't in `answers` is only confirmed with Enter."""
+    text = "\n".join(f"{k}={v}" for k, v in {"overwrite it": "y", **answers}.items())
+    r = subprocess.run(["bash", "-c", READ, "_", str(envf.parent / "setup.sh")], env={**os.environ, "ANSWERS": text},
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr[-1500:]
+    return r
+
+
+def values(envf):
+    r = subprocess.run(["env", "-i", "HOME=/h", "bash", "-c", 'set -a; . "$1"; env -0', "_", str(envf)], capture_output=True, text=True)
+    return {k: v for k, _, v in (kv.partition("=") for kv in r.stdout.split("\0")) if k not in ("_", "SHLVL", "PWD")}
+
+
+def test_a_second_run_starts_from_the_present_settings(tmp_path):
+    """Every question used to start from "no" again, and since v1.1.1 an app that is off is
+    stopped and loses its address. What had been added by hand was dropped."""
+    envf, _ = wizard(tmp_path, **{"Password manager": "y", "Enable the web admin panel": "n", "Rate/brute-force": "y",
+                                  "Alert channel": "3", "healthchecks.io ping": "https://hc.example.org/a", "Path to your music": "/m",
+                                  "Music streaming": "y", "Enable off-device": "y", "age recipient": "age1abc"})
+    text = envf.read_text()
+    for old, new in {"CF_ACCESS_MODE=log": "CF_ACCESS_MODE=enforce", "STICKER_SERVICE_TOKEN=": "STICKER_SERVICE_TOKEN='a b$c'",
+                     "BACKUP_KEEP_DB=3": "BACKUP_KEEP_DB=14", "RATE_JAIL_MODE=alert": "RATE_JAIL_MODE=enforce",
+                     "PROXY_ROUTES=''": "PROXY_ROUTES='a=127.0.0.1:3000\nb=127.0.0.1:3001'"}.items():
+        assert f"\n{old}\n" in text, old
+        text = text.replace(f"\n{old}\n", f"\n{new}\n")
+    envf.write_text(text + "MY_OWN='x y'\nVIKUNJA_VERSION=9.9\n")
+    before = values(envf)
+    r = again(envf)
+    assert values(envf) == before
+    assert before["ENABLE_VAULTWARDEN"] == "true" and before["ENABLE_ADMIN"] == "false"
+    assert "ADMIN_HOST=admin.${DOMAIN}" in envf.read_text()             # still follows the domain
+    for secret in ("correct horse", "eyJx", "a b$c"):
+        assert secret not in r.stdout + r.stderr
+
+
+def test_enter_only_leaves_the_whole_file_as_it_was(tmp_path):
+    envf, _ = wizard(tmp_path, **{"Password manager": "y", "Metasearch": "y", "Timezone": "Asia/Kolkata", "Alert channel": "2",
+                                  "ntfy topic URL": "https://ntfy.example.org/t?a=1&b='x'", "Portal brand": "A & B", "Install the landing": "y"})
+    first = envf.read_text()
+    again(envf)
+    assert envf.read_text() == first
+    envf.write_text(first + "\nMY_OWN='x y'\nENABLE_SITES=true   # mine\n")
+    again(envf)
+    with_own = envf.read_text()
+    assert with_own.startswith(first) and "\nENABLE_SITES=true   # mine\n" in with_own and "\nMY_OWN='x y'\n" in with_own
+    again(envf)
+    assert envf.read_text() == with_own
+
+
+def test_a_second_run_changes_what_is_answered(tmp_path):
+    envf, _ = wizard(tmp_path, **{"Password manager": "y", "Notes (notes": "y"})
+    again(envf, **{"Your apex domain": "new.example.org", "Notes (notes": "n", "Tasks (tasks": "y",
+                   "Admin password": "another long one", "  confirm": "|another long one"})
+    now = values(envf)
+    assert (now["DOMAIN"], now["ADMIN_HOST"]) == ("new.example.org", "admin.new.example.org")
+    assert (now["ENABLE_MEMOS"], now["ENABLE_VIKUNJA"], now["ENABLE_VAULTWARDEN"]) == ("false", "true", "true")
+    assert (now["ADMIN_PASSWORD"], now["CF_TUNNEL_TOKEN"]) == ("another long one", "eyJx")
+
+
+def test_the_old_wizards_unsafe_defaults_are_not_carried_over(tmp_path):
+    envf, _ = wizard(tmp_path)
+    text = envf.read_text().replace("STICKER_IDENTITY_MODE=enforce", "STICKER_IDENTITY_MODE=log")
+    envf.write_text("\n".join("STICKERPICKER_REF=master" if li.startswith("STICKERPICKER_REF=") else li for li in text.splitlines()))
+    again(envf)
+    assert value(envf, "STICKER_IDENTITY_MODE") == "enforce" and len(value(envf, "STICKERPICKER_REF")) == 40
