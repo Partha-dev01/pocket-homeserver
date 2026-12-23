@@ -1,0 +1,115 @@
+# Troubleshooting
+
+Run all commands in Termux, in the `pocket-homeserver` folder.
+
+## Start here
+
+```sh
+bash scripts/ops/doctor.sh       # checks the usual problems and says how to fix them
+bash scripts/ops/status.sh       # what is running
+./pocket.sh                      # menu → View logs
+```
+
+None of them changes anything or shows a password. The log of a service has its name, for
+example `matrix.log`, `caddy.log`, `cloudflared.log`. All logs are in the `logs` folder inside
+your `DATA_DIR`.
+
+If you don't know what is wrong, this is safe to try. It starts what isn't running and leaves
+the rest alone. (It also ends a [panic stop](#it-says-a-panic-is-active).)
+
+```sh
+bash scripts/start-stack.sh
+```
+
+## Nothing can be reached from outside
+
+- **A Cloudflare page with error 1033 or 530:** the tunnel is not connected. Is the phone
+  online? Then look at `cloudflared.log`, and run
+  `bash scripts/ops/restart.sh cloudflared`.
+- **Error 502:** the tunnel works, but the web server doesn't answer. Look at `caddy.log`,
+  and run `bash scripts/ops/restart.sh caddy`.
+- **"This site can't be reached", or the name doesn't exist:** the address is missing in the
+  Cloudflare dashboard. See [SETUP.md](SETUP.md), step 4.
+- **Was the phone restarted?** Unlock it once. Nothing can start before that.
+
+## One app doesn't work
+
+- **An empty white page:** Caddy doesn't know the app's address yet.
+  `bash scripts/ops/restart.sh caddy`
+- **502 on one address only:** the app isn't running. Look at its log, then
+  `bash scripts/ops/restart.sh <app>`.
+- **It was there before an update and is gone now:** look at its line in `.env`. An app whose
+  switch says `false` is not started any more. Set it to `true` and run
+  `bash scripts/start-stack.sh --restart`.
+- **A phone app can't sign in, but the browser can:** Cloudflare Access is in the way. See
+  [APP_AUTH.md](APP_AUTH.md).
+- **Uploads over about 100 MB fail:** that is Cloudflare's limit. See [FILES.md](FILES.md).
+
+## Services stop again and again
+
+- **`signal 9` in Termux, or many services at once:** Android stops them. See
+  [ANDROID.md](ANDROID.md).
+- **"Crash-looping" or `DEGRADED`:** the service can't start. The last lines of its log
+  usually say why.
+- **Only the chat server, and its log names a missing `.sst` file:** its database is damaged.
+  See [RESILIENCE.md](RESILIENCE.md#recovering-from-a-corrupt-db).
+- **Is the storage full?** `df -h ~` shows the internal storage; `doctor.sh` shows the
+  free space of `DATA_DIR`.
+
+## The installer stops
+
+- **At one app:** set that app's switch in `.env` to `false`, run the installer again, and
+  look at the app later. Finished steps are not repeated.
+- **`sha256 MISMATCH`:** the download is damaged, or not the file we expect. Run the installer
+  again. If it happens again, don't work around it: open an issue.
+- **It hangs at "registering the watchdog":** that was a fault up to v1.1.0 if the
+  Termux:API app is missing. Press Ctrl-C, [update](UPDATING.md), and run it again.
+- **It says `skip (already done)`, but you changed something:** see "After you change `.env`"
+  in [SETUP.md](SETUP.md#7-install-and-start-the-stack).
+
+## Signing in
+
+- **You can't make the first chat account in the browser.** That is so by design. Run
+  `bash scripts/bootstrap/create-admin.sh`.
+- **An invite is refused:** each works once, and closing registration cancels unused ones.
+  Make a new one: `bash scripts/ops/user-invite.sh`.
+- **Somebody can't get into their chat account any more:**
+  `bash scripts/ops/user-reset-password.sh <name>` makes a new password and shows it.
+- **You forgot the password of the admin panel:** `bash scripts/ops/rotate-admin-password.sh`
+  makes a new one and shows it. Changing `ADMIN_PASSWORD` in `.env` does not change it.
+- **The panel refuses you although you typed it right:** after five wrong tries it waits 15
+  minutes, and twice as long after each further one.
+
+## It says "a panic is active"
+
+Somebody pressed a panic button, in the panel, the menu or through an AI client. Everything
+it stopped stays off until you end it:
+
+```sh
+bash scripts/start-stack.sh
+```
+
+## "Another backup appears to be in progress"
+
+Usually that is true: wait. If Android stopped a backup in the middle, a leftover file blocks
+all later ones. First check that no backup is running:
+
+```sh
+pgrep -fl 'scripts/ops/backup-(db|apps|all)'
+```
+
+If that prints nothing, remove the file:
+
+```sh
+( . ./.env && rm "$DATA_DIR/state/.backup.lock" )
+```
+
+Then run the backup again, and check that new files arrive:
+`./pocket.sh` → Backups & restore → *List existing backups*.
+
+## Ask for help
+
+[Open an issue](https://github.com/Partha-dev01/pocket-homeserver/issues) with: what you did,
+what happened, the output of `doctor.sh`, the last lines of the log, your phone and Android
+version. **Take out** passwords, tokens, your domain and people's names first. Found a
+security problem? Please report it [privately](../SECURITY.md) instead.

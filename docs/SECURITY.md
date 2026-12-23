@@ -97,7 +97,8 @@ panel**.
   Termux user can open. Any app on the phone can reach a loopback port, and PHP's
   interface has no login.
 - pocket-homeserver does not set up SSH. If you run `sshd` in Termux, check which
-  addresses it listens on, and use keys instead of a password.
+  addresses it listens on, and use keys instead of a password
+  ([ANDROID.md](ANDROID.md#ssh-work-on-the-phone-from-a-computer)).
 - `cloudflared` is outbound-only by design.
 
 ### Server-side request forgery (SSRF)

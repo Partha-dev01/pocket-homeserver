@@ -4,6 +4,9 @@ This guide takes a spare Android phone from nothing to a running Matrix
 homeserver reachable at `https://chat.${DOMAIN}`. It is written for someone who
 has not done this before; every step says *what* you are doing and *why*.
 
+In all these guides, `${DOMAIN}`, `${DATA_DIR}` and the like stand for your own values from
+the file `.env` (step 6). Type your value instead, for example `chat.example.org`.
+
 ## Prerequisites
 
 - **A spare Android phone** you can leave plugged in, with an SD card or enough free
@@ -250,7 +253,7 @@ In `.env`, flip the `ENABLE_*` toggles for the apps you want (bookmarks, RSS,
 notes, tasks, file sharing, metasearch, a developer toolbox, status page) to `true`,
 then re-run the installer. If the server was already running, also restart Caddy so that it
 serves the new addresses: `bash scripts/ops/restart.sh caddy`. Each app has its own
-subdomain — see [APPS.md](APPS.md) for what each one is.
+subdomain. [APPS.md](APPS.md) says what each one is.
 
 For each app you enable, also add its tunnel **public hostname** and a
 **Cloudflare Access** application/policy as described in step 4 — otherwise the app

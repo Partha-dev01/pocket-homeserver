@@ -27,7 +27,8 @@ The one server offers two transports — pick with `MCP_TRANSPORT`:
 
 1. **stdio-over-SSH (the recommended default).** The MCP client spawns the server
    over your SSH session to the phone; **the SSH session is the authentication**.
-   (pocket-homeserver does not set up SSH; you need a working `sshd` in Termux.) No port is published, no bearer credential is needed, nothing
+   ([ANDROID.md](ANDROID.md#ssh-work-on-the-phone-from-a-computer) shows how to set up SSH.)
+   No port is published, no bearer credential is needed, nothing
    new is exposed. This is the simple single-operator path.
 2. **Streamable HTTP (optional remote).** For clients that connect over the network
    (e.g. the claude.ai connector). Served on a dedicated Caddy vhost
@@ -67,7 +68,7 @@ idempotent — safe to re-run.
 > Rust extension. On Termux this needs either a prebuilt wheel for your CPU or a
 > local Rust toolchain to build from source (`pkg install rust`), which can be slow
 > on a phone. If the post-install `import mcp` check fails, that compile is almost
-> always why — install `rust` (and `binutils`) and re-run the step.
+> always why. Install `rust` (and `binutils`) and re-run the step.
 
 ## Connecting over stdio (SSH) — recommended
 
@@ -212,7 +213,7 @@ invite-mint, which is tier-gated only):
 | `pocket_user_reset_password` | `ops/user-reset-password.sh <localpart>` — same credential-return caveat |
 | `pocket_user_suspend` | `ops/user-suspend.sh` — reversible; takes a localpart or a full `@user:server` MXID |
 | `pocket_user_unsuspend` | `ops/user-unsuspend.sh` — lifts a suspension |
-| `pocket_mint_invite_token` | `bootstrap/mint-invite-token.sh` — make invites; each works once and has no end date. Needs the administrator's chat account to be set up here ([USERS.md](USERS.md)). `ops/user-invite.sh` is the same script, so there is no separate `pocket_user_invite` |
+| `pocket_mint_invite_token` | `bootstrap/mint-invite-token.sh`: make invites; each works once and has no end date. Needs the administrator's chat account to be set up here ([USERS.md](USERS.md)). `ops/user-invite.sh` is the same script, so there is no separate `pocket_user_invite` |
 
 Set the flag in `.env`, then run the step again. A running HTTP server keeps the old
 tiers until you restart it. **The same applies when you turn a tier off.**
@@ -236,8 +237,8 @@ authorize acting on *any* target with one unchanging string.
 
 | Tool | What it does | `confirm` must equal |
 |---|---|---|
-| `pocket_panic_soft` | `ops/panic-soft.sh` — drop the tunnel. It stays off, also after a reboot, until somebody starts the stack | `pocket_panic_soft` |
-| `pocket_panic_hard` | `ops/panic-hard.sh` — stop everything except the admin panel, this MCP server included. It stays off until somebody starts the stack | `pocket_panic_hard` |
+| `pocket_panic_soft` | `ops/panic-soft.sh`: drop the tunnel. It stays off, also after a reboot, until somebody starts the stack | `pocket_panic_soft` |
+| `pocket_panic_hard` | `ops/panic-hard.sh`: stop everything except the admin panel, this MCP server included. It stays off until somebody starts the stack | `pocket_panic_hard` |
 | `pocket_user_deactivate` | `ops/user-deactivate.sh` — close an account, effectively irreversible (also needs `ENABLE_USER_ADMIN`) | the `user` value, exactly as you typed it |
 | `pocket_site_delete` | `sites/site-delete.sh` — delete a site **and all its release history** (also needs `ENABLE_SITES`) | the site name |
 
@@ -412,7 +413,7 @@ re-enable later without reconfiguring.
 ## See also
 
 - [MCP_SERVER_SPEC.md](MCP_SERVER_SPEC.md) — the design spec (transports, tiers, threat model).
-- [specs/SPEC-MCP-COMPLETION.md](specs/SPEC-MCP-COMPLETION.md) — the design of the sites tools.
+- [specs/SPEC-MCP-COMPLETION.md](specs/SPEC-MCP-COMPLETION.md): the design of the sites tools.
 - [SITES.md](SITES.md) — Pocket Pages itself: the pipeline the sites tools drive.
 - [ADMIN.md](ADMIN.md) — the web admin panel: the same ops surface, in a browser.
 - [ADMINBOT.md](ADMINBOT.md) — the Matrix admin bot: the same ops surface, in chat.
