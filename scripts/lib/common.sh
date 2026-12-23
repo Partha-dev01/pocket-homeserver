@@ -261,13 +261,16 @@ supervise() {
   for _ in {1..100}; do [ ! -s "$pidfile" ] || break; sleep 0.05; done
   ok "started: $name (log: $log)"
 }
+# _shows PID TEXT — is TEXT in the command line of that process? Without `| grep -q`: that
+# ends at the first match, and with pipefail a broken pipe reads as "no".
+_shows() { [[ "$(tr '\0' ' ' 2>/dev/null < "/proc/$1/cmdline")" = *"$2"* ]]; }
 _supervisor_alive() {
   local pidfile="$1" name="$2" pid
   [ -f "$pidfile" ] || return 1
   pid="$(cat "$pidfile" 2>/dev/null || true)"
   [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || return 1
   if [ -r "/proc/$pid/cmdline" ]; then
-    tr '\0' ' ' < "/proc/$pid/cmdline" | grep -q -- "$name" || return 1
+    _shows "$pid" "$name" || return 1
   fi
   return 0
 }
@@ -281,7 +284,7 @@ _service_group() {
   if ! _supervisor_alive "$POCKET_STATE_DIR/$1.pid" "$1"; then
     what="$(tail -n 1 "$POCKET_STATE_DIR/$1.cmd" 2>/dev/null)" && [ -n "$what" ] || return 1
     for p in $(pgrep -g "$pid"); do
-      if [[ "$(tr '\0' ' ' 2>/dev/null < "/proc/$p/cmdline")" = *"$what"* ]]; then what=""; break; fi
+      if _shows "$p" "$what"; then what=""; break; fi
     done
     [ -z "$what" ] || return 1
   fi
@@ -394,7 +397,7 @@ is_held() {
   pid="$(cat "$POCKET_STATE_DIR/$1.held" 2>/dev/null || true)"
   [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || return 1
   # The PID may have been reused since; only an ops script can hold a service.
-  [ ! -r "/proc/$pid/cmdline" ] || tr '\0' ' ' < "/proc/$pid/cmdline" | grep -q 'scripts/ops/'
+  [ ! -r "/proc/$pid/cmdline" ] || _shows "$pid" scripts/ops/
 }
 
 # ── Modules that are switched off ────────────────────────────────────────────
@@ -551,11 +554,11 @@ _pocket_ss_dump() {  # $1 = mode (host|userland) — print TCP listening sockets
 }
 # _pocket_port_wildcard DUMP PORT — rc 0 if DUMP has a wildcard listener for PORT.
 _pocket_port_wildcard() {
-  printf '%s\n' "$1" | grep -Eq "(^|[[:space:]])(0\.0\.0\.0|\*|\[::\]|::):$2([[:space:]]|\$)"
+  grep -Eq "(^|[[:space:]])(0\.0\.0\.0|\*|\[::\]|::):$2([[:space:]]|\$)" <<<"$1"
 }
 # _pocket_port_loopback DUMP PORT — rc 0 if DUMP has a loopback listener for PORT.
 _pocket_port_loopback() {
-  printf '%s\n' "$1" | grep -Eq "(^|[[:space:]])(127\.0\.0\.1|\[::1\]):$2([[:space:]]|\$)"
+  grep -Eq "(^|[[:space:]])(127\.0\.0\.1|\[::1\]):$2([[:space:]]|\$)" <<<"$1"
 }
 # assert_loopback_listener <supervised-name> <port> [<port> ...]
 assert_loopback_listener() {
