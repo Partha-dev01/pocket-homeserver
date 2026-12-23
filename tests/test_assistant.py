@@ -184,6 +184,11 @@ def text(events):
     return "".join(e["text"] for e in events if e["type"] == "text")
 
 
+def wrong(run):
+    """What the plain check of a run found, without the chat, the web server and the tunnel, which these tests don't have."""
+    return {c["id"] for c in run["checks"] if not c["ok"]} - {"matrix", "caddy", "cloudflared"}
+
+
 def refused(run):
     return next(e for e in run["events"] if e["type"] == "tool" and e.get("refused"))["result"]
 
@@ -322,7 +327,7 @@ def test_a_job_that_may_only_look(a):
     a.lib("unsupervise freshrss")
     run = a.run(a.job(RESTART))
     assert "This job may not do that" in refused(run) and a.pid("freshrss") is None
-    assert (run["state"], run["text"]) == ("found", "FreshRSS: it does not run.") and not run["checks"][0]["ok"]
+    assert run["state"] == "found" and wrong(run) == {"freshrss"}
     offered = {t["function"]["name"] for t in fake_model.Handler.seen[-1]["body"]["tools"]}
     assert "pocket_problems" in offered and "pocket_restart_service" not in offered
 
@@ -332,8 +337,8 @@ def test_a_job_that_may_repair(a):
     job = a.job(RESTART, ("look", "repair"))
     run = a.run(job)
     assert a.pid("freshrss"), run
-    assert (run["state"], run["text"]) == ("found", "Restarted FreshRSS. Everything works again.")
-    assert run["checks"] == [{"id": "all", "ok": True, "text": "Nothing is wrong."}] and not [e for e in run["events"] if e["type"] == "ask"]
+    assert run["state"] == "found" and run["text"].startswith("Restarted FreshRSS. ")
+    assert not wrong(run) and not [e for e in run["events"] if e["type"] == "ask"]
     assert {ln["user"] for ln in a.audit("pocket_restart_service")} == {"assistant, job Test"}
     assert a.ok("GET", "/jobs")[-1]["last"]["run"] == run["id"] and a.ok("GET", f"/jobs/{job}/runs")[0]["state"] == "found"
 
@@ -353,7 +358,7 @@ def test_brakes(a):
     job = a.job(RESTART, ("look", "repair"))
     for _ in range(2):
         a.lib("unsupervise freshrss")
-        assert a.run(job)["text"] == "Restarted FreshRSS. Everything works again."
+        assert a.run(job)["text"].startswith("Restarted FreshRSS. ")
     a.kill()
     a.start()
     a.lib("unsupervise freshrss")
@@ -428,7 +433,7 @@ def test_something_breaks(a):
     runs = wait(lambda: a.ok("GET", "/jobs/faults/runs"))
     a.events(runs[0]["run"], kind="runs")
     run = a.ok("GET", f"/runs/{runs[0]['run']}")
-    assert (run["by"], run["text"]) == ("broken", "Restarted FreshRSS. Everything works again.") and a.pid("freshrss")
+    assert run["by"] == "broken" and run["text"].startswith("Restarted FreshRSS. ") and a.pid("freshrss")
     # The file still names it until the next round of the watchdog: the same problem is not a new one.
     time.sleep(2)
     assert len(a.ok("GET", "/jobs/faults/runs")) == 1
@@ -445,7 +450,7 @@ def test_without_the_watchdog_it_looks_itself(a):
     a.service("memos", run=False)
     a.ok("GET", "/state")
     run = a.run("morning") if a.ok("PATCH", "/jobs/morning", {"task": "!say ok", "tell": "never"}) else None
-    assert run["text"] == "Memos: it does not run."
+    assert wrong(run) == {"memos"} and run["state"] == "found"
 
 
 # ── The clock ────────────────────────────────────────────────────────────────
@@ -502,7 +507,7 @@ def test_without_a_model_the_plain_check_still_runs(a):
     a.service("memos", run=False)
     a.ok("POST", "/model", {"where": "network", "address": f"http://127.0.0.1:{free_port()}/v1", "name": "x"})
     run = a.run(a.job("tell me what is wrong"))
-    assert run["state"] == "found" and run["text"].startswith("Memos: it does not run. Only the plain check ran: the model at 127.0.0.1 can't be reached")
+    assert run["state"] == "found" and wrong(run) == {"memos"} and "Only the plain check ran: the model at 127.0.0.1 can't be reached" in run["text"]
     assert a.ok("GET", "/state")["model"]["reachable"] is False
 
 
