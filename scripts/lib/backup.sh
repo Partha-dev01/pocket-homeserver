@@ -49,7 +49,7 @@ _BACKUP_STOPPED=()
 stop_app() {
   local svc running=()
   while IFS= read -r svc; do
-    _supervisor_alive "$POCKET_STATE_DIR/$svc.pid" "$svc" || continue
+    _service_group "$svc" >/dev/null || continue
     hold_service "$svc"
     running+=("$svc")
   done < <(app_services "$1")

@@ -42,7 +42,7 @@ class Phone(Userland):
         (self.root / "var/lib/conduwuit/db").mkdir(parents=True)
         self.env.update({"HANG": "", "SLOW": "0", "POCKET_RESPAWN_MIN": "1", **service})
         self.env["FAKE_SERVICE"] = (f'case "$FAKE_CMD" in *conduwuit*) n=matrix ;; *cloudflared*) n=cloudflared ;; *) n=caddy ;; esac; '
-                                    f'exec bash "{self.tmp}/$n.sh"')
+                                    f'exec -a "proot $FAKE_CMD" bash "{self.tmp}/$n.sh"')     # proot shows the whole command
 
     def log(self, name):
         path = self.logs / f"{name}.log"
@@ -205,3 +205,58 @@ def test_a_restart_works_where_proc_cannot_be_read(phone):
     p.app("vaultwarden", "while :; do sleep 0.1; done\n")
     assert p.run("ops/restart.sh", "vaultwarden", timeout=15).returncode == 0
     assert until(lambda: p.alive("vaultwarden"))
+
+
+def kill_only_the_supervisor(p, name):
+    """Android kills single processes when memory is short."""
+    pid = (p.state / f"{name}.pid").read_text().strip()
+    os.kill(int(pid), 9)
+    assert until(lambda: not p.running(name))
+    assert p.alive(name)
+
+
+@pytest.mark.parametrize("watchdog_came_by", [False, True])
+def test_a_panic_reaches_a_tunnel_that_lost_its_supervisor(phone, watchdog_came_by):
+    p = phone()
+    kill_only_the_supervisor(p, "cloudflared")
+    if watchdog_came_by:
+        p.run("watchdog.sh")
+        assert until(lambda: p.ups("cloudflared") == 2)
+    assert p.run("ops/panic-soft.sh").returncode == 0
+    assert until(lambda: not p.alive("cloudflared"), 6)
+
+
+def test_a_server_that_lost_its_supervisor_is_replaced(phone):
+    """The second one could not get the lock and was reported as crash-looping."""
+    p = phone()
+    kill_only_the_supervisor(p, "matrix")
+    p.run("watchdog.sh")
+    assert until(lambda: p.ups() == 2)
+    assert "unavailable" not in p.log("matrix")
+    assert p.running("matrix")
+
+
+def test_the_database_of_a_server_without_supervisor_is_copied_after_its_end(phone):
+    p = phone()
+    kill_only_the_supervisor(p, "matrix")
+    assert p.run("ops/backup-db.sh").returncode == 0
+    assert (p.root / "var/lib/conduwuit/db/CURRENT").read_text() == "open\n" and p.ups() == 2      # the new one
+    assert "unavailable" not in p.log("matrix")
+
+
+def test_a_number_from_before_a_reboot_is_not_a_service(phone):
+    """The same process group now belongs to something else."""
+    p = phone()
+    other = subprocess.Popen(["setsid", "bash", "-c", "sleep 60 & sleep 60"])
+    try:
+        time.sleep(0.3)
+        (p.state / "vaultwarden.cmd").write_text("proot-distro\nlogin\n/opt/vaultwarden/vaultwarden\n")
+        (p.state / "vaultwarden.pid").write_text(f"{other.pid}\n")
+        assert "not running: vaultwarden" in p.lib("unsupervise vaultwarden").stderr
+        os.kill(other.pid, 9)                          # and now that its first process is gone
+        other.wait()
+        (p.state / "vaultwarden.pid").write_text(f"{other.pid}\n")
+        assert "not running: vaultwarden" in p.lib("unsupervise vaultwarden").stderr
+        os.killpg(other.pid, 0)                        # still there
+    finally:
+        os.killpg(other.pid, 9)

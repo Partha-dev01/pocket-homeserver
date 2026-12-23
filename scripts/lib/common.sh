@@ -187,6 +187,10 @@ supervise() {
     else ok "already running: $name"; fi
     return 0
   fi
+  if _service_group "$name" >/dev/null; then
+    say "$name still runs, but its supervisor is gone — replacing it"
+    unsupervise "$name" || true
+  fi
   rm -f "$pidfile"
   # A fresh (re)start clears any stale DEGRADED marker — give the service a clean
   # slate; the loop below re-raises it if it crash-loops again.
@@ -267,6 +271,22 @@ _supervisor_alive() {
   fi
   return 0
 }
+# _service_group NAME — print the process group of a running service, or fail.
+# Android kills single processes, and the supervisor can be the one. Its program goes on,
+# and still has the supervisor's number as its group. A number from before a reboot can
+# belong to something else by now, so one process must show the end of the launch command.
+_service_group() {
+  local pid p what
+  pid="$(cat "$POCKET_STATE_DIR/$1.pid" 2>/dev/null)" && [ -n "$pid" ] || return 1
+  if ! _supervisor_alive "$POCKET_STATE_DIR/$1.pid" "$1"; then
+    what="$(tail -n 1 "$POCKET_STATE_DIR/$1.cmd" 2>/dev/null)" && [ -n "$what" ] || return 1
+    for p in $(pgrep -g "$pid"); do
+      if [[ "$(tr '\0' ' ' 2>/dev/null < "/proc/$p/cmdline")" = *"$what"* ]]; then what=""; break; fi
+    done
+    [ -z "$what" ] || return 1
+  fi
+  printf '%s\n' "$pid"
+}
 # own_group — the process group of this script. The panel, the bot and the MCP server run
 # scripts as their child, so for those it is the group of that service.
 # shellcheck disable=SC2086
@@ -300,8 +320,7 @@ unsupervise() {
   local -A targets=() limit=() killed=()
   own="$(own_group)"
   for name in "$@"; do
-    pid=""
-    if _supervisor_alive "$POCKET_STATE_DIR/$name.pid" "$name"; then pid="$(cat "$POCKET_STATE_DIR/$name.pid")"; fi
+    pid="$(_service_group "$name")" || true
     rm -f "$POCKET_STATE_DIR/$name.pid" "$POCKET_STATE_DIR/$name.degraded"   # stopped on purpose is not crash-looping
     if [ -z "$pid" ]; then ok "not running: $name"; continue; fi
     # The whole process group; without setsid the supervisor and its child.
