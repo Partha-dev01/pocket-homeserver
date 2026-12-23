@@ -10148,9 +10148,9 @@ def _assistant_notices(status, st, csrf):
     if mcp.get("ok") is False:
         out += _notice("err", "plug", f"<strong>It can't see your server.</strong> {e(mcp.get('error') or 'The MCP server did not start.')}",
                        '<a href="/assistant/connect">Test it</a>')
-    if model.get("where") and not model.get("reachable"):
-        out += _notice("err", "bot", f"<strong>The model doesn't answer.</strong> {e(model.get('error') or '')}",
-                       '<a href="/assistant/model">Choose a model</a>')
+    if model.get("where") and (model.get("reachable") is False or model.get("tools") is False):
+        what = "The model doesn't answer." if model.get("reachable") is False else "This model can't use tools, so it can't look at your server."
+        out += _notice("err", "bot", f"<strong>{what}</strong> {e(model.get('error') or '')}", '<a href="/assistant/model">Choose a model</a>')
     return out
 
 
@@ -10162,8 +10162,9 @@ def _model_card(model):
     if not where:
         return ""
     sec = model.get("seconds")
-    good = model.get("reachable")
-    words = ("answers" + (f", the last time in {round(sec)} s" if sec else "")) if good else "doesn't answer"
+    good = model.get("reachable") is not False and model.get("tools") is not False
+    words = ("not asked yet" if model.get("reachable") is None else "answers, but can't use tools" if not good and model["reachable"] else
+             "doesn't answer" if not good else "answers" + (f", the last time in {max(1, round(sec))} s" if sec else ""))
     leaves = (f'<p class=small>{e(model["leaves"])}</p>' if model.get("leaves") else
               '<p class=small>What you ask and what it reads stay at home.</p>')
     return f"""<section class=box><h2><span class=chip>{_ico("bot")}</span>Its model<a class="btn small push" href="/assistant/model">Change</a></h2>
@@ -11087,7 +11088,7 @@ function Talk(log, change, live) {
     [["Allow once", true, "primary"], ["Don\u2019t", false, ""]].forEach(function (b) {
       var x = does.appendChild(el("button", b[2], b[0])); x.type = "button"; x.setAttribute("aria-label", b[0] + ": " + e.title);
       if (!self.quiet) { x.disabled = true; setTimeout(function () { x.disabled = false; }, 700); }        /* it appears where somebody may be about to click */
-      x.addEventListener("click", function () { $$("button", q).forEach(function (y) { y.disabled = true; }); live.answer(e, b[1], q); });
+      x.addEventListener("click", function () { q.used = true; $$("button", q).forEach(function (y) { y.disabled = true; }); live.answer(e, b[1], q); });
     });
     does.appendChild(el("p", "fine", "Nothing happens before you answer." + (e.expires ? " Without an answer by " + clock(e.expires) + " it stays as it is." : "")));
     put(q); asks[e.id] = {box: q, e: e}; self.question = e; if (!self.quiet) live.say("The assistant asks for your permission: " + e.title + " " + e.what);
@@ -11096,7 +11097,7 @@ function Talk(log, change, live) {
     var a = asks[e.id], p = el("div", "said" + (e.allow ? " yes" : "")), s = el("span"); self.question = null; if (!a) return;
     p.appendChild(tick([[e.allow ? "check" : "cross"]])); p.appendChild(s);
     s.appendChild(el("b", "", a.e.title)); s.appendChild(D.createTextNode(e.allow ? " You allowed it once, " + clock(e.t) + "." : e.by === "owner" ? " You said no, " + clock(e.t) + ". Nothing was changed." : e.by === "time" ? " You didn\u2019t answer in time. Nothing was changed." : " Stopped. Nothing was changed."));
-    var had = a.box.contains(D.activeElement); a.box.replaceWith(p); if (had) live.focus();
+    var had = a.box.used || a.box.contains(D.activeElement); a.box.replaceWith(p); if (had) live.focus();
   }
   self.add = function (e) {
     if (e.type === "user") { flush(); fold(); if (turn) { turn.box.classList.remove("busy"); if (turn.doing) turn.doing.remove(); if (!turn.body.firstChild) turn.box.remove(); } turn = null; $$(".me.sent", log).forEach(function (x) { x.remove(); }); log.appendChild(el("div", "me", e.text)); }
@@ -11107,9 +11108,9 @@ function Talk(log, change, live) {
     else if (e.type === "error") { flush(); fold(); var b = put(el("div", "flash err")); b.appendChild(el("strong", "", e.text)); if (e.todo) b.appendChild(D.createTextNode(" " + e.todo)); if (e.code === "no_model" || e.code === "model_unreachable" || e.code === "no_tools" || e.code === "key_refused") { b.appendChild(D.createTextNode(" ")); var l = b.appendChild(el("a", "", "Choose a model")); l.href = "/assistant/model"; } }
     else if (e.type === "done") { fold(); if (e.reason === "stopped") put(el("p", "aside", "You stopped it here.")); else if (e.reason === "limit") put(el("p", "aside", "It stopped here: " + (e.text || "the limit for one answer is reached") + ".")); }
   };
-  self.busy = function (on, words) {
+  self.busy = function (on, words, idle) {
     if (!on) { if (turn) { turn.box.classList.remove("busy"); if (turn.doing) turn.doing.remove(); turn.doing = null; } return; }
-    var t = it(), wait = !!self.question || !!$(".look[data-s=running]", t.box); t.box.classList.toggle("busy", !self.question);
+    var t = it(), wait = !!self.question || !!$(".look[data-s=running]", t.box) || (t.words && idle < 4); t.box.classList.toggle("busy", !self.question);
     if (!t.doing) t.doing = t.body.appendChild(el("p", "mean"));
     t.doing.hidden = wait || !words; if (t.doing.textContent !== words) t.doing.textContent = words;
   };
@@ -11149,7 +11150,7 @@ if (chat) (function () {
   function status() {
     var s = Math.round((Date.now() - since) / 1000), w = doing || "Thinking";
     if (fails) w = "The connection broke, trying again\u2026"; else if (s >= 3) w += ", " + s + " s" + (s >= 8 && usual > 12 ? " (its last answer took " + Math.round(usual) + " s)" : "");
-    talk.busy(running, w);
+    talk.busy(running, w, s);
   }
   function mode(on) {
     if (on !== running) { running = on; since = Date.now(); }
