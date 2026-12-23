@@ -70,7 +70,7 @@ log = logging.getLogger("media-filter")
 
 def sniff(buf: bytes) -> str | None:
     """Best-effort magic-bytes Content-Type. Covers the formats Matrix media
-    commonly carries (JPEG/PNG/WEBP/GIF/AVIF/HEIC/MP4/SVG/PDF/BMP)."""
+    commonly carries (JPEG/PNG/WEBP/GIF/AVIF/HEIC/MP4/PDF/BMP)."""
     if not buf:
         return None
     if buf.startswith(b"\xff\xd8\xff"):
@@ -93,9 +93,7 @@ def sniff(buf: bytes) -> str | None:
             return "image/heic"
         # mp42, isom, avc1, M4V , M4A , dash etc
         return "video/mp4"
-    head = buf[:64].lstrip()
-    if head.startswith(b"<?xml") or head.startswith(b"<svg"):
-        return "image/svg+xml"
+    # Not SVG: it can hold scripts, and this address is Element's own.
     return None
 
 

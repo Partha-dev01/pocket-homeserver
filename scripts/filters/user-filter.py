@@ -96,10 +96,11 @@ def _private_mxids():
 def _forward(method, path, headers, body):
     url = BACKEND_URL + path
     fwd_headers = {}
-    # Drop hop-by-hop + host headers; urllib sets Host from the URL.
+    # Drop hop-by-hop + host headers; urllib sets Host from the URL. Accept-Encoding too:
+    # a compressed answer can't be filtered.
     for k, v in headers.items():
         lk = k.lower()
-        if lk in ("host", "content-length", "connection", "transfer-encoding"):
+        if lk in ("host", "content-length", "connection", "transfer-encoding", "accept-encoding"):
             continue
         fwd_headers[k] = v
     req = urllib.request.Request(url, method=method, data=body, headers=fwd_headers)
