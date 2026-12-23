@@ -416,20 +416,31 @@ def test_the_matrix_channel_says_whether_the_message_was_accepted(quick):
     assert r.returncode == 1 and "alert-matrix.env missing" in r.stdout
     (quick.data / "secrets").mkdir()
     (quick.data / "secrets/alert-matrix.env").write_text("ALERT_MATRIX_TOKEN=tok-1\nALERT_MATRIX_ROOM='!r:example.org'\n")
-    quick.stub("curl", f"#!/bin/bash\nwhile [ $# -gt 0 ]; do [ \"$1\" != --data-binary ] || cat \"$2\" >> \"{quick.sent}\"; shift; done\n")
+    quick.stub("curl", f"#!/bin/bash\nwhile [ $# -gt 0 ]; do [ \"$1\" != --data-binary ] || cat \"${{2#@}}\" >> \"{quick.sent}\"; shift; done\n")
     r = quick.run("ops/alerts.sh", "test")
     assert r.returncode == 0 and "This is a test." in json.loads(quick.messages())["body"]
+    subprocess.run(["bash", str(quick.repo / "scripts/ops/alert-matrix.sh")], check=True,       # as the supervisor calls it
+                   env={**quick.env, "POCKET_ALERT_SERVICE": "memos", "POCKET_ALERT_RC": "3", "POCKET_ALERT_FAILS": "5"})
+    assert "service 'memos' is crash-looping (rc=3, 5 rapid" in json.loads(quick.messages())["body"]
     quick.stub("curl", "#!/bin/bash\nexit 22\n")
     r = quick.run("ops/alerts.sh", "test")
     assert r.returncode == 1 and "did not accept" in r.stdout
 
 
 def test_status(quick):
-    assert "Nothing" not in quick.run("ops/alerts.sh", "status").stdout
+    out = quick.run("ops/alerts.sh", "status").stdout
+    assert "the checks don't run" in out and "Nothing is wrong" not in out
+    for section, new in (("exposure", {"time": "T", "addresses": {"tools.example.org": {"result": "open"}}}),
+                         ("restore_test", {"items": {"memos": {"result": "failed", "detail": "it is damaged", "archive": "a", "proven": "P"}}})):
+        subprocess.run(["python3", str(quick.repo / "scripts/ops/alerts.py"), "record", section], input=json.dumps(new), text=True,
+                       env={**quick.env, "POCKET_HEALTH_FILE": str(quick.file)}, check=True)
+    out = quick.run("ops/alerts.sh", "status").stdout
+    assert "Open to everybody without a sign-in: tools.example.org" in out
+    assert "Backup of memos: a, last proven P" in out and "the last test failed: it is damaged" in out
     quick.battery(**{**FINE, "plugged": "UNPLUGGED"})
     quick.check()
     out = quick.run("ops/alerts.sh", "status").stdout
-    assert "Wrong now:" in out and "not charging" in out and "Backup of chat" in out
+    assert "Wrong now:" in out and "not charging" in out and "Backup of chat (" not in out and "Backup of chat: " in out
     state = json.loads(quick.run("ops/alerts.sh", "status", "--json").stdout)
     assert state["problems"][0]["id"] == "power" and state["services"]["caddy"] == "running" and state["version"] == 1
     assert quick.file.stat().st_mode & 0o077 == 0

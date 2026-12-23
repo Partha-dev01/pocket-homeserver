@@ -50,7 +50,8 @@ command -v jq   >/dev/null 2>&1 || { echo "alert-matrix: jq missing"   >&2; exit
 svc="${POCKET_ALERT_SERVICE:-?}"
 rc="${POCKET_ALERT_RC:-?}"
 fails="${POCKET_ALERT_FAILS:-?}"
-msg="${POCKET_ALERT_TEXT:-⚠ pocket-homeserver: service '${svc}' is crash-looping (rc=${rc}, ${fails} rapid failures). Check its log + docs/RESILIENCE.md.}"
+msg="⚠ pocket-homeserver: service '${svc}' is crash-looping (rc=${rc}, ${fails} rapid failures). Check its log + docs/RESILIENCE.md."
+[ -z "${POCKET_ALERT_TEXT:-}" ] || msg="${POCKET_ALERT_TEXT}"
 
 # URL-encode the room id (it contains '!' and ':') for the path; build the JSON
 # body with jq so the message is properly escaped; the token stays in the header.

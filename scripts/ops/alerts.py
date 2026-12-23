@@ -175,7 +175,7 @@ def start_text(kind, problems):
     if kind == "power":
         return "The phone is not charging: it was unplugged, or the power is out." + (f" Battery: {value:.0f} %." if value is not None else "")
     if kind == "battery_low":
-        return f"The battery is at {value:.0f} %. When it is empty, the server is gone."
+        return f"The battery is at {value:.0f} %. When it is empty, the phone switches off."
     if kind == "battery_hot":
         return f"The battery is hot: {value:.0f} °C. Give the phone air and shade, and unplug it for a while."
     if kind == "card":
@@ -304,7 +304,7 @@ def compare(state, facts, now):
     old = {p["id"]: p for p in state.get("problems", [])}
     was = {i for i, p in old.items() if not p.get("over")}
     skip = set((ENV.get("ALERT_SKIP") or "").replace(",", " ").split())
-    state["phone"], state["services"] = {}, {}
+    state["phone"], state["services"], state["tunnel"] = {}, {}, "unknown"
     checks = [*check_phone(facts, was, state["phone"])]
     unknown = "card:" if "service" not in facts else ""      # no card, or a restore is running
     if not unknown:
@@ -419,9 +419,16 @@ def status(as_json):
     for key, text in (("message", "Last message"), ("heartbeat", "Heartbeat")):
         if key in state:
             print(f"{text}: " + (f"sent {state[key].get('time') or state[key].get('last')}" if state[key]["sent"] else f"NOT sent: {state[key]['error']}"))
-    for name, b in sorted(state.get("backups", {}).items()):
-        proven = state.get("restore_test", {}).get("items", {}).get(name, {}).get("proven")
-        print(f"Backup of {LABELS.get(name, name)}: {b.get('time') or 'none'}, " + (f"proven {proven}" if proven else "never proven"))
+    backups, tests = state.get("backups", {}), state.get("restore_test", {}).get("items", {})
+    for name in sorted({*backups, *tests}):
+        test = tests.get(name, {})
+        print(f"Backup of {LABELS.get(name, name)}: {backups.get(name, {}).get('time') or test.get('archive') or 'none'}, "
+              + (f"last proven {test['proven']}" if "proven" in test else "never proven"))
+        if test.get("result") == "failed":
+            print(f"  the last test failed: {test['detail']}")
+    if "exposure" in state:
+        hosts = [host for host, a in state["exposure"]["addresses"].items() if a["result"] == "open"]
+        print(f"Open to everybody without a sign-in: {', '.join(hosts) or 'no address'} (asked {state['exposure']['time']})")
     return 0
 
 

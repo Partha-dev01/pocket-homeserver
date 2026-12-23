@@ -124,4 +124,10 @@ facts() {
   backups
 }
 
+# Once a day: is an app open to everybody?
+case " ${ALERT_SKIP:-} $(panic_mode) " in
+  *" exposed "*|*" soft "*|*" hard "*) ;;
+  *) [ "${ENABLE_ALERTS:-false}" != "true" ] || bash "${POCKET_ROOT}/scripts/ops/exposure-check.sh" --if-due ;;
+esac
+
 facts | python3 "$PY" check
