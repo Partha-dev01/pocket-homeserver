@@ -21,8 +21,8 @@
 # and Memos keeps its OWN native login. Memos ships with OPEN sign-up and makes the
 # first account its admin, so on a new install this script creates the admin from
 # ADMIN_USER / ADMIN_PASSWORD and turns sign-up off (step 6), before there is an address. The optional
-# Matrix-SSO gateway is an advanced add-on: a commented `forward_auth` block in the
-# vhost shows where it would hook in.
+# Matrix-SSO gateway is an advanced add-on: GATED_APPS in .env
+# puts it in front of Memos.
 # See docs/APP_AUTH.md.
 #
 # Memos is configured entirely by flags + env — there is no auth section in any
@@ -33,6 +33,7 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/edge.sh"
 . "${POCKET_ROOT}/scripts/lib/first-account.sh"
 
 load_env
@@ -234,9 +235,7 @@ esac
 #
 # This heredoc is UNQUOTED so the shell expands ${DOMAIN}, ${CADDY_BIND},
 # ${CADDY_PORT}, and ${MEMOS_PORT}.
-say "writing the Memos vhost to /etc/caddy/apps/memos.caddy in the userland"
-in_debian "mkdir -p /etc/caddy/apps"
-if ! proot-distro login debian -- bash -lc 'cat > /etc/caddy/apps/memos.caddy' <<EOF
+install_vhost memos <<EOF
 # notes.${DOMAIN} — Memos (notes / quick-capture).
 # Written by scripts/apps/memos.sh. Loopback-only; the Cloudflare Tunnel
 # forwards public traffic here and (by default) Cloudflare Access gates the
@@ -252,44 +251,12 @@ http://notes.${DOMAIN}:${CADDY_PORT} {
 		-Server
 	}
 
-	# OPTIONAL Matrix-SSO gateway add-on (advanced; see docs/APP_AUTH.md).
-	# By default this stays COMMENTED OUT: the hostname is gated by Cloudflare
-	# Access at the edge and Memos keeps its own native login. To front Memos
-	# with the Matrix-SSO gateway instead, run that add-on and uncomment the three
-	# parts below — they MUST precede the catch-all reverse_proxy. The /authgw/*
-	# handler keeps the login form reachable (else the 302-to-login loops), the
-	# request_header strips any client-forged Remote-User before the gate, and
-	# forward_auth then gates everything else:
-	#
-	# handle /authgw/* {
-	# 	reverse_proxy 127.0.0.1:9095 {
-	# 		header_up X-Real-IP {client_ip}
-	# 	}
-	# }
-	# request_header -Remote-User
-	# forward_auth 127.0.0.1:9095 {
-	# 	uri /authgw/verify
-	# 	copy_headers Remote-User
-	# }
+	# @gate
 
 	# Everything → the Memos backend on loopback.
 	reverse_proxy 127.0.0.1:${MEMOS_PORT}
 }
 EOF
-then
-  die "failed to write /etc/caddy/apps/memos.caddy into the userland"
-fi
-
-# Validate the WHOLE Caddyfile (which imports our new app block) fail-closed, so
-# we never leave a broken edge config in place.
-say "validating the Caddyfile inside the userland"
-in_debian 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile' \
-  || die "caddy validate FAILED — refusing to leave a broken vhost in /etc/caddy/apps/memos.caddy"
-ok "Memos vhost written + Caddyfile validates"
-
-# NOTE: we do NOT restart Caddy here. During a full install the stack is started
-# afterward (scripts/start-stack.sh). If the stack is ALREADY running, the new
-# vhost is not live until Caddy reloads — see the closing notes.
 
 # ── 8. Closing notes (manual Cloudflare steps) ───────────────────────────────
 cat >&2 <<EOF
@@ -308,12 +275,8 @@ $(ok "Memos installed + supervised on 127.0.0.1:${MEMOS_PORT}" 2>&1)
        (the tunnel's local service is this phone's loopback Caddy edge; plain
         HTTP — the tunnel terminates public TLS).
 
-  If the stack is ALREADY running, reload Caddy so the new vhost goes live:
-         scripts/start-stack.sh --restart
-    (a full install starts the stack afterward, so no reload is needed then).
-
-  Optional Matrix-SSO gateway add-on: see the commented forward_auth block in
-  /etc/caddy/apps/memos.caddy and docs/APP_AUTH.md.
+  Optional Matrix sign-in in front of Memos: GATED_APPS in
+  .env, see docs/APP_AUTH.md.
 EOF
 
 ok "apps/memos.sh done (notes.${DOMAIN} once the Cloudflare Access policy + hostname are added)"

@@ -23,12 +23,12 @@
 #   5. supervises the bundled node on loopback via the shared lib,
 #   6. makes a new document and sets ${ADMIN_PASSWORD} over loopback, unless there is a
 #      password (without one there is no public address),
-#   7. writes a self-contained Caddy vhost + validates fail-closed (no Caddy restart).
+#   7. writes a self-contained Caddy vhost + puts it live.
 #
 # AUTH MODEL (default): Trilium's browser UI keeps its OWN password login (this
 # script sets ${ADMIN_PASSWORD}) and the hostname is gated at the Cloudflare edge. Because the
 # UI is cookie/session based it CAN also sit behind the optional Matrix-SSO
-# forward_auth gateway (a COMMENTED block in the vhost) — in which case you may set
+# forward_auth gateway (GATED_APPS in .env) — in which case you may set
 # TRILIUM_NOAUTH=true so the gate is the sole auth. We DEFAULT TRILIUM_NOAUTH=false
 # (native login ON), the fail-safe: noAuthentication is a footgun if the gate or the
 # loopback bind ever fails open. NOTE: the ETAPI REST API + the desktop/mobile SYNC
@@ -39,6 +39,7 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/edge.sh"
 . "${POCKET_ROOT}/scripts/lib/first-account.sh"
 
 load_env
@@ -222,9 +223,7 @@ else
 fi
 
 # ── 11. Caddy vhost (self-contained; imported by the core Caddyfile) ──────────
-say "writing the Trilium vhost → /etc/caddy/apps/trilium.caddy"
-in_debian "mkdir -p /etc/caddy/apps"
-if ! proot-distro login debian -- bash -lc 'cat > /etc/caddy/apps/trilium.caddy' <<EOF
+install_vhost trilium <<EOF
 # wiki.${DOMAIN} — Trilium Notes (hierarchical notes / wiki).
 # Written by scripts/apps/trilium.sh. Loopback-only; the Cloudflare Tunnel forwards
 # public traffic here and (by default) Cloudflare Access gates the hostname at the
@@ -241,34 +240,11 @@ http://wiki.${DOMAIN}:${CADDY_PORT} {
 		-Server
 	}
 
-	# OPTIONAL Matrix-SSO gateway add-on (browser UI only). Disabled by default. If
-	# enabled, set TRILIUM_NOAUTH=true in .env so the gate is the sole auth, and the
-	# three parts MUST precede the reverse_proxy: the /authgw/* handler keeps the
-	# login form reachable, the request_header strips any client-forged Remote-User
-	# before the gate, and forward_auth gates the rest. (ETAPI + the sync client are
-	# native-token clients that need a CF Access service-token exemption instead.)
-	# handle /authgw/* {
-	# 	reverse_proxy 127.0.0.1:9095 {
-	# 		header_up X-Real-IP {client_ip}
-	# 	}
-	# }
-	# request_header -Remote-User
-	# forward_auth 127.0.0.1:9095 {
-	# 	uri /authgw/verify
-	# 	copy_headers Remote-User
-	# }
+	# @gate /api/health-check
 
 	reverse_proxy 127.0.0.1:${TR_PORT}
 }
 EOF
-then
-  die "failed to write /etc/caddy/apps/trilium.caddy into the userland"
-fi
-
-say "validating the Caddyfile inside the userland"
-in_debian 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile' \
-  || die "caddy validate FAILED — refusing to leave a broken vhost in /etc/caddy/apps/trilium.caddy"
-ok "Trilium vhost written + Caddyfile validates"
 
 # ── 12. Closing notes ─────────────────────────────────────────────────────────
 cat >&2 <<EOF
@@ -291,9 +267,6 @@ $(ok "Trilium installed + supervised on 127.0.0.1:${TR_PORT} (data on ${DATA_BAC
   Low-Memory-Killer hit cleanly. Bulk note/attachment imports can exceed the
   Cloudflare ~100MB body cap — do them on loopback/LAN. Back up document.db before
   every upgrade (auto-migration on first start is one-way). See docs/NOTES.md.
-
-  If the stack is ALREADY running, reload Caddy so the new vhost goes live:
-         bash ${POCKET_ROOT}/scripts/start-stack.sh --restart
 EOF
 
 ok "apps/trilium.sh done (wiki.${DOMAIN} once the Cloudflare hostname + Access policy are added)"

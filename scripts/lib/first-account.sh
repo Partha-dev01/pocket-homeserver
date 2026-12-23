@@ -3,7 +3,7 @@
 # Some apps make whoever opens them first the administrator, and with a tunnel for
 # *.DOMAIN that can be anybody. Their installers start them on loopback, make the first
 # account from ADMIN_USER and ADMIN_PASSWORD, and write the Caddy vhost only after that.
-# Source it after common.sh. What each app wants to hear is in first_account.py.
+# Source it after common.sh and edge.sh. What each app wants to hear is in first_account.py.
 
 # shellcheck shell=bash
 
@@ -40,13 +40,6 @@ first_account() {
 # no_address APP TITLE HOST REASON: take away the address that an older install may have,
 # also from the running Caddy, and end the installer.
 no_address() {
-  local vhost="/etc/caddy/apps/$1.caddy"
-  if proot-distro login debian -- bash -lc "[ -e ${vhost} ]"; then
-    proot-distro login debian -- bash -lc "rm -f ${vhost}"
-    if _supervisor_alive "${POCKET_STATE_DIR}/caddy.pid" caddy; then
-      bash "${POCKET_ROOT}/scripts/ops/restart.sh" caddy \
-        || warn "Caddy still serves $3. Restart it: bash ${POCKET_ROOT}/scripts/ops/restart.sh caddy"
-    fi
-  fi
+  unpublish_vhost "$1"
   die "$3 gets no address: $2 is not set up for you yet, and a stranger could be faster. $4 Then run this again: bash ${POCKET_ROOT}/scripts/apps/$1.sh"
 }

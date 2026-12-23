@@ -50,13 +50,14 @@
 # with Cloudflare Access. SHARP EDGE: the ABS mobile/desktop apps authenticate with a
 # JWT bearer to /api (and other non-browser paths) and CANNOT follow a 302-to-login,
 # so the vhost gates only the browser UI and EXEMPTS the API paths (see step 11 + the
-# closing notes). The optional Matrix-SSO gateway is a documented add-on (commented
-# block in the vhost).
+# closing notes). The optional Matrix sign-in covers only the browser UI
+# (GATED_APPS in .env, docs/APP_AUTH.md).
 #
 # Generalized from the pingvin/vaultwarden app patterns; review before running.
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/edge.sh"
 . "${POCKET_ROOT}/scripts/lib/first-account.sh"
 
 load_env
@@ -343,9 +344,7 @@ first_account audiobookshelf Audiobookshelf "${ABS_HOST}" "${ABS_PORT}"
 #
 # This heredoc is UNQUOTED so the shell expands ${DOMAIN}, ${CADDY_BIND},
 # ${CADDY_PORT}, ${ABS_HOST}, and ${ABS_PORT}.
-say "writing the Audiobookshelf vhost -> /etc/caddy/apps/audiobookshelf.caddy"
-in_debian "mkdir -p /etc/caddy/apps"
-if ! proot-distro login debian -- bash -lc 'cat > /etc/caddy/apps/audiobookshelf.caddy' <<EOF
+install_vhost audiobookshelf <<EOF
 # audiobooks.${DOMAIN} — Audiobookshelf (audiobook + podcast server).
 # Written by scripts/apps/audiobookshelf.sh. Loopback-only; the Cloudflare Tunnel
 # forwards public traffic here. Auth = ABS's OWN login; the hostname is ALSO gated by
@@ -383,28 +382,10 @@ http://${ABS_HOST}:${CADDY_PORT} {
 		}
 	}
 
-	# OPTIONAL Matrix-SSO gateway add-on (single sign-on across apps). Disabled by
-	# default — the default front door is ABS's own login + Cloudflare Access at the
-	# edge. To enable, run the optional Matrix-auth gateway and uncomment the block
-	# INSIDE the catch-all handle below (see docs/APP_AUTH.md). It lives inside that
-	# handle (NOT at site level) so Caddy's directive ordering cannot hoist forward_auth
-	# ahead of the @absapi handle above — the ABS token API stays exempt regardless of
-	# ordering. It gates ONLY the browser UI. The /authgw/* handler keeps the login form
-	# reachable (else the 302-to-login loops), request_header strips any client-forged
-	# Remote-User before the gate, and forward_auth then gates the catch-all:
 
 	# ── Browser UI (the gateable catch-all) ──
 	handle {
-		# handle /authgw/* {
-		# 	reverse_proxy 127.0.0.1:9095 {
-		# 		header_up X-Real-IP {client_ip}
-		# 	}
-		# }
-		# request_header -Remote-User
-		# forward_auth 127.0.0.1:9095 {
-		# 	uri /authgw/verify
-		# 	copy_headers Remote-User
-		# }
+		# @gate
 		reverse_proxy 127.0.0.1:${ABS_PORT} {
 			flush_interval -1
 			transport http {
@@ -417,16 +398,6 @@ http://${ABS_HOST}:${CADDY_PORT} {
 	}
 }
 EOF
-then
-  die "failed to write /etc/caddy/apps/audiobookshelf.caddy into the userland"
-fi
-
-# Validate the WHOLE Caddyfile (which imports our new app block) fail-closed, so we
-# never leave a broken edge config in place. We do NOT restart Caddy here.
-say "validating the Caddyfile inside the userland"
-in_debian 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile' \
-  || die "caddy validate FAILED — refusing to leave a broken vhost in /etc/caddy/apps/audiobookshelf.caddy"
-ok "Audiobookshelf vhost written + Caddyfile validates"
 
 # ── 12. Closing notes ─────────────────────────────────────────────────────────
 cat >&2 <<EOF
@@ -459,10 +430,6 @@ $(ok "Audiobookshelf installed + supervised on 127.0.0.1:${ABS_PORT} (data on ${
   Upgrades: back up ${ABS_DATA_BACKING} FIRST (admin panel -> Backups, or
   scripts/ops/backup-db.sh), then bump ABS_TAG and re-run (the loopback assert
   re-applies fail-closed). The SQLite DB migrates on first start.
-
-  If the stack is ALREADY running, reload Caddy so the new vhost goes live:
-         bash ${POCKET_ROOT}/scripts/start-stack.sh --restart
-    (a full install starts the stack afterward, so no reload is needed then).
 EOF
 
 ok "apps/audiobookshelf.sh done (audiobooks.${DOMAIN} once the Cloudflare hostname + Access split are added)"

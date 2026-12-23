@@ -22,7 +22,7 @@
 #   6. supervises the single binary on loopback via the shared lib,
 #   7. creates the admin from ${ADMIN_USER}/${ADMIN_PASSWORD} over loopback, unless there
 #      is one (without an admin there is no public address),
-#   8. writes a self-contained Caddy vhost + validates fail-closed (no Caddy restart).
+#   8. writes a self-contained Caddy vhost + puts it live.
 #
 # ┌── STORAGE TIER — READ THIS ─────────────────────────────────────────────────
 # │ Kavita keeps its SQLite DB (kavita.db + -wal/-shm), cover-image cache,
@@ -60,6 +60,7 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/edge.sh"
 . "${POCKET_ROOT}/scripts/lib/first-account.sh"
 
 load_env
@@ -300,9 +301,7 @@ first_account kavita Kavita "${KAVITA_HOST}" "${KAVITA_PORT}"
 #
 # This heredoc is UNQUOTED so the shell expands ${DOMAIN}, ${CADDY_BIND},
 # ${CADDY_PORT}, and ${KAVITA_PORT}.
-say "writing the Kavita vhost to /etc/caddy/apps/kavita.caddy in the userland"
-in_debian "mkdir -p /etc/caddy/apps"
-if ! proot-distro login debian -- bash -lc 'cat > /etc/caddy/apps/kavita.caddy' <<EOF
+install_vhost kavita <<EOF
 # books.${DOMAIN} — Kavita (manga / comic / ebook server).
 # Written by scripts/apps/kavita.sh. Loopback-only; the Cloudflare Tunnel forwards
 # public traffic here and (by default) Cloudflare Access gates the hostname at the
@@ -323,34 +322,15 @@ http://books.${DOMAIN}:${CADDY_PORT} {
 	# Chunky, …) hit /api/opds/<apiKey>/... with the api-key IN THE URL and CANNOT
 	# follow a 302-to-login, so this handle PRECEDES the catch-all and reverse-proxies
 	# OPDS straight to the backend. The api-key is Kavita's own auth here. If you also
-	# enable the optional Matrix-SSO gateway below, this block keeps OPDS working; in
+	# enable the optional Matrix sign-in, this block keeps OPDS working; in
 	# Cloudflare Access you must add a matching path bypass for /api/opds/* (or use an
 	# Access service token) so the edge does not 302 these requests either.
 	handle /api/opds/* {
 		reverse_proxy 127.0.0.1:${KAVITA_PORT}
 	}
 
-	# OPTIONAL Matrix-SSO gateway add-on (advanced; see docs/APP_AUTH.md).
-	# By default this stays COMMENTED OUT: the hostname is gated by Cloudflare Access
-	# at the edge and Kavita keeps its own native login. To front the browser UI with
-	# the Matrix-SSO gateway instead, run that add-on and uncomment the three parts
-	# INSIDE the catch-all handle below. They live inside this handle block (NOT at
-	# site level) so Caddy's directive ordering cannot hoist forward_auth ahead of the
-	# OPDS handle /api/opds/* above — OPDS stays exempt regardless of ordering. The
-	# /authgw/* handler keeps the login form reachable (else the 302-to-login loops),
-	# request_header strips any client-forged Remote-User before the gate, and
-	# forward_auth gates everything else (the SPA + its XHR /api calls ride the cookie):
 	handle {
-		# handle /authgw/* {
-		# 	reverse_proxy 127.0.0.1:9095 {
-		# 		header_up X-Real-IP {client_ip}
-		# 	}
-		# }
-		# request_header -Remote-User
-		# forward_auth 127.0.0.1:9095 {
-		# 	uri /authgw/verify
-		# 	copy_headers Remote-User
-		# }
+		# @gate /api/health
 
 		# Everything else (the Angular SPA + its XHR /api/* calls + WebSocket) → backend.
 		# Caddy auto-upgrades the SignalR WebSocket; no separate rule needed.
@@ -358,20 +338,6 @@ http://books.${DOMAIN}:${CADDY_PORT} {
 	}
 }
 EOF
-then
-  die "failed to write /etc/caddy/apps/kavita.caddy into the userland"
-fi
-
-# Validate the WHOLE Caddyfile (which imports our new app block) fail-closed, so
-# we never leave a broken edge config in place.
-say "validating the Caddyfile inside the userland"
-in_debian 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile' \
-  || die "caddy validate FAILED — refusing to leave a broken vhost in /etc/caddy/apps/kavita.caddy"
-ok "Kavita vhost written + Caddyfile validates"
-
-# NOTE: we do NOT restart Caddy here. During a full install the stack is started
-# afterward (scripts/start-stack.sh). If the stack is ALREADY running, the new
-# vhost is not live until Caddy reloads — see the closing notes.
 
 # ── 11. Closing notes (manual Cloudflare + first-run + hardening) ────────────
 cat >&2 <<EOF
@@ -408,12 +374,8 @@ $(ok "Kavita installed + supervised on 127.0.0.1:${KAVITA_PORT} (config on ${DAT
   Upgrades: bump KAVITA_VER + KAVITA_SHA256 together (sha256sum the new
   kavita-linux-arm64.tar.gz) and re-run. Your data persists on ${DATA_BACKING}.
 
-  If the stack is ALREADY running, reload Caddy so the new vhost goes live:
-         bash ${POCKET_ROOT}/scripts/start-stack.sh --restart
-    (a full install starts the stack afterward, so no reload is needed then).
-
-  Optional Matrix-SSO gateway add-on: see the commented forward_auth block in
-  /etc/caddy/apps/kavita.caddy and docs/APP_AUTH.md (OPDS stays exempt either way).
+  Optional Matrix sign-in in front of the web UI (OPDS stays open): GATED_APPS in
+  .env, see docs/APP_AUTH.md.
 EOF
 
 ok "apps/kavita.sh done (books.${DOMAIN} once the Cloudflare hostname + Access policy + OPDS exemption are added)"
