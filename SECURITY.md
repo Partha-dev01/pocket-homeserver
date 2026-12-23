@@ -22,13 +22,8 @@ fix ships, credit in the release notes if you'd like it.
 
 ## Supported versions
 
-Pre-1.0, only the **latest release** receives security fixes. Always update to the
-newest tag (see [docs/UPDATING.md](docs/UPDATING.md)).
-
-| Version | Supported |
-|--------|-----------|
-| latest release (`0.x`) | ✅ |
-| older releases | ❌ |
+Only the **latest release** receives security fixes. Always update to the newest one (see
+[docs/UPDATING.md](docs/UPDATING.md)).
 
 ## Security model (in brief)
 
@@ -36,15 +31,15 @@ pocket-homeserver is designed to keep a phone-hosted stack defensible:
 
 - **No public inbound.** Services bind **loopback** (`127.0.0.1`) inside the proot
   userland; the only path in is a Cloudflare Tunnel → Caddy. There are no
-  `0.0.0.0` listeners by default.
+  `0.0.0.0` listeners by default. Syncthing opens its sync port if you turn it on.
 - **Everything optional is OFF.** Every module is gated by an `ENABLE_*` flag,
   disabled by default; you only expose what you turn on.
 - **Secrets stay out of git.** Config and secrets live in `.env` (mode `0600`),
-  which is gitignored; they are never committed and never passed on a command line.
+  which is gitignored; they are never committed.
   `tools/leak-scan.sh` runs in CI as a **blocking gate** on every push/PR.
-- **Verified supply chain.** Every fetched binary/archive is pinned to an exact
-  `sha256` (`config/versions.env`) and verified fail-closed — a mismatch aborts
-  the install rather than running an unknown binary.
+- **Checked downloads.** Downloaded programs are pinned to an exact `sha256`
+  (`config/versions.env`); a mismatch aborts the install. Apps built from source are
+  pinned to a version but have no such checksum.
 - **Sensible auth.** Browser apps can sit behind Cloudflare Access and/or the
   optional Matrix-SSO gateway; API/token clients use their own native auth.
 

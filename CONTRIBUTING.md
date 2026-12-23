@@ -1,7 +1,7 @@
 # Contributing
 
-Thanks for your interest in pocket-homeserver. It is an early, pre-release
-project, so issues, reports, and ideas are especially valuable.
+Thanks for your interest in pocket-homeserver. Issues, reports, and ideas are welcome. AI
+agents: read [AGENTS.md](AGENTS.md) first.
 
 ## Reporting issues
 
@@ -55,6 +55,7 @@ which must pass:
 - **leak-scan** — `tools/leak-scan.sh` as a blocking secret/IP gate;
 - **shellcheck** — `--severity=error` on all shell scripts;
 - **python** — `py_compile` of every tracked `.py`;
+- **tests**: `python -m pytest tests/ -q`;
 - **install --check** — validates the install plan from a synthetic `.env`.
 
 Run the equivalents locally before pushing so CI stays green.
@@ -62,13 +63,11 @@ Run the equivalents locally before pushing so CI stays green.
 ## Versioning & releases
 
 The project follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATCH`)
-with a [Keep a Changelog](https://keepachangelog.com/) `CHANGELOG.md`. While we are
-`0.x`, minor versions may include breaking changes — each is called out in the
-changelog. Add user-facing changes under `## [Unreleased]` as you go.
+with a [Keep a Changelog](https://keepachangelog.com/) `CHANGELOG.md`. Add user-facing
+changes under `## [Unreleased]` as you go.
 
 Releases are cut from `main`: move `[Unreleased]` to the new version, tag
-`vX.Y.Z`, and publish a GitHub release. `0.x` tags are prereleases; `1.0.0` will
-be the first stable release.
+`vX.Y.Z`, and publish a GitHub release.
 
 ## Commit style
 

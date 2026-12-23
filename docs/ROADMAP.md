@@ -1,11 +1,33 @@
 # Roadmap
 
-This is the feature ledger for pocket-homeserver: everything that has shipped, and
-the short list of what is still planned. Breaking changes follow
-[SemVer](https://semver.org).
+What is planned next, and everything that is there already. Plans can change. Breaking
+changes follow [SemVer](https://semver.org).
 
 For the per-release detail (dates, commits, fixes), see the
 [CHANGELOG](../CHANGELOG.md).
+
+## Planned
+
+**v1.1.1** is a security and repair release; see the [CHANGELOG](../CHANGELOG.md).
+
+**v1.2: you know when it's broken, and you can get your data back**
+
+- messages when the phone is unplugged, hot or low on battery, when the storage is nearly
+  full, or when a service or the tunnel is down
+- a sign of life to an address of your choice, so that you notice a dead phone
+- a check that your backups can really be restored
+- a check which of your addresses answer without a sign-in
+
+**v1.3: AI clients can help more** ([docs/MCP.md](MCP.md))
+
+- reading the logs of installed apps, seeing which apps are installed and whether they answer,
+  and making backups of app data
+
+**Later, or perhaps never**
+
+- a photo gallery: the candidate can't be kept off the local network safely
+  ([docs/MEDIA.md](MEDIA.md))
+- chat uploads on the SD card: the chat server has no setting for it
 
 ## Shipped
 
@@ -15,10 +37,10 @@ For the per-release detail (dates, commits, fixes), see the
 - Optional-app install scripts + the app-auth model (Cloudflare Access)
 - Optional Matrix-SSO auth gateway (advanced, single sign-on)
 - Web admin panel (health, controls, backups, danger zone)
-- Backups & recovery — DB + rootfs snapshots, retention, restore
+- Backups & recovery: chat, each app's data, and the whole Debian system; retention, restore
 - Guided `setup.sh` wizard + zero-to-running setup guide
 - Interactive control panel (`pocket.sh`) + resumable, status-aware installs
-- Platform foundation — a central pinned-version manifest (`config/versions.env`), safe component updates with snapshot + verify-healthy + auto-rollback (`pocket update`), a read-only `doctor` preflight, and CI gates (shellcheck / py_compile / leak-scan / install --check) ([docs/UPDATING.md](UPDATING.md))
+- Platform foundation: a central pinned-version manifest (`config/versions.env`), safe component updates with snapshot + verify-healthy + auto-rollback (`scripts/ops/update.sh`), a read-only `doctor` preflight, and CI gates (shellcheck / py_compile / leak-scan / install --check) ([docs/UPDATING.md](UPDATING.md))
 - Reboot survival + self-heal watchdog as install steps (Termux:Boot + JobScheduler)
 - A scheduled backup daemon (optional; daily DB + monthly rootfs, auto-pruned)
 - Optional honeypot / scanner-detection surface (alert-only; admin Security console)
@@ -27,7 +49,7 @@ For the per-release detail (dates, commits, fixes), see the
 - Optional Matrix bootstrap (hub Space/rooms + announcements)
 - Optional cloud-LLM Matrix chat bots (OpenAI-compatible; Groq free tier)
 - Optional on-phone LLM bot (advanced / BYO llama.cpp + GGUF; optional web UI)
-- Optional sticker picker (Maunium widget + upload/Giphy backend + import bot)
+- Optional sticker picker (Maunium widget + import bot)
 - Optional operator admin bot (operator-only Matrix ops bot + panel widget)
 - Optional landing portal (apex service directory; cards generated from enabled apps)
 - Optional email + webmail (Maddy + R2-drain pipeline + SnappyMail + Matrix-SSO; advanced/BYO)
@@ -35,13 +57,9 @@ For the per-release detail (dates, commits, fixes), see the
 - Observability — metrics sampler + admin sparklines / 24h health strip / problems view + crash-loop alerts
 - Off-device encrypted backup (push age-ciphertext to any S3-compatible bucket)
 - Matrix user management in the panel (list/create/reset/suspend/deactivate)
-- Personal cloud — files & sync (Dufs + WebDAV / FileBrowser accounts / Syncthing P2P; [docs/FILES.md](FILES.md))
-- Productivity & security apps — Vaultwarden (password manager) / Radicale (CalDAV/CardDAV + QR connect-card) / Trilium (notes/wiki) / Wallabag (read-later) ([docs/VAULT.md](VAULT.md) · [docs/DAV.md](DAV.md) · [docs/NOTES.md](NOTES.md) · [docs/READLATER.md](READLATER.md))
-- Media apps — Navidrome (music/Subsonic) / Kavita (comics/ebooks) / Audiobookshelf (audiobooks/podcasts); Jellyfin docs-only ([docs/MEDIA.md](MEDIA.md))
-- Platform & networking — Forgejo (git forge) / AdGuard Home (DoH resolver) / BYO reverse-proxy / Tailscale (userspace mesh VPN) ([docs/FORGEJO.md](FORGEJO.md) · [docs/ADGUARD.md](ADGUARD.md) · [docs/PROXY_ROUTES.md](PROXY_ROUTES.md) · [docs/TAILSCALE.md](TAILSCALE.md))
+- Personal cloud: files & sync (Dufs + WebDAV / FileBrowser accounts / Syncthing P2P; [docs/FILES.md](FILES.md))
+- Productivity & security apps: Vaultwarden (password manager) / Radicale (CalDAV/CardDAV + QR connect-card) / Trilium (notes/wiki) / Wallabag (read-later) ([docs/VAULT.md](VAULT.md) · [docs/DAV.md](DAV.md) · [docs/NOTES.md](NOTES.md) · [docs/READLATER.md](READLATER.md))
+- Media apps: Navidrome (music/Subsonic) / Kavita (comics/ebooks) / Audiobookshelf (audiobooks/podcasts); Jellyfin docs-only ([docs/MEDIA.md](MEDIA.md))
+- Platform & networking: Forgejo (git forge) / AdGuard Home (DoH resolver) / BYO reverse-proxy / Tailscale (userspace mesh VPN) ([docs/FORGEJO.md](FORGEJO.md) · [docs/ADGUARD.md](ADGUARD.md) · [docs/PROXY_ROUTES.md](PROXY_ROUTES.md) · [docs/TAILSCALE.md](TAILSCALE.md))
 - In-panel app catalog (enable + install modules from the browser) + optional fail2ban-style rate-jail on the honeypot ([docs/ADMIN.md](ADMIN.md) · [docs/HONEYPOT.md](HONEYPOT.md))
-- **v1.0.0 — first stable release** — full pre-1.0 security + correctness audit, a universal post-start loopback backstop on every Go/Node/Rust listener, and a re-verification of every pinned artifact against upstream
-
-## Planned / under consideration
-
-- Photo gallery (the candidate's Go server hardcodes a `0.0.0.0` bind that can't be safely forced to loopback on this stack; see [docs/MEDIA.md](MEDIA.md))
+- Pocket Pages: static sites on your own subdomains, with rollback, forms and deploys by git push ([docs/SITES.md](SITES.md))
