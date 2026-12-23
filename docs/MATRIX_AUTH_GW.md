@@ -1,8 +1,9 @@
 # Matrix-SSO auth gateway (advanced)
 
 `matrix-auth-gw` is an **optional** service that lets your users sign into the
-apps with their **Matrix username + password** — a single sign-on tied to their
-homeserver account, so you never hand out a second set of credentials.
+apps with their **Matrix username + password**. As a gate in front of an app it replaces
+Cloudflare Access; an app that has its own login still asks for it, unless you connect the
+app through OIDC.
 
 It is an **advanced add-on**. The default app protection in pocket-homeserver is
 **Cloudflare Access at the edge plus each app's own login** (see
@@ -112,7 +113,7 @@ http://links.example.com:8443 {
 }
 ```
 
-Then validate + reload:
+Then restart the stack:
 
 ```bash
 bash scripts/start-stack.sh --restart   # brief ingress outage while cloudflared cycles
@@ -185,8 +186,7 @@ Each HS256 id_token is signed with **that client's own secret**, `aud=client_id`
 and the auth code is bound to its `client_id` (a client cannot redeem another's
 code). The `redirect_uri` presented at the token endpoint must exactly match the
 one bound at authorize time. Restart the gateway after editing the file
-(`bash scripts/steps/60-install-auth-gw.sh` re-supervises it, or restart it
-directly — see *Operations*).
+(`bash scripts/ops/restart.sh auth-gw`).
 
 Claims: `sub=@localpart:${MATRIX_SERVER_NAME}` (a stable key), `email` and
 `preferred_username` derived from a canonicalised localpart (`[a-z0-9._-]`; a
@@ -198,7 +198,7 @@ synthetic (`<localpart>@${DOMAIN}`) and never mailed.
 ### RS256 key rotation
 
 The RS256 realm signs with one key (`kid=authgw-rs256`) at
-`${DATA_DIR}/auth-gw/authgw-rsa.json`. To rotate it with zero downtime, mint a new
+`${DATA_DIR}/auth-gw/authgw-rsa.json`. To rotate it, mint a new
 key, keep the old public key published in the JWKS for an overlap window via
 `AUTHGW_OIDC_RS_OLD_KEYS=oldkid:/path/to/old-key.json` (set in `oidc-clients.env`),
 restart, then drop the old key after the window (longer than `AUTHGW_OIDC_TOKEN_TTL`
@@ -212,8 +212,8 @@ plus the clients' JWKS cache). The gateway publishes every key in
 proot-distro login debian -- python3 -c \
   'import urllib.request; print(urllib.request.urlopen("http://127.0.0.1:9095/authgw/health").read())'
 
-# restart (re-supervises; idempotent)
-bash scripts/steps/60-install-auth-gw.sh
+# restart (step 60 leaves a running gateway alone)
+bash scripts/ops/restart.sh auth-gw
 
 # logs
 tail "${DATA_DIR}/logs/auth-gw.log"
@@ -223,8 +223,9 @@ tail "${DATA_DIR}/logs/auth-gw.log"
 echo 1 > "${DATA_DIR}/auth-gw/authgw-session-epoch"
 ```
 
-Adding a user is nothing special: anyone with a Matrix account can sign in, and
-header-trusting apps auto-create the local account on first login.
+Adding a user is nothing special: anyone with a Matrix account can sign in at the gate. An
+app with its own login still asks for it: the installers don't set up any app to trust the
+`Remote-User` header.
 
 ## Security notes
 

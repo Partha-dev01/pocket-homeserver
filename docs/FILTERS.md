@@ -10,9 +10,9 @@ Caddy is the only thing that ever reaches them.
 | user-filter   | `ENABLE_USER_FILTER` | `USER_FILTER_PORT` (8449) | Hide chosen accounts from the member/user-directory search.   |
 | media-filter  | `ENABLE_MEDIA_FILTER`| `MEDIA_FILTER_PORT` (8450)| Fix missing `Content-Type` on media so mobile clients render. |
 
-Enable either (or both) in `.env`, then run the installer / `./pocket.sh`. The
-install step `scripts/steps/78-install-filters.sh` self-gates: it runs if either
-flag is `true` and supervises only the enabled filter(s).
+Enable either (or both) in `.env`, then run the commands under
+[Caddy routing](#caddy-routing-automatic). The install step
+`scripts/steps/78-install-filters.sh` starts only the enabled filter(s).
 
 Both proxies forward to the homeserver loopback listener, read from
 `MATRIX_LOOPBACK` (default `http://127.0.0.1:8448` — matches the core Caddyfile
@@ -101,20 +101,18 @@ goes straight to the homeserver. **Nothing is injected when a filter is off**, s
 a disabled filter is never routed to a dead loopback port — the default chat
 vhost is unchanged.
 
-You don't edit the Caddyfile by hand. Just set the flag in `.env` and re-run the
-installer (`./pocket.sh` → Install, or `bash scripts/install.sh --force`), which
-re-renders the config and restarts the stack. To apply a change to an
-already-installed stack directly:
+You don't edit the Caddyfile by hand. Set the flag in `.env`, then run these four
+commands in this order. **The installer alone is not enough:** it does not restart Caddy,
+so a "hidden" account would stay searchable.
 
 ```sh
-scripts/render-config.sh        # re-injects (or removes) the routes from .env
-scripts/steps/30-install-caddy.sh     # gives the new configuration to Caddy
-scripts/start-stack.sh --restart
+bash scripts/render-config.sh              # adds (or removes) the routes
+bash scripts/steps/30-install-caddy.sh     # gives Caddy the new configuration
+bash scripts/steps/78-install-filters.sh   # installs the filters that are on
+bash scripts/start-stack.sh --restart
 ```
 
-The rendered Caddyfile is validated fail-closed before it is served. Changing
-`USER_FILTER_PORT` / `MEDIA_FILTER_PORT` is picked up automatically on the next
-render — the injected `reverse_proxy` targets follow the configured ports.
+Do the same after changing `USER_FILTER_PORT` or `MEDIA_FILTER_PORT`.
 
 ---
 
@@ -125,7 +123,7 @@ render — the injected `reverse_proxy` targets follow the configured ports.
 - They are supervised exactly like the rest of the stack (respawn on crash,
   identity-checked pidfile) and re-supervised on every `start-stack.sh` run, so
   they survive a reboot with the rest of the stack.
-- Disable by setting the flag back to `false` and running the three commands above:
+- Disable by setting the flag back to `false` and running the four commands above:
   that traffic goes straight to the homeserver again, and the filter stops. While
   Caddy still has the route, `start-stack.sh` keeps the filter on and warns, because
   search or media would fail without it.

@@ -33,13 +33,13 @@ It is **off by default**. Enable it with `ENABLE_HONEYPOT=true` in `.env`.
    ENABLE_HONEYPOT=true
    ```
 
-2. (Re-)run the installer. The honeypot step self-gates on the flag:
+2. Run the step. (The installer skips it if it already ran once with the flag off.)
 
    ```sh
-   ./pocket.sh        # menu → Install   (or: bash scripts/install.sh --force)
+   bash scripts/steps/77-install-honeypot.sh
    ```
 
-   The step `scripts/steps/77-install-honeypot.sh`:
+   It:
    - seeds `${DATA_DIR}/secrets/honeypot.mode` = `alert` (`0600`) if absent,
    - seeds a `${DATA_DIR}/secrets/honeypot-safelist.txt` template (`0600`),
    - touches the ledger `${POCKET_LOG_DIR}/honeypot.log` (`0600`),
@@ -248,17 +248,13 @@ logic in the same watcher, reading the same Caddy log.
 RATE_JAIL_MODE=off       # off | alert | enforce   (default off)
 ```
 
-- **`off`** (default) — a strict no-op. The detector returns immediately; the
-  watcher's behaviour is byte-identical to a build without it.
+- **`off`** (default) — the detector does nothing.
 - **`alert`** — when an IP trips the threshold, append a `rate-jail` line to the
   ledger and (if Matrix alerts are configured) post a dedicated *"auth-failure
   burst"* alert. **Never blocks.**
-- **`enforce`** — same as `alert`, **and** apply a Cloudflare **managed-challenge**
-  via the *same* triple-gated `cf_block` path the scanner rules use. Because it
-  reuses that path, `enforce` **safely degrades to alert-only** unless you have also
-  opted into blocking (the `honeypot-allow-blocking` marker + a correctly-scoped
-  token + `cf-honeypot.env`). So `enforce` alone never starts challenging — the
-  blocking opt-in is still required.
+- **`enforce`** — same as `alert`, **and** add a Cloudflare **managed challenge** for that
+  IP. It only does this if you have also opted into blocking: the `honeypot-allow-blocking`
+  marker, `cf-honeypot.env`, and a token that passes the check. Otherwise it only alerts.
 
 ### What trips it (low false-positive by design)
 
@@ -285,9 +281,9 @@ Set the mode in `.env` (the `setup.sh` wizard offers `alert` when you enable the
 jailer) and restart the watcher. `rate-jail` hits show up in the **Security** console
 and the ledger like any other hit (`hit_rule: "rate-jail"`, `mode: "rate:<mode>"`).
 
-> **Log-coverage caveat.** The watcher tails the **core Caddy access log**, so the
-> rate-jail only sees auth failures for services fronted by that Caddy edge. Failed
-> logins on a backend that does its own logging elsewhere are not visible to it.
+> **What it sees.** By default only `chat.${DOMAIN}` writes the access log the watcher
+> reads. Failed logins on your other hostnames are not seen unless you add the same `log`
+> block to their vhosts.
 
 ## Disabling the honeypot
 

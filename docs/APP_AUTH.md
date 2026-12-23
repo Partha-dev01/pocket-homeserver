@@ -88,7 +88,7 @@ and service tokens for automation.
 > optional Matrix-SSO gateway (below) has **no service-token path**, so it cannot
 > front WebDAV at all. See [FILES.md](FILES.md) for the Dufs WebDAV recipe.
 >
-> The same applies to several v0.7 apps whose clients are **not** browsers:
+> The same applies to several apps whose clients are **not** browsers:
 > **Vaultwarden** (Bitwarden extension/desktop/mobile/CLI — see [VAULT.md](VAULT.md)),
 > **Radicale** (CalDAV/CardDAV clients like DAVx5/Thunderbird/iOS — see
 > [DAV.md](DAV.md)), **Wallabag's** REST API / mobile app / extension (see
@@ -96,7 +96,7 @@ and service tokens for automation.
 > [NOTES.md](NOTES.md)). Each needs a **service-token exemption** on its hostname,
 > never the interactive login policy.
 >
-> The **v0.8 media apps** are a milder variant: their *browser UI* sits behind a normal
+> The **media apps** are a milder variant: their *browser UI* sits behind a normal
 > Access login, but specific **API paths** used by non-browser clients must be exempted
 > (a per-path Access **bypass** is usually easier than a service token, since many
 > mobile Subsonic/OPDS apps can't send the `CF-Access-*` headers). Each vhost already
@@ -105,7 +105,7 @@ and service tokens for automation.
 > `/api/*` `/public/*` `/feed/*` `/status` `/healthcheck` `/ping` `/hls/*`. See
 > [MEDIA.md](MEDIA.md).
 >
-> The **v0.9 platform modules** follow the same rule: **Forgejo** needs a service-token
+> The **platform modules** follow the same rule: **Forgejo** needs a service-token
 > exemption for git-over-HTTPS / `/api/v1` / LFS (see [FORGEJO.md](FORGEJO.md)), and
 > **AdGuard Home** needs a `/dns-query` path bypass or DoH silently breaks (see
 > [ADGUARD.md](ADGUARD.md)). The **BYO reverse-proxy** inherits whatever its backend
@@ -129,11 +129,11 @@ top. See [TAILSCALE.md](TAILSCALE.md).
 
 ## Advanced (optional): the Matrix-SSO gateway
 
-If you would rather your Matrix users sign in **once** and reach every app without
-a separate per-app account, you can run the optional Matrix-SSO gateway. It is a
+If you would rather put one Matrix sign-in in front of the apps than Cloudflare Access,
+you can run the optional Matrix-SSO gateway. It is a
 small loopback service that turns a Matrix login into a session cookie scoped to
-your parent domain (and can act as an OIDC identity provider for apps that speak
-OIDC). It is **not installed by default**. The full runbook is
+your parent domain. An app that has its own login still asks for it, unless you connect
+that app to the gateway through OIDC (step 3). It is **not installed by default**. The full runbook is
 [MATRIX_AUTH_GW.md](MATRIX_AUTH_GW.md); the short version:
 
 1. **Enable + install it**: set `ENABLE_AUTH_GATEWAY=true` in `.env` (optionally

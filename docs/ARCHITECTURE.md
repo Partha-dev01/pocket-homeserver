@@ -11,11 +11,10 @@ single Android phone, with **no public IP and no inbound ports**. A Cloudflare
 Tunnel, opened *outbound* from the phone, is the only ingress: Cloudflare's edge
 terminates TLS and forwards each request through the tunnel to a reverse proxy
 (Caddy) that listens **only on loopback**. Everything else — the Matrix server,
-the apps, the admin panel — also binds to loopback and is reachable only through
-Caddy.
+the apps, the admin panel — also binds to loopback and is reached through Caddy.
+Syncthing is the exception: when enabled, its sync port listens on the local network.
 
-Because the phone never accepts an inbound connection, the design works behind
-CGNAT, on mobile data, or on any network, with nothing exposed to scan.
+Because the phone dials out, the design works behind CGNAT and on mobile data.
 
 ## The layers (bottom-up)
 
@@ -69,7 +68,7 @@ bound to loopback (default `127.0.0.1:8448`). Federation is **off by default**
 
 ### 6. Optional app suite
 
-Each app is independent, binds loopback, sits behind the auth gate, and is
+Each app is independent, binds loopback, and is
 toggled with an `ENABLE_*` flag in `.env`. The suite spans several tiers — the
 core web apps (bookmarks, file sharing, an RSS reader, notes, tasks, a metasearch
 engine, a developer toolbox, a status page) plus files & sync, productivity &
@@ -113,7 +112,7 @@ password, registration token, Cloudflare Tunnel token, the auth-gateway RS256
 OIDC key, and the optional admin-bot token (see
 [RESTORE_AND_ROTATION.md](RESTORE_AND_ROTATION.md)). An optional scheduled backup daemon
 ([`scripts/ops/backup-daemon.sh`](../scripts/ops/backup-daemon.sh), gated on
-`ENABLE_BACKUP_DAEMON`) can run these automatically — the DB weekly and the full
+`ENABLE_BACKUP_DAEMON`) can run these automatically — the DB daily and the full
 rootfs monthly (UTC) — supervised like any other service.
 
 ## Request flow
@@ -122,23 +121,23 @@ rootfs monthly (UTC) — supervised like any other service.
    Matrix / web client (anywhere)
             │  HTTPS
             ▼
-   Cloudflare edge        (TLS termination, WAF, anycast)
+   Cloudflare edge        (TLS termination, Access)
             │  tunnel — phone-initiated, outbound only
             ▼
    cloudflared            (inside the Debian userland)
             │  local HTTP
             ▼
-   Caddy  ${CADDY_BIND}:${CADDY_PORT}      (reverse proxy + auth gate)
+   Caddy  ${CADDY_BIND}:${CADDY_PORT}      (reverse proxy)
             ├── /_matrix/*              → Matrix homeserver (127.0.0.1:8448)
             ├── /.well-known/matrix/*   → inline JSON delegation
             ├── chat.${DOMAIN}          → Element Web (static bundle)
-            ├── links./rss./notes. …    → an app, behind the SSO/forward-auth gate
+            ├── links./rss./notes. …    → an app (its own login, if it has one)
             └── admin.${DOMAIN}         → admin panel (authenticated)
 ```
 
-The auth gate is enforced at Caddy: requests to a private app are bounced to the
-SSO flow unless they carry a valid session, and client-supplied auth headers are
-stripped before the gate so they cannot be forged.
+By default Cloudflare Access is the gate in front of an app, plus the app's own login if
+it has one. The optional SSO gate at Caddy is off until you edit an app's vhost; see
+[MATRIX_AUTH_GW.md](MATRIX_AUTH_GW.md).
 
 ## Component inventory
 
@@ -160,7 +159,7 @@ stripped before the gate so they cannot be forged.
 | Status page | optional app | loopback | `status.${DOMAIN}` |
 | Honeypot watcher | optional scanner-detection (tails the Caddy log; alert-only) | native, no listener | — |
 | Privacy/media filters | optional proxies in front of Matrix (search privacy; media content-type) | `127.0.0.1:8449` / `:8450` | — |
-| Matrix bootstrap | optional one-shot seeding (admin + Space/rooms + announcements + invite tokens); Termux-native, loopback CS/admin API | native, no listener | — |
+| Matrix bootstrap | optional one-shot seeding (first account, Space/rooms, announcements); Termux-native, over loopback | native, no listener | — |
 | Cloud chat bots | optional Matrix `/sync` bots answering @-mentions via an OpenAI-compatible API; loopback to Matrix + one outbound LLM call | native, no listener | — |
 | On-phone LLM bot (exobot) | optional on-device bot; subprocess-manages a BYO `llama-server`; loopback to Matrix | native + `127.0.0.1:8081` (llama) | — |
 | exobot web UI (optional) | optional Gradio UI in the userland + a native lazy-start waker | `127.0.0.1:9114` / `:9116` | `ai.${DOMAIN}` |
@@ -176,8 +175,7 @@ stripped before the gate so they cannot be forged.
 | Backup scripts | on-demand DB + userland snapshots | — | — |
 
 Exact ports for the apps are assigned by the install scripts; the rule is simply
-that **nothing binds anything but loopback** — a `0.0.0.0` listener from any of
-these services is a regression, not a feature.
+that they bind loopback only. Syncthing's sync and discovery ports are the exception.
 
 ## Storage layout
 
@@ -188,25 +186,25 @@ do everything the database needs:
    helper scripts, SSH keys.
 2. **Userland + database** — the Debian userland (`${ROOTFS_DIR}`) on internal
    ext4. The Matrix database lives here because RocksDB needs POSIX file locks
-   and `fsync`, which removable exFAT storage does not provide.
+   and `fsync`, which removable exFAT storage does not provide. Files uploaded in chat
+   are stored in the same folder. App databases are next to it, in `$HOME/.pocket`.
 3. **Large volume** (`${DATA_DIR}`, typically an SD card) — bulk and mostly cold:
-   uploaded media blobs, backups, pinned binaries, logs, and state markers. It is
+   media libraries, shared files, backups, pinned binaries, logs, and state markers. It is
    bound into the userland at runtime.
 
 If your phone has ample internal storage you can collapse tiers 2 and 3; the
-split exists to keep a small, fast database on POSIX storage while large media
-and backups live on a big, cheap volume.
+split exists to keep databases on POSIX storage while media libraries and backups live
+on a big, cheap volume.
 
 ## Why a phone
 
-A retired phone is a low-power, battery-backed, always-on ARM64 computer with
-storage and (optionally) a SIM for connectivity. Paired with a Cloudflare Tunnel
-for ingress, it serves real HTTPS traffic from anywhere without a static IP — a
-cheap, resilient, and genuinely practical way to self-host.
+A retired phone is a low-power, battery-backed ARM64 computer with storage and
+(optionally) a SIM for connectivity. Paired with a Cloudflare Tunnel for ingress, it
+serves HTTPS traffic without a static IP.
 
 ## Disaster recovery (summary)
 
-The system is built to degrade gracefully:
+What brings the stack back in each case:
 
 - **Service crashed** → its supervisor respawns it within seconds.
 - **Service killed by the low-memory killer** → the JobScheduler watchdog revives
@@ -215,8 +213,9 @@ The system is built to degrade gracefully:
   after the first unlock.
 - **Database corrupted** → restore from the latest snapshot.
 - **Userland gone** → restore the userland snapshot.
-- **Phone lost** → restore onto a new phone from the large volume (if it
-  survives) or an off-device backup, and re-issue the Cloudflare Tunnel.
+- **Phone lost** → restore onto a new phone from copies you keep elsewhere: the backups,
+  `${DATA_DIR}/secrets` and your `.env` ([BACKUPS.md](BACKUPS.md#on-a-new-phone)). The SD
+  card holds the apps' data only if you have backed it up there.
 
 Keeping the backup-encryption key **off the device** is what makes the last case
 recoverable — see [SECURITY.md](SECURITY.md).

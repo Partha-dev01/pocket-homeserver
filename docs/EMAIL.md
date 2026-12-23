@@ -100,8 +100,7 @@ The Worker stores each message's original recipient in R2 metadata
 
 1. lists `pending/`, dedupes by content sha against its SQLite ledger,
 2. routes each message to `<recipient-localpart>@${MAIL_DOMAIN}` IF that localpart
-   is a provisioned Maddy mailbox (it reads the live `maddy imap-acct list` each
-   pass, unioned with an optional pre-seed file), else to the catch-all `inbox@`,
+   is a mailbox in Maddy, else to the catch-all `inbox@`,
 3. funnels role addresses (`postmaster@`, `abuse@`, `dmarc@`, `hostmaster@`,
    `webmaster@`, `security@`, `root@`) to the admin mailbox when it exists,
 4. injects over the loopback inject endpoint (SMTP AUTH), then moves the R2 object
@@ -114,9 +113,11 @@ message is lost, and only one that was being delivered at that moment can arrive
 
 1. Provision the prerequisites above and fill the two `0600` secrets files.
 2. Set `ENABLE_EMAIL=true` (and the mail vars) in `.env`.
-3. Re-run the installer (it self-gates on the flag):
+3. Run the two steps (the installer skips them if they ran once with the flag off):
    ```sh
-   ./pocket.sh        # menu → Install   (or: bash scripts/install.sh --force)
+   bash scripts/steps/85-install-email.sh
+   bash scripts/steps/86-install-webmail.sh
+   bash scripts/ops/restart.sh caddy
    ```
 4. Deploy the Email Worker + wire the Email Routing catch-all (Worker README).
 5. Verify: send a test mail to any address at your mail domain; it should appear in

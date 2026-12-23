@@ -53,13 +53,14 @@ internal service.
 
 ## Removing a route (auto-swept — load-bearing)
 
-To remove a route, **delete its entry from `PROXY_ROUTES` and re-run**. The generator
+To remove a route, **delete its entry from `PROXY_ROUTES` and run
+`bash scripts/apps/proxy-routes.sh`** (the installer skips this step once it is done).
+The generator
 rewrites the live routes and then runs an **authoritative stale-route sweep**: any
 `byo-*.caddy` file in the userland that is **not** in the current `PROXY_ROUTES` is
 removed automatically (the sweep touches only the `byo-*` namespace — never another
-app's vhost), so a dropped route stops being published with no hand-deletion. If the
-stack is already up, reload the edge with `bash scripts/start-stack.sh --restart` for
-the change to go live. Setting `PROXY_ROUTES` empty and re-running sweeps **all** BYO
+app's vhost). The old route stays published until you restart Caddy:
+`bash scripts/ops/restart.sh caddy`. Setting `PROXY_ROUTES` empty and re-running sweeps **all** BYO
 routes away.
 
 ## Storage tier
@@ -100,11 +101,14 @@ dashboard. The tunnel's ~100 MB single-request body cap applies to whatever you 
 
 ## Upgrades / re-pin recipe
 
-Nothing to pin or upgrade. To change routes: edit `PROXY_ROUTES` in `.env`, then
-re-run `scripts/install.sh` (or `bash scripts/apps/proxy-routes.sh` directly). The
-generator rewrites the `byo-*.caddy` files from the current list, **auto-sweeps any
-dropped routes**, and re-validates fail-closed. If the stack is already up, reload
-the edge with `bash scripts/start-stack.sh --restart`.
+Nothing to pin or upgrade. To change routes, edit `PROXY_ROUTES` in `.env`, then run:
+
+```sh
+bash scripts/apps/proxy-routes.sh      # rewrites the files, removes dropped routes, checks the config
+bash scripts/ops/restart.sh caddy      # makes the change live
+```
+
+Re-running the installer does not do this: it skips the step once it is done.
 
 ## Enabling
 

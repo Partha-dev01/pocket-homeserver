@@ -4,6 +4,7 @@ Wallabag is a self-hosted "read it later" service (like Pocket/Instapaper): save
 web article, Wallabag fetches a clean, readable copy you can read later, tag, and
 search. It is **optional and OFF by default** — enable it with `ENABLE_WALLABAG=true`.
 
+
 ## How it installs
 
 Wallabag is a PHP/Symfony app (pure PHP — architecture-independent), so it reuses
@@ -59,17 +60,17 @@ Symfony apps are upgrade-fragile. `scripts/apps/wallabag.sh` handles this:
 2. It always **clears + warms the Symfony prod cache** (`cache:clear --env=prod`)
    after a code swap — a stale prod cache is the classic Wallabag 500/white screen.
 
-Bump `WALLABAG_VERSION` + `WALLABAG_SHA256` together and re-run
-`scripts/install.sh --force`. Treat every bump as a deliberate, tested operation.
+To upgrade, run `scripts/ops/update.sh wallabag --to <version> --sha256 <hash> --confirm`
+([UPDATING.md](UPDATING.md)).
 
 ## Resource & Risk
 
 | Dimension | Assessment |
 |---|---|
 | **RAM (idle)** | Low — `pm = ondemand` means no resident php-fpm children when idle. |
-| **RAM (peak)** | ⚠️ Medium–high: each request boots the full Symfony kernel (~80–150 MB/worker). `memory_limit = 384M`, `pm.max_children = 3`. Large OPML/Pocket **imports and exports** are documented OOM offenders — they are the realistic peak. |
+| **RAM (peak, estimate)** | ⚠️ Medium–high: each request boots the full Symfony kernel (~80–150 MB/worker). `memory_limit = 384M`, `pm.max_children = 3`. Large OPML/Pocket **imports and exports** are documented OOM offenders — they are the realistic peak. |
 | **CPU / LMK / thermal** | The `cache:clear` warmup and a big import are the CPU-bound moments; steady-state browsing is light. |
-| **Storage** | ~250–400 MB extracted Symfony tree + warmed prod cache, all on ext4. Articles (HTML + small images) are stored in the DB/fs — modest. |
+| **Storage (estimate)** | ~250–400 MB extracted Symfony tree + warmed prod cache, all on ext4. Articles (HTML + small images) are stored in the DB/fs — modest. |
 | **Checksum** | Upstream ships only MD5; the repo pins its **own sha256** fail-closed. |
 | **Upgrade fragility** | ⚠️ The strongest caveat: mandatory `db:migrate` + `cache:clear` each bump, with a **backup-before-migrate**; SQLite migrations are fragile. |
 | **Auth boundary** | Browser UI = the login gate is fine; the **REST API / mobile app / extension need a service-token exemption**. |
@@ -83,7 +84,8 @@ Bump `WALLABAG_VERSION` + `WALLABAG_SHA256` together and re-run
 ENABLE_WALLABAG=true
 ```
 
-Then `./pocket.sh` → Install, add the `read.${DOMAIN}` public hostname (and an
+Then `./pocket.sh` → Install, restart Caddy if the stack was
+already running (`bash scripts/ops/restart.sh caddy`), add the `read.${DOMAIN}` public hostname (and an
 Access policy) in the Cloudflare dashboard, and log in as `ADMIN_USER`. To disable:
 set `ENABLE_WALLABAG=false`, then run
 `scripts/start-stack.sh --restart` ([details](APPS.md#enabling-disabling-and-upgrading)).
@@ -92,5 +94,6 @@ set `ENABLE_WALLABAG=false`, then run
 
 - [APP_AUTH.md](APP_AUTH.md) — browser-gate vs the OAuth-API service-token exemption.
 - [SECURITY.md](SECURITY.md) — the loopback-only edge model + the ~100 MB body cap.
-- [BACKUPS.md](BACKUPS.md) — the SQLite DB is backed up before every migrate.
+- [BACKUPS.md](BACKUPS.md) — how to save the database; the install script only copies it
+  before a migration.
 - [APPS.md](APPS.md) — the FreshRSS php-fpm sibling pattern.

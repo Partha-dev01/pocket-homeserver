@@ -13,10 +13,10 @@ public IP.
 
 | Threat | Likelihood | Impact | Primary mitigation |
 |---|---|---|---|
-| Opportunistic scanner / botnet | High | Low | No inbound ports; Cloudflare WAF; registration is token-gated |
+| Opportunistic scanner / botnet | High | Low | No inbound ports; registration is closed or needs a token |
 | Automated scraper / enumeration | Medium | Low | No federation = no cross-server enumeration; closed room directory |
-| Compromised member device | Medium | Medium | Per-user rate limits; admin kick / token revoke |
-| Malicious invited member | Low–Med | Medium | Rate limits, moderation, small trust set |
+| Compromised member device | Medium | Medium | Admin kick / token revoke |
+| Malicious invited member | Low–Med | Medium | Moderation, small trust set |
 | Tunnel token leak | Low | High | Token kept secret + chmod 600; rotate on suspicion; Cloudflare 2FA |
 | Server software RCE / 0-day | Very Low | High | Memory-safe server; update cadence; least-privilege userland (no root) |
 | Carrier / network MITM | Low | High | Tunnel is mutually authenticated by design; TLS at the edge |
@@ -31,7 +31,7 @@ to no other Matrix server).
 ```
  untrusted internet
         │
-   Cloudflare edge        ← WAF, rate limiting, bot protection, Access (identity gate, default)
+   Cloudflare edge        ← TLS ends here; Access (identity gate), if you set it up
         │  mutually-authenticated tunnel
    cloudflared / Caddy    ← plain-HTTP loopback origin (tunnel terminates TLS); security headers
         │
@@ -52,9 +52,10 @@ panel**.
 - Proxy ("orange-cloud") the hostname; the phone's IP is never published.
 - **Tunnel only** — no DNS A record to the origin. The single path in is the
   outbound tunnel the phone opened.
-- Strict TLS end-to-end; HSTS with a long max-age.
-- WAF managed rules; a rate-limit rule on the login endpoint to blunt brute
-  force; bot-fight / browser-integrity checks on non-client paths.
+- Cloudflare terminates TLS, so it can read the traffic. The hop to the phone goes
+  through the encrypted tunnel. Caddy sends HSTS with a long max-age.
+- You can add WAF managed rules, a rate-limit rule on the login endpoint and bot checks
+  in the Cloudflare dashboard. The installer sets up none of them.
 - **Request-body cap (~100 MB on the free plan).** Proxied requests through the
   tunnel cap the body at roughly 100 MB, so a single-request upload larger than
   that fails at the edge (downloads are unaffected). This shapes the file apps —
@@ -66,33 +67,37 @@ panel**.
 - `allow_registration = false` until you open it with
   `scripts/ops/rotate-registration-token.sh`. Then anyone who has the token can
   create an account, until you run `scripts/ops/close-registration.sh`.
-- Closed room directory (no anonymous enumeration).
-- Server-side rate limits on login, registration, upload, and messages.
-- Sensible upload size caps.
+- Strangers can't list rooms or look up people: Caddy refuses the room list without a
+  sign-in, and the server asks for one before it shows a profile.
+- An upload size cap of 50 MB. The shipped config sets no rate limits of its own.
 
 ### Reverse proxy (Caddy)
-- Binds loopback only; origin TLS is internal/self-signed (fine on loopback,
-  since real TLS is terminated at the edge).
+- Binds loopback only and serves plain HTTP there; TLS ends at the Cloudflare edge.
 - Security headers: HSTS, `X-Content-Type-Options: nosniff`, `X-Frame-Options`,
   a strict `Referrer-Policy`, and the `Server` header removed.
-- The **forward-auth gate** is the boundary for every private app. A subtle but
-  critical detail: **client-supplied auth headers must be stripped before the
+- By default no app is gated here: the `forward_auth` block in each vhost is commented
+  out, and Cloudflare Access plus the app's own login protect it. If you turn on the
+  **forward-auth gate**, one detail is critical: **client-supplied auth headers must be stripped before the
   gate**, and upstream header rewrites must happen *after* it — otherwise a
   client could forge identity headers, or a header strip could break authed
   requests. Always verify a gate change with both an authenticated and an
   unauthenticated probe.
 
 ### Host / Termux
-- Every listener binds `127.0.0.1`. `netstat -tln` (or `ss -ltn`) should show no
-  `0.0.0.0` line from any service; if it does, a config change regressed the
-  hardening. This is enforced two ways for each bundled service: a config/env
-  loopback assert *before* start, **and** a post-start `ss` wildcard backstop that
-  refuses to leave a non-loopback listener running (it unsupervises + aborts).
-  The backstop matters most for Go servers, which issue a raw `bind()` syscall and
+- Every listener binds `127.0.0.1`, except **Syncthing**: when enabled, its sync port
+  (22000) and discovery port (21027) listen on all interfaces. `ss -ltn` should show no
+  other `0.0.0.0` line from this stack. Most apps are also checked after they start: if
+  one listens on all interfaces, the installer stops it and aborts. Linkding, Memos,
+  SearXNG, Radicale and FileBrowser are set to loopback but don't get that second check.
+  It matters most for Go servers, which issue a raw `bind()` syscall and
   can ignore an `LD_PRELOAD` shim — it is the reason Photoview was dropped rather
   than shipped with a wildcard bind (see `docs/MEDIA.md`). Shared implementation:
   `assert_loopback_listener` in `scripts/lib/common.sh`.
-- SSH (if enabled) is key-only, no password, no root login, loopback-bound.
+- PHP apps (FreshRSS, Wallabag, webmail) use no port at all, but a socket that only the
+  Termux user can open. Any app on the phone can reach a loopback port, and PHP's
+  interface has no login.
+- pocket-homeserver does not set up SSH. If you run `sshd` in Termux, check which
+  addresses it listens on, and use keys instead of a password.
 - `cloudflared` is outbound-only by design.
 
 ### Server-side request forgery (SSRF)
@@ -109,17 +114,20 @@ reach is **loopback** — where the sensitive services live. Mitigations:
   small trusted-member set.
 
 ### Secrets and supply chain
-- Secrets live in mode-`600` files, are kept out of git, and are never passed on
-  the command line or written to logs.
+- Secrets live in mode-`600` files and are kept out of git. An SD card with exFAT
+  ignores file modes, so protect the card itself. Most secrets are kept off the command
+  line; the FreshRSS installer passes the admin password there for a moment, because
+  FreshRSS offers no other way.
 - Because the repository is public, a [`tools/leak-scan.sh`](../tools/leak-scan.sh)
   guard scans every change for secrets, keys, public IPs, and deployment-specific
   strings before it is pushed.
 - Backups can be encrypted at rest (e.g. with [`age`](https://github.com/FiloSottile/age)).
   **Store the decryption key off the device** — a backup you cannot decrypt is
   not a backup.
-- Downloaded binaries are verified fail-closed — pinned versions + `sha256`
-  checks (the [`verify_sha256` / `fetch_verified`](../scripts/lib/common.sh)
-  helpers) — so a compromised mirror cannot inject a payload.
+- Most downloaded binaries have a pinned version and a `sha256` check, and a mismatch
+  aborts the install (the [`verify_sha256` / `fetch_verified`](../scripts/lib/common.sh)
+  helpers). Caddy comes from a signed apt repository. Apps built from source and the
+  sticker picker are fetched with git and have no such check.
 
 ### Physical
 - Strong screen lock; device encryption on (default on modern Android).

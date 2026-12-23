@@ -12,9 +12,8 @@ default** — enable it with `ENABLE_VAULTWARDEN=true`.
 ## How it installs (supply chain — load-bearing)
 
 Vaultwarden publishes **no standalone binary** — its GitHub releases carry only
-Docker images. Building from source is **not viable on a phone** (a cargo release
-build peaks at ~4–7 GB RAM and would trip the Android Low-Memory-Killer + thermal
-throttle). So `scripts/apps/vaultwarden.sh` does what the upstream wiki documents,
+Docker images. Building from source is **not viable on a phone** (it needs several GB of
+RAM). So `scripts/apps/vaultwarden.sh` does what the upstream wiki documents,
 but **without a Docker daemon**:
 
 1. It fetches the **official** `vaultwarden/server:<ver>-alpine` image **arm64
@@ -25,13 +24,13 @@ but **without a Docker daemon**:
    manifest** (fail-closed), assembles the root filesystem, and extracts the
    `musl`-static `/vaultwarden` binary + the `/web-vault` static assets.
 3. It then verifies the **extracted binary** against a sha256 the maintainer
-   derived himself (`VAULTWARDEN_BIN_SHA256`) and checks the **web-vault version**
+   derived (`VAULTWARDEN_BIN_SHA256`) and checks the **web-vault version**
    (`VAULTWARDEN_WEBVAULT_VERSION`) — the web vault is version-locked to the server.
 
 **What this means for trust:** integrity is rooted at the **official image digest**
 plus a **self-derived binary hash** — *not* at an upstream-signed binary checksum
 like the other apps (dufs, caddy, cloudflared). That is materially weaker, and it
-is disclosed honestly here and in the script header. Every upgrade requires
+is stated here and in the script header. Every upgrade requires
 re-pulling the new image, re-extracting, and **re-deriving both the binary sha256
 and the matched web-vault version** (see *Upgrades*).
 
@@ -70,9 +69,17 @@ The install ships hardened, fail-closed:
 ### First account
 
 Because `SIGNUPS_ALLOWED=false`, registration is closed. To create your first
-account, either temporarily set `SIGNUPS_ALLOWED=true`, register, then set it back;
-or configure SMTP (operator-supplied) and invite yourself. Keep it `false` in
-normal operation.
+account, open it for a moment. The setting is in a file inside the userland, not in the
+`.env` of pocket-homeserver:
+
+```sh
+proot-distro login debian -- sed -i 's/^SIGNUPS_ALLOWED=false/SIGNUPS_ALLOWED=true/' /opt/vaultwarden/.env
+bash scripts/ops/restart.sh vaultwarden
+```
+
+Create your account at once, then close signup again: run `bash scripts/apps/vaultwarden.sh`,
+which writes the file anew with `false`, and restart it with the second command. Do this
+before you share the address, and check that signup is refused.
 
 ## Storage (everything on ext4 — load-bearing)
 
@@ -101,16 +108,17 @@ rootfs rebuild.
    `config/versions.env` (`VAULTWARDEN_TAG`, `VAULTWARDEN_MANIFEST_ARM64`,
    `VAULTWARDEN_BIN_SHA256`, `VAULTWARDEN_WEBVAULT_VERSION`) — a stale web-vault
    yields a blank/broken UI.
-3. Re-run `scripts/install.sh --force` (or just `scripts/apps/vaultwarden.sh`).
+3. Run `bash scripts/apps/vaultwarden.sh`, then `bash scripts/ops/restart.sh vaultwarden`.
+   `update.sh` can't do this one, because four pins change at once.
 
 ## Resource & Risk
 
 | Dimension | Assessment |
 |---|---|
-| **RAM (idle)** | ~50–90 MB (one Rust process + SQLite) — among the lightest apps in the stack. |
-| **RAM (peak)** | ~150–250 MB during sync/import or many concurrent clients. Comfortable on a mid-range phone. |
-| **CPU / LMK / thermal** | Negligible at runtime (event-driven daemon). The heavy cost is the **source build, which we deliberately avoid** — the extract path has zero on-device build cost. |
-| **Storage** | ~30–40 MB installed (binary + web-vault on ext4). DB grows slowly; attachments are small. |
+| **RAM (idle, estimate)** | ~50–90 MB (one Rust process + SQLite). |
+| **RAM (peak, estimate)** | ~150–250 MB during sync/import or many concurrent clients. |
+| **CPU / LMK / thermal** | Low at runtime. The heavy cost is the **source build, which we deliberately avoid** — the extract path has zero on-device build cost. |
+| **Storage (estimate)** | ~30–40 MB installed (binary + web-vault on ext4). DB grows slowly; attachments are small. |
 | **Supply chain** | ⚠️ The genuine trade-off: **no upstream binary checksum**. Trust is rooted at the official image digest + a self-derived binary hash. Re-derive on every bump. |
 | **Upgrade fragility** | Medium: re-extract + re-hash binary AND version-matched web-vault each bump; one-way auto-migrations → back up first. |
 | **Auth boundary** | ⚠️ Native clients need a **CF Access service-token exemption** — never the interactive gate. |
@@ -123,7 +131,8 @@ rootfs rebuild.
 ENABLE_VAULTWARDEN=true
 ```
 
-Then `./pocket.sh` → Install (or `scripts/install.sh`), and in the Cloudflare
+Then `./pocket.sh` → Install (or `scripts/install.sh`), restart Caddy if the stack was
+already running (`bash scripts/ops/restart.sh caddy`), and in the Cloudflare
 dashboard add the public hostname **and** the service-token exemption for
 `vault.${DOMAIN}`. To disable: set `ENABLE_VAULTWARDEN=false`, then run
 `scripts/start-stack.sh --restart` ([details](APPS.md#enabling-disabling-and-upgrading)).
@@ -132,5 +141,5 @@ dashboard add the public hostname **and** the service-token exemption for
 
 - [APP_AUTH.md](APP_AUTH.md) — the service-token vs login-gate distinction.
 - [SECURITY.md](SECURITY.md) — the loopback-only edge model + the body-size cap.
-- [BACKUPS.md](BACKUPS.md) — DB backups (do one before every upgrade).
-- [UPDATING.md](UPDATING.md) — version pins + `scripts/ops/update.sh`.
+- [BACKUPS.md](BACKUPS.md) — how to save the vault (do it before every upgrade).
+- [UPDATING.md](UPDATING.md) — version pins and how to change them.

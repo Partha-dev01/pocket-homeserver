@@ -7,6 +7,7 @@ ad/tracker-filtered by AdGuard Home running on the phone. It also serves a web a
 UI for managing blocklists, viewing the query log, and tuning upstreams. It is
 **optional and OFF by default** — enable it with `ENABLE_ADGUARD=true`.
 
+
 > **Read the scope statement first.** This is a DoH endpoint, **not** a network-wide
 > `:53` sinkhole. That is a hard platform limitation, not a config choice.
 
@@ -22,8 +23,7 @@ network-wide ":53 sinkhole" people usually run AdGuard/Pi-hole for:
 
 So there is no "set your router's DNS to the phone" mode. The only thing that works
 on this stack is the DoH endpoint, which is exactly what ships. A real network-wide
-`:53` sinkhole needs **Tailscale** (an overlay that can carry UDP to a high port on
-the phone — see [TAILSCALE.md](TAILSCALE.md)) or a dedicated LAN box.
+`:53` sinkhole needs a separate box on your LAN.
 
 ## How it installs
 
@@ -108,11 +108,11 @@ precisely why only the DoH endpoint is viable.
 
 | Dimension | Assessment |
 |---|---|
-| **RAM (idle)** | Tens of MB (a lightweight Go binary). |
-| **CPU / thermal** | Negligible — no transcoding/scan workload; far lighter than the media apps or Matrix/conduwuit. |
+| **RAM (idle, estimate)** | Tens of MB (one Go binary). |
+| **CPU / thermal** | Low — no transcoding or scanning. |
 | **Notable cost** | Periodic blocklist updates + query-log/stats writes; query logging and statistics kept at a conservative 24 h retention. The first blocklist download is a brief one-time spike. |
 | **Storage** | Small: config + work dir on ext4; bounded by the 24 h retention. |
-| **Scope limit** | ⚠️ **DoH-over-tunnel only — no LAN `:53` sinkhole** (privileged port + UDP can't cross the tunnel). Use Tailscale for a real `:53`. |
+| **Scope limit** | ⚠️ **DoH-over-tunnel only — no LAN `:53` sinkhole** (privileged port + UDP can't cross the tunnel). |
 | **Auth boundary** | ⚠️ `/dns-query` needs a **CF Access path-exemption / service token** or DNS silently breaks; the UI sits behind the gate. |
 | **Upgrade fragility** | Low–medium: re-read the v0.107.74 plain-HTTP-DoH note on any bump across that boundary. |
 
@@ -120,11 +120,10 @@ precisely why only the DoH endpoint is viable.
 
 1. Get the new version's hash from its release `checksums.txt` (or hash a trusted
    tarball: `sha256sum AdGuardHome_linux_arm64.tar.gz`).
-2. Bump `AGH_VER` + `AGH_SHA256` **together** in `config/versions.env` (preferred:
-   `scripts/ops/update.sh adguard --to <ver> --sha256 <hash> --confirm`).
-3. Re-run `scripts/apps/adguard.sh` (or let `update.sh` do it). State on
-   `$HOME/.pocket/adguard` persists across upgrades.
-4. If crossing the v0.107.74 boundary, verify the plain-HTTP-DoH key in
+2. Run `scripts/ops/update.sh adguard --to <version> --sha256 <hash> --confirm`. It saves
+   the data first and goes back if the new version does not run
+   ([UPDATING.md](UPDATING.md)).
+3. If crossing the v0.107.74 boundary, verify the plain-HTTP-DoH key in
    `AdGuardHome.yaml` (`http.doh.insecure_enabled` vs the old
    `tls.allow_unencrypted_doh`) before trusting the rendered config.
 
@@ -135,14 +134,14 @@ precisely why only the DoH endpoint is viable.
 ENABLE_ADGUARD=true
 ```
 
-Then `./pocket.sh` → Install (or `scripts/install.sh`), and in the Cloudflare
+Then `./pocket.sh` → Install (or `scripts/install.sh`), restart Caddy if the stack was
+already running (`bash scripts/ops/restart.sh caddy`), and in the Cloudflare
 dashboard add the public hostname `dns.${DOMAIN} -> http://localhost:${CADDY_PORT}`
 **and** the `/dns-query` path-bypass. To disable: set `ENABLE_ADGUARD=false`, then run
 `scripts/start-stack.sh --restart` ([details](APPS.md#enabling-disabling-and-upgrading)).
 
 ## See also
 
-- [TAILSCALE.md](TAILSCALE.md) — the overlay you'd need for a real LAN `:53` resolver.
 - [APP_AUTH.md](APP_AUTH.md) — the `/dns-query` path-exemption vs login-gate.
 - [SECURITY.md](SECURITY.md) — the loopback-only edge model.
-- [UPDATING.md](UPDATING.md) — version pins + `scripts/ops/update.sh`.
+- [UPDATING.md](UPDATING.md) — version pins and how to change them.

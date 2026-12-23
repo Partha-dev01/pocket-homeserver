@@ -45,11 +45,11 @@ break-glass path if the edge is misbehaving.
 | **dashboard** (`/`) | live stat chips (uptime/load/RAM/battery), stack health, per-service quick-restart buttons |
 | **health** (`/health`) | HTTP endpoint probes, cloudflared's live connections to Cloudflare, process liveness; refreshed every 30 s. Nothing here tests your public addresses from outside |
 | **stats** (`/stats`) | device / CPU / memory / thermal / network detail |
-| **backups** (`/backups`) | list + delete snapshots; trigger a DB / full-rootfs backup; push encrypted backups off-device (when `ENABLE_OFFSITE_BACKUP`) |
+| **backups** (`/backups`) | list + delete backups; back up the chat, the apps' data or the whole Debian system; push encrypted backups off-device (when `ENABLE_OFFSITE_BACKUP`) |
 | **tokens** (`/tokens`) | reveal (password-gated) the Matrix registration token |
 | **logs** (`/logs`) | tail any service log, with a case-insensitive filter + line count |
 | **metrics** (`/metrics`) | sparklines + a 24h health strip (when `ENABLE_METRICS`) — see [OBSERVABILITY.md](OBSERVABILITY.md) |
-| **users** (`/users`) | list / create / reset-password / suspend / deactivate + invite tokens (when `ENABLE_USER_ADMIN`) — see [USERS.md](USERS.md) |
+| **users** (`/users`) | list / create / reset-password / suspend / deactivate (when `ENABLE_USER_ADMIN`) — see [USERS.md](USERS.md) |
 | **problems** (`/problems`) | appears when a service is crash-looping or down: per-service detail + restart + a *run doctor* button |
 | **catalog** (`/catalog`) | one-click enable + install of an optional module (when `ENABLE_APP_CATALOG`) — see below |
 | **sites** (`/sites`) | drag-drop static-site deploys, live deploy log, rollback, QR share, guarded delete (when `ENABLE_SITES`) — see below |
@@ -91,9 +91,9 @@ audit-logged (timestamp + IP + user-agent) to `${DATA_DIR}/logs/admin-audit.log`
 - **Rotate admin password** mints a new panel password, shown once.
 - **Close registration** stops new accounts on the chat server and restarts it. The
   registration token and open invites stop working; rotating the token opens it again.
-- **Rotate registration token** mints a new Matrix invite token, opens registration
-  for whoever has it and restarts the homeserver. (Rotating a *Matrix admin user's*
-  password is a future addition.)
+- **Rotate registration token** makes one token that any number of people can use, opens
+  registration for whoever has it, and restarts the chat server. To let in one person, use
+  an invite instead ([USERS.md](USERS.md)). It can't make the first chat account.
 
 ## App catalog / module manager (optional)
 
@@ -166,11 +166,9 @@ and is built fail-closed:
   (re-renders + validates the wildcard vhost — how you pick up a
   `SITES_SPA_MODE` change from the browser).
 
-Two panel-wide changes shipped with this section: the app now sets a global
-request-body ceiling (`MAX_CONTENT_LENGTH`, sized off the upload cap — before
-this, an unauthenticated multi-GB POST to `/login` could exhaust RAM before
-credential checking ran), and gunicorn's worker timeout was raised 60 s → 180 s
-so a legitimate near-cap upload over the tunnel can finish.
+The panel limits every request body (`MAX_CONTENT_LENGTH`, a little above the upload
+cap), and a request may take up to 180 s, so that a large upload over the tunnel can
+finish.
 
 ## Operations
 

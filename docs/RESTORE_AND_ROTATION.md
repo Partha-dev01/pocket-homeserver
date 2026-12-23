@@ -30,6 +30,8 @@ Rebuilds the Debian userland rootfs and the conduwuit DB from the snapshots that
 - Encrypted (`.age`) archives are decrypted to a temp plaintext first — set
   `BACKUP_AGE_IDENTITY` in `.env` to your age **private** key file (kept OFF the
   backup volume). The temp plaintext is removed after extraction.
+- It needs **one full backup and one chat backup** and stops if either is missing. It does
+  not restore the apps' data; `restore-app.sh` does, see below.
 - The existing rootfs is **renamed aside** as `debian.broken-<UTC>` (never
   deleted), so a bad restore is one `mv` back. The script prints the rollback
   command when it finishes.
@@ -77,7 +79,7 @@ bash scripts/ops/restore-app.sh vaultwarden --confirm=RESTORE-APP   # restore
 
 ### Auth-gateway RS256 key — `rotate-authgw-rs.sh`
 
-Two-phase, zero-downtime rotation with a JWKS overlap window:
+Two-phase rotation with a JWKS overlap window:
 
 ```sh
 bash scripts/ops/rotate-authgw-rs.sh new        # mint new key, keep old in JWKS

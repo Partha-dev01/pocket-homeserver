@@ -4,6 +4,7 @@ A Matrix sticker picker for your Element clients: the third-party **Maunium
 stickerpicker** widget, an **importer bot** that turns an image you send it into a
 sticker, and a small native backend that stores the packs.
 
+
 Off by default. Enable with `ENABLE_STICKERS=true` and supply a Matrix service
 token (and optionally a free Giphy key + bot creds). See `docs/SETUP.md`.
 

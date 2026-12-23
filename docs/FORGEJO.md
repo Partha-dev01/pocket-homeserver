@@ -6,6 +6,12 @@ browser). On pocket-homeserver it serves the browser UI, **git-over-HTTPS**, and
 REST API at `git.${DOMAIN}`, fronted by the loopback Caddy edge and the Cloudflare
 Tunnel. It is **optional and OFF by default** — enable it with `ENABLE_FORGEJO=true`.
 
+> ⚠ **Did you turn Forgejo on in v1.1.0 or older? Run `bash scripts/apps/forgejo.sh` now.**
+> That version left Forgejo's install page open to everybody on your network (port 3000),
+> and whoever filled it in became its administrator. The new script closes it at once. If
+> somebody had filled it in, it lists the administrators: check that you know them all.
+> It removes nobody. You do that in Forgejo, under Site administration → User accounts.
+
 ## How it installs
 
 A single **static Go binary**, fetched as a **raw `linux-arm64` binary** (not a
@@ -31,8 +37,7 @@ launches both the server **and** the admin-create CLI via `su -s /bin/bash forge
 Forgejo binds whatever `[server] HTTP_ADDR` says. The script pre-seeds `app.ini`
 with `HTTP_ADDR=127.0.0.1` + `HTTP_PORT=9128` so it binds **loopback only** — proot
 shares the phone's network namespace, so a wildcard bind would expose the forge on
-the phone's real Wi-Fi/cellular interfaces (the verified past-outage class on this
-stack). Two fail-closed guards back this up:
+the phone's real Wi-Fi/cellular interfaces. Two fail-closed guards back this up:
 
 1. A **config assert** that requires `HTTP_ADDR=127.0.0.1` and rejects any
    `0.0.0.0` / `::` / `*`.
@@ -93,20 +98,17 @@ another transport path.
 
 ## Upgrades (deliberate, not a silent re-run)
 
-1. **Back up `$HOME/.pocket/forgejo` first**: `scripts/ops/backup-apps.sh forgejo`. The DB migrates on first start of a new version and is
-   **not auto-reversible**.
-2. Bump `FORGEJO_VER` + `FORGEJO_SHA256` **together** in `config/versions.env` (verify
-   the per-asset `forgejo-<ver>-linux-arm64.sha256` Codeberg publishes, or
-   `sha256sum forgejo-<ver>-linux-arm64`).
-3. Re-run `scripts/apps/forgejo.sh` (or `scripts/ops/update.sh forgejo --to <ver>
-   --sha256 <hash> --confirm`). The loopback config assert + post-start `ss` wildcard
-   check re-apply on every run.
+1. Get the hash that Codeberg publishes for the new version
+   (`forgejo-<ver>-linux-arm64.sha256`).
+2. Run `scripts/ops/update.sh forgejo --to <ver> --sha256 <hash> --confirm`
+   ([UPDATING.md](UPDATING.md)). It saves Forgejo's data first, because a new version
+   converts the database on its first start and the old one can't read it afterwards.
 
 ## Resource & Risk
 
 | Dimension | Assessment |
 |---|---|
-| **RAM (idle)** | ~80–150 MB (a Go binary + SQLite). Light for a full git forge. |
+| **RAM (idle, estimate)** | ~80–150 MB (a Go binary + SQLite). |
 | **RAM / CPU (peak)** | Large initial repo imports and the issue indexer are the main CPU/IO spikes — do big imports while on power. |
 | **CI / Actions** | **Disabled** (`[actions] ENABLED=false`). Runners are a thermal / low-memory-killer heavy path on a phone — do not enable them here. |
 | **Storage** | Binary ~100 MB; repos + LFS grow **unbounded** over time on ext4 — a quiet long-term growth risk. Watch `$HOME/.pocket/forgejo`. |
@@ -121,7 +123,8 @@ another transport path.
 ENABLE_FORGEJO=true
 ```
 
-Then `./pocket.sh` → Install (or `scripts/install.sh`), and in the Cloudflare
+Then `./pocket.sh` → Install (or `scripts/install.sh`), restart Caddy if the stack was
+already running (`bash scripts/ops/restart.sh caddy`), and in the Cloudflare
 dashboard add the public hostname `git.${DOMAIN} -> http://localhost:${CADDY_PORT}`
 **and** the service-token exemption for git-http / `/api/v1` / LFS. To disable: set
 `ENABLE_FORGEJO=false`, then run
@@ -131,10 +134,10 @@ dashboard add the public hostname `git.${DOMAIN} -> http://localhost:${CADDY_POR
 
 - [APP_AUTH.md](APP_AUTH.md) — the service-token vs login-gate distinction.
 - [SECURITY.md](SECURITY.md) — the loopback-only edge model + the body-size cap.
-- [BACKUPS.md](BACKUPS.md) — DB/data backups (do one before every upgrade).
-- [UPDATING.md](UPDATING.md) — version pins + `scripts/ops/update.sh`.
+- [BACKUPS.md](BACKUPS.md) — how to save Forgejo's data.
+- [UPDATING.md](UPDATING.md) — version pins and how to change them.
 
-## Git-push-to-deploy (Pocket Pages M4)
+## Git-push-to-deploy (Pocket Pages)
 
 With `ENABLE_SITES_WEBHOOKS=true`, a push to a repo here can deploy a Pocket
 Pages site through Forgejo's plain webhooks — setup steps and the security
@@ -144,9 +147,8 @@ forge-side facts worth knowing:
 - The installer seeds `[webhook] ALLOWED_HOST_LIST = loopback` in `app.ini` —
   Forgejo's webhook SSRF guard defaults to `external` and would otherwise
   silently refuse to deliver to the admin panel's loopback bind.
-  **Pre-M4 installs:** re-run `scripts/apps/forgejo.sh` once to heal the
-  stanza into your existing `app.ini` (a value you set yourself is respected,
-  never overridden).
+  If you installed Forgejo before v1.1.0, run `bash scripts/apps/forgejo.sh` once: it adds
+  this line to your `app.ini` and leaves a value you set yourself alone.
 - The Cloudflare Access service-token exemption this page describes for
-  `git.${DOMAIN}` becomes load-bearing for deploys too — `git push` is the
+  `git.${DOMAIN}` is needed for deploys too: `git push` is the
   trigger, and git clients cannot follow a 302-to-login.

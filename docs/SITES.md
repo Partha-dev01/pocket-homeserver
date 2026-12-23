@@ -17,6 +17,11 @@ ENABLE_SITES=true
 ./scripts/install.sh
 ```
 
+If the stack was already running, restart Caddy: `bash scripts/ops/restart.sh caddy`.
+After you change any `ENABLE_SITES_*` or `SITES_*` setting later, run
+`bash scripts/apps/sites.sh`, then restart `caddy` and `adminweb` the same way; the
+installer skips a step that is done.
+
 The installer creates `/var/www/sites` (inside the userland), seeds the site
 registry, and drops **one** wildcard Caddy vhost (`*.${DOMAIN}`). After the
 one-time Cloudflare step below, **deploys never touch Caddy, DNS, or the
@@ -142,17 +147,16 @@ zip, no panel click:
 
 Notes:
 - Delivery is **loopback-only** (Forgejo → the panel's local bind) — it never
-  crosses the tunnel or Cloudflare Access. But do remember the pre-existing
-  requirement the forge docs call out prominently: **`git push` itself over
+  crosses the tunnel or Cloudflare Access. But **`git push` itself over
   HTTPS needs the Cloudflare Access service-token exemption for
   `git.${DOMAIN}`** ([FORGEJO.md](FORGEJO.md)) — git clients can't follow a
-  302-to-login. Webhooks make pushing a first-class deploy path, so that
-  exemption is now load-bearing for Pocket Pages too.
-- **Upgrading from a pre-M4 install:** Forgejo's own webhook SSRF guard
+  302-to-login.
+- **If you installed Forgejo before v1.1.0:** its own webhook SSRF guard
   (`[webhook] ALLOWED_HOST_LIST`) defaults to `external` and silently refuses
   loopback targets. Re-run `scripts/apps/forgejo.sh` once — it appends
   `ALLOWED_HOST_LIST = loopback` to an existing `app.ini` (an operator-set
-  value is respected, never overridden) and restarts nothing by itself.
+  value is respected, never overridden). Then run
+  `bash scripts/ops/restart.sh forgejo`.
 - The build tier used is whatever the site's registry records (`none` for a
   never-deployed site — push pre-built output, or deploy once with `--build
   hugo|node` first).
@@ -162,8 +166,7 @@ Notes:
 
 ## Deploy from your phone (share sheet + widget)
 
-Two opt-in, on-device deploy paths — honest descriptions, since neither can
-show "pocket-homeserver" in Android's own UI:
+Two opt-in ways to deploy on the phone itself. Android shows both under Termux's name:
 
 - **Share-sheet deploy** (`ENABLE_SITES_SHARE_DEPLOY=true`, then re-run the
   sites installer): share a `.zip` from any app and pick **"Termux"** in the
@@ -236,14 +239,14 @@ the length of one aggregation pass; query strings are never recorded at all).
 One caveat, stated plainly: the log rotates by **size** (10 MiB × 5), not by
 calendar — so "the last `SITES_ANALYTICS_RETENTION_DAYS` days" is an upper
 bound. A busy site may hold less history than the window; a quiet one, more.
-A calendar-stable daily rollup is on the roadmap.
 
 ## Where things live / backups
 
 Everything lives inside the userland rootfs (ext4):
 `/var/www/sites/<site>/releases/…` + `current` + a small JSON registry. That
-means deployed sites are **automatically inside `ops/backup-all.sh`'s rootfs
-snapshot** — no extra backup wiring. Release history adds to snapshot size;
+means deployed sites are **inside `ops/backup-all.sh`'s rootfs snapshot**. Form
+submissions are not: they are in `${DATA_DIR}/state/sites-forms.db`, which you copy
+yourself. Release history adds to snapshot size;
 retention (above) keeps it bounded.
 
 ## Interactions worth knowing
@@ -251,8 +254,8 @@ retention (above) keeps it bounded.
 - **Unknown subdomains**: with the wildcard hostname configured, a subdomain
   with no deployed site serves a plain 404 (missing release root). Harmless.
 - **BYO proxy routes** (`ENABLE_PROXY_ROUTES`): a site name that collides with
-  an existing BYO route is refused. (The reverse check lands in proxy-routes in
-  a follow-up.)
+  an existing BYO route is refused. The reverse is not checked: a new BYO route can take
+  the name of a deployed site.
 - **Admin panel**: the Sites section (drag-drop deploys, live deploy log,
   rollback, QR share, guarded delete) covers day-to-day operation — see
   "From the admin panel" above; builds and bulk work stay on the CLI.

@@ -1,16 +1,13 @@
 # MCP Server — Design Specification
 
-> **Status:** IMPLEMENTED — shipped in v0.3.0; **extended in v1.1.0** (M3 of the
-> Pocket Pages program: the `sites` tool group + operator-parity tools, designed in
-> [specs/SPEC-MCP-COMPLETION.md](specs/SPEC-MCP-COMPLETION.md)).
-> This document is the as-built design specification; the pivotal decisions in §13
-> were locked with the operator before implementation.
+> This is the design of the MCP server, for people who want to know why
+> it works the way it does. To use it, read [MCP.md](MCP.md).
 
 ## 1. Summary
 
-Add an optional **Model Context Protocol (MCP)** server to pocket-homeserver so an MCP
+An optional **Model Context Protocol (MCP)** server lets an MCP
 client (Claude Desktop, Claude Code, the claude.ai web connector, or any other MCP host)
-can observe and operate the stack through a small, audited set of tools — "show me the
+observe and operate the stack through a fixed set of tools — "show me the
 stack status", "tail the Caddy log", "restart the linkding service", "back up the Matrix
 database now".
 
@@ -86,7 +83,7 @@ read-only "describe the plan" tool, never executed through MCP).
 
 ## 5. Core design principle
 
-> **The MCP server is a dumb, well-typed front door to scripts that were already audited.**
+> **The MCP server is a dumb, well-typed front door to scripts that already exist.**
 
 Concretely:
 
@@ -219,7 +216,7 @@ enabled, so a client never sees a tool it cannot call.
 | Tool | Wraps | Returns |
 | --- | --- | --- |
 | `pocket_status` | `ops/status.sh` / `gather_stats()` | overall stack snapshot (services, uptime, disk, memory) |
-| `pocket_health` | pidfiles + `*.degraded` crash-loop markers + the 3 unconditional core HTTP probes (conduwuit direct, matrix via Caddy, admin `/login`) | per-service up/down/degraded + per-probe result. *(v1.1.0 — the v0.3.0 build was pidfile-only despite this table's original claim; corrected per SPEC-MCP-COMPLETION AD-7)* |
+| `pocket_health` | pidfiles + `*.degraded` crash-loop markers + the 3 unconditional core HTTP probes (conduwuit direct, matrix via Caddy, admin `/login`) | per-service up/down/degraded + per-probe result. |
 | `pocket_list_services` | `${POCKET_STATE_DIR}/*.cmd` + pidfiles | supervised services and their liveness |
 | `pocket_logs` | tail an **allowlisted** log file (default list widened in v1.1.0, AD-8) | last N lines, **redacted** (see §9) |
 | `pocket_config` | `.env` `ENABLE_*` + non-secret keys | which subsystems are enabled (no secrets) |
@@ -242,7 +239,7 @@ enabled, so a client never sees a tool it cannot call.
 | `pocket_restart_service` | `ops/restart.sh <svc>` | `<svc>` validated against the supervised set |
 | `pocket_backup_db` | `ops/backup-db.sh` | stop-matrix → tar → restart; returns artifact metadata |
 | `pocket_backup_all` | `ops/backup-all.sh` | full rootfs tar; returns artifact metadata; **synchronous** (SPEC-MCP-COMPLETION AD-2/OQ-1) |
-| `pocket_mint_invite_token` | `bootstrap/mint-invite-token.sh` | returns a one-time invite token (its purpose is to be shared); also the "invite" user-mgmt op — no separate `pocket_user_invite` exists (AD-6) |
+| `pocket_mint_invite_token` | `bootstrap/mint-invite-token.sh` | returns invites, each for one person (their purpose is to be shared); also the "invite" user-mgmt op — no separate `pocket_user_invite` exists (AD-6) |
 | `pocket_rotate_registration_token` | `ops/rotate-registration-token.sh` | returns **metadata only**, never the token |
 | `pocket_restart_stack` (v1.1.0) | `start-stack.sh --restart` | matrix, Caddy, cloudflared, then every app; refused during a panic; ends with everything running, hence OPERATE not DANGER |
 | `pocket_rotate_backups` (v1.1.0) | `ops/rotate-backups.sh` | prune to retention; no-op when nothing is due |
@@ -295,7 +292,7 @@ alone defaults to a 900 s budget), so:
    `lib-sites.sh`), audits, launches `site-deploy.sh` **detached** (`start_new_session`,
    output to `mcp-async.log`), and returns the job id immediately.
 2. The backing script owns the job state file (`job_start`/`job_done`/`job_fail` from the
-   M1 pipeline) — the MCP layer never writes it.
+   sites pipeline) — the MCP layer never writes it.
 3. `pocket_site_status(job_id)` validates the id shape, reads the state file — tolerating
    "doesn't exist yet" as `state: "running"` (the launch race window, mirroring the panel's
    shipped `/sites/job/<id>` behavior) — and attaches a redacted tail of the job's own log.
@@ -304,7 +301,7 @@ alone defaults to a 900 s budget), so:
 
 Every other mutating tool — including `pocket_backup_all` and `pocket_offsite_push` — stays
 synchronous: the `scripts/ops/*` tree has no job-state-file convention, and inventing one is
-out of scope for an MCP-only milestone (AD-2/OQ-1; a named follow-up in §14). The detached
+left for later (AD-2/OQ-1, see §14). The detached
 primitive is allowlisted to `sites/site-deploy.sh` and nothing else.
 
 ## 9. Resources and prompts
@@ -374,7 +371,7 @@ always behaved.
 
 ## 12. Repository integration (the implementation this spec drives)
 
-A single default-OFF commit, landed after the decisions in §13 are locked:
+The parts, all off by default:
 
 - **`scripts/mcp/pocket-mcp.py`** — the server: FastMCP tool/resource/prompt registrations +
   the security wrapper (tier gate, arg allowlist, audit, redaction) + the ASGI middleware for
@@ -396,14 +393,10 @@ A single default-OFF commit, landed after the decisions in §13 are locked:
   cross-checked against the real supervised argv) + `ENABLE_MCP` in the enable map.
 - **`config` / Caddy** — `mcp.caddy` template (fresh subdomain host → `/etc/caddy/apps/*`,
   no core-vhost weave needed).
-- **`docs/MCP.md`** — the operator connect/runbook guide (this file, `MCP_SERVER_SPEC.md`,
-  is the *design*; `MCP.md` will be the *how-to*).
-- **README / CHANGELOG / ARCHITECTURE** — features + roadmap + `[Unreleased]` entry +
-  component row.
+- **`docs/MCP.md`** — the operator connect/runbook guide (this file is the *design*;
+  `MCP.md` is the *how-to*).
 
-## 13. Decisions (locked 2026-06-20)
-
-The pivotal choices, settled by the operator:
+## 13. Decisions
 
 1. **Transport — both, stdio default.** Ship stdio-over-SSH (the simple single-operator path)
    *and* the optional Streamable-HTTP transport on `mcp.${DOMAIN}` for the claude.ai connector,
@@ -418,7 +411,7 @@ The pivotal choices, settled by the operator:
    the read-only `pocket_restore_describe`, **and** the guided prompts (`triage`,
    `health-report`) all ship.
 
-**M3 additions (locked 2026-07-19, [specs/SPEC-MCP-COMPLETION.md](specs/SPEC-MCP-COMPLETION.md)):**
+**Added in v1.1.0 ([design](specs/SPEC-MCP-COMPLETION.md)):**
 
 5. **Sites tool group + operator-parity tools** ship as designed there: six sites tools, the
    doctor/metrics/problems/audit reads, restart-stack/rotate-backups/offsite-push, and the

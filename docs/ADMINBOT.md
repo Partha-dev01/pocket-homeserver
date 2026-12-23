@@ -42,23 +42,24 @@ This is the whole trust boundary, so it is worth stating plainly:
 | `!help` / `!whoami` | command list / bot identity | read-only |
 | `!status` | `ops/status.sh` output | read-only |
 | `!users` | users sharing a room with you | needs `ADMIN_TOKEN` |
-| `!invite-token` | reveal the current registration token | audited; shown only in the ops room |
+| `!invite-token` | make an invite for one person; it works once | audited; shown only in the ops room |
 | `!private-list` / `!private-add <mxid>` / `!private-remove <mxid>` | manage the user-filter private list | see [FILTERS.md](FILTERS.md) |
 | `!backup-now` / `!full-backup` / `!rotate-backups` | run the backup ops scripts | audited |
 | `!restart-stack` | restart the core stack and every app; refused while a panic is active | **confirm-gated** (re-send within 60 s) |
 
 ## Setup
 
-1. **Create the bot's Matrix account** — register an `@adminbot` account (e.g. with
-   an invite token from [`bootstrap/mint-invite-token.sh`](../scripts/bootstrap/mint-invite-token.sh)),
+1. **Create the bot's Matrix account**, for example with
+   `bash scripts/ops/user-create.sh adminbot` (see [USERS.md](USERS.md)),
    and obtain its access token (the off-argv recipe in
    [CHATBOTS.md](CHATBOTS.md#register-the-bot-account--mint-its-token-off-argv)
    works for any bot account).
 2. **Create a private admin-ops room** with only you and `@adminbot` in it, and
    note its room id (`!opaque:your-server`).
 3. **Enable + configure.** Set `ENABLE_ADMINBOT=true` in `.env` (or pick it in
-   `./setup.sh`), then run the installer once — it seeds a `0600`
-   `${DATA_DIR}/secrets/adminbot.env` template and stops. Fill it in:
+   `./setup.sh`), then run `bash scripts/steps/83-install-adminbot.sh` (the installer skips
+   this step if it has run once with the flag off). It writes a
+   `0600` template, `${DATA_DIR}/secrets/adminbot.env`, and stops. Fill it in:
 
    ```sh
    BOT_TOKEN=<@adminbot access token>
@@ -67,8 +68,7 @@ This is the whole trust boundary, so it is worth stating plainly:
    ADMIN_TOKEN=                         # optional; enables !users etc.
    ```
 
-   Re-run the installer (`./pocket.sh` → Install, or `bash scripts/install.sh --force`)
-   to supervise the bot. Then say `!help` in the ops room.
+   Run the same step again to start the bot. Then say `!help` in the ops room.
 
 > **Tip:** if you also use the web panel's *admin bot* widget, set `ADMIN_MXID` to
 > the same account whose token is in `admin-credentials.env` (the bootstrap admin,

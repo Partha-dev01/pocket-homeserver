@@ -6,7 +6,13 @@ and a one-shot crash-loop alert. Both are off by default and add no inbound surf
 
 ## Metrics sampler → admin charts
 
-Set `ENABLE_METRICS=true` (in `.env` or via `./setup.sh`) and re-run the installer.
+Set `ENABLE_METRICS=true` (in `.env` or via `./setup.sh`). Then start the sampler (the
+installer skips this step if it has run once with the flag off):
+
+```sh
+bash scripts/steps/88-install-metrics.sh
+```
+
 [`scripts/ops/metrics-sampler.py`](../scripts/ops/metrics-sampler.py) is then
 supervised like any other service. Once a minute it reads a few cheap, host-side
 numbers and appends one compact JSON line to a **capped ring file**:
@@ -53,8 +59,7 @@ Independent of the sampler, the panel surfaces trouble loudly:
   refuses, and this keeps churn off the removable card. This mirrors how the
   honeypot DB is pinned to ext4. Override with `POCKET_METRICS_LOG` if needed (point
   the panel at the same path).
-- Cost is negligible: a handful of file reads once a minute and a < 1 MB ring. It is
-  recommended to leave on. It makes **no** network call and opens **no** port.
+- It reads a handful of files once a minute and keeps a small ring file. It makes **no** network call and opens **no** port.
 
 ## Crash-loop alerts (`POCKET_ALERT_CMD`)
 

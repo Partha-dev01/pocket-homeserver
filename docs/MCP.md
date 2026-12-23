@@ -2,13 +2,13 @@
 
 An optional **Model Context Protocol** server that lets an MCP client — Claude
 Desktop, Claude Code, the claude.ai web connector, or any other MCP host — observe
-and operate the stack through a small, audited set of tools: "show me the stack
+and operate the stack through a fixed set of tools: "show me the stack
 status", "tail the Caddy log", "restart the linkding service", "back up the Matrix
 database now". It is **off by default** (`ENABLE_MCP`).
 
 It is a **thin protocol adapter** — it introduces no new privileged operation.
 Every read tool reuses the probes the admin panel already runs; every mutating
-tool shells out to an already-vetted `scripts/ops/*` script with a fixed argv.
+tool runs an existing `scripts/ops/*` script with a fixed argv.
 Its security posture is the same as the web admin panel danger-zone and the
 operator admin bot. For the full design rationale, transports, and threat model,
 see the design spec, [MCP_SERVER_SPEC.md](MCP_SERVER_SPEC.md); **this** file is
@@ -26,8 +26,8 @@ the *how-to*.
 The one server offers two transports — pick with `MCP_TRANSPORT`:
 
 1. **stdio-over-SSH (the recommended default).** The MCP client spawns the server
-   over your existing SSH session to the phone; **the SSH session is the
-   authentication**. No port is published, no bearer credential is needed, nothing
+   over your SSH session to the phone; **the SSH session is the authentication**.
+   (pocket-homeserver does not set up SSH; you need a working `sshd` in Termux.) No port is published, no bearer credential is needed, nothing
    new is exposed. This is the simple single-operator path.
 2. **Streamable HTTP (optional remote).** For clients that connect over the network
    (e.g. the claude.ai connector). Served on a dedicated Caddy vhost
@@ -49,10 +49,8 @@ MCP_TRANSPORT=stdio        # stdio (default) | http | both
 # MCP_ALLOW_OPERATE=true
 # MCP_ALLOW_DANGER=true
 
-# then install
-./pocket.sh        # choose "Install"
-# or directly:
-bash scripts/install.sh
+# then run the step (the installer skips it if it ran once with the flag off)
+bash scripts/steps/87-install-mcp.sh
 ```
 
 The install step ([`87-install-mcp.sh`](../scripts/steps/87-install-mcp.sh))
@@ -69,9 +67,7 @@ idempotent — safe to re-run.
 > Rust extension. On Termux this needs either a prebuilt wheel for your CPU or a
 > local Rust toolchain to build from source (`pkg install rust`), which can be slow
 > on a phone. If the post-install `import mcp` check fails, that compile is almost
-> always why — install `rust` (and `binutils`) and re-run the step. This is an
-> operator-verified on-device build, the same kind of step as the BYO-llama and
-> Maddy builds.
+> always why — install `rust` (and `binutils`) and re-run the step.
 
 ## Connecting over stdio (SSH) — recommended
 
@@ -121,7 +117,9 @@ claude.ai custom connector). It publishes a hostname, so it is fail-closed behin
    CF_ACCESS_TEAM_DOMAIN=<your-team>.cloudflareaccess.com
    CF_ACCESS_AUD=<the Access application AUD tag>
 
-   bash scripts/install.sh --force
+   # then
+   bash scripts/steps/87-install-mcp.sh
+   bash scripts/ops/restart.sh caddy
    ```
 
 2. **Publish `mcp.${DOMAIN}`** as a Cloudflare Tunnel hostname **and attach a
@@ -170,7 +168,7 @@ never appears in `tools/list` and a call to it is refused.
 | `pocket_health` | per-service up/down/**degraded** (pidfiles + crash-loop markers) + the 3 core HTTP probes (conduwuit, matrix-via-Caddy, admin `/login`) |
 | `pocket_list_services` | supervised services and their liveness; modules that are switched off are left out here, in `pocket_health` and in `pocket_problems` |
 | `pocket_logs` | last N lines of an **allowlisted** log file, **redacted** |
-| `pocket_config` | which subsystems are enabled (`ENABLE_*` + non-secret keys; **no secrets**) |
+| `pocket_config` | which subsystems are enabled (**no secrets**). It leaves out Dufs, FileBrowser, Syncthing, Wallabag, Radicale, Trilium, Vaultwarden, the media apps, Forgejo, AdGuard, proxy routes and Tailscale |
 | `pocket_backups_list` | backups present (name / size / mtime; no contents) |
 | `pocket_honeypot_recent` | recent honeypot events (only if `ENABLE_HONEYPOT`; the IPs are already-public attacker data) |
 | `pocket_matrix_users` | Matrix user list / count, read-only (no tokens) |
@@ -214,14 +212,17 @@ invite-mint, which is tier-gated only):
 | `pocket_user_reset_password` | `ops/user-reset-password.sh <localpart>` — same credential-return caveat |
 | `pocket_user_suspend` | `ops/user-suspend.sh` — reversible; takes a localpart or a full `@user:server` MXID |
 | `pocket_user_unsuspend` | `ops/user-unsuspend.sh` — lifts a suspension |
-| `pocket_mint_invite_token` | `bootstrap/mint-invite-token.sh` — mint one-time invite tokens (this **is** the "invite" operation; `ops/user-invite.sh` forwards to the same script, so there is no separate `pocket_user_invite`) |
+| `pocket_mint_invite_token` | `bootstrap/mint-invite-token.sh` — make invites; each works once and has no end date. Needs the administrator's chat account to be set up here ([USERS.md](USERS.md)). `ops/user-invite.sh` is the same script, so there is no separate `pocket_user_invite` |
 
-Enable the tier, then re-install so the change takes effect:
+Set the flag in `.env`, then run the step again. A running HTTP server keeps the old
+tiers until you restart it. **The same applies when you turn a tier off.**
 
 ```bash
 # in .env
 MCP_ALLOW_OPERATE=true
-bash scripts/install.sh --force
+# then
+bash scripts/steps/87-install-mcp.sh
+bash scripts/ops/restart.sh mcp        # HTTP mode only
 ```
 
 ### DANGER tier — set `MCP_ALLOW_DANGER=true` **and** pass a per-call typed confirm
@@ -235,15 +236,17 @@ authorize acting on *any* target with one unchanging string.
 
 | Tool | What it does | `confirm` must equal |
 |---|---|---|
-| `pocket_panic_soft` | `ops/panic-soft.sh` — drop the tunnel (the server goes dark, recoverable) | `pocket_panic_soft` |
-| `pocket_panic_hard` | `ops/panic-hard.sh` — stop everything except the admin panel | `pocket_panic_hard` |
+| `pocket_panic_soft` | `ops/panic-soft.sh` — drop the tunnel. It stays off, also after a reboot, until somebody starts the stack | `pocket_panic_soft` |
+| `pocket_panic_hard` | `ops/panic-hard.sh` — stop everything except the admin panel, this MCP server included. It stays off until somebody starts the stack | `pocket_panic_hard` |
 | `pocket_user_deactivate` | `ops/user-deactivate.sh` — close an account, effectively irreversible (also needs `ENABLE_USER_ADMIN`) | the `user` value, exactly as you typed it |
 | `pocket_site_delete` | `sites/site-delete.sh` — delete a site **and all its release history** (also needs `ENABLE_SITES`) | the site name |
 
 ```bash
 # in .env
 MCP_ALLOW_DANGER=true
-bash scripts/install.sh --force
+# then
+bash scripts/steps/87-install-mcp.sh
+bash scripts/ops/restart.sh mcp        # HTTP mode only
 ```
 
 ### Not exposed
@@ -261,8 +264,8 @@ out-of-band (next section).
 
 MCP never carries the artifact bytes — a file-content tool argument would hold
 the whole archive in memory as base64 inside one JSON-RPC message, with no way
-to enforce the upload cap before parsing it (design decision AD-1 in
-[specs/SPEC-MCP-COMPLETION.md](specs/SPEC-MCP-COMPLETION.md)). A deploy is
+to enforce the upload cap before parsing it (see
+[the design](specs/SPEC-MCP-COMPLETION.md)). A deploy is
 therefore two steps:
 
 **1. Stage the artifact out-of-band.** Place a zip (or a plain directory) under
@@ -302,8 +305,8 @@ Sites tools need `ENABLE_SITES=true`; deploy/rollback additionally need
 # restart (HTTP mode only — stdio is launched on demand by the client):
 bash scripts/ops/restart.sh mcp
 
-# re-run the installer (idempotent; picks up .env changes — venv, launcher, vhost):
-bash scripts/install.sh --force
+# after a change in .env (venv, launcher, vhost); in HTTP mode, restart mcp afterwards:
+bash scripts/steps/87-install-mcp.sh
 
 # logs
 tail "${POCKET_LOG_DIR}/mcp.log"
@@ -366,14 +369,15 @@ tools), `ENABLE_METRICS` (`pocket_metrics` + `pocket://metrics`), and
 - **`import mcp` fails at install (the post-install check stops the step).** The
   `pydantic-core` Rust extension could not be installed/built on Termux. Install a
   toolchain (`pkg install rust binutils`) and re-run
-  `bash scripts/install.sh --force`. See the *Build caveat* above.
+  `bash scripts/steps/87-install-mcp.sh`. See the *Build caveat* above.
 - **A tool is missing from `tools/list`.** Its tier flag is off — operate tools
   need `MCP_ALLOW_OPERATE=true`, danger tools `MCP_ALLOW_DANGER=true` — **or**
   its module flag is off: `pocket_honeypot_recent` needs `ENABLE_HONEYPOT=true`,
   the sites tools `ENABLE_SITES=true`, the user-management tools
   `ENABLE_USER_ADMIN=true`, `pocket_metrics` `ENABLE_METRICS=true`, and
-  `pocket_offsite_push` `ENABLE_OFFSITE_BACKUP=true`. Set the flag and re-install
-  with `--force` (stdio mode picks it up on the next client launch).
+  `pocket_offsite_push` `ENABLE_OFFSITE_BACKUP=true`. Set the flag and run
+  `bash scripts/steps/87-install-mcp.sh`. In stdio mode the next client launch picks it
+  up; in HTTP mode run `bash scripts/ops/restart.sh mcp`.
 - **A danger tool is listed but every call is refused.** The `confirm` argument
   is missing or wrong — it must equal the tool name (panic tools) or the exact
   target (`pocket_site_delete`: the site name; `pocket_user_deactivate`: the
@@ -408,7 +412,7 @@ re-enable later without reconfiguring.
 ## See also
 
 - [MCP_SERVER_SPEC.md](MCP_SERVER_SPEC.md) — the design spec (transports, tiers, threat model).
-- [specs/SPEC-MCP-COMPLETION.md](specs/SPEC-MCP-COMPLETION.md) — the v1.1.0 sites + parity tool design (M3).
+- [specs/SPEC-MCP-COMPLETION.md](specs/SPEC-MCP-COMPLETION.md) — the design of the sites tools.
 - [SITES.md](SITES.md) — Pocket Pages itself: the pipeline the sites tools drive.
 - [ADMIN.md](ADMIN.md) — the web admin panel: the same ops surface, in a browser.
 - [ADMINBOT.md](ADMINBOT.md) — the Matrix admin bot: the same ops surface, in chat.

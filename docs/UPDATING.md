@@ -1,10 +1,37 @@
 # Updating
 
-Every component pocket-homeserver fetches or builds is pinned in **one** file,
-[`config/versions.env`](../config/versions.env): a version and (for binary
-downloads) an exact `sha256`. Nothing is ever fetched "latest" — a pin is the only
-thing that decides what you run. To change one safely, use the update tool rather
-than hand-editing.
+There are two kinds of updates: a new version of pocket-homeserver itself, and a new
+version of one component, such as Memos.
+
+## Update pocket-homeserver itself
+
+Read the [CHANGELOG](../CHANGELOG.md) first: under each version it says what you have to
+do. Then, in Termux, in the `pocket-homeserver` folder:
+
+```sh
+bash scripts/ops/backup-db.sh          # the chat
+bash scripts/ops/backup-apps.sh        # the apps (new in v1.1.1: run it after "git pull")
+git pull
+bash scripts/render-config.sh
+bash scripts/install.sh --force        # redoes every step; can take a while
+bash scripts/start-stack.sh --restart  # everything is unreachable for a moment
+```
+
+Run this in Termux or over SSH, not from the admin panel: the panel would keep running in
+its old version.
+
+If `git pull` refuses because of `config/versions.env`, you have changed versions with the
+tool below. `git checkout config/versions.env` drops those changes and takes the versions
+of the new release.
+
+## Where the versions are set
+
+The versions of the components are set in
+[`config/versions.env`](../config/versions.env), with an exact `sha256` for most
+downloads. Nothing follows "latest", with two exceptions: Caddy comes from its signed apt
+repository, and the installer only asks for a minimum version. SearXNG has no releases, so
+its first install takes the newest commit. Use the tool below instead of editing the file by
+hand.
 
 ## See what's pinned
 

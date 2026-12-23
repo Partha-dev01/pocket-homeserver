@@ -11,10 +11,8 @@ without a Cloudflare hostname. It is **optional and OFF by default** — enable 
 
 ## How it installs
 
-`scripts/steps/90-install-tailscale.sh` is a **core step that self-gates** on
-`ENABLE_TAILSCALE` (like the Syncthing step-89): `install.sh` runs it unconditionally
-and it no-ops when disabled. It is **not** in `app_order` and has **no Caddy vhost / no
-public hostname** — Tailscale is its own transport.
+`scripts/steps/90-install-tailscale.sh` installs it. It has **no Caddy vhost and no public
+hostname**: Tailscale is its own transport.
 
 The pinned tarball is fetched and verified fail-closed via `fetch_verified`:
 
@@ -85,14 +83,13 @@ Tailscale here (see [APP_AUTH.md](APP_AUTH.md)).
 - Reaching the phone's loopback services from your own devices **without** a public
   Cloudflare hostname — useful for admin/debug surfaces you'd rather not expose at the
   edge at all.
-- A real **LAN-style `:53` DNS resolver**: AdGuard Home cannot be a `:53` sinkhole
-  over the CGNAT tunnel, but over a tailnet you *can* carry UDP to a high port on the
-  phone. See [ADGUARD.md](ADGUARD.md).
+- Not a `:53` DNS server: AdGuard Home listens on a high port here, and devices ask on
+  port 53. See [ADGUARD.md](ADGUARD.md).
 
 ## CGNAT interaction
 
 Tailscale is *the* CGNAT sidestep: WireGuard over the tailnet (with DERP relays as a
-fallback) reaches the phone with no inbound port and no Cloudflare hostname. The
+fallback) reaches the phone with no port forwarding and no Cloudflare hostname. The
 ~100 MB Cloudflare-tunnel body cap does not apply to tailnet traffic (it does not use
 the tunnel).
 
@@ -111,9 +108,8 @@ the tunnel).
 
 1. Get the new hash from `https://pkgs.tailscale.com/stable/tailscale_<ver>_arm64.tgz.sha256`
    (or `sha256sum` a trusted tarball).
-2. Bump `TS_VER` + `TS_SHA256` **together** in `config/versions.env`.
-3. Re-run `scripts/steps/90-install-tailscale.sh` (state on `$HOME/.pocket/tailscale`
-   persists; no re-auth needed unless you cleared the marker).
+2. Run `scripts/ops/update.sh tailscale --to <version> --sha256 <hash> --confirm`
+   ([UPDATING.md](UPDATING.md)). The phone stays signed in.
 
 ## Enabling
 
@@ -123,13 +119,14 @@ ENABLE_TAILSCALE=true
 ```
 
 Put your auth key in `${DATA_DIR}/secrets/tailscale.env` (`TS_AUTHKEY=tskey-auth-...`,
-0600), then `./pocket.sh` → Install (or `scripts/install.sh`). Lock down your tailnet
-ACL in the Tailscale admin console. To disable: set `ENABLE_TAILSCALE=false`, then run
+0600), then run `bash scripts/steps/90-install-tailscale.sh`. (The installer skips this
+step if it has run once with the flag off.) Lock down your tailnet ACL in the Tailscale
+admin console. To disable: set `ENABLE_TAILSCALE=false`, then run
 `scripts/start-stack.sh --restart` ([details](APPS.md#enabling-disabling-and-upgrading)).
 
 ## See also
 
 - [APP_AUTH.md](APP_AUTH.md) — the tailnet-bypasses-the-edge trust boundary.
-- [ADGUARD.md](ADGUARD.md) — the resolver that needs Tailscale for a real `:53`.
+- [ADGUARD.md](ADGUARD.md) — the DNS-over-HTTPS resolver, and why it is not a `:53` one.
 - [SECURITY.md](SECURITY.md) — the loopback-only edge model this sits alongside.
-- [UPDATING.md](UPDATING.md) — version pins + `scripts/ops/update.sh`.
+- [UPDATING.md](UPDATING.md) — version pins and how to change them.

@@ -5,6 +5,7 @@ calendars, contacts, and to-dos across DAVx5 (Android), Thunderbird, and
 iOS/macOS — from your phone. It is **optional and OFF by default** — enable it with
 `ENABLE_RADICALE=true`.
 
+
 ## How it installs
 
 `scripts/apps/radicale.sh` creates a dedicated **Python venv on ext4** in the
@@ -71,14 +72,14 @@ Radicale's `multifilesystem` backend stores each calendar/addressbook as flat
   sync-token correctness silently breaks (clients miss or re-do syncs);
 - has **no unix permissions** → calendar/contact data would be world-readable.
 
-**Backups:** `tar` the ext4 collection dir and copy the **tarball** to the SD card —
-never sync the live `.ics` tree onto exFAT. After any upgrade, run
+**Backups:** `bash scripts/ops/backup-apps.sh radicale` ([BACKUPS.md](BACKUPS.md)). Never
+sync the live `.ics` tree onto exFAT. After any upgrade, run
 `radicale --verify-storage`.
 
 ## Upgrades
 
-Bump `RADICALE_VERSION` in `config/versions.env` and re-run
-`scripts/install.sh --force` (or `scripts/apps/radicale.sh`). Radicale is pinned
+`scripts/ops/update.sh radicale --to <version> --confirm` saves the data first and goes
+back if the new version does not run ([UPDATING.md](UPDATING.md)). Radicale is pinned
 exactly because the password-hashing-library default can shift between minors;
 re-run `radicale --verify-storage` afterward.
 
@@ -86,9 +87,9 @@ re-run `radicale --verify-storage` afterward.
 
 | Dimension | Assessment |
 |---|---|
-| **RAM (idle)** | ~30–45 MB (one Python process, no DB engine). Negligible. |
+| **RAM (idle, estimate)** | ~30–45 MB (one Python process, no DB engine). |
 | **RAM (peak)** | Modest; spikes only on large `REPORT`/sync over big collections. `max_connections = 8` caps it. |
-| **CPU / LMK / thermal** | Low — a single lightweight long-lived process, no background indexing. Well below the envelope that ruled out Nextcloud. |
+| **CPU / LMK / thermal** | Low — one long-lived process, no background indexing. |
 | **Storage** | Tiny (flat `.ics`/`.vcf` on ext4). The SD card only ever holds cold backup tarballs. |
 | **Dependency risk** | The one native dep is **bcrypt** — installed from a prebuilt aarch64 wheel, fail-closed (never compiles). |
 | **Auth boundary** | ⚠️ DAV clients need a **CF Access service-token exemption** — never the interactive gate. |
@@ -101,7 +102,8 @@ re-run `radicale --verify-storage` afterward.
 ENABLE_RADICALE=true
 ```
 
-Then `./pocket.sh` → Install, and in the Cloudflare dashboard add the public
+Then `./pocket.sh` → Install, restart Caddy if the stack was
+already running (`bash scripts/ops/restart.sh caddy`), and in the Cloudflare dashboard add the public
 hostname **and** the service-token exemption for `dav.${DOMAIN}`. To disable: set
 `ENABLE_RADICALE=false`, then run
 `scripts/start-stack.sh --restart` ([details](APPS.md#enabling-disabling-and-upgrading)).
@@ -111,4 +113,4 @@ hostname **and** the service-token exemption for `dav.${DOMAIN}`. To disable: se
 - [APP_AUTH.md](APP_AUTH.md) — the service-token vs login-gate distinction.
 - [ADMIN.md](ADMIN.md) — the `/dav` connect-card in the web admin panel.
 - [SECURITY.md](SECURITY.md) — the loopback-only edge model.
-- [BACKUPS.md](BACKUPS.md) — backing up the collection tree.
+- [BACKUPS.md](BACKUPS.md) — how to save the collections.

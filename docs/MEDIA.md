@@ -1,7 +1,7 @@
 # Media apps — music, books, audiobooks
 
-The **v0.8 "media tier"** adds three optional, self-hosted media servers, plus a
-**photo-gallery roadmap note** and an honest **docs-only** note on Jellyfin. All three
+Three optional, self-hosted media servers, plus notes on why there is no photo gallery
+and no Jellyfin. All three
 are **OFF by default** — enable each with its `ENABLE_<APP>` flag (the
 [`setup.sh`](../setup.sh) wizard asks about each):
 
@@ -10,8 +10,13 @@ are **OFF by default** — enable each with its `ENABLE_<APP>` flag (the
 | **Navidrome** | `music.${DOMAIN}` | music streaming | pinned static Go binary | Subsonic apps (`/rest/*`) |
 | **Kavita** | `books.${DOMAIN}` | manga / comics / ebooks | pinned .NET tarball (+ system ICU) | OPDS readers (`/api/opds/*`) |
 | **Audiobookshelf** | `audiobooks.${DOMAIN}` | audiobooks / podcasts | **built from source** (Node) | mobile apps (`/api/*`, `/feed/*`) |
-| ~~Photoview~~ | — | photo gallery | **roadmap** (loopback-bind blocker — see below) | — |
+| ~~Photoview~~ | — | photo gallery | **not included** (see below) | — |
 | ~~Jellyfin~~ | — | movies / TV | **docs-only** (see the bottom of this page) | — |
+
+> ⚠ **Did you turn Kavita on in v1.1.0 or older? Run `bash scripts/apps/kavita.sh` now.**
+> That version let everybody on your network reach Kavita (port 5000), and the first one to
+> open it could become its administrator. Afterwards check the users in Kavita's settings.
+> Everybody has to sign in again.
 
 They all follow the [same model as the other optional apps](APPS.md#how-they-all-work-the-common-pattern):
 loopback-only backend → core Caddy → Cloudflare Tunnel, a self-contained vhost in
@@ -89,13 +94,12 @@ so apps like DSub, Symfonium, play:Sub and Feishin work too. A single static Go 
 - **Data:** SQLite DB + artwork/transcode cache on ext4 (`$HOME/.pocket/navidrome`);
   the music library is read-mostly and may live on the SD.
 
-> **Resource & Risk.** Idle/direct-play streaming is light (~150–400 MB RAM, near-zero
-> CPU — it's just file serving). The two heavy events are **(a)** the **first library
+> **Resource & Risk.** Idle/direct-play streaming is light (estimate: ~150–400 MB RAM,
+> little CPU, because it only serves files). The two heavy events are **(a)** the **first library
 > scan** (reads + tags every track; CPU + I/O heavy on a big library — the scan
 > schedule is a conservative `@every 24h`, and `0` disables it) and **(b)**
 > **transcoding**, which is **off** (no `ffmpeg` installed). Adding transcoding is an
-> opt-in heavy path: one MP3-128k transcode ≈ 40% of a core on comparable ARM, so a
-> few concurrent transcodes will pin cores and heat the phone. Pin to direct-play.
+> opt-in heavy path: a few transcodes at once will keep the cores busy and heat the phone. Pin to direct-play.
 
 ## Kavita — manga / comics / ebooks (`books.${DOMAIN}`)
 
@@ -116,22 +120,21 @@ for native readers (Panels, Tachiyomi, Chunky). A self-contained .NET build
   `appsettings.json`) on ext4 (`$HOME/.pocket/kavita`); the library is read-mostly on
   the SD.
 
-> **Resource & Risk.** ~150–300 MB RAM idle (.NET). The heavy path is the **library
+> **Resource & Risk.** Estimate: ~150–300 MB RAM idle (.NET). The heavy path is the **library
 > scan**: it unzips CBZ/CBR/EPUB archives and generates a cover thumbnail per
 > series/volume/chapter — CPU- and temp-disk-heavy, and the main thermal/LMK risk. An
 > LMK kill mid-scan can leave partial state, which is exactly why the DB lives on ext4
 > (so it survives). Add libraries in batches; scan while charging. Kavita serves files
 > directly (no transcode), which is the light path.
 
-## Photo gallery — on the roadmap (not yet shipped)
+## Photo gallery — not included
 
-A photo gallery was scoped for this tier, with **Photoview** as the candidate. It is
-**deferred to the roadmap** because it cannot be bound to loopback safely on this stack,
-and loopback-only binding is a non-negotiable security invariant here (every backend
+There is no photo gallery. **Photoview** was the candidate, but it cannot be bound to loopback safely on this stack,
+and loopback-only binding is a rule for every web app here (each backend
 must sit on `127.0.0.1` behind the Caddy → Cloudflare Tunnel edge — proot shares the
 host's network namespace, so a `0.0.0.0` bind is a real LAN exposure).
 
-> **Why it's blocked (load-bearing — preserved for a future revisit).** Photoview
+> **Why.** Photoview
 > v2.4.0's server calls `http.ListenAndServe(":"+port, …)`, so it binds **`0.0.0.0`
 > regardless of `PHOTOVIEW_LISTEN_IP`** (that env var only labels the logged URL). The
 > obvious fix — an `LD_PRELOAD` `bind()` shim that rewrites wildcard binds to loopback —
@@ -142,13 +145,9 @@ host's network namespace, so a `0.0.0.0` bind is a real LAN exposure).
 > other userland options for forcing loopback are all unavailable here: **`ptrace`**
 > syscall rewriting can't nest (proot is already the tracer), unprivileged **user
 > namespaces** are typically disabled on Android, and **seccomp user-notify** bind
-> rewriting is complex and can't be validated under proot. A future revisit would need a
-> seccomp user-notify bind-rewriter validated on **real hardware**, or upstream adding a
-> real listen-address bind.
+> rewriting is complex. It would take a real listen-address setting upstream.
 
-Everything else about Photoview *did* validate (the daemonless image-extract works, the
-arm64 manifest digest and the extracted-binary `sha256` are both known, and the complete
-bookworm runtime dep set is worked out) — only the loopback-bind invariant blocks it. If
+If
 you want a gallery today and accept the LAN exposure on a trusted private LAN, the
 manual escape hatch is the same generic pattern as Jellyfin below.
 
@@ -177,8 +176,8 @@ tag — exactly like [Pingvin Share](APPS.md#pingvin-share--file-sharing-shareDO
 - **Data:** SQLite DB + config + metadata (covers/cache/backups) on ext4
   (`$HOME/.pocket/audiobookshelf`); the audiobook library is read-mostly on the SD.
 
-> **Resource & Risk.** Idle ~150–300 MB Node RSS; library scans and (especially)
-> **on-the-fly transcoding** spike it to 400–700 MB+ and pin the SoC — transcoding is
+> **Resource & Risk.** Estimates: ~150–300 MB RAM idle; library scans and (especially)
+> **on-the-fly transcoding** can take it to 400–700 MB+ and keep the CPU busy — transcoding is
 > the thermal/LMK heavy path and is **not** enabled (prefer client direct-play). The
 > **build itself** is the other heavy event (see above). The `sqlite3` native module
 > builds via `node-pre-gyp` (a glibc arm64 prebuilt, with `build-essential`+`python3`
@@ -189,8 +188,7 @@ tag — exactly like [Pingvin Share](APPS.md#pingvin-share--file-sharing-shareDO
 ## Jellyfin — why it's docs-only (no install script)
 
 Jellyfin (movies/TV, like Plex/Emby) is **deliberately not shipped as an installable
-app**. It *can* be made to run, but it is a poor fit for this stack and we'd rather say
-so than hand you a footgun:
+app**. It *can* be made to run, but it is a poor fit for this stack:
 
 1. **No usable hardware transcode.** A phone's media engine is exposed via Android
    `MediaCodec`, not the VAAPI/V4L2/Rockchip-MPP paths `jellyfin-ffmpeg` expects under
@@ -203,7 +201,7 @@ so than hand you a footgun:
    disproportionate volume of video through the CDN/tunnel. Streaming a media library
    this way is both technically fragile and ToS-grey.
 3. **Footprint.** A self-contained .NET 8 runtime + `jellyfin-ffmpeg` is a heavy RAM
-   floor (~250–500 MB idle, spiking to 1 GB+ on a scan) for a phone.
+   floor for a phone (estimate: ~250–500 MB idle, 1 GB+ on a scan).
 
 **If you insist anyway** (LAN-only, direct-play, small library), the manual path is the
 generic one used by every other app: fetch the **version-pinned arm64 tarball** from
@@ -221,15 +219,16 @@ none of it on purpose.
 ## Enabling, disabling, upgrading
 
 - **Enable:** set `ENABLE_<APP>=true` in `.env` (or via `./setup.sh`), then
-  `./scripts/install.sh`. The app installs and its vhost loads on the next edge
-  (re)start. Then add the Cloudflare **public hostname** and an **Access policy**
+  `./scripts/install.sh`. The app installs. If the stack was already running, restart
+  Caddy: `bash scripts/ops/restart.sh caddy`. Then add the Cloudflare **public hostname** and an **Access policy**
   (with the API-path exemption from the auth table, where applicable).
 - **Disable:** set the flag to `false`, then run `scripts/start-stack.sh --restart`
   ([details](APPS.md#enabling-disabling-and-upgrading)).
-- **Upgrade:** bump the app's pin(s) in [`config/versions.env`](../config/versions.env)
-  — for **Audiobookshelf** bump the git tag (and re-derive the nunicode sha if you bump
-  it). **Back up `$HOME/.pocket/<app>` first** (the SQLite DBs migrate on first start),
-  then re-run the installer.
+- **Upgrade Navidrome or Kavita:**
+  `scripts/ops/update.sh <app> --to <version> --sha256 <hash> --confirm`. It saves the
+  app's data first ([UPDATING.md](UPDATING.md)).
+- **Upgrade Audiobookshelf:** by hand; `scripts/ops/update.sh audiobookshelf` prints the
+  steps. Save its data first: `bash scripts/ops/backup-apps.sh audiobookshelf`.
 
 ## See also
 

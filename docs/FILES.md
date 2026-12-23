@@ -7,15 +7,16 @@ mutually exclusive with Dufs), and **Syncthing** (peer-to-peer folder sync, no
 public hostname at all). This is the tier-3 "personal cloud" slice — not a
 collaboration suite or a Dropbox clone, just single-purpose tools to move your own
 content on and off the device. Everything here is gated behind an `ENABLE_*` flag,
-is **off by default**, binds loopback only, and keeps its secrets in a 0600 file or
+is **off by default** and keeps its secrets in a 0600 file or
 in Syncthing's own config — never in `.env`.
+
 
 ## Why not Nextcloud, and why no SMB
 
 This tier deliberately omits the two things people ask for first. The reasons are
 concrete, not ideological.
 
-**Nextcloud is the wrong shape for a 4 GB phone.** A real Nextcloud is a PHP-FPM
+**Nextcloud is the wrong shape for a phone.** A real Nextcloud is a PHP-FPM
 pool plus a database plus background cron plus its app store — a stack whose RAM,
 CPU, and thermal appetite collides head-on with a phone that is already running
 Matrix and the rest of this stack. The Docker AIO image, snap, and NextcloudPi all
@@ -52,9 +53,9 @@ Both serve files from a browser on the **same hostname**, so you pick exactly on
 Enabling both is a configuration error and the installer **dies fail-closed** rather
 than letting two apps fight over `files.${DOMAIN}`.
 
-| | **Dufs** (recommended default) | **FileBrowser** (classic v2) |
+| | **Dufs** (recommended) | **FileBrowser** (classic v2) |
 |---|---|---|
-| Binary | single static Rust binary, ~10–20 MB | Go binary, ~20–40 MB |
+| Binary | single static Rust binary | Go binary |
 | State | **none** — no database | a **BoltDB** file (pinned to ext4) |
 | Access model | flat; one served root | real **multi-user accounts**, per-user scopes |
 | Sharing | — | **share links** (time/path-scoped) |
@@ -195,14 +196,17 @@ Dufs remains the recommendation.)
 
 ## Enabling
 
-Pick the modules with `./setup.sh` (or set the flags directly in `.env`) and re-run
-the installer:
+Pick the modules with `./setup.sh` (or set the flags directly in `.env`). For Dufs or
+FileBrowser, run the installer, and if the stack was already running, restart Caddy:
+`bash scripts/ops/restart.sh caddy`. For Syncthing, run
+`bash scripts/steps/89-install-syncthing.sh` (the installer skips this step if it has run
+once with the flag off).
 
 | Flag | Module | Loopback port | Public hostname |
 |---|---|---|---|
 | `ENABLE_DUFS` | Dufs | `9117` | `files.${DOMAIN}` |
 | `ENABLE_FILEBROWSER` | FileBrowser | `9118` | `files.${DOMAIN}` |
-| `ENABLE_SYNCTHING` | Syncthing GUI | `8384` (loopback only) | — (none) |
+| `ENABLE_SYNCTHING` | Syncthing GUI | `8384` (loopback only); the sync port 22000 listens on all interfaces | — (none) |
 
 `ENABLE_DUFS` and `ENABLE_FILEBROWSER` are **mutually exclusive** (both claim
 `files.${DOMAIN}`); enabling both fails the install.
@@ -221,11 +225,9 @@ only reach its GUI over the SSH tunnel.
 
 ## Resource & Risk
 
-- **Footprint is small relative to the rest of the stack.** Dufs idles around
-  ~5–15 MB; FileBrowser ~20–40 MB plus a KB–MB BoltDB; Syncthing ~50–150 MB idle
-  and spiky during SHA-256 hashing and rescans. All three are **low LMK risk**
-  compared to Matrix or the LLM bots — but Syncthing's hashing bursts are the one to
-  watch on a constrained phone.
+- **RAM, idle (estimates, not measured):** Dufs ~5–15 MB, FileBrowser ~20–40 MB,
+  Syncthing ~50–150 MB, and more while it hashes files or rescans. Syncthing is the one to
+  watch on a phone with little memory.
 - **The ~100 MB tunnel cap is the dominant limitation** of the web apps (uploads
   over ~100 MB through the tunnel fail). Use chunked WebDAV, Syncthing, or LAN.
 - **Dufs defaults to `0.0.0.0`.** The install **forces and asserts the bind to
@@ -248,11 +250,8 @@ only reach its GUI over the SSH tunnel.
   there is no "random password printed once to the log" lockout trap — log in with
   your `.env` admin password and change it. Re-running the installer never resets a
   password you have changed.
-- **Live behaviour is operator-verified.** The on-device WebDAV mount, FileBrowser's
-  RAM under a large directory listing, and Syncthing's reboot survival + sync +
-  inotify-fallback behaviour can only be fully exercised on the running phone — the
-  install validates config fail-closed, but the runtime characteristics are yours to
-  confirm.
+- **Not tested by us on a phone:** the WebDAV mount, FileBrowser's memory use with very
+  large folders, and Syncthing after a reboot. Try them before you rely on them.
 
 ## See also
 

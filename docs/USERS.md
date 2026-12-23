@@ -6,8 +6,17 @@ command as a message in `#admins:<your-domain>` and the server's admin bot repli
 in the room. pocket-homeserver wraps that channel so you can manage users from the
 admin panel or the CLI — without learning the room dance.
 
-Enable it with `ENABLE_USER_ADMIN=true` (in `.env` or `./setup.sh`) and re-run the
-installer. A **Users** page then appears in the [admin panel](ADMIN.md).
+Do this once, so that the scripts can act as the administrator:
+
+```sh
+bash scripts/bootstrap/create-admin.sh
+```
+
+On a new server it makes the first chat account, which is the administrator. If accounts
+exist already, it asks for the administrator's name and password and signs in.
+
+The commands below then work. For the **Users** page in the [admin panel](ADMIN.md), also
+set `ENABLE_USER_ADMIN=true` in `.env`; it shows up at the next page load.
 
 ## What you can do
 
@@ -19,16 +28,27 @@ installer. A **Users** page then appears in the [admin panel](ADMIN.md).
 | Suspend (read-only) | `ops/user-suspend.sh <user>` | `admin users suspend <mxid>` |
 | Unsuspend | `ops/user-unsuspend.sh <user>` | `admin users unsuspend <mxid>` |
 | Deactivate (close) | `ops/user-deactivate.sh <user>` | `admin users deactivate <mxid>` |
-| Mint invite tokens | `ops/user-invite.sh [N]` | (token admin API, via `mint-invite-token.sh`) |
+| Invite people | Users page / `ops/user-invite.sh [N]` / `./pocket.sh` → Chat accounts | `admin token issue --once` |
 
 `create-user` and `reset-password` let the **server generate** the password and
 return it in its reply — pocket-homeserver never puts a password on a command line.
 
+## Invites and registration
+
+- Registration is **closed** on a new server. The first invite switches it to
+  **invites only**: whoever has no unused invite is still refused.
+- An invite works once. It has no end date, because the server can limit how often an
+  invite works or how long, not both. (`INVITE_TOKEN_DAYS` in an old `.env` has no effect.)
+- `bash scripts/ops/close-registration.sh` closes registration and cancels unused invites
+  for good. Existing accounts are not affected.
+- `bash scripts/ops/rotate-registration-token.sh` makes **one token for many people**.
+  Anybody who gets hold of it can create an account until you close registration. Prefer
+  invites.
+
 ## How it works
 
 [`scripts/lib/matrix_admin.py`](../scripts/lib/matrix_admin.py) reads the operator's
-access token + MXID from the 0600 `${DATA_DIR}/secrets/admin-credentials.env`
-(written by [`bootstrap/create-admin.sh`](../scripts/bootstrap/create-admin.sh)),
+access token + MXID from the 0600 `${DATA_DIR}/secrets/admin-credentials.env`,
 resolves the admin room (`#admins:` then `#admin:`, or `$ADMIN_ROOM_ID`), makes sure
 the account has joined it, sends the command, and **relays the bot's reply
 verbatim**. It never parses the reply, so it keeps working as continuwuity's wording
@@ -41,10 +61,10 @@ argv) before handing it to the homeserver.
 
 ### Prerequisites
 
-- The account in `admin-credentials.env` must be a **server admin**. The first user
-  registered on a fresh homeserver is automatically the admin and is auto-invited to
-  the admin room — that's the bootstrap admin
-  ([`create-admin.sh`](../scripts/bootstrap/create-admin.sh)). If yours isn't, the
+- `${DATA_DIR}/secrets/admin-credentials.env` must exist; `create-admin.sh` writes it.
+- The account in it must be a **server admin**. The first user registered on a fresh
+  homeserver is automatically the admin and is auto-invited to the admin room. If yours
+  isn't, the
   bot will reply with a permission error (which you'll see verbatim), and you must
   promote it first.
 - The homeserver must be up (these talk to it over loopback).
@@ -68,8 +88,7 @@ differences.
 - **Deactivation is effectively irreversible** — the account can no longer log in;
   "re-enabling" means creating it again. Suspension is the reversible middle ground
   (read-only). The panel gates deactivation behind a retype-to-confirm + password.
-- **Live behaviour is operator-verified.** This drives the homeserver over the
-  network; it can only be fully exercised against a running phone. If a command
+- If a command
   returns "no reply within Ns", open the admin room in Element to see what the bot
   actually did, and check `MATRIX_ADMIN_PREFIX` / `ADMIN_ROOM_ID`.
 - **No password is ever logged or placed on argv** by these scripts; the admin token

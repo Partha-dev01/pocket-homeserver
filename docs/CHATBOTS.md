@@ -62,11 +62,10 @@ file (token, mxid, model, endpoint, prompt, rate limits).
    ENABLE_CLOUD_BOTS=true
    ```
 
-2. (Re-)run the installer. The cloud-bots step self-gates on the flag and, on
-   the first enabled run, writes a **template** env file you copy per bot:
+2. Run the step. On the first run it writes a **template** env file you copy per bot:
 
    ```sh
-   ./pocket.sh        # menu → Install   (or: bash scripts/install.sh --force)
+   bash scripts/steps/80-install-cloud-bots.sh
    ```
 
    On that first run (no bot env files yet) it prints the template path and
@@ -81,8 +80,8 @@ file (token, mxid, model, endpoint, prompt, rate limits).
    $EDITOR cloud-bot-llama.env        # BOT_TOKEN, BOT_MXID, LLM_API_KEY, ALLOWED_ROOMS
    ```
 
-4. Re-run the step (or `scripts/start-stack.sh`) to supervise each configured
-   bot. Then invite the bot's `@mxid` to one of its `ALLOWED_ROOMS` from your
+4. Run the same step again. It starts every configured bot;
+   `scripts/start-stack.sh` does not start a bot it has not seen before. Then invite the bot's `@mxid` to one of its `ALLOWED_ROOMS` from your
    client and `@`-mention it.
 
 ## Configuration (per-bot env file)
@@ -175,8 +174,8 @@ binary and want host paths. The installer **fail-louds** if either is unset/miss
 
 `exobot` needs its own Matrix account's access token in
 `${DATA_DIR}/secrets/exobot.env` as `EXOBOT_TOKEN=`. Register a dedicated account
-(don't reuse a human one) — e.g. with an invite token from
-`scripts/bootstrap/mint-invite-token.sh` — then mint the token **without putting
+(don't reuse a human one), e.g. with `bash scripts/ops/user-create.sh exobot` (see
+[USERS.md](USERS.md)), then mint the token **without putting
 the password on a command line**:
 
 ```sh
@@ -206,8 +205,7 @@ MODEL_PATH=/root/models/your-model.gguf                   # inside the userland
 EXOBOT_ALLOWED_ROOMS=!yourroom:your-server                # fail-closed if empty
 ```
 
-Then add the token (above) and run the installer (`./pocket.sh` → Install, or
-`bash scripts/install.sh --force`). Invite `@exobot:<server>` to a room listed in
+Then add the token (above) and run `bash scripts/steps/81-install-exobot.sh`. Invite `@exobot:<server>` to a room listed in
 `EXOBOT_ALLOWED_ROOMS` and tag it: `@exobot help`.
 
 Like the cloud bots, `EXOBOT_ALLOWED_ROOMS` is **fail-closed** — empty means the
@@ -235,4 +233,3 @@ the manual Cloudflare Tunnel hostname + Access steps.
   party (unlike the cloud bots).
 - `EXOBOT_ALLOWED_ROOMS` is fail-closed; the bot never logs the access token.
 
-Generalized from a working deployment; review before running.

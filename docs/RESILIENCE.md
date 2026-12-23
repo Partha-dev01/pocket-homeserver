@@ -80,11 +80,12 @@ which tells you the *phone* is alive and backups are running.
 
 The scheduled backup daemon (`ENABLE_BACKUP_DAEMON=true`) snapshots the Matrix DB
 on `BACKUP_DB_CADENCE` (**default `daily`**) and the heavy full rootfs monthly.
-Daily keeps your worst-case loss to ≤ 1 day if the DB is ever corrupted; the DB
-tar is small and the homeserver pauses only for the snapshot (tens of seconds).
+Daily keeps your worst-case loss to about a day if the DB is ever corrupted. The
+homeserver is stopped while the archive is written; the more files people have uploaded
+in chat, the longer that takes.
 Retention is `BACKUP_KEEP_DB` (default 3). Backups are consistent — `backup-db.sh`
-stops the homeserver via `unsupervise` (whole process group) before the tar, so
-there is never a second writer racing the snapshot.
+stops the homeserver before the copy and waits until it has ended, and the watchdog leaves
+it alone until the copy is done. So there is never a second writer.
 
 ### 5. Optional RocksDB self-recovery (test first)
 
@@ -94,22 +95,35 @@ because option names vary by continuwuity build and an unknown key fails closed 
 startup — cross-check your build's example config and confirm the server still
 starts before enabling. See the comments in that file.
 
+### 6. A stop that really stops
+
+A stop or restart ends the program, not only its supervisor. Usually that takes a second or
+two. A program that hangs is killed after 15 seconds, the chat server after 30. Caddy and
+the tunnel are replaced at once and may finish open requests for up to 30 seconds. In a
+panic, open connections are cut after 3 seconds.
+
 ## Recovering from a corrupt DB
 
 If the admin panel shows Matrix crash-looping with the corrupt-DB hint (or the
 homeserver won't come up and its log shows `No such file ... .sst` / a keypair
 panic):
 
-1. **Restore the latest snapshot:** `bash scripts/ops/restore.sh` (dry-run by
-   default; see `docs/RESTORE_AND_ROTATION.md`). It stops the stack, preserves the
-   current DB aside (it does not delete it), restores the newest backup, and
-   restarts.
+1. **Put the newest chat backup back:**
+
+   ```sh
+   bash scripts/ops/restore.sh --db-only                                # look first
+   bash scripts/ops/restore.sh --db-only --confirm=ERASE-AND-RESTORE
+   ```
+
+   It stops only the chat server, renames the damaged database (it does not delete it),
+   and starts the server again. If the whole Debian system is damaged, leave out
+   `--db-only`; that also needs a full backup. See [BACKUPS.md](BACKUPS.md#restore).
 2. You lose Matrix state since that snapshot — which is why the default cadence is
    daily. The server's signing identity lives in the DB, so restoring a backup
    preserves it; clients generally stay logged in, though devices/keys created
    after the snapshot may need to re-login.
-3. Keep the preserved corrupt DB until you're satisfied, then delete it to reclaim
-   space.
+3. Keep the old database (`db.before-restore-<UTC>`, next to the new one) until you're
+   satisfied, then delete it to get the space back.
 
 ## Reducing the chance of an unclean kill
 

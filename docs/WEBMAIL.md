@@ -4,8 +4,7 @@ Optional, **off by default**. `ENABLE_EMAIL=true` turns on the email subsystem;
 this is the **UI half**: [SnappyMail](https://snappymail.eu/) served by php-fpm
 inside the Debian userland on a Unix socket, fronted by Caddy at
 `webmail.${DOMAIN}`. It is the front door to the mailbox (the Maddy mail server,
-the other half of `ENABLE_EMAIL`), reached over loopback IMAP/SMTP — nothing
-ever leaves the host in cleartext.
+the other half of `ENABLE_EMAIL`), reached over loopback IMAP/SMTP.
 
 Installed by `scripts/steps/86-install-webmail.sh` (self-gates on
 `ENABLE_EMAIL`).
@@ -22,17 +21,16 @@ Installed by `scripts/steps/86-install-webmail.sh` (self-gates on
   OIDC" button on the login screen runs an OIDC front-door against the
   Matrix-auth gateway; the gateway hands back the mailbox address plus a
   server-managed per-user IMAP password the user never sees, and the plugin does
-  a normal IMAP login with it. New mailboxes are JIT-provisioned on first login
-  and get a one-time welcome email.
+  a normal IMAP login with it. A member's mailbox is made on the first sign-in and gets one
+  welcome mail.
 - **Optional native admin panel** (`ENABLE_WEBMAIL_ADMIN=true`): SnappyMail's own
   admin UI, **host-locked** to a separate `webmail-admin.${DOMAIN}` vhost that
   fails closed unless it arrives through Cloudflare Access.
 
 ## Auth model
 
-The auth boundary is **SnappyMail's own IMAP login** (no stacked Caddy
-`forward_auth` cookie gate — SnappyMail is a SPA and a 302-to-login gate breaks
-SPAs, the Pingvin/Linkding lesson). SSO, when enabled, is offered **in-app**
+The auth boundary is **SnappyMail's own IMAP login** (no Caddy `forward_auth`
+gate in front: SnappyMail is a single-page app, and a redirect to a login page breaks it). SSO, when enabled, is offered **in-app**
 (the OIDC button), not via a Caddy gate.
 
 ## Configuration (`.env`)
@@ -71,8 +69,7 @@ generates `${DATA_DIR}/auth-gw/mail-imap-secret.key` (0600) and the gateway is i
 only reader — so there is exactly one key, with no cross-component duplication. The
 gateway's mail extension (`OIDC_MAIL_CLIENTS` / `imap_password()` in
 `scripts/gateway/matrix-auth-gw.py`) is inert until the install step registers the
-`snappymail` client; both the gateway extension and the SnappyMail plugin's
-secret-handling are **security-critical** and maintainer-written + verified.
+`snappymail` client.
 
 ## Upgrading
 

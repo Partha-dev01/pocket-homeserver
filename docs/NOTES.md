@@ -6,6 +6,7 @@ search. It is **optional and OFF by default** — enable it with `ENABLE_TRILIUM
 It lives on `wiki.${DOMAIN}` (the lighter **Memos** app already owns
 `notes.${DOMAIN}`; the two are independent and can both be enabled).
 
+
 ## How it installs
 
 `scripts/apps/trilium.sh` downloads the **official first-party arm64 SERVER
@@ -16,8 +17,7 @@ node-gyp / npm compile** on the supported path (this is what makes it feasible o
 phone, where a from-source Node build would be heavy and fragile). The from-source
 build path is **explicitly unsupported**.
 
-It is the strongest supply-chain position of the v0.7 apps: a CI-built,
-sha256-pinned upstream release asset. It runs via the bundled Node on loopback
+It runs via the bundled Node on loopback
 `127.0.0.1:9121`; Caddy fronts the edge.
 
 ### GLIBCXX boot-smoke (fail-closed)
@@ -25,9 +25,8 @@ sha256-pinned upstream release asset. It runs via the bundled Node on loopback
 The bundled `better-sqlite3` is a dynamically-linked native module, so it needs a
 new-enough `libstdc++`. The install runs a **one-time boot-smoke** — it loads the
 module with the bundled Node and **fails closed with a clear message** if the
-userland's `libstdc++`/GLIBCXX is too old. Debian **bookworm** ships a new-enough
-`libstdc++` (validated on arm64), so this passes; the check exists so a future
-mismatch fails loudly rather than as a silent crash loop.
+userland's `libstdc++`/GLIBCXX is too old, instead of starting a service that keeps
+crashing.
 
 ## Auth model
 
@@ -67,22 +66,23 @@ DB to grow on ext4.
 
 ## Upgrades
 
-**Back up `document.db` first** — Trilium auto-migrates the DB/sync schema on first
-start and that is **one-way**. Bump `TRILIUM_VERSION` + `TRILIUM_SHA256` together in
-`config/versions.env` (get the digest from the GitHub release) and re-run
-`scripts/install.sh --force`. If you use the desktop/mobile sync client, any sync
-peer must be upgraded in lockstep.
+A new version converts the database on its first start, and that is **one-way**.
+`scripts/ops/update.sh trilium --to <version> --sha256 <hash> --confirm` saves the data
+first ([UPDATING.md](UPDATING.md)). The hash is on the GitHub release page. If you use the
+desktop or mobile sync client, upgrade those at the same time.
+
+Scripts that run on the server and the SQL console are off by default since Trilium 0.104.
 
 ## Resource & Risk
 
 | Dimension | Assessment |
 |---|---|
-| **RAM (idle)** | ~120–220 MB (a persistent Node/Express + better-sqlite3 process) — heavier than the Go/PHP apps; upstream's stated minimum is 256 MB. |
-| **RAM (peak)** | ⚠️ **300–600 MB+** during the built-in **OCR** (image/PDF/Office text extraction) and spreadsheet note types, large imports, or FTS reindex. These are **heavy on-demand** ops — use them sparingly on a phone. |
+| **RAM (idle, estimate)** | ~120–220 MB (a persistent Node/Express + better-sqlite3 process) — heavier than the Go/PHP apps; upstream's stated minimum is 256 MB. |
+| **RAM (peak, estimate)** | ⚠️ **300–600 MB+** during the built-in **OCR** (image/PDF/Office text extraction) and spreadsheet note types, large imports, or FTS reindex. These are **heavy on-demand** ops — use them sparingly on a phone. |
 | **CPU / LMK / thermal** | Idle is benign. OCR / big import / reindex are the LMK + thermal hotspots; the supervisor backoff + WAL recover a kill cleanly. |
-| **Storage** | ~250–350 MB installed (bundled Node + node_modules). `document.db` grows with notes/attachments (no SD offload). |
+| **Storage (estimate)** | ~250–350 MB installed (bundled Node + node_modules). `document.db` grows with notes/attachments (no SD offload). |
 | **Supply chain** | Strong: official CI-built, sha256-pinned first-party arm64 asset (no node-gyp). Source build is unsupported. |
-| **On-device risk** | The GLIBCXX boot-smoke is the single most likely failure point; bookworm passes it. |
+| **On-device risk** | The GLIBCXX check above is the most likely point of failure. |
 | **Auth boundary** | Browser UI = the login gate is fine; **ETAPI + sync client need a service-token exemption**. |
 | **CF tunnel ~100 MB cap** | Bulk note/attachment imports can exceed it — do large imports on loopback/LAN. |
 
@@ -95,7 +95,8 @@ ENABLE_TRILIUM=true
 TRILIUM_NOAUTH=false
 ```
 
-Then `./pocket.sh` → Install, add the `wiki.${DOMAIN}` public hostname (and an
+Then `./pocket.sh` → Install, restart Caddy if the stack was
+already running (`bash scripts/ops/restart.sh caddy`), add the `wiki.${DOMAIN}` public hostname (and an
 Access policy) in the Cloudflare dashboard, and visit it to set your password. To
 disable: set `ENABLE_TRILIUM=false`, then run
 `scripts/start-stack.sh --restart` ([details](APPS.md#enabling-disabling-and-upgrading)).
@@ -104,5 +105,5 @@ disable: set `ENABLE_TRILIUM=false`, then run
 
 - [APP_AUTH.md](APP_AUTH.md) — the login-gate vs service-token distinction.
 - [SECURITY.md](SECURITY.md) — the loopback-only edge model + the ~100 MB body cap.
-- [BACKUPS.md](BACKUPS.md) — back up `document.db` before every upgrade.
+- [BACKUPS.md](BACKUPS.md) — how to save `document.db`.
 - [UPDATING.md](UPDATING.md) — version pins.
