@@ -18,7 +18,7 @@ on your own domain. The phone stays unrooted, and you open no port on your route
   <img src="docs/img/drawer-light.svg" alt="Drawing of an open drawer, seen from the front. Between a ruler, a pencil, a screwdriver and scissors stands a phone on its charging cable. On its screen the services start one after the other, until all nine are running, among them matrix, caddy, vaultwarden and memos." width="100%">
 </picture>
 
-[Setup guide](docs/SETUP.md) &nbsp;/&nbsp; [Website](https://pocket-homeserver.exonance.org) &nbsp;/&nbsp; [Changelog](CHANGELOG.md) &nbsp;/&nbsp; [Something doesn't work](docs/TROUBLESHOOTING.md)
+[Setup guide](docs/SETUP.md) &nbsp;/&nbsp; [Changelog](CHANGELOG.md) &nbsp;/&nbsp; [Something doesn't work](docs/TROUBLESHOOTING.md)
 
 </div>
 
