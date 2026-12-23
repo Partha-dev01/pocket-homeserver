@@ -96,6 +96,25 @@ Optionally you can put the **Matrix-SSO gateway**
 in front instead, for one login across all your apps. Both are explained in
 **[APP_AUTH.md](APP_AUTH.md)**; `GATED_APPS` in `.env` names the apps that ask for it.
 
+### Somebody else was first
+
+Up to v1.1.0 the first visitor of Navidrome, Kavita, Audiobookshelf, Trilium and Memos became
+the administrator. Run the app's installer again: it takes an app that nobody has claimed, and
+otherwise names the administrators. If you can still sign in, delete the accounts you don't
+know in the app. If not, set the app up anew, here with Navidrome as the example:
+
+```bash
+bash scripts/ops/panic-soft.sh                        # nobody gets in from outside for now
+mv ~/.pocket/navidrome ~/.pocket/navidrome.stranger   # the stranger's data, for you to look at
+mkdir ~/.pocket/navidrome
+bash scripts/ops/restart.sh navidrome                 # leave this line out for Kavita
+bash scripts/apps/navidrome.sh                        # makes your account
+bash scripts/start-stack.sh                           # back online
+```
+
+Your music, books and audiobooks are in other folders and stay. Trilium's notes are in the
+folder that you moved.
+
 ---
 
 ## Linkding — bookmarks (`links.${DOMAIN}`)

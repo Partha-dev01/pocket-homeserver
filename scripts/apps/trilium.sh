@@ -218,7 +218,8 @@ else
     owner_note="SIGN IN with ADMIN_PASSWORD from .env, and change the password there (Trilium has no user names)."
   else
     owner_note="Trilium has a password already, and it was not changed. Up to v1.1.0 the
-  first visitor chose it. If you can't sign in, somebody else may have been first."
+  first visitor chose it. If you can't sign in, somebody else may have been first:
+  docs/APPS.md says what to do."
   fi
 fi
 

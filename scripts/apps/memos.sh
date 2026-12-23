@@ -264,7 +264,7 @@ cat >&2 <<EOF
 $(ok "Memos installed + supervised on 127.0.0.1:${MEMOS_PORT}" 2>&1)
 
   ${signup_note}
-  ADMINISTRATORS: ${owners:-${ADMIN_USER:-admin}}
+  ADMINISTRATORS: ${owners:-'${ADMIN_USER:-admin}'}
 
   Manual steps to finish (in the Cloudflare dashboard), in this order:
     1. Cloudflare Access: add an Access application/policy covering

@@ -33,7 +33,7 @@ first_account() {
     ok "${title} has an owner already, no account was changed"
     owner_note="ADMINISTRATORS: ${owners:-look into the settings of ${title}}. Their passwords were not changed.
   Up to v1.1.0 the first visitor became the administrator. If you don't know one of
-  them, or can't sign in, somebody else may have been first."
+  them, or can't sign in, somebody else may have been first: docs/APPS.md says what to do."
   fi
 }
 
