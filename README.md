@@ -12,8 +12,10 @@ on your own domain. The phone stays unrooted, and you open no port on your route
 [![CI](https://img.shields.io/github/actions/workflow/status/Partha-dev01/pocket-homeserver/ci.yml?branch=main&label=ci)](https://github.com/Partha-dev01/pocket-homeserver/actions/workflows/ci.yml)
 
 <picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/img/drawer-narrow-dark.svg">
+  <source media="(max-width: 600px)" srcset="docs/img/drawer-narrow-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/drawer-dark.svg">
-  <img src="docs/img/drawer-light.svg" alt="Drawing of an open drawer. Between a ruler, keys and batteries lies a phone on its charging cable. Its screen lists eight running services, among them matrix, caddy, vaultwarden and memos." width="100%">
+  <img src="docs/img/drawer-light.svg" alt="Drawing of an open drawer. Between a ruler, keys and batteries lies a phone on its charging cable. On its screen the services start one after the other, until all nine are running, among them matrix, caddy, vaultwarden and memos." width="100%">
 </picture>
 
 [Setup guide](docs/SETUP.md) &nbsp;/&nbsp; [Website](https://pocket-homeserver.exonance.org) &nbsp;/&nbsp; [Changelog](CHANGELOG.md) &nbsp;/&nbsp; [Something doesn't work](docs/TROUBLESHOOTING.md)
@@ -50,7 +52,7 @@ FileBrowser can be installed too, but its developers have archived it. Take Dufs
   <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/img/request-narrow-dark.svg">
   <source media="(max-width: 600px)" srcset="docs/img/request-narrow-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/request-dark.svg">
-  <img src="docs/img/request-light.svg" alt="Diagram: you, anywhere, reach Cloudflare over HTTPS. From there the request goes through a tunnel, which the phone opened from inside your network, to cloudflared on the phone, then to the web server Caddy, then to an app." width="100%">
+  <img src="docs/img/request-light.svg" alt="Diagram: you, anywhere, reach Cloudflare over HTTPS. From there the request goes through a tunnel that the phone opened. It passes your router, which has no port open, and ends at cloudflared on the phone. The web server Caddy then passes the request to the right app: chat, files, notes, passwords, music or books." width="100%">
 </picture>
 </p>
 
@@ -109,6 +111,14 @@ Some apps are built on the phone. That can take 40 minutes or more for one app, 
 
 `./pocket.sh` is the menu, in Termux or over SSH. Each entry runs a script that you can also run by hand.
 
+<p align="center">
+<img src="docs/img/pocket-tui.gif" alt="Recording of a terminal. pocket.sh shows its menu with twelve entries. Somebody opens Status, which lists nine running services, then restarts Memos, then looks at the entry for chat accounts." width="100%">
+<br><sub>The program is real. The domain and the services behind it are examples.</sub>
+</p>
+
+<details>
+<summary>The menu as text</summary>
+
 ```text
  1) Configure / reconfigure          7) View logs
  2) Install / bring up the stack     8) Stop / panic
@@ -117,6 +127,8 @@ Some apps are built on the phone. That can take 40 minutes or more for one app, 
  5) Restart a service               11) Doctor / diagnostics
  6) Backups & restore               12) Chat accounts
 ```
+
+</details>
 
 | When you want to | Do this |
 |:--|:--|

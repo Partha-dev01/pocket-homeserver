@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="176 0 548 584" width="548" height="584" role="img" aria-labelledby="t">
+  <title id="t">An open drawer seen from above. Between a ruler, keys and batteries lies a phone on its charging cable. On its screen the services of the home server start one after the other, until all nine are running.</title>
+  <style>
+    text { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; white-space: pre }
+    .desk { fill: #1b2030; stroke: #323a50; stroke-width: 1.5 }
+    .wall { fill: #171c2a; stroke: #323a50; stroke-width: 1.5 }
+    .inside { fill: #0b0e15; stroke: #323a50; stroke-width: 1.5 }
+    .thing { fill: #151a28; stroke: #5d6988; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round }
+    .hole { fill: #0b0e15; stroke: #5d6988; stroke-width: 2 }
+    .wire { fill: none; stroke: #5d6988; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round }
+    .fine { fill: none; stroke: #434d66; stroke-width: 1.7; stroke-linecap: round }
+    .cable { fill: none; stroke: #2c8e72; stroke-width: 7; stroke-linecap: round }
+    .charge { fill: none; stroke: #5fe0bb; stroke-width: 2.5; stroke-linecap: round; stroke-dasharray: 12 168; animation: charge 3s linear infinite }
+    .x { fill: #e7ebf3 } .d { fill: #8b96ae } .g { fill: #5fe0bb } .m { fill: #40c8a0 }
+    .rule { stroke: #8b96ae; opacity: .4 }
+    .log, .log > g { opacity: 0 }
+    .led { fill: #5fe0bb }
+    .ring { fill: none; stroke: #5fe0bb; stroke-width: 1.5; opacity: 0 }
+    .caret { animation: blink 1.1s steps(1) infinite }
+    @keyframes blink { 50% { opacity: 0 } }
+    @keyframes charge { to { stroke-dashoffset: -180 } }
+    @keyframes light { 0%, 8% { opacity: .3 } 45%, 96.5% { opacity: 1 } to { opacity: .3 } }
+    @keyframes ring { 0% { transform: scale(1); opacity: .9 } 14%, to { transform: scale(3.4); opacity: 0 } }
+    @keyframes type { 0%, 2.5% { width: 0 } 8%, 98% { width: 200px } 98.1%, to { width: 0 } }
+    @keyframes l0{0%,42.5%{opacity:1}44%,98%{opacity:0}99%,to{opacity:1}}
+    @keyframes l1{0%,10%{opacity:0}10.6%,42.5%{opacity:1}44%,to{opacity:0}}@keyframes l2{0%,13%{opacity:0}13.6%,42.5%{opacity:1}44%,to{opacity:0}}@keyframes l3{0%,15.5%{opacity:0}16.1%,42.5%{opacity:1}44%,to{opacity:0}}@keyframes l4{0%,17.5%{opacity:0}18.1%,42.5%{opacity:1}44%,to{opacity:0}}@keyframes l5{0%,20.5%{opacity:0}21.1%,42.5%{opacity:1}44%,to{opacity:0}}@keyframes l6{0%,25%{opacity:0}25.6%,42.5%{opacity:1}44%,to{opacity:0}}@keyframes l7{0%,26.75%{opacity:0}27.35%,42.5%{opacity:1}44%,to{opacity:0}}@keyframes l8{0%,28.5%{opacity:0}29.1%,42.5%{opacity:1}44%,to{opacity:0}}@keyframes l9{0%,30.25%{opacity:0}30.85%,42.5%{opacity:1}44%,to{opacity:0}}@keyframes l10{0%,32%{opacity:0}32.6%,42.5%{opacity:1}44%,to{opacity:0}}@keyframes l11{0%,33.75%{opacity:0}34.35%,42.5%{opacity:1}44%,to{opacity:0}}@keyframes l12{0%,37.5%{opacity:0}38.1%,42.5%{opacity:1}44%,to{opacity:0}}
+    @keyframes u0{0%,47.75%{opacity:0}49%,96.5%{opacity:1}98%,to{opacity:0}}@keyframes u1{0%,48.3%{opacity:0}49.55%,96.5%{opacity:1}98%,to{opacity:0}}@keyframes u2{0%,48.85%{opacity:0}50.1%,96.5%{opacity:1}98%,to{opacity:0}}@keyframes u3{0%,49.4%{opacity:0}50.65%,96.5%{opacity:1}98%,to{opacity:0}}@keyframes u4{0%,49.95%{opacity:0}51.2%,96.5%{opacity:1}98%,to{opacity:0}}@keyframes u5{0%,50.5%{opacity:0}51.75%,96.5%{opacity:1}98%,to{opacity:0}}@keyframes u6{0%,51.05%{opacity:0}52.3%,96.5%{opacity:1}98%,to{opacity:0}}@keyframes u7{0%,51.6%{opacity:0}52.85%,96.5%{opacity:1}98%,to{opacity:0}}@keyframes u8{0%,52.15%{opacity:0}53.4%,96.5%{opacity:1}98%,to{opacity:0}}
+    @keyframes calm{0%,45%{opacity:0}46.5%,96.5%{opacity:1}98%,to{opacity:0}}@keyframes wait{0%,2.75%{opacity:1}2.8%,98%{opacity:0}98.5%,to{opacity:1}}
+    @media (prefers-reduced-motion: no-preference) {
+      .light { animation: light 20s ease-in-out infinite }
+      .log { opacity: 1 } .calm { animation: calm 20s linear infinite }
+      .l0{animation:l0 20s linear infinite}.l1{animation:l1 20s linear infinite}.l2{animation:l2 20s linear infinite}.l3{animation:l3 20s linear infinite}.l4{animation:l4 20s linear infinite}.l5{animation:l5 20s linear infinite}.l6{animation:l6 20s linear infinite}.l7{animation:l7 20s linear infinite}.l8{animation:l8 20s linear infinite}.l9{animation:l9 20s linear infinite}.l10{animation:l10 20s linear infinite}.l11{animation:l11 20s linear infinite}.l12{animation:l12 20s linear infinite}
+      .u0{animation:u0 20s linear infinite}.u1{animation:u1 20s linear infinite}.u2{animation:u2 20s linear infinite}.u3{animation:u3 20s linear infinite}.u4{animation:u4 20s linear infinite}.u5{animation:u5 20s linear infinite}.u6{animation:u6 20s linear infinite}.u7{animation:u7 20s linear infinite}.u8{animation:u8 20s linear infinite}
+      .wait { animation: wait 20s infinite }
+      .typed { animation: type 20s steps(22) infinite }
+      .ring { animation: ring 5s ease-out infinite; transform-box: fill-box; transform-origin: center }
+    }
+    @media (prefers-reduced-motion: reduce) { .charge, .caret { animation: none } }
+  </style>
+  <defs>
+    <radialGradient id="glow"><stop offset="0" stop-color="#40c8a0" stop-opacity=".34"/><stop offset=".55" stop-color="#40c8a0" stop-opacity="0.15"/><stop offset="1" stop-color="#40c8a0" stop-opacity="0"/></radialGradient>
+    <linearGradient id="shade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".34"/><stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient>
+    <clipPath id="typed"><rect class="typed" x="30" y="40" width="200" height="30"/></clipPath><clipPath id="mid"><rect x="272" y="20" width="356" height="504" rx="8"/></clipPath>
+  </defs>
+
+  <path class="wall" d="M362 552v8a12 12 0 0 0 12 12h152a12 12 0 0 0 12-12v-8h-14v5h-148v-5z"/>
+  <rect class="wall" x="22" y="16" width="856" height="520" rx="8"/>
+  <rect class="inside" x="36" y="16" width="226" height="372" rx="8"/>
+  <rect class="inside" x="36" y="398" width="226" height="126" rx="8"/>
+  <rect class="inside" x="272" y="16" width="356" height="508" rx="8"/>
+  <rect class="inside" x="638" y="16" width="226" height="226" rx="8"/>
+  <rect class="inside" x="638" y="252" width="226" height="272" rx="8"/>
+  <rect class="wall" x="8" y="524" width="884" height="32" rx="8"/>
+
+  <!-- left: ruler, pencil, screwdriver; coins and a clip -->
+  <g transform="rotate(-3 90 210) translate(58 56)"><rect class="thing" width="50" height="312" rx="4"/><path class="wire" d="M0 14h23M0 27h12M0 40h12M0 53h12M0 66h12M0 79h23M0 92h12M0 105h12M0 118h12M0 131h12M0 144h23M0 157h12M0 170h12M0 183h12M0 196h12M0 209h23M0 222h12M0 235h12M0 248h12M0 261h12M0 274h23M0 287h12"/><circle class="hole" cx="37" cy="294" r="6"/></g>
+  <g transform="rotate(6 158 210) translate(142 54)"><path class="thing" d="M0 44v236h24V44L12 8z"/><path class="fine" d="M8 49v228M16 49v228"/><path class="thing" d="M0 280h24v14H0zM2 294h20v12a8 8 0 0 1-8 8H10a8 8 0 0 1-8-8z"/><path class="wire" d="M0 44q6 7 12 0q6 7 12 0M9 17h6"/></g>
+  <g transform="rotate(-5 220 210) translate(206 62)"><path class="thing" d="M9 0h10l-2 14v136h-6V14z"/><path class="thing" d="M8 150h12v12H8zM4 162h20a5 5 0 0 1 5 6l-3 20 4 100a14 14 0 0 1-14 14h-4a14 14 0 0 1-14-14l4-100-3-20a5 5 0 0 1 5-6z"/><path class="fine" d="M9 200v84M19 200v84"/></g>
+  <circle class="thing" cx="92" cy="456" r="28"/><circle class="fine" cx="92" cy="456" r="22"/>
+  <circle class="thing" cx="136" cy="482" r="21"/><circle class="fine" cx="136" cy="482" r="15"/>
+  <g transform="rotate(-28 206 462) translate(184 452)"><path class="wire" d="M0 6h44a8 8 0 0 1 0 16H-6a11 11 0 0 1 0-22h48"/></g>
+
+  <!-- right: keys; batteries and a tape measure -->
+  <g transform="translate(728 96) scale(.94)"><circle class="wire" r="34"/><circle class="wire" r="28"/>
+    <g transform="rotate(-46) translate(0 31)"><path class="thing" d="M-20 18a20 20 0 1 1 28 18v62l-8 9-8-9v-8l6-6-6-6v-8l6-6-6-6v-22a20 20 0 0 1-12-18z"/><circle class="hole" cy="9" r="6"/></g>
+    <g transform="rotate(-4) translate(0 31)"><path class="thing" d="M-16-2h32a7 7 0 0 1 7 7v24a7 7 0 0 1-7 7h-9v52l-7 7-7-7V78l5-5-5-5v-6l5-5-5-5V36h-9a7 7 0 0 1-7-7V5a7 7 0 0 1 7-7z"/><circle class="hole" cy="10" r="6"/></g></g>
+  <g transform="rotate(-8 740 300) translate(676 284) scale(1.12)"><path class="thing" d="M4 0h84a4 4 0 0 1 4 4v8h7v12h-7v8a4 4 0 0 1-4 4H4a4 4 0 0 1-4-4V4a4 4 0 0 1 4-4z"/><path class="wire" d="M66 0v36M76 18h8M80 14v8M10 18h8"/></g>
+  <g transform="rotate(5 760 350) translate(716 340) scale(1.12)"><path class="thing" d="M4 0h84a4 4 0 0 1 4 4v8h7v12h-7v8a4 4 0 0 1-4 4H4a4 4 0 0 1-4-4V4a4 4 0 0 1 4-4z"/><path class="wire" d="M66 0v36M76 18h8M80 14v8M10 18h8"/></g>
+  <path class="thing" d="M670 430a42 42 0 0 1 42-42h30a42 42 0 0 1 42 42v50a14 14 0 0 1-14 14h-86a14 14 0 0 1-14-14z"/><circle class="hole" cx="727" cy="438" r="28"/><circle class="fine" cx="727" cy="438" r="17"/>
+  <path class="thing" d="M784 482h46v-6h6v24h-6v-6h-46z"/><path class="fine" d="M794 482v6M804 482v6M814 482v6"/>
+
+  <!-- middle: the phone on its cable -->
+  <g clip-path="url(#mid)"><ellipse class="light" cx="450" cy="272" rx="300" ry="330" fill="url(#glow)"/></g>
+  <path class="cable" d="M450 502c0 12 20 12 60 12h74c18 0 24-8 24-26V30"/>
+  <path class="charge" d="M608 30v458c0 18-6 26-24 26h-74c-40 0-60 0-60-12"/>
+  <rect x="437" y="488" width="26" height="18" rx="5" fill="#1f2638" stroke="#2c8e72" stroke-width="2"/>
+  <g transform="translate(312 40)"><path d="M-1.5 104v46M-1.5 166v46" stroke="#5fe0bb" stroke-width="4" stroke-linecap="round"/>
+    <rect width="276" height="456" rx="32" fill="#1f2638" stroke="#5fe0bb" stroke-width="2.5"/>
+    <rect x="10" y="10" width="256" height="436" rx="23" fill="#070a10"/>
+    <g transform="translate(10 10)" font-size="13.2">
+      <circle cx="128" cy="17" r="4.5" fill="#1f2638"/>
+      <rect x="216" y="12" width="20" height="10" rx="3" fill="none" stroke="#8b96ae" stroke-width="1.3"/><rect x="218.5" y="14.5" width="13" height="5" rx="1.3" fill="#40c8a0"/><path d="M238.5 15.5v3" stroke="#8b96ae" stroke-width="1.6" stroke-linecap="round"/>
+      <g class="log"><g class="l0"><text x="14" y="58" class="d">$</text><g clip-path="url(#typed)"><text x="30" y="58" class="x">scripts/start-stack.sh</text></g><rect class="wait" x="31" y="47" width="8" height="14" fill="#5fe0bb"/></g>
+        <g class="l1"><text x="14" y="83.5" class="g">[*]</text><text x="44.1" y="83.5" class="x">== starting core stack ==</text></g>
+        <g class="l2"><text x="14" y="109" class="m">[+]</text><text x="44.1" y="109" class="x">started: matrix</text></g>
+        <g class="l3"><text x="14" y="134.5" class="m">[+]</text><text x="44.1" y="134.5" class="x">started: caddy</text></g>
+        <g class="l4"><text x="14" y="160" class="g">[*]</text><text x="44.1" y="160" class="x">staging cloudflared token</text></g>
+        <g class="l5"><text x="14" y="185.5" class="m">[+]</text><text x="44.1" y="185.5" class="x">started: cloudflared</text></g>
+        <g class="l6"><text x="14" y="211" class="m">[+]</text><text x="44.1" y="211" class="x">started: adminweb</text></g>
+        <g class="l7"><text x="14" y="236.5" class="m">[+]</text><text x="44.1" y="236.5" class="x">started: auth-gw</text></g>
+        <g class="l8"><text x="14" y="262" class="m">[+]</text><text x="44.1" y="262" class="x">started: dufs</text></g>
+        <g class="l9"><text x="14" y="287.5" class="m">[+]</text><text x="44.1" y="287.5" class="x">started: memos</text></g>
+        <g class="l10"><text x="14" y="313" class="m">[+]</text><text x="44.1" y="313" class="x">started: navidrome</text></g>
+        <g class="l11"><text x="14" y="338.5" class="m">[+]</text><text x="44.1" y="338.5" class="x">started: vaultwarden</text></g>
+        <g class="l12"><text x="14" y="364" class="m">[+]</text><text x="44.1" y="364" class="x">stack start complete</text></g></g>
+      <g class="calm">
+        <text x="16" y="62" class="g" font-size="15" font-weight="600">pocket-homeserver</text>
+        <g font-size="12.3"><text x="16" y="91" class="d">domain   : <tspan class="x">example.org</tspan></text>
+        <text x="16" y="112" class="d">services : <tspan class="x">9 up / 9 supervised</tspan></text></g>
+        <path class="rule" d="M16 130h224"/>
+        <g class="u0"><circle class="ring" cx="21" cy="154.5" r="4" style="animation-delay:0s"/><circle class="led" cx="21" cy="154.5" r="4"/><text x="35" y="159" class="x">matrix</text><text x="240" y="159" text-anchor="end" class="m" font-size="11.5">RUNNING</text></g>
+        <g class="u1"><circle class="ring" cx="21" cy="181.5" r="4" style="animation-delay:2.17s"/><circle class="led" cx="21" cy="181.5" r="4"/><text x="35" y="186" class="x">caddy</text><text x="240" y="186" text-anchor="end" class="m" font-size="11.5">RUNNING</text></g>
+        <g class="u2"><circle class="ring" cx="21" cy="208.5" r="4" style="animation-delay:4.34s"/><circle class="led" cx="21" cy="208.5" r="4"/><text x="35" y="213" class="x">cloudflared</text><text x="240" y="213" text-anchor="end" class="m" font-size="11.5">RUNNING</text></g>
+        <g class="u3"><circle class="ring" cx="21" cy="235.5" r="4" style="animation-delay:1.51s"/><circle class="led" cx="21" cy="235.5" r="4"/><text x="35" y="240" class="x">adminweb</text><text x="240" y="240" text-anchor="end" class="m" font-size="11.5">RUNNING</text></g>
+        <g class="u4"><circle class="ring" cx="21" cy="262.5" r="4" style="animation-delay:3.68s"/><circle class="led" cx="21" cy="262.5" r="4"/><text x="35" y="267" class="x">auth-gw</text><text x="240" y="267" text-anchor="end" class="m" font-size="11.5">RUNNING</text></g>
+        <g class="u5"><circle class="ring" cx="21" cy="289.5" r="4" style="animation-delay:0.85s"/><circle class="led" cx="21" cy="289.5" r="4"/><text x="35" y="294" class="x">dufs</text><text x="240" y="294" text-anchor="end" class="m" font-size="11.5">RUNNING</text></g>
+        <g class="u6"><circle class="ring" cx="21" cy="316.5" r="4" style="animation-delay:3.02s"/><circle class="led" cx="21" cy="316.5" r="4"/><text x="35" y="321" class="x">memos</text><text x="240" y="321" text-anchor="end" class="m" font-size="11.5">RUNNING</text></g>
+        <g class="u7"><circle class="ring" cx="21" cy="343.5" r="4" style="animation-delay:0.19s"/><circle class="led" cx="21" cy="343.5" r="4"/><text x="35" y="348" class="x">navidrome</text><text x="240" y="348" text-anchor="end" class="m" font-size="11.5">RUNNING</text></g>
+        <g class="u8"><circle class="ring" cx="21" cy="370.5" r="4" style="animation-delay:2.36s"/><circle class="led" cx="21" cy="370.5" r="4"/><text x="35" y="375" class="x">vaultwarden</text><text x="240" y="375" text-anchor="end" class="m" font-size="11.5">RUNNING</text></g>
+        <text x="16" y="414" class="d">$</text><rect class="caret" x="31" y="403" width="8" height="14" fill="#5fe0bb"/>
+      </g>
+    </g></g>
+
+  <!-- the desk above it, with its shadow -->
+  <rect x="23" y="28" width="854" height="30" fill="url(#shade)"/>
+  <rect class="desk" x="1" y="1" width="898" height="30" rx="8"/>
+</svg>
