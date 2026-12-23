@@ -90,3 +90,12 @@ def test_the_template_and_the_wizard_agree():
     for name in ("STICKERPICKER_REF", "STICKER_IDENTITY_MODE"):
         line = next(li for li in template.splitlines() if li.startswith(name + "="))
         assert line in script.splitlines()
+
+
+def test_the_first_account_is_made_by_create_admin(tmp_path):
+    """rotate-registration-token.sh stops with an error until there is an account."""
+    _, r = wizard(tmp_path)
+    template = (REPO_ROOT / ".env.example").read_text(encoding="utf-8")
+    for text in (r.stderr, template):
+        assert "scripts/bootstrap/create-admin.sh" in text
+        assert "rotate-registration-token" not in text

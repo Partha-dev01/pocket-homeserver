@@ -140,9 +140,8 @@ ask_yn ENABLE_BOOT "Install reboot survival + the self-heal watchdog?" y
 
 # ── Matrix homeserver ────────────────────────────────────────────────────────
 printf '\n'; say "── Matrix homeserver ──────────────────────────────"
-say "Registration is closed by default. To create your first (admin) account, run"
-say "scripts/ops/rotate-registration-token.sh AFTER the stack is up — it mints a"
-say "token + opens token-gated signup, then register at chat.\$DOMAIN. See docs/SETUP.md step 8."
+say "Registration is closed by default. To make your first account, the administrator's,"
+say "run scripts/bootstrap/create-admin.sh AFTER the stack is up. See docs/SETUP.md step 8."
 
 # ── Optional single sign-on ──────────────────────────────────────────────────
 printf '\n'; say "── Optional single sign-on (advanced) ─────────────"
@@ -156,7 +155,7 @@ fi
 # ── Optional Matrix bootstrap ────────────────────────────────────────────────
 printf '\n'; say "── Matrix bootstrap (optional) ────────────────────"
 say "Seed an admin account + a hub Space/rooms + an announcements room after the stack is up."
-say "Idempotent. It needs registration opened first (rotate-registration-token.sh) — see docs/BOOTSTRAP.md."
+say "Idempotent. Registration stays closed. See docs/BOOTSTRAP.md."
 ask_yn ENABLE_BOOTSTRAP "Seed a Matrix admin + default Space/rooms?" n
 ADMIN_MATRIX_USER="admin"; BOOTSTRAP_AVATARS="false"
 if [ "$ENABLE_BOOTSTRAP" = "true" ]; then
@@ -778,10 +777,10 @@ printf '\n'; ok "configuration summary (no secrets shown):"
 
 printf '\n'; say "next: review .env if you wish, then run the installer:"
 say "    ./scripts/install.sh"
-say "to create your first (admin) account, AFTER the stack is up run"
-say "    bash scripts/ops/rotate-registration-token.sh"
-say "(it mints a token + opens token-gated signup), then register at chat.$DOMAIN."
-say "Close signup again when your accounts exist:  bash scripts/ops/close-registration.sh"
+say "to make your first chat account, the administrator's, AFTER the stack is up run"
+say "    bash scripts/bootstrap/create-admin.sh"
+say "then sign in at chat.$DOMAIN. Invite other people one at a time:"
+say "    bash scripts/ops/user-invite.sh"
 say "See docs/SETUP.md step 8 / docs/ADMIN.md."
 
 printf '\n'
