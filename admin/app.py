@@ -1975,7 +1975,7 @@ def _path_html(rows, csrf):
         return f'<div class="plink l{n}" data-l={state}>{_ico("cross", "stop")}</div>'
 
     def node(key, icon, href, name, tech, state, inner):
-        return (f'<div class="pnode p-{key}" data-k={key} data-s={state}><i class=ring></i>'
+        return (f'<div class="pnode p-{key}" data-k={key} data-s={state}>'
                 f'<a class=hd href="{href}"><span class=chip>{_ico(icon)}</span><span><b>{name}</b><span class=tech>{tech}</span></span></a>{inner}</div>')
 
     def base(r, key, tech, live):
@@ -1997,7 +1997,7 @@ def _path_html(rows, csrf):
         summary, state = f"<span id=n-up class=roll>{up}</span> of {len(apps)} running", "up" if up else "down"
     picos = "".join(
         f'<a class=pico href="#s-{e(r["key"])}" data-k="{e(r["key"])}" data-s={r["state"]} title="{e(r["name"])}: {html.unescape(r["words"])}">'
-        f'{_ico(r["icon"])}<i></i><span class=sr>{e(r["name"])}: {r["words"]}</span></a>' for r in apps)
+        f'{_ico(r["icon"])}<span class=sr>{e(r["name"])}: {r["words"]}</span></a>' for r in apps)
     fails = ""
     for i, r in enumerate(broken[:2]):      # each one gets a branch of its own that ends at the cross
         fails += (f'<div class=fork data-k="{e(r["key"])}" style="grid-row:1/{i + 3}">{_ico("cross", "stop")}</div>'
@@ -2339,7 +2339,6 @@ main { padding-block:var(--s-5) var(--s-8) }
 :is([data-s=down],[data-s=crash],[data-s=bad])>.hd>.chip,.pfail .chip { color:var(--danger); background:color-mix(in srgb,var(--danger) 12%,transparent); border-color:color-mix(in srgb,var(--danger) 35%,transparent) }
 :is([data-s=down],[data-s=crash],[data-s=bad])>.say { color:var(--danger) }
 /* a box lights up when the light passes it; its edge also catches the light that follows the pointer */
-.pnode .ring { position:absolute; inset:-1px; border:1px solid var(--accent-bright); border-radius:inherit; opacity:0; pointer-events:none; box-shadow:0 0 22px color-mix(in srgb,var(--accent) 30%,transparent),inset 0 0 18px color-mix(in srgb,var(--accent) 14%,transparent); transition:opacity var(--dur) var(--ease) }
 .pnode::before,.pfail::before { content:""; position:absolute; inset:-1px; padding:1px; border-radius:inherit; pointer-events:none; opacity:var(--near,0); transition:opacity .4s; background:radial-gradient(130px circle at var(--ex,0) var(--ey,0),var(--accent-bright),transparent 75%);
   -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0); -webkit-mask-composite:xor; mask-composite:exclude }
 .halo { position:absolute!important; left:0; top:0; width:440px; height:440px; margin:-220px 0 0 -220px; border-radius:50%; pointer-events:none; opacity:0; transition:opacity .5s var(--ease); background:radial-gradient(closest-side,color-mix(in srgb,var(--accent) 17%,transparent),color-mix(in srgb,var(--accent) 6%,transparent) 45%,transparent) }
@@ -2352,7 +2351,7 @@ main { padding-block:var(--s-5) var(--s-8) }
 .picos { display:flex; flex-wrap:wrap; gap:12px 10px; padding-top:var(--s-2) } .pico { position:relative; z-index:1; display:grid; place-items:center; width:36px; height:36px; border-radius:var(--r-md); color:var(--accent-bright);
   background:color-mix(in srgb,var(--accent) 10%,var(--surface)); border:1px solid color-mix(in srgb,var(--accent) 26%,transparent); transition:transform var(--dur) var(--ease),background-color var(--dur-slow) var(--ease),border-color var(--dur-slow) var(--ease),color var(--dur-slow) var(--ease),opacity var(--dur) var(--ease),box-shadow var(--dur) var(--ease) }
 .pico:hover,.pico.lit { transform:translateY(-2px); text-decoration:none; background:color-mix(in srgb,var(--accent) 22%,var(--surface)); border-color:var(--accent-bright); box-shadow:0 4px 18px color-mix(in srgb,var(--accent) 30%,transparent) }
-.pico,.pnode .hd { -webkit-tap-highlight-color:transparent } .pico .ic { width:19px; height:19px; transition:opacity var(--dur-fast) } .pico>i { position:absolute; inset:-1px; border-radius:inherit; background:var(--accent-bright); opacity:0; pointer-events:none }
+.pico,.pnode .hd { -webkit-tap-highlight-color:transparent } .pico .ic { width:19px; height:19px; transition:opacity var(--dur-fast) }
 .pico .t { position:absolute; inset:0; display:grid; place-content:center; font:600 10px/1.05 var(--font-mono); font-style:normal; text-align:center; opacity:0; transition:opacity var(--dur-fast) } .pico.told .ic { opacity:0 } .pico.told .t { opacity:1 }
 .pico.asked { opacity:.55 }
 .pico:is([data-s=down],[data-s=crash],[data-s=bad],.mute) { color:var(--danger); background:color-mix(in srgb,var(--danger) 13%,var(--surface)); border-color:color-mix(in srgb,var(--danger) 50%,transparent) }
@@ -2681,7 +2680,7 @@ var Path = (function () {
   var root = $("#path"), cv = D.createElement("canvas"), g = cv.getContext && cv.getContext("2d");
   if (!root || !g) return null;
   var halo = D.createElement("div"), under = D.createElement("div"), way, W = 0, H = 0, tall = false, pal = {}, dot,
-      S = {}, routes = {}, forks = {}, bed = [], lights = [], rings = [], sparks = [], jobs = [], raf = 0, last = 0,
+      S = {}, routes = {}, forks = {}, bed = [], lights = [], rings = [], sparks = [], cells = [], edges = [], boxes = {}, jobs = [], raf = 0, last = 0,
       sel = null, flowAt = 0, asking = false, words = "", quiet = 0, held = {}, later = null, webMs = (svcBox && data(svcBox, "web")) || [];
   halo.className = "halo"; under.className = "beam-box"; under.appendChild(halo); cv.className = "wire"; cv.setAttribute("aria-hidden", "true");
   function node(k) { return $(".pnode[data-k=" + k + "]", root); }
@@ -2715,11 +2714,12 @@ var Path = (function () {
     tall = all.t > web.b;
     var mid = Math.round((web.b + all.t) / 2) + .5, x3 = Math.round(wc.x) + .5, x1 = Math.round(tc.x) + .5,
         start = tall ? [[x3, web.b + 1], [x3, mid], [tx, mid]] : [[web.r + 1, y], [tx, y]];
+    boxes = {"#net": net, "#tunnel": tun, "#web": web};
     S = {l1: line(tall ? [[x1, net.b + 1], [x1, tun.t - 1]] : [[net.r + 1, y], [tun.l - 1, y]], 0, state.l1), l2: line([[tun.r + 1, y], [web.l - 1, y]], 0, state.l2)};
     routes = {}; forks = {}; bed = [];
     $$(".pico", root).forEach(function (el) {
       var p = R(el), ry = Math.round(p.t - 6) + .5, bad = /^(down|crash|bad)$/.test(el.dataset.s);
-      (rows[ry] = rows[ry] || []).push(p.x);
+      (rows[ry] = rows[ry] || []).push(p.x); boxes[el.dataset.k] = p;
       routes[el.dataset.k] = line(start.concat([[tx, ry], [p.x, ry], [p.x, p.t]]), 7, state.l3);
       var up = line([[p.x, ry], [p.x, p.t]], 0, bad ? "bad" : state.l3); up.soft = 1; up.k = el.dataset.k; bed.push(up);
     });
@@ -2773,6 +2773,7 @@ var Path = (function () {
     g.globalAlpha = al; g.fillStyle = c; g.beginPath(); g.arc(x, y, 9, 0, 7); g.fill();
     g.strokeStyle = pal.dark ? "#1c0609" : "#fff"; g.lineWidth = 2.2; g.beginPath(); g.moveTo(x - 3, y - 3); g.lineTo(x + 3, y + 3); g.moveTo(x + 3, y - 3); g.lineTo(x - 3, y + 3); g.stroke();
   }
+  function round(b, d, r) { var x = b.l + d, y = b.t + d, w = b.r - b.l - 2 * d, h = b.b - b.t - 2 * d; g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
   function frame(now) {
     raf = 0;
     var dt = Math.min(50, now - (last || now)), live = false, i; last = now;
@@ -2785,7 +2786,16 @@ var Path = (function () {
     g.clearRect(0, 0, W, H); g.lineCap = "round"; g.lineJoin = "round";
     function one(l) { var d = l.want - l.lit; if (Math.abs(d) > .01) { l.lit += d * Math.min(1, dt / 90); live = true; } else l.lit = l.want; draw(l, now); if (now < l.flick) live = true; }
     bed.forEach(one); one(S.l3); one(S.l1); one(S.l2); if (sel && routes[sel] && !forks[sel]) one(routes[sel]); for (i in forks) one(forks[i]);
+    cells = cells.filter(function (c) {                                      /* up in a quarter of a second, down in the rest */
+      c.t += dt; var t = c.t / 560, p = c.p; if (t >= 1) return false; t = 1 - (1 - t) * (1 - t);
+      g.globalAlpha = c.al * (t < .5 ? t * 2 : 2 - t * 2); g.fillStyle = pal.bright; round(p, 0, 10); g.fill(); return true;
+    });
     g.globalCompositeOperation = pal.dark ? "lighter" : "source-over";
+    edges = edges.filter(function (e) {                                      /* the edge of a box the light passes */
+      e.t += dt; var t = e.t / 850, a; if (t >= 1) return false; a = t < .16 ? t / .16 : Math.pow((1 - t) / .84, 1.6);
+      [[1, .95], [4, .3], [9, .14], [17, .07]].forEach(function (w) { g.globalAlpha = a * w[1]; g.lineWidth = w[0]; g.strokeStyle = w[0] === 1 ? pal.bright : pal.accent; round(e.p, .5, 15.5); g.stroke(); });
+      return true;
+    });
     lights = lights.filter(function (l) {
       var p = l.path; l.p += l.v * dt / 3; if (l.p >= l.stop && !l.there) { l.there = true; l.p = l.stop; if (l.end) later_.push(l.end); }
       if (l.there) { l.p = l.stop; l.tail -= l.v * dt; } if (l.tail <= 0) return false;
@@ -2803,9 +2813,9 @@ var Path = (function () {
     });
     g.globalCompositeOperation = "source-over"; g.globalAlpha = 1;
     later_.splice(0).forEach(function (f) { f(); });
-    if (live || jobs.length || lights.length || rings.length || sparks.length || (sel && !still())) kick(); else last = 0;
+    if (live || jobs.length || lights.length || rings.length || sparks.length || cells.length || edges.length || (sel && !still())) kick(); else last = 0;
   }
-  var later_ = [];
+  var later_ = [], looks = 0;
   function kick() { if (!raf && S.l1) raf = requestAnimationFrame(frame); }
   function job(ms, fn, end, ease) { if (still()) { if (fn) fn(1); if (end) end(); kick(); return; } jobs.push({t: 0, ms: ms, fn: fn, end: end, ease: ease}); kick(); }
   function wait(ms, end) { job(ms, null, end); }
@@ -2817,7 +2827,7 @@ var Path = (function () {
   function ringAt(el, b, c, ms) { var o = way.getBoundingClientRect(), r = el.getBoundingClientRect(); ring((r.left + r.right) / 2 - o.left, (r.top + r.bottom) / 2 - o.top, r.width / 2, b, c, ms); }
 
   /* -- what happens at the stations -- */
-  function glow(k) { var n = node(k); if (n && !still()) $(".ring", n).animate([{opacity: 0}, {opacity: 1, offset: .22}, {opacity: 0}], {duration: 850, easing: "ease-out"}); if (k === "tunnel") strands(); if (k === "web") bar(true); }
+  function glow(k) { if (boxes["#" + k] && !still()) { edges.push({p: boxes["#" + k], t: 0}); kick(); } if (k === "tunnel") strands(); if (k === "web") bar(true); }
   function strands() { if (!still()) $$(".strands .on b", root).forEach(function (b, i) { b.animate([{opacity: 0, transform: "translateX(-100%)"}, {opacity: 1, offset: .3}, {opacity: 1, offset: .75}, {opacity: 0, transform: "translateX(100%)"}], {duration: 620, delay: i * 60, easing: "cubic-bezier(.5,0,.3,1)"}); }); }
   function bar(grow) {
     var b = $(".bars", root), t = $(".p-web .ms", root); if (!b) return;
@@ -2833,7 +2843,7 @@ var Path = (function () {
     for (var i = 0; i < (warm ? 3 : 11); i++) { var a = Math.PI * (.75 + Math.random() * 1.1), v = .03 + Math.random() * .11; sparks.push({x: x - 6, y: y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - .02, t: 0, ms: 330 + Math.random() * 420}); }
     kick();
   }
-  function flash(el, to) { if (!still()) $("i", el).animate([{opacity: 0}, {opacity: to || .5}, {opacity: 0}], {duration: 560, easing: "ease-out"}); }
+  function flash(el, to) { var p = boxes[el.dataset.k]; if (p && !still()) { cells.push({p: p, al: to || .5, t: 0}); kick(); } }
 
   /* -- the light of a finished check -- */
   function beat() {
@@ -2945,7 +2955,7 @@ var Path = (function () {
   function settle(part, todo) { part = later || part; later = null; change((todo || []).concat(function () { fresh(part); pop.again(); }), function () { if (!rest()) beat(); }); }
   /* `todo`: the other changes of this moment. They must not wait for a sequence of the card. */
   function apply(part, todo) {
-    if (!part) return change(todo, beat);
+    if (!part) return change(todo, function () { if (looks++ % 2) beat(); });                   /* every second look is enough to see that it lives */
     if (busy()) { later = part; return change(todo); }
     var t = D.createElement("div"); t.innerHTML = part.html;
     var was = states(root), will = states(t), lines = {}, off = {}, on = {}, back = [];
@@ -3038,7 +3048,7 @@ var Path = (function () {
   matchMedia("(prefers-color-scheme: light)").addEventListener("change", function () { colours(); kick(); });
   D.addEventListener("visibilitychange", function () {
     last = 0; if (!D.hidden) return;
-    var open = lights.filter(function (l) { return !l.there; }).concat(jobs), due = later_.splice(0); lights = []; jobs = []; sparks = []; rings = [];
+    var open = lights.filter(function (l) { return !l.there; }).concat(jobs), due = later_.splice(0); lights = []; jobs = []; sparks = []; rings = []; cells = []; edges = [];
     due.forEach(function (f) { f(); }); open.forEach(function (x) { if (x.fn) x.fn(1); if (x.end) x.end(); });
   });
   return self;
