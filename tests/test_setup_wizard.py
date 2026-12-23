@@ -81,13 +81,36 @@ def test_an_alert_address_is_only_an_address(tmp_path, channel, prompt):
     assert not (tmp_path / "pwned").exists()
     count, last, line = out.read_text().splitlines()
     assert last == url + ("/fail" if channel == "3" else "")
-    assert channel == "3" or "service matrix crash-looping (rc=1, fails=5)" in line
+    assert channel == "3" or "matrix crashes again and again" in line
+
+
+def test_alerts_and_heartbeat(tmp_path):
+    envf, r = wizard(tmp_path)
+    assert value(envf, "ENABLE_ALERTS") == "false" and value(envf, "HEARTBEAT_URL") == "" and "alerts.sh test" not in r.stderr
+    beat = "https://hc.example.org/b?x=1&y='2'"
+    again(envf, **{"Alert channel": "2", "ntfy topic URL": "https://ntfy.example.org/t", "Heartbeat address": beat, "Tell me about these": "y"})
+    assert value(envf, "ENABLE_ALERTS") == "true" and value(envf, "HEARTBEAT_URL") == beat
+    text = envf.read_text().replace("ALERT_BATTERY_LOW=20", "ALERT_BATTERY_LOW=35")
+    envf.write_text(text)
+    r = again(envf)                                                     # Enter keeps the channel and the limits
+    assert envf.read_text() == text and "alerts.sh test" in r.stderr and "hc.example.org" not in r.stdout
+    again(envf, **{"Alert channel": "1"})
+    assert value(envf, "ENABLE_ALERTS") == "false" and value(envf, "POCKET_ALERT_CMD") == ""
+
+
+def test_an_older_file_is_not_switched_on_by_enter(tmp_path):
+    envf, _ = wizard(tmp_path, **{"Alert channel": "4"})
+    assert value(envf, "ENABLE_ALERTS") == "true"                      # who picks a channel wants to hear something
+    envf.write_text("".join(li for li in envf.read_text().splitlines(True) if not li.startswith(("ALERT_", "ENABLE_ALERTS"))))
+    again(envf)
+    assert value(envf, "ENABLE_ALERTS") == "false" and "alert-matrix.sh" in value(envf, "POCKET_ALERT_CMD")
 
 
 def test_the_template_and_the_wizard_agree():
     template = (REPO_ROOT / ".env.example").read_text(encoding="utf-8")
     script = (REPO_ROOT / "setup.sh").read_text(encoding="utf-8")
-    for name in ("STICKERPICKER_REF", "STICKER_IDENTITY_MODE"):
+    for name in ("STICKERPICKER_REF", "STICKER_IDENTITY_MODE", "ALERT_BATTERY_LOW", "ALERT_BATTERY_HOT", "ALERT_DISK_FULL",
+                 "ALERT_BACKUP_DAYS", "ALERT_SKIP"):
         line = next(li for li in template.splitlines() if li.startswith(name + "="))
         assert line in script.splitlines()
 

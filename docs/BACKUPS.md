@@ -111,6 +111,17 @@ backup and deletes older archives. Set the numbers in `.env`:
 | `BACKUP_KEEP_ROOTFS` | `4` | full backups |
 | `BACKUP_KEEP_APPS` | `7` | backups of each app, and of the settings |
 
+## Prove that they can be read back
+
+```sh
+bash scripts/ops/verify-backup.sh
+```
+
+It unpacks the newest backup of the chat and of each app into a scratch folder, checks the
+databases and deletes the folder. Nothing is stopped or changed. Also in `./pocket.sh` → Backups
+& restore → *Prove the backups*. What "proven" means, and what about encrypted backups:
+[ALERTS.md](ALERTS.md#can-i-get-my-data-back). With alerts on, you hear when backups stop.
+
 ## Restore
 
 First look, then act. Without the confirm phrase, the three restore scripts change nothing.

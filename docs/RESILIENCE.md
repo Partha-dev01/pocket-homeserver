@@ -62,19 +62,14 @@ alone is unreliable. The DEGRADED marker is the reliable signal and is surfaced:
 
 ### 3. Optional crash-loop alerting (`POCKET_ALERT_CMD`)
 
-Set a single shell command in `.env`; it runs **once** when any service enters
-DEGRADED, with `$POCKET_ALERT_SERVICE`, `$POCKET_ALERT_RC`, `$POCKET_ALERT_FAILS`
-in the environment (never on the command line). Wire it to whatever you use:
+Set one shell command in `.env`. It runs **once** when any service enters DEGRADED.
+`./setup.sh` writes it for ntfy, healthchecks.io or Matrix; [OBSERVABILITY.md](OBSERVABILITY.md)
+explains it.
 
-```sh
-# healthchecks.io (fail ping)
-POCKET_ALERT_CMD='curl -fsS -m10 https://hc-ping.com/<uuid>/fail'
-# ntfy push
-POCKET_ALERT_CMD='curl -fsS -m10 -d "pocket: $POCKET_ALERT_SERVICE crash-looping (rc=$POCKET_ALERT_RC)" ntfy.sh/<your-topic>'
-```
-
-This is separate from the backup daemon's own heartbeat (`BACKUP_DAEMON_HC_URL`),
-which tells you the *phone* is alive and backups are running.
+With `ENABLE_ALERTS=true` the same command also tells you when it is over, and about services
+that are down for another reason, power, battery, storage, the tunnel and old backups. A
+heartbeat (`HEARTBEAT_URL`) lets somebody else notice that the phone is dead. Both are in
+[ALERTS.md](ALERTS.md).
 
 ### 4. Bounded data loss — daily DB backups
 

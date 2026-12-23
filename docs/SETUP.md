@@ -268,6 +268,12 @@ gate. Then:
   to log in.
 - Open the admin panel (`admin.${DOMAIN}`) and confirm services are healthy.
 - Confirm the Cloudflare Tunnel shows a healthy connector in the dashboard.
+- Ask what a stranger gets at each of your addresses. An app that is `OPEN` needs a Cloudflare
+  Access policy (step 4):
+
+  ```sh
+  bash scripts/ops/exposure-check.sh
+  ```
 
 ## Reboot survival
 
@@ -304,7 +310,10 @@ bash scripts/ops/doctor.sh
 It checks the most common problems, changes nothing and shows no passwords. Then see
 [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
-## Next: backups
+## Next: backups and alerts
 
 Nothing is backed up until you say so. Read [BACKUPS.md](BACKUPS.md) before you put
 anything important on the phone.
+
+Then [ALERTS.md](ALERTS.md): a message when the phone loses power, a service is down or backups
+stop, and a check that a backup can be read back.

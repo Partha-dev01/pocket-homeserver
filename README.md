@@ -155,7 +155,7 @@ over SSH: it may only read until you allow more ([docs/MCP.md](docs/MCP.md)). It
 | set it up | [Setup](docs/SETUP.md), [Android settings](docs/ANDROID.md), [Troubleshooting](docs/TROUBLESHOOTING.md) |
 | choose apps | [All apps](docs/APPS.md), and the guides linked in the table above |
 | let people in, and keep others out | [Accounts and invites](docs/USERS.md), [Protecting apps](docs/APP_AUTH.md), [One login for all apps](docs/MATRIX_AUTH_GW.md), [Security](docs/SECURITY.md), [Honeypot](docs/HONEYPOT.md) |
-| keep it running | [Backups](docs/BACKUPS.md), [Restore and new passwords](docs/RESTORE_AND_ROTATION.md), [Updates](docs/UPDATING.md), [Crashes and recovery](docs/RESILIENCE.md), [Alerts and history](docs/OBSERVABILITY.md) |
+| keep it running | [Backups](docs/BACKUPS.md), [Restore and new passwords](docs/RESTORE_AND_ROTATION.md), [Updates](docs/UPDATING.md), [Crashes and recovery](docs/RESILIENCE.md), [Alerts](docs/ALERTS.md), [History and message channels](docs/OBSERVABILITY.md) |
 | do more with the chat | [Rooms to start with](docs/BOOTSTRAP.md), [Bots](docs/CHATBOTS.md), [Admin bot](docs/ADMINBOT.md), [Stickers](docs/STICKERS.md), [Filters](docs/FILTERS.md) |
 | run my own mail | [Mail server](docs/EMAIL.md), [Webmail](docs/WEBMAIL.md) |
 | understand or change it | [Architecture](docs/ARCHITECTURE.md), [MCP design](docs/MCP_SERVER_SPEC.md), [Roadmap](docs/ROADMAP.md), [Contributing](CONTRIBUTING.md), [For AI agents](AGENTS.md) |

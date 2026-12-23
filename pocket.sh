@@ -113,6 +113,7 @@ backups_menu() {
     printf '   9) Push backups off-device          (encrypted → S3/R2/B2)\n'
     printf '  10) Back up the apps'\'' data         (passwords, git, notes, bookmarks, …)\n'
     printf '  11) Restore one app'\''s data         (previews first)\n'
+    printf '  12) Prove the backups               (unpacks and checks them; changes nothing)\n'
     printf '    b) back\n\n'
     local c="" app=""; read -r -p "  Choose: " c || c=""
     case "$c" in
@@ -141,6 +142,7 @@ backups_menu() {
       8) warn "This ERASES the live userland + DB and restores from the latest backup."
          confirm "Restore now — erase the current rootfs and DB?" && \
            run_action bash "$POCKET_ROOT/scripts/ops/restore.sh" --confirm=ERASE-AND-RESTORE ;;
+      12) run_action bash "$POCKET_ROOT/scripts/ops/verify-backup.sh" ;;
       9) run_action env ENABLE_OFFSITE_BACKUP=true bash "$POCKET_ROOT/scripts/ops/offsite-push.sh" ;;
       b|B|"") return ;;
       *) warn "not a valid choice: $c"; pause ;;
@@ -209,6 +211,26 @@ accounts_menu() {
       1) run_action bash "$POCKET_ROOT/scripts/bootstrap/create-admin.sh" ;;
       2) run_action bash "$POCKET_ROOT/scripts/ops/user-invite.sh" ;;
       3) run_action bash "$POCKET_ROOT/scripts/ops/close-registration.sh" ;;
+      *) warn "not a valid choice: $c"; pause ;;
+    esac
+  done
+}
+
+alerts_menu() {
+  load_cfg
+  while :; do
+    screen; banner
+    printf '  Alerts\n\n'
+    printf '   1) What is wrong now\n'
+    printf '   2) Send a test message\n'
+    printf '   3) Who can reach my apps?        (asks every address without a sign-in)\n'
+    printf '    b) back\n\n'
+    local c=""; read -r -p "  Choose: " c || c=""
+    case "$c" in
+      b|B|"") return ;;
+      1) run_action bash "$POCKET_ROOT/scripts/ops/alerts.sh" status ;;
+      2) run_action bash "$POCKET_ROOT/scripts/ops/alerts.sh" test ;;
+      3) run_action bash "$POCKET_ROOT/scripts/ops/exposure-check.sh" ;;
       *) warn "not a valid choice: $c"; pause ;;
     esac
   done
@@ -295,6 +317,7 @@ main_menu() {
     printf '  10) Update components            (versions + safe rollback)\n'
     printf '  11) Doctor / diagnostics         (read-only health + preflight)\n'
     printf '  12) Chat accounts                (the first one, invites)\n'
+    printf '  13) Alerts                       (what is wrong, test message, open apps)\n'
     printf '    q) quit\n\n'
     local c=""; read -r -p "  Choose: " c || c=""
     case "$c" in
@@ -311,6 +334,7 @@ main_menu() {
       10) update_menu ;;
       11) run_action bash "$POCKET_ROOT/scripts/ops/doctor.sh" ;;
       12) accounts_menu ;;
+      13) alerts_menu ;;
       q|Q|"") clear 2>/dev/null || true; exit 0 ;;
       *) warn "not a valid choice: $c"; pause ;;
     esac

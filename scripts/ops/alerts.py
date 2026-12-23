@@ -5,6 +5,7 @@
     test               send a test message
     send               send the text on stdin
     status [--json]    print the state
+    doctor             lines for ops/doctor.sh: ok, warn or fail, a tab, the text
     record NAME [all]  put JSON from stdin into the state (verify-backup.sh, exposure-check.py)
 
 The state is one JSON file, POCKET_HEALTH_FILE. docs/ALERTS.md describes its fields.
@@ -464,6 +465,32 @@ def status(as_json):
     return 0
 
 
+def doctor():
+    state, on = load(), ENV.get("ENABLE_ALERTS") == "true"
+    if not on:
+        yield "ok", "alerts are off (optional: docs/ALERTS.md)"
+    elif not command(True):
+        yield "warn", "alerts are on, but POCKET_ALERT_CMD in .env is empty, so nobody gets them"
+    if on or ENV.get("HEARTBEAT_URL"):
+        current = time.time() - epoch(state.get("checked")) < 3600
+        yield ("ok", "the checks for alerts run") if current else \
+            ("warn", "the checks for alerts haven't run for an hour. They need the watchdog: bash scripts/steps/75-install-boot.sh")
+    if state.get("message", {}).get("error"):
+        yield "warn", f"the last alert was not sent: {state['message']['error']}"
+    tests = state.get("restore_test", {}).get("items", {})
+    for name, test in sorted(tests.items()):
+        if test["result"] == "failed":
+            yield "fail", f"the backup of {LABELS.get(name, name)} can't be read back: {test['detail']}"
+    proven = min((test["proven"] for test in tests.values() if test["result"] == "proven"), default="")
+    if proven:
+        yield "ok", f"backups were read back successfully on {proven[:10]}"
+    elif not tests:
+        yield "warn", "no backup was ever read back. To prove yours: bash scripts/ops/verify-backup.sh"
+    for host, item in state.get("exposure", {}).get("addresses", {}).items():
+        if item["result"] == "open":
+            yield "fail", f"{host} is open to everybody without a sign-in (docs/APP_AUTH.md)"
+
+
 def record(section, everything):
     """Merge into state[section]. Its "items" are merged one by one, or replaced with `all`."""
     new = json.load(sys.stdin)
@@ -488,6 +515,8 @@ def main():
         return send_text()
     if args[:1] == ["status"]:
         return status("--json" in args)
+    if args[:1] == ["doctor"]:
+        return print(*("\t".join(line) for line in doctor()), sep="\n")
     if args[:1] == ["record"] and len(args) > 1:
         return record(args[1], "all" in args[2:])
     sys.exit(__doc__)

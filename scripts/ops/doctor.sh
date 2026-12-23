@@ -146,6 +146,14 @@ if [ -n "${CADDY_PORT:-}" ] && command -v curl >/dev/null 2>&1; then
   fi
 fi
 
+# ── Alerts and backups: what the last checks of ops/alerts.sh found ──────────
+_section "Alerts and backups"
+if command -v python3 >/dev/null 2>&1; then
+  while IFS=$'\t' read -r level text; do
+    case "$level" in ok) _p "$text" ;; warn) _w "$text" ;; fail) _f "$text" ;; esac
+  done < <(python3 "$POCKET_ROOT/scripts/ops/alerts.py" doctor 2>/dev/null)
+fi
+
 # ── Health (crash-loop / DEGRADED markers) ───────────────────────────────────
 _section "Health"
 deg=0

@@ -60,6 +60,10 @@ status page. For Radicale and Vaultwarden the reverse holds: their hostnames **m
 not** sit behind the interactive Access login (it breaks native clients). Give them a
 **Bypass** policy: the app's own login is then the only lock (see below).
 
+To see what a stranger gets at each of your addresses, run
+`bash scripts/ops/exposure-check.sh`. It names every app that is open without a sign-in.
+[ALERTS.md](ALERTS.md#who-can-reach-my-apps) explains the answers.
+
 ## Default: Cloudflare Access
 
 Each app install script already tells you the two manual Cloudflare steps it needs.

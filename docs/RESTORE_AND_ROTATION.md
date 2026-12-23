@@ -49,7 +49,8 @@ bash scripts/ops/restore-app.sh vaultwarden --confirm=RESTORE-APP   # restore
 ```
 
 - The dry run verifies the checksum, decrypts the archive and lists it, so it tells
-  you whether the backup is usable without changing anything.
+  you whether the archive can be read without changing anything. To check the databases
+  in it too: `bash scripts/ops/verify-backup.sh vaultwarden`.
 - It uses the newest archive for that app; override with `--from=<path>`.
 - For an encrypted archive, pass `--key=<file>` as above.
 - `snappymail` (webmail) and `sites-forms` (messages from site forms) are names too.

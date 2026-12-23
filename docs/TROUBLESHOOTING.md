@@ -114,6 +114,19 @@ bash scripts/ops/restore.sh --confirm=ERASE-AND-RESTORE
 
 Or go back to the system from before. `bash scripts/ops/doctor.sh` shows the command for that.
 
+## No alert arrives
+
+```sh
+bash scripts/ops/alerts.sh test
+```
+
+- **"NOT sent":** the reason is in the same line. The address or topic in `POCKET_ALERT_CMD` is
+  the usual one.
+- **"Sent", but nothing arrives:** look at the app on your phone, for example whether it is
+  subscribed to the same ntfy topic.
+- **"the checks don't run":** the watchdog is missing. Install the Termux:API app, open it once,
+  then run `bash scripts/steps/75-install-boot.sh`.
+
 ## Ask for help
 
 [Open an issue](https://github.com/Partha-dev01/pocket-homeserver/issues) with: what you did,

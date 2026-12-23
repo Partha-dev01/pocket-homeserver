@@ -2,7 +2,8 @@
 
 Two small, optional pieces let you *see* the phone's health over time and get
 *told* when something breaks: a metrics sampler that feeds the admin panel's charts,
-and a one-shot crash-loop alert. Both are off by default and add no inbound surface.
+and messages. Both are off by default and open no port. What you get messages about is in
+[ALERTS.md](ALERTS.md).
 
 ## Metrics sampler → admin charts
 
@@ -62,43 +63,41 @@ Independent of the sampler, the panel surfaces trouble loudly:
   the panel at the same path).
 - It reads a handful of files once a minute and keeps a small ring file. It makes **no** network call and opens **no** port.
 
-## Crash-loop alerts (`POCKET_ALERT_CMD`)
+## Messages: the channel (`POCKET_ALERT_CMD`)
 
-Every service is kept alive by the supervisor; after `POCKET_CRASHLOOP_FAILS` rapid
-failures it flags the service `DEGRADED` and fires **one** optional alert command
-(see [RESILIENCE.md](RESILIENCE.md)). `./setup.sh` wires it for you — pick a channel:
+One command in `.env` sends every message. `./setup.sh` writes it for you:
 
-| Channel | What setup writes (`POCKET_ALERT_CMD`) |
+| Channel | What setup writes |
 |---|---|
-| **none** | empty (no alert) |
-| **ntfy** | `curl … -d "service $POCKET_ALERT_SERVICE crash-looping (rc=$POCKET_ALERT_RC …)" <topic>` |
-| **healthchecks** | `curl … "<your-ping-url>/fail"` |
-| **Matrix** | `bash "…/scripts/ops/alert-matrix.sh"` (a tiny helper, below) |
+| none | empty: no messages |
+| ntfy | `curl ... -d "${POCKET_ALERT_TEXT:-...}" <your topic>` |
+| healthchecks.io | `curl ... <your ping address>/fail`. It can only say "something is wrong" and "fine again" |
+| Matrix | `bash ".../scripts/ops/alert-matrix.sh"`, see below |
 
-The command runs once via `sh -c` with `$POCKET_ALERT_SERVICE`, `$POCKET_ALERT_RC`,
-`$POCKET_ALERT_FAILS` in the environment (never on argv). It must be short and
-silent. You can also just set `POCKET_ALERT_CMD` in `.env` by hand to any command.
+It is used for two things:
 
-### Matrix alerts ([`ops/alert-matrix.sh`](../scripts/ops/alert-matrix.sh))
+- **A service that crashes again and again** is reported at once, by the supervisor that keeps it
+  running ([RESILIENCE.md](RESILIENCE.md)). `$POCKET_ALERT_SERVICE`, `$POCKET_ALERT_RC` and
+  `$POCKET_ALERT_FAILS` say which one, its exit code and how often. This is on as soon as there
+  is a command.
+- **Everything else**, such as power, battery, storage, the tunnel or old backups, with
+  `ENABLE_ALERTS=true`. The message is in `$POCKET_ALERT_TEXT`. See [ALERTS.md](ALERTS.md).
 
-So the Matrix access token never lands in `.env`, the Matrix channel reads a
-**0600** file (the same pattern the honeypot uses). Create it after the stack is up:
+You can write a command of your own. It runs with `sh -c`, has 30 seconds, and has to end with 0
+only if the message went out. Then `bash scripts/ops/alerts.sh test` tells you the truth.
+
+Tell nobody your ping address or ntfy topic. Whoever knows it can read or fake your
+messages. It stays in `.env`.
+
+### Matrix ([`ops/alert-matrix.sh`](../scripts/ops/alert-matrix.sh))
+
+The access token is not in `.env` but in a file of its own. Create it when the stack is up:
 
 ```sh
 # ${DATA_DIR}/secrets/alert-matrix.env   (chmod 600)
-ALERT_MATRIX_HS=http://127.0.0.1:8448          # loopback is fine
-ALERT_MATRIX_TOKEN=<access token of a bot/admin account already in the room>
-ALERT_MATRIX_ROOM=!internalRoomId:your.domain  # internal id, NOT an alias
+ALERT_MATRIX_HS=http://127.0.0.1:8448          # the chat server on this phone
+ALERT_MATRIX_TOKEN=<access token of an account that is in the room>
+ALERT_MATRIX_ROOM=!internalRoomId:your.domain  # the internal id, not an alias
 ```
 
-It posts a one-line `m.text` message and is best-effort (short timeout, never blocks
-the supervisor). The token flows only in the `Authorization` header.
-
-### Resource & Risk
-
-- Alerts are **fire-and-forget**: stdout/stderr go to `/dev/null` and a stuck
-  command is backgrounded, so a broken alert can never wedge the supervisor — but it
-  also means you won't see *why* an alert failed. Test your command once by hand.
-- A ping URL or ntfy topic is itself a capability — it lives in `.env` (0600), the
-  same trust level as `BACKUP_DAEMON_HC_URL`. The Matrix token lives in a separate
-  0600 file, never `.env`.
+This channel can't tell you that the chat server or the tunnel is down.

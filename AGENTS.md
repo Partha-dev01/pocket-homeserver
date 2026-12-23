@@ -7,7 +7,7 @@ chat and passwords on it.
 ## If you help somebody run their server
 
 - Start with `bash scripts/ops/doctor.sh` and `bash scripts/ops/status.sh`. Both only read.
-  Then [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
+  `bash scripts/ops/alerts.sh status` says what is wrong now, if alerts are on. Then [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 - **Never print or copy** `.env`, anything in `${DATA_DIR}/secrets`, or
   `~/.pocket/*`. Refer to a setting by its name.
 - **Ask the person before** you run `restore.sh` or `restore-app.sh` with a confirm phrase,

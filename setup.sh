@@ -420,7 +420,7 @@ if [ "$ENABLE_OFFSITE_BACKUP" = "true" ]; then
   say "endpoint / bucket / region / keys. See docs/BACKUPS.md."
 fi
 
-# ── Observability + crash-loop alerts (optional) ──────────────────────────────
+# ── Observability + alerts (optional) ──────────────────────────────
 printf '\n'; say "── Observability + alerts (optional) ──────────────"
 say "A tiny sampler records CPU/RAM/disk/temp once a minute so the admin panel can"
 say "draw sparklines + a 24h health strip at /metrics. Cheap, and handy — but OFF by"
@@ -428,7 +428,7 @@ say "default like every other optional module (answer y to turn it on)."
 ask_yn ENABLE_METRICS "Enable the metrics sampler?" n
 
 say ""
-say "If a service crash-loops, fire ONE alert. Pick a channel:"
+say "Get a message when something breaks. Pick a channel:"
 say "  1) none   2) ntfy.sh push   3) healthchecks.io ping   4) Matrix message"
 POCKET_ALERT_CMD=""; _alert_kind=""; _want_matrix_alert=false; _keep=1
 if [ -n "${OLD[POCKET_ALERT_CMD]:-}" ]; then _keep=5; say "  5) keep the present one"; fi
@@ -438,13 +438,26 @@ case "$_alert_kind" in
   2) ask _ntfy "ntfy topic URL (e.g. https://ntfy.sh/your-topic)"
      # Single-quote the part with $POCKET_ALERT_* so those stay LITERAL in .env and
      # expand at alert time; append the (setup-time) topic URL, quoted for sh -c.
-     [ -n "$_ntfy" ] && POCKET_ALERT_CMD='curl -fsS -m10 -H "Title: pocket-homeserver DEGRADED" -d "service $POCKET_ALERT_SERVICE crash-looping (rc=$POCKET_ALERT_RC, fails=$POCKET_ALERT_FAILS)" '"$(envq "$_ntfy")" ;;
+     [ -n "$_ntfy" ] && POCKET_ALERT_CMD='curl -fsS -m10 -H "Title: pocket-homeserver" -d "${POCKET_ALERT_TEXT:-$POCKET_ALERT_SERVICE crashes again and again}" '"$(envq "$_ntfy")" ;;
   3) ask _hc "healthchecks.io ping URL (e.g. https://hc-ping.com/<uuid>)"
      [ -n "$_hc" ] && POCKET_ALERT_CMD="curl -fsS -m10 $(envq "${_hc%/}/fail")" ;;
   4) POCKET_ALERT_CMD="bash $(envq "$POCKET_ROOT/scripts/ops/alert-matrix.sh")"
      _want_matrix_alert=true ;;
   *) POCKET_ALERT_CMD="" ;;
 esac
+# Without a channel there is nothing to switch on, and nobody to tell about the old one.
+ENABLE_ALERTS=false; HEARTBEAT_URL=""
+if [ -n "$POCKET_ALERT_CMD" ] || [ "$_alert_kind" = 5 ]; then
+  say "A service that crashes again and again is reported in any case. There is more, checked"
+  say "every 15 minutes: power, battery, storage, services, the tunnel, old backups, open apps."
+  if [ "$_alert_kind" = 5 ]; then _def=n; else _def=y; fi
+  ask_yn ENABLE_ALERTS "Tell me about these too?" "$_def"
+elif [ -n "${OLD[POCKET_ALERT_CMD]:-}" ]; then
+  ASKED[ENABLE_ALERTS]=1
+fi
+say "A dead phone can't send a message. A monitor on the internet can, if it expects a call"
+say "every 15 minutes (for example a healthchecks.io check; not the one from above)."
+ask HEARTBEAT_URL "Heartbeat address (blank = none)"
 
 # ── Write .env ───────────────────────────────────────────────────────────────
 # Quote free-form / secret values so the file sources cleanly; leave derived
@@ -458,7 +471,7 @@ Q_LANDBRAND=$(envq "$LANDING_BRAND")
 Q_MAILDOMAIN=$(envq "$MAIL_DOMAIN")
 Q_MCPTRANS=$(envq "$MCP_TRANSPORT")
 Q_HPDECOY=$(envq "$HONEYPOT_DECOY_HOSTS"); Q_BDHOUR=$(envq "$BACKUP_DAEMON_HOUR"); Q_BDHC=$(envq "$BACKUP_DAEMON_HC_URL")
-Q_ALERTCMD=$(envq "$POCKET_ALERT_CMD"); Q_AGE_RCPT=$(envq "$AGE_RECIPIENT")
+Q_ALERTCMD=$(envq "$POCKET_ALERT_CMD"); Q_HEARTBEAT=$(envq "$HEARTBEAT_URL"); Q_AGE_RCPT=$(envq "$AGE_RECIPIENT")
 Q_NDMUSIC=$(envq "$NAVIDROME_MUSIC_DIR"); Q_KAVLIB=$(envq "$KAVITA_LIBRARY_DIR")
 Q_ABSLIB=$(envq "$ABS_LIBRARY_DIR")
 # BYO routes contain '=' + spaces → must be envq-quoted. Jailer mode derives from EN_JAIL
@@ -747,10 +760,22 @@ POCKET_METRICS_POLL_S=60
 POCKET_METRICS_RING=5760
 POCKET_METRICS_BATTERY=true
 
-# ─── Service supervision / crash-loop alert (optional) ──────────────────────
-# Run once via 'sh -c' when ANY service enters DEGRADED, with \$POCKET_ALERT_SERVICE
-# / \$POCKET_ALERT_RC / \$POCKET_ALERT_FAILS in the environment. Empty = no alert.
+# ─── Alerts and heartbeat (optional) ────────────────────────────────────────
+# The command that sends a message, run with 'sh -c'. The text is in \$POCKET_ALERT_TEXT.
+# For a service that crashes again and again it is run at once, with
+# \$POCKET_ALERT_SERVICE, \$POCKET_ALERT_RC and \$POCKET_ALERT_FAILS. Empty = no messages.
 POCKET_ALERT_CMD=${Q_ALERTCMD}
+# Also check power, battery, storage, services, tunnel, backups and open apps every 15
+# minutes. Try it: bash scripts/ops/alerts.sh test. The limits and the names for
+# ALERT_SKIP are explained in docs/ALERTS.md.
+ENABLE_ALERTS=${ENABLE_ALERTS}
+ALERT_BATTERY_LOW=20
+ALERT_BATTERY_HOT=45
+ALERT_DISK_FULL=90
+ALERT_BACKUP_DAYS=
+ALERT_SKIP=
+# Called every 15 minutes while everything runs. Tell nobody the address.
+HEARTBEAT_URL=${Q_HEARTBEAT}
 EOF
 # ── Take over what was not asked ─────────────────────────────────────────────
 # A line of the previous .env stays as it was written, so that a ${DOMAIN} in it still
@@ -778,7 +803,7 @@ chmod 600 "$ENV_OUT"
 ok "wrote $ENV_OUT (0600)"
 
 if [ "${_want_matrix_alert:-false}" = "true" ]; then
-  printf '\n'; warn "Matrix crash-loop alerts need a 0600 secrets file (token NOT in .env):"
+  printf '\n'; warn "Matrix alerts need a 0600 secrets file (token NOT in .env):"
   say "  mkdir -p \"\$DATA_DIR/secrets\""
   say "  printf 'ALERT_MATRIX_HS=http://127.0.0.1:8448\\nALERT_MATRIX_TOKEN=<bot token>\\nALERT_MATRIX_ROOM=!roomid:$DOMAIN\\n' > \"\$DATA_DIR/secrets/alert-matrix.env\""
   say "  chmod 600 \"\$DATA_DIR/secrets/alert-matrix.env\""
@@ -818,7 +843,10 @@ printf '\n'; ok "configuration summary (no secrets shown):"
   printf '  honeypot      : %s\n'    "$ENABLE_HONEYPOT"
   printf '  backup daemon : %s%s\n'  "$ENABLE_BACKUP_DAEMON" "$([ "$ENABLE_BACKUP_DAEMON" = "true" ] && echo " (hour=$BACKUP_DAEMON_HOUR)")"
   printf '  metrics       : %s\n'    "$ENABLE_METRICS"
-  printf '  crash alert   : %s\n'    "$([ -n "$POCKET_ALERT_CMD" ] && echo "on" || echo "none")"
+  if [ -n "$POCKET_ALERT_CMD" ] || [ "$_alert_kind" = 5 ]; then
+    printf '  alerts        : %s\n'  "$([ "$ENABLE_ALERTS" = "true" ] && echo "on" || echo "only for crashing services")"
+  else printf '  alerts        : none\n'; fi
+  printf '  heartbeat     : %s\n'    "$([ -n "$HEARTBEAT_URL" ] && echo "on" || echo "none")"
   printf '  offsite backup: %s\n'    "$ENABLE_OFFSITE_BACKUP"
   printf '  syncthing     : %s\n'    "$ENABLE_SYNCTHING"
   printf '  apps enabled  :%s\n'     "${apps:- (none)}"
@@ -831,6 +859,9 @@ say "    bash scripts/bootstrap/create-admin.sh"
 say "then sign in at chat.$DOMAIN. Invite other people one at a time:"
 say "    bash scripts/ops/user-invite.sh"
 say "See docs/SETUP.md step 8 / docs/ADMIN.md."
+if [ -n "$POCKET_ALERT_CMD$HEARTBEAT_URL" ] || [ "$_alert_kind" = 5 ]; then
+  say "Try your alerts when the stack is up:  bash scripts/ops/alerts.sh test"
+fi
 
 printf '\n'
 ask_yn _runnow "Run ./scripts/install.sh now?" n

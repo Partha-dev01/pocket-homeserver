@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-from fake_userland import Userland
+from fake_userland import REPO_ROOT, Userland
 
 # What setup.sh writes for ntfy, and what the template suggested by hand.
 NTFY = ('POCKET_ALERT_CMD=\'curl -fsS -m10 -H "Title: pocket-homeserver DEGRADED" -d "service $POCKET_ALERT_SERVICE crash-looping '
@@ -498,6 +498,36 @@ def test_the_matrix_channel_says_whether_the_message_was_accepted(quick):
     quick.stub("curl", "#!/bin/bash\nexit 22\n")
     r = quick.run("ops/alerts.sh", "test")
     assert r.returncode == 1 and "did not accept" in r.stdout
+
+
+def test_the_doctor_tells_about_alerts_and_backups(quick):
+    def doctor():
+        r = quick.run("ops/doctor.sh", FAKE_SERVICE="exit 0")
+        return r.stdout[r.stdout.index("== Alerts and backups"):r.stdout.index("== Health")]
+    quick.config(on="false")
+    assert "alerts are off" in doctor() and "no backup was ever read back" in doctor()
+    quick.config(cmd="")
+    out = doctor()
+    assert "nobody gets them" in out and "haven't run for an hour" in out
+    quick.config()
+    quick.check()
+    state = quick.saved()
+    state["restore_test"] = {"items": {"memos": {"result": "failed", "detail": "it is damaged"}, "chat": {"result": "proven", "proven": "2026-12-01T00:00:00Z"}}}
+    state["exposure"] = {"addresses": {"tools.example.org": {"result": "open"}, "notes.example.org": {"result": "app"}}}
+    quick.file.write_text(json.dumps(state))
+    out = doctor()
+    assert "the checks for alerts run" in out and "read back successfully on 2026-12-01" in out
+    assert "[FAIL] the backup of memos can't be read back: it is damaged" in out
+    assert "[FAIL] tools.example.org is open" in out and "notes.example.org" not in out
+
+
+def test_the_menu(quick):
+    shutil.copy(REPO_ROOT / "pocket.sh", quick.repo)
+    r = subprocess.run(["bash", str(quick.repo / "pocket.sh")], env=quick.env, input="13\n2\n\n1\n\n3\n\nb\n6\n12\n\nb\nq\n",
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0 and "This is a test." in quick.messages()
+    assert "Sent. The alert command" in r.stdout and "found no address" in r.stdout
+    assert "Backup of" not in r.stdout and "chat: NOT proven" in r.stderr           # the archive here is not a real one
 
 
 def test_status(quick):

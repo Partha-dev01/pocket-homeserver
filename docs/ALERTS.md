@@ -6,12 +6,12 @@ watchdog, so there is no extra program in memory. The watchdog needs the **Termu
 
 ## Turn it on
 
-1. Choose a channel in `.env`: `POCKET_ALERT_CMD`. `./setup.sh` asks for ntfy,
-   healthchecks.io or Matrix; [OBSERVABILITY.md](OBSERVABILITY.md) describes them. A command
-   that you had before keeps working. A command of your own finds the message in
-   `$POCKET_ALERT_TEXT`.
-2. Set `ENABLE_ALERTS=true` in `.env`. No restart is needed.
-3. Try it:
+1. Run `./setup.sh`. It asks for a channel (ntfy, healthchecks.io or Matrix), whether you want
+   these alerts, and for a heartbeat address. Everything else stays as it is. Or edit `.env`:
+   `POCKET_ALERT_CMD` is the channel ([OBSERVABILITY.md](OBSERVABILITY.md)), and
+   `ENABLE_ALERTS=true` switches the alerts on. A command that you had before keeps working. No
+   restart is needed.
+2. Try it, here or in `./pocket.sh` → Alerts:
 
    ```sh
    bash scripts/ops/alerts.sh test      # says whether the message went out
