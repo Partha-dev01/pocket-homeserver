@@ -10464,7 +10464,8 @@ def _job_form(csrf, job=None, wrong="", fresh=False):
     w, tag = j["when"], e(ident or "new")
     pick = lambda name, now, items, label: (f'<select name={name} aria-label="{label}">' +
                                             "".join(f'<option value="{e(v)}"{" selected" if v == now else ""}>{e(t)}</option>' for v, t in items) + "</select>")
-    win = j.get("window") or ["02:00", "05:00"]
+    hour = int(w["at"][:2]) if ident and w.get("at") else 2          # hours that fit the time of this job
+    win = j.get("window") or [f"{hour:02d}:00", f"{(hour + 3) % 24:02d}:00"]
     clock = lambda name, v, label: f'<input type=text name={name} value="{e(_oclock(v))}" size=4 maxlength=5 inputmode=numeric aria-label="{label}">'
     box = lambda m, text: f'<label class=tickbox><input type=checkbox name=may_{m} value=1{" checked" if m in j["may"] else ""}><span>{text}</span></label>'
     err = f'<p class="flash err" role=alert>{e(wrong)}</p>' if wrong else ""
@@ -10620,7 +10621,7 @@ def assistant_job_do(ident, do):
         done, back = f'{old["name"]} is deleted.', "/assistant/jobs"
     else:
         status, got = _engine("POST", f"{path}/{do}", {})
-        done = f'{old["name"]} is running now.' if do == "run" else f'{old["name"]} was stopped.'
+        done = f'{old["name"]} was started.' if do == "run" else f'{old["name"]} was stopped.'
     ok = 0 < status < 400
     log_audit(f"assistant-job-{do}", job=old["name"], ok=ok, **({"on": on} if do == "switch" else {}))
     flash_msg(done if ok else f'{got["error"]} {got.get("todo") or ""}', "ok" if ok else "err")
@@ -11101,7 +11102,11 @@ function Talk(log, change, live) {
   }
   self.add = function (e) {
     if (e.type === "user") { flush(); fold(); if (turn) { turn.box.classList.remove("busy"); if (turn.doing) turn.doing.remove(); if (!turn.body.firstChild) turn.box.remove(); } turn = null; $$(".me.sent", log).forEach(function (x) { x.remove(); }); log.appendChild(el("div", "me", e.text)); }
-    else if (e.type === "text") { if (!it().words) fold(); write(e.text); }
+    else if (e.type === "text") {
+      if (!it().words) fold();
+      /* a finished answer comes with its pieces joined to one: then it repeats what is already here */
+      var had = turn.words && turn.words.src; write(self.over && had && e.text.indexOf(had) === 0 ? e.text.slice(had.length) : e.text);
+    }
     else if (e.type === "tool") tool(e);
     else if (e.type === "ask") ask(e);
     else if (e.type === "answered") { answered(e); if (turn) turn.words = null; }
@@ -11158,7 +11163,7 @@ if (chat) (function () {
     clearInterval(beat); if (on) beat = setInterval(function () { if (!D.hidden) status(); }, 1000);
   }
   function take(d) {
-    var keep = talk.atEnd(), got = 0;
+    var keep = talk.atEnd(), got = 0; talk.over = !d.running;
     d.events.forEach(function (e) { if (e.n > next) { next = e.n; got++; talk.add(e); } });
     if (got) { since = Date.now(); if (hello) hello.hidden = true; }
     doing = d.doing || "";

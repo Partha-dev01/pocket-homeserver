@@ -70,7 +70,7 @@ class FakeAssistant:
     # ---- a chat ----
     def add(self, c, kind, **x):
         with self.lock:
-            c["events"].append({"n": len(c["events"]) + 1, "t": int(time.time()), "type": kind, **x})
+            c["events"].append({"n": (c["events"][-1]["n"] if c["events"] else 0) + 1, "t": int(time.time()), "type": kind, **x})
 
     def nap(self, c, s):
         end = time.time() + s * self.pace
@@ -129,7 +129,13 @@ class FakeAssistant:
             self.add(c, "done", reason="end", text="")
         except InterruptedError:
             self.add(c, "done", reason="stopped", text="")
-        c.update(running=False, doing=None)
+        with self.lock:                     # as the service does it: the pieces of a finished answer become one, with the number of the last
+            events = []
+            for ev in c["events"]:
+                if ev["type"] == "text" and events and events[-1]["type"] == "text":
+                    ev = {**ev, "text": events.pop()["text"] + ev["text"]}
+                events.append(ev)
+            c.update(events=events, running=False, doing=None)
 
     def fault(self, c):
         self.tool(c, "pocket_problems", "Looked for problems", {}, "freshrss: keeps crashing, 5 failed starts, since 20:41")
@@ -192,7 +198,7 @@ class FakeAssistant:
                 return 200, {"ok": bool(store.pop(m[2]))}
             with self.lock:
                 c, after = store[m[2]], int(q.get("after", 0))
-                return 200, {**{k: v for k, v in c.items() if k != "events"}, "next": len(c["events"]), "events": c["events"][after:]}
+                return 200, {**{k: v for k, v in c.items() if k != "events"}, "next": c["events"][-1]["n"] if c["events"] else 0, "events": [ev for ev in c["events"] if ev["n"] > after]}
         return self.more(method, path, d) or no
 
     # ---- jobs, model, other clients ----
