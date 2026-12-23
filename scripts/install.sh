@@ -69,6 +69,7 @@ core_steps=(
   "metrics:steps/88-install-metrics.sh"
   "syncthing:steps/89-install-syncthing.sh"
   "tailscale:steps/90-install-tailscale.sh"
+  "assistant:steps/91-install-assistant.sh"
 )
 
 # Optional apps, in install order, each gated by ENABLE_<APP>.

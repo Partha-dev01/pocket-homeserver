@@ -1,0 +1,143 @@
+"""Settings, private files and small helpers of the assistant."""
+import json
+import os
+import re
+import threading
+import time
+
+
+def env(name, default=""):
+    value = os.environ.get(name, "").strip()
+    return value or default
+
+
+HOME = os.path.expanduser("~")
+ROOT = env("POCKET_ROOT") or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+DATA = env("DATA_DIR")
+STATE = env("POCKET_STATE_DIR") or os.path.join(DATA, "state")
+LOGS = env("POCKET_LOG_DIR") or os.path.join(DATA, "logs")
+# On internal storage: a memory card has no file permissions.
+FOLDER = env("ASSISTANT_HOME") or os.path.join(HOME, ".pocket", "assistant")
+PORT = int(env("ASSISTANT_PORT", "9140"))
+MCP_HOME = os.path.join(HOME, "pocket-mcp")
+MCP_PYTHON = env("ASSISTANT_MCP_PYTHON") or os.path.join(MCP_HOME, ".venv", "bin", "python")
+MCP_SERVER = env("ASSISTANT_MCP_SERVER") or os.path.join(ROOT, "scripts", "mcp", "pocket-mcp.py")
+HEALTH = env("POCKET_HEALTH_FILE") or os.path.join(HOME, ".pocket", "health", "health.json")
+AUDIT = os.path.join(LOGS, "admin-audit.log")
+
+
+class Problem(Exception):
+    """Something the owner should read: what happened, and what to do."""
+    def __init__(self, code, text, todo=None, status=400):
+        super().__init__(text)
+        self.code, self.text, self.todo, self.status = code, text, todo, status
+
+
+# ── Secrets never leave ──────────────────────────────────────────────────────
+_secrets = set()
+
+
+def hide(value):
+    """From now on, clean() removes this value from everything that goes out."""
+    if value and len(value) >= 4:
+        _secrets.add(value)
+
+
+def clean(text):
+    for value in _secrets:
+        if value in text:
+            text = text.replace(value, "<hidden>")
+    return text
+
+
+def clean_all(value):
+    if isinstance(value, str):
+        return clean(value)
+    if isinstance(value, dict):
+        return {k: clean_all(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [clean_all(v) for v in value]
+    return value
+
+
+def log(text):
+    print(time.strftime("[%Y-%m-%dT%H:%M:%SZ] ", time.gmtime()) + clean(str(text)), flush=True)
+
+
+# ── Files ────────────────────────────────────────────────────────────────────
+def path(*parts):
+    return os.path.join(FOLDER, *parts)
+
+
+def write_private(name, text):
+    """0600 from the first byte on, and never half written."""
+    target = path(name)
+    os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
+    tmp = f"{target}.{os.getpid()}.{threading.get_ident()}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, target)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def read_text(name, default=""):
+    try:
+        with open(path(name), encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return default
+
+
+def save(name, value):
+    write_private(name, json.dumps(value, ensure_ascii=False))
+
+
+def load(name, default):
+    try:
+        value = json.loads(read_text(name))
+    except ValueError:
+        return default
+    return value if isinstance(value, type(default)) else default
+
+
+def read_state(name):
+    """A small file of the stack's state folder; None if it isn't there."""
+    try:
+        with open(os.path.join(STATE, name), encoding="utf-8", errors="replace") as f:
+            return f.read().strip()
+    except FileNotFoundError:
+        return None
+
+
+def new_id(kind):
+    return f"{kind}-{time.strftime('%Y%m%d-%H%M%S')}-{os.urandom(2).hex()}"
+
+
+ID = re.compile(r"[cr]-[0-9]{8}-[0-9]{6}-[0-9a-f]{4}|[a-z][a-z0-9-]{0,40}")
+
+
+def one_line(text, most=300):
+    text = " ".join(str(text or "").split())
+    text = "".join(c for c in text if c.isprintable())
+    return text if len(text) <= most else text[:most - 1].rstrip() + "…"
+
+
+def audit(who, action, **more):
+    """The panel's audit log. False if the line could not be written: then nothing is changed."""
+    line = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "user": f"assistant, {who}",
+            "source": "assistant", "action": action, **clean_all(more)}
+    try:
+        with open(AUDIT, "a", encoding="utf-8") as f:
+            f.write(json.dumps(line, ensure_ascii=False) + "\n")
+        return True
+    except OSError:
+        return False

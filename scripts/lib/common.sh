@@ -629,7 +629,7 @@ module_switches() {
     tailscaled)                echo ENABLE_TAILSCALE ;;
     user-filter)               echo ENABLE_USER_FILTER ;;
     webmail-admin)             echo ENABLE_EMAIL ENABLE_WEBMAIL_ADMIN ;;
-    adguard|adminbot|audiobookshelf|dufs|exobot|filebrowser|forgejo|freshrss|gatus|ittools|kavita|\
+    adguard|adminbot|assistant|audiobookshelf|dufs|exobot|filebrowser|forgejo|freshrss|gatus|ittools|kavita|\
     landing|linkding|memos|navidrome|pingvin|radicale|searxng|sites|syncthing|trilium|vaultwarden|\
     vikunja|wallabag)          echo "ENABLE_${1^^}" ;;
   esac
