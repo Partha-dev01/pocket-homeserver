@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 #
-# ops/alert-matrix.sh — a POCKET_ALERT_CMD target that posts a crash-loop alert to
-# a Matrix room.
+# ops/alert-matrix.sh — a POCKET_ALERT_CMD target that posts an alert to a Matrix room.
 #
-# The supervisor (scripts/lib/common.sh) runs POCKET_ALERT_CMD once, via `sh -c`,
-# when ANY service enters DEGRADED, with the context in the ENVIRONMENT (never on
-# argv): POCKET_ALERT_SERVICE / POCKET_ALERT_RC / POCKET_ALERT_FAILS. Point
-# POCKET_ALERT_CMD at this script to turn that into a Matrix message:
+# ops/alerts.sh runs POCKET_ALERT_CMD with the message in POCKET_ALERT_TEXT. The
+# supervisor (scripts/lib/common.sh) runs it once when a service keeps crashing, with
+# POCKET_ALERT_SERVICE / POCKET_ALERT_RC / POCKET_ALERT_FAILS. Both use the environment,
+# never argv. Point POCKET_ALERT_CMD at this script to get a Matrix message:
 #
 #     POCKET_ALERT_CMD='bash "/abs/path/scripts/ops/alert-matrix.sh"'
 #
@@ -20,8 +19,8 @@
 #       ALERT_MATRIX_TOKEN=<access token of a bot/admin account already in the room>
 #       ALERT_MATRIX_ROOM=!abcdef:your.domain          # internal room id (NOT an alias)
 #
-# Best-effort by design: short timeout, never blocks the supervisor, and exits 0
-# even when it can't send (a broken alert must not become its own failure).
+# Short timeout. Exits 1 if the message was not accepted, so that ops/alerts.sh can say so
+# and try again; the supervisor ignores the exit code.
 #
 # Generalized from a working deployment; review before running on a fresh phone.
 
@@ -33,7 +32,7 @@ load_env
 CONF="${DATA_DIR:-}/secrets/alert-matrix.env"
 if [ ! -s "${CONF}" ]; then
   echo "alert-matrix: ${CONF} missing — create it (0600) to enable Matrix alerts" >&2
-  exit 0
+  exit 1
 fi
 # shellcheck disable=SC1090
 set -a; . "${CONF}"; set +a
@@ -43,15 +42,15 @@ TOK="${ALERT_MATRIX_TOKEN:-}"
 ROOM="${ALERT_MATRIX_ROOM:-}"
 if [ -z "${TOK}" ] || [ -z "${ROOM}" ]; then
   echo "alert-matrix: ALERT_MATRIX_TOKEN / ALERT_MATRIX_ROOM unset in ${CONF}" >&2
-  exit 0
+  exit 1
 fi
-command -v curl >/dev/null 2>&1 || { echo "alert-matrix: curl missing" >&2; exit 0; }
-command -v jq   >/dev/null 2>&1 || { echo "alert-matrix: jq missing"   >&2; exit 0; }
+command -v curl >/dev/null 2>&1 || { echo "alert-matrix: curl missing" >&2; exit 1; }
+command -v jq   >/dev/null 2>&1 || { echo "alert-matrix: jq missing"   >&2; exit 1; }
 
 svc="${POCKET_ALERT_SERVICE:-?}"
 rc="${POCKET_ALERT_RC:-?}"
 fails="${POCKET_ALERT_FAILS:-?}"
-msg="⚠ pocket-homeserver: service '${svc}' is crash-looping (rc=${rc}, ${fails} rapid failures). Check its log + docs/RESILIENCE.md."
+msg="${POCKET_ALERT_TEXT:-⚠ pocket-homeserver: service '${svc}' is crash-looping (rc=${rc}, ${fails} rapid failures). Check its log + docs/RESILIENCE.md.}"
 
 # URL-encode the room id (it contains '!' and ':') for the path; build the JSON
 # body with jq so the message is properly escaped; the token stays in the header.
@@ -63,6 +62,4 @@ curl -fsS -m 12 -X PUT \
   -H "Authorization: Bearer ${TOK}" \
   -H 'Content-Type: application/json' \
   --data-binary @<(M="${msg}" jq -n '{msgtype:"m.text", body:$ENV.M}') \
-  >/dev/null 2>&1 || echo "alert-matrix: send failed (best-effort)" >&2
-
-exit 0
+  >/dev/null 2>&1 || { echo "alert-matrix: the homeserver did not accept the message" >&2; exit 1; }

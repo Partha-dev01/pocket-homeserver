@@ -16,6 +16,9 @@
 # survives reboots. The Termux:Boot launcher remains the deterministic boot path;
 # this is the belt-and-suspenders heal loop on top of it.
 #
+# After that it runs ops/alerts.sh, which can report what is wrong with the phone or the
+# server and send a heartbeat.
+#
 # Output: the full start-stack run is OVERWRITTEN into watchdog-last.log (so it
 # never grows); a one-line timestamped summary is appended to watchdog.log (kept
 # bounded to the last 500 lines).
@@ -43,6 +46,10 @@ rc=$?
 # (the ones the watchdog just tried to revive this tick).
 downs="$(grep -E ': DOWN$' "$LAST" 2>/dev/null | sed 's/^[[:space:]]*//' | tr '\n' ';')"
 echo "$(date -u +%FT%TZ) [watchdog] done rc=${rc} downs=[${downs}]" >> "$LOG"
+
+# Alerts and heartbeat, after the attempt to repair: only what is still wrong is reported.
+# It does nothing unless .env turns it on (docs/ALERTS.md).
+timeout -k 10 300 bash "${POCKET_ROOT}/scripts/ops/alerts.sh" check >> "$LOG" 2>&1
 
 # Keep watchdog.log bounded.
 tail -n 500 "$LOG" > "$LOG.tmp" 2>/dev/null && mv -f "$LOG.tmp" "$LOG" || true
