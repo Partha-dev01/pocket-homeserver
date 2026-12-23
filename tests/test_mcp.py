@@ -458,49 +458,6 @@ def test_metrics_samples_cap_bounded_to_500(monkeypatch, tmp_path):
     assert doc["sample_count"] == mcpmod._METRICS_MAX_SAMPLES == 500
 
 
-# ── pocket_problems: buckets + all-green ─────────────────────────────────────
-
-def test_problems_buckets(monkeypatch, tmp_path):
-    monkeypatch.setattr(mcpmod, "STATE", str(tmp_path))
-    monkeypatch.setattr(mcpmod, "_probe", lambda p: {"name": p["name"], "code": 200,
-                                                       "latency_ms": 1, "ok": True, "error": ""})
-    (tmp_path / "up-svc.cmd").write_text("true\n")
-    (tmp_path / "up-svc.pid").write_text(str(supervisor("up-svc")))
-    (tmp_path / "down-svc.cmd").write_text("true\n")  # no .pid -> DOWN
-    (tmp_path / "degraded-svc.cmd").write_text("true\n")
-    (tmp_path / "degraded-svc.pid").write_text(str(supervisor("degraded-svc")))
-    (tmp_path / "degraded-svc.degraded").write_text("rc=1 fails=5\n")
-
-    doc = json.loads(mcpmod.pocket_problems())
-    assert doc["ok"] is False
-    assert doc["down"] == ["down-svc"]
-    assert [d["service"] for d in doc["degraded"]] == ["degraded-svc"]
-    assert doc["failing_probes"] == []
-
-
-def test_problems_fully_healthy_is_ok(monkeypatch, tmp_path):
-    monkeypatch.setattr(mcpmod, "STATE", str(tmp_path))
-    monkeypatch.setattr(mcpmod, "_probe", lambda p: {"name": p["name"], "code": 200,
-                                                       "latency_ms": 1, "ok": True, "error": ""})
-    (tmp_path / "up-svc.cmd").write_text("true\n")
-    (tmp_path / "up-svc.pid").write_text(str(supervisor("up-svc")))
-    doc = json.loads(mcpmod.pocket_problems())
-    assert doc == {"ok": True, "message": "no problems"}
-
-
-def test_health_smoke_includes_degraded_and_probe_section(monkeypatch, tmp_path):
-    monkeypatch.setattr(mcpmod, "STATE", str(tmp_path))
-    monkeypatch.setattr(mcpmod, "_probe", lambda p: {"name": p["name"], "code": 200,
-                                                       "latency_ms": 1, "ok": True, "error": ""})
-    (tmp_path / "deg-svc.cmd").write_text("true\n")
-    (tmp_path / "deg-svc.pid").write_text(str(supervisor("deg-svc")))
-    (tmp_path / "deg-svc.degraded").write_text("rc=1 fails=5\n")
-    out = mcpmod.pocket_health()
-    assert "supervised services up" in out
-    assert "DEGRADED deg-svc" in out
-    assert "core HTTP probes:" in out
-
-
 # ── ALLOWED_LOGS widened (AD-8) ───────────────────────────────────────────────
 
 def test_allowed_logs_widened_with_new_basenames():

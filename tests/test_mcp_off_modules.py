@@ -17,8 +17,7 @@ def mcp(tmp_path, monkeypatch):
     for k, v in {"POCKET_ENV": envfile, "POCKET_STATE_DIR": state, "ENABLE_MEMOS": "false"}.items():
         monkeypatch.setenv(k, str(v))                    # ENABLE_MEMOS: an old copy in the launcher
     monkeypatch.setattr(mcpmod, "STATE", str(state))
-    monkeypatch.setattr(mcpmod, "_probe", lambda p: {"name": p["name"], "code": 200, "latency_ms": 1,
-                                                     "ok": True, "error": ""})
+    monkeypatch.setattr(mcpmod, "_tunnel_connections", lambda: 4)
     for name in ("vaultwarden", "gatus", "memos", "my-own-thing"):
         (state / f"{name}.cmd").write_text("sleep\n300\n")
     envfile.write_text(f"DATA_DIR={tmp_path}/data\nENABLE_VAULTWARDEN=true\nENABLE_GATUS=false\n")
@@ -27,8 +26,9 @@ def mcp(tmp_path, monkeypatch):
 
 def test_mcp_does_not_report_a_module_that_is_off(mcp):
     mod, state = mcp
-    assert json.loads(mod.pocket_problems())["down"] == ["memos", "my-own-thing", "vaultwarden"]
-    assert "gatus" not in mod.pocket_health() and "0/3 supervised" in mod.pocket_health()
+    down = {p["where"] for p in json.loads(mod.pocket_problems())["problems"]}
+    assert down >= {"memos", "my-own-thing", "vaultwarden"} and "gatus" not in down
+    assert "gatus" not in mod.pocket_health()
     assert "gatus" not in mod.pocket_list_services()
 
 

@@ -46,6 +46,7 @@ Generalized from a working deployment; review before running on a fresh phone.
 import base64
 import hashlib
 import hmac
+import http.client
 import json
 import os
 import re
@@ -54,8 +55,10 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 
 # Force this process to stamp times in UTC, regardless of the device timezone,
@@ -736,55 +739,60 @@ def _degraded_marker(name):
         return None
 
 
-# The 3 unconditional core HTTP probes (AD-7) — ported from the first 3 entries
-# of admin/app.py's _build_http_probes() (admin/app.py:849-856), the ones admin
-# always runs regardless of which optional apps are enabled. Full per-app probe
-# parity is an explicit non-goal for M3 (§13 OQ-2 resolution: bounded scope now,
-# a shared probe-module refactor later).
-_CORE_HTTP_PROBES = (
-    {"name": "conduwuit (local)", "host": "127.0.0.1:8448",
-     "path": "/_matrix/client/versions", "expect": 200, "scheme": "http"},
-    {"name": "matrix via caddy", "host": f"chat.{DOMAIN}",
-     "path": "/_matrix/client/versions", "expect": 200, "scheme": "loopback"},
-    {"name": "admin panel", "host": f"127.0.0.1:{ADMINWEB_PORT}",
-     "path": "/login", "expect": 200, "scheme": "http"},
-)
+class _NoFollow(urllib.request.HTTPRedirectHandler):
+    """A redirect to a sign-in page is an answer. Following it would report that page."""
+    def redirect_request(self, *a, **k):
+        return None
 
 
-def _probe(probe, timeout=5):
-    """One HTTP liveness probe. Ported from admin/app.py:1011-1046 (_probe_http)
-    — same no-follow-redirect behavior (a 30x to a login page proves the vhost
-    + its gate are live; letting urlopen follow it would report the login
-    page's 200 instead) and the same {code, latency_ms, ok, error} shape, plus
-    the probe's own "name" for a caller that fans out over _CORE_HTTP_PROBES."""
-    import urllib.error
-    if probe["scheme"] == "loopback":
-        # Caddy is plain HTTP on loopback (TLS terminates at the CF edge).
-        url = f"http://{CADDY_BIND}:{CADDY_PORT}{probe['path']}"
-    else:
-        url = f"http://{probe['host']}{probe['path']}"
+PROBE_TIMEOUT = 4
+
+
+def _probe(probe):
+    """One GET: {code, latency_ms, ok, error}. scheme "loopback" goes through Caddy with the
+    app's host name, "http" to a local port. expect: a status code; or None, where any
+    answer but an error or "not found" is good; or "any", where "not found" is good too."""
+    where = f"{CADDY_BIND}:{CADDY_PORT}" if probe["scheme"] == "loopback" else probe["host"]
     req = urllib.request.Request(
-        url, method="GET",
+        f"http://{where}{probe['path']}", method="GET",
         headers={"Host": probe["host"], "User-Agent": "pocket-homeserver-mcp-health/1"})
-
-    class _NoFollow(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self, *a, **k):
-            return None
-
-    opener = urllib.request.build_opener(_NoFollow)
-    t0 = time.time()
+    t0, code, error = time.time(), 0, ""
     try:
-        with opener.open(req, timeout=timeout) as r:
+        with urllib.request.build_opener(_NoFollow).open(req, timeout=PROBE_TIMEOUT) as r:
             code = r.status
+            # Caddy answers a host name it has no page for with an empty 200.
+            if probe["scheme"] == "loopback" and r.headers.get("Server") == "Caddy" and not r.read(1):
+                error = "unknown address"
     except urllib.error.HTTPError as ex:
         code = ex.code
     except Exception as ex:
-        return {"name": probe["name"], "code": 0,
-                "latency_ms": int((time.time() - t0) * 1000),
-                "ok": False, "error": str(ex)[:80]}
-    latency = int((time.time() - t0) * 1000)
-    return {"name": probe["name"], "code": code, "latency_ms": latency,
-            "ok": code == probe["expect"], "error": ""}
+        reason = getattr(ex, "reason", ex)
+        error = ("refused" if isinstance(reason, ConnectionRefusedError)
+                 else "timeout" if isinstance(reason, TimeoutError) else str(ex)[:80])
+    expect = probe["expect"]
+    ok = code == expect if isinstance(expect, int) else 0 < code < 500 and (code != 404 or expect == "any")
+    return {"name": probe["name"], "code": code, "latency_ms": int((time.time() - t0) * 1000),
+            "ok": ok and not error, "error": error}
+
+
+_TUNNEL_PORT = re.compile(r"Starting metrics server on \S*:(\d+)/metrics")
+
+
+def _tunnel_connections():
+    """How many live connections to Cloudflare there are, or None if cloudflared doesn't say.
+    It logs the port of its /ready page when it starts, and tries these ports first; see
+    admin/app.py."""
+    logged = _TUNNEL_PORT.findall(_tail_file(os.path.join(LOGS, "cloudflared.log"), 100000, "Starting metrics server"))
+    for port in dict.fromkeys(logged[-1:] + [str(p) for p in range(20241, 20246)]):
+        conn = http.client.HTTPConnection("127.0.0.1", int(port), timeout=2)
+        try:
+            conn.request("GET", "/ready")
+            return int(json.loads(conn.getresponse().read(4096))["readyConnections"])
+        except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
+            continue
+        finally:
+            conn.close()
+    return None
 
 
 # ---------- what is installed ----------
@@ -971,6 +979,132 @@ def _first_version(text):
     return m[0].removeprefix("v")[:40] if m else None
 
 
+# ── does it answer ──
+# These are asked at their own port: the panel's address lets nobody through without
+# Cloudflare Access, and Syncthing has no public address.
+_OWN_PORT = {"admin": ADMINWEB_PORT, "auth-gw": _env("AUTHGW_PORT") or "9095", "syncthing": "8384"}
+
+
+def _ask(app, page):
+    """(True, False or None for "can't tell", what it said). None, None: it has no page."""
+    vhost = _vhost(app)
+    port = _OWN_PORT.get(app) or next(iter(vhost["ports"]), None) if vhost or app in _OWN_PORT else None
+    if not page or not (vhost or port) or (vhost and "*" in vhost["host"]):
+        return None, None
+    expect = None if app in _APPS else "any"
+
+    def direct():
+        return _probe({"name": app, "host": f"127.0.0.1:{port}", "path": page, "expect": expect, "scheme": "http"})
+
+    def good(r):
+        return True, f"HTTP {r['code']} in {r['latency_ms']} ms"
+
+    if app in _OWN_PORT:
+        r = direct()
+        return good(r) if r["ok"] else (False, _why(r))
+    r = _probe({"name": app, "host": vhost["host"], "path": page, "expect": expect, "scheme": "loopback"})
+    # A sign-in in front of the app answers for it.
+    guard = r["code"] == 403 or (vhost["gated"] and 300 <= r["code"] < 400)
+    if r["ok"] and not guard:
+        return good(r)
+    if not port:
+        return (None, "the sign-in in front of it answers; what is behind can't be seen from here") if guard else (False, _why(r))
+    d = direct()
+    if guard:
+        return good(d) if d["ok"] else (False, "only the sign-in in front of it answers. The app: " + _why(d))
+    if d["ok"]:
+        return False, f"the app itself answers (HTTP {d['code']}), but Caddy doesn't pass it on: {_why(r)}"
+    return False, _why(r if r["code"] else d)
+
+
+def _why(r):
+    if r["error"] == "unknown address":
+        return "Caddy has not loaded this address yet"
+    if r["code"] in (502, 503, 504):
+        return f"Caddy gets no answer from it (HTTP {r['code']})"
+    if r["code"]:
+        return f"it answers with an error (HTTP {r['code']})"
+    return {"refused": "nothing listens there", "timeout": f"no answer within {PROBE_TIMEOUT} s"}.get(r["error"], r["error"])
+
+
+def _ask_all(apps):
+    """{app: (ok, words)}, all asked at the same time."""
+    if _panic_mode() == "hard":
+        return {}
+    with ThreadPoolExecutor(8) as pool:
+        got = dict(zip(apps, pool.map(lambda app: _ask(app, apps[app][2]), apps)))
+    return {app: r for app, r in got.items() if r[1]}
+
+
+# ── what is wrong, and what to do ──
+def _restart_hint(service):
+    if MCP_ALLOW_OPERATE:
+        return f"restart it with pocket_restart_service({service!r}) if the owner agrees"
+    return f"the owner can restart it in the admin panel, or with: bash scripts/ops/restart.sh {service}"
+
+
+def _disk_full():
+    """Folders with almost no space left. Databases break first when that happens."""
+    full = []
+    for path in dict.fromkeys((os.path.expanduser("~"), DATA_DIR)):
+        try:
+            st = os.statvfs(path)
+        except OSError:
+            continue
+        free = st.f_bavail * st.f_frsize
+        if free < 500 * 2**20:
+            full.append(f"{path} has {free // 2**20} MB left")
+    return full
+
+
+def _problems(apps, answers, tunnel):
+    """The causes first: [{"where", "problem", "next"}]. `tunnel` is _tunnel_connections()."""
+    panic, found = _panic_mode(), []
+
+    def add(where, problem, todo):
+        found.append({"where": where, "problem": problem, "next": todo})
+
+    if panic:
+        add("panic", _panic_words(), "tell the owner; nothing here can end it")
+    for words in _disk_full():
+        add("storage", words, "the owner must free space; until then restarts and backups fail")
+    states = {svc: _service_state(svc) for _, svcs, _ in apps.values() for svc in svcs}
+    if states.get("cloudflared") == "running" and not tunnel:
+        add("cloudflared", "the tunnel program runs but has no connection to Cloudflare, so no public address works"
+            if tunnel == 0 else "the tunnel program runs but doesn't say whether it is connected",
+            "check that the phone has internet; then pocket_logs('cloudflared')")
+    caddy_down = states.get("caddy", "running") != "running"
+    behind = [a for a, (ok, _) in answers.items() if ok is False and a not in _OWN_PORT] if caddy_down else []
+    for app in sorted(apps, key=lambda a: (a not in ("cloudflared", "caddy", "matrix"), a)):
+        _, svcs, _ = apps[app]
+        ok, said = answers.get(app, (None, None))
+        for svc in svcs:
+            state = states[svc]
+            if state == "running" or state.startswith("stopped by") or (svc == "exobot-ui" and state == "down"):
+                continue                     # exobot-ui is started when somebody opens it
+            if state == "crash-looping":
+                info = dict(x.split("=", 1) for x in (_degraded_marker(svc) or "").split("\t") if "=" in x)
+                state += (f": it ended {info.get('fails', 'many')} times in a row right after its start, since "
+                          f"{info.get('since', '?')}, last exit code {info.get('rc', '?')}")
+                todo = f"find the reason in pocket_logs({svc!r}); a restart alone won't help"
+                if svc == "matrix":
+                    todo += ". Its database may be damaged: read pocket://docs/RESILIENCE first"
+            elif state == "down":
+                state = "its program is not running"
+                todo = f"the watchdog normally starts it again within 15 minutes, or {_restart_hint(svc)}"
+            else:
+                todo = "wait: it starts again when that is finished"
+            if svc == "caddy" and behind:
+                state += f"; without it nobody reaches {', '.join(behind)}"
+            add(svc, state, todo)
+        if ok is False and app not in behind and all(states[svc] == "running" for svc in svcs[:1]):
+            todo = f"if it was started in the last minutes, wait and ask again; then read its log, or {_restart_hint((svcs or ('caddy',))[0])}"
+            if "has not loaded" in said:
+                todo = f"Caddy reads new addresses only when it starts: {_restart_hint('caddy')}"
+            add(app, said, todo)
+    return found
+
+
 def _same_version(a, b):
     a, b = ((v or "").split("+")[0] for v in (a, b))     # Forgejo adds "+gitea-..."
     return a == b or bool(re.fullmatch("[0-9a-f]{7,40}", a)) and b.startswith(a)
@@ -1147,44 +1281,66 @@ def pocket_status() -> str:
 
 @mcp.tool()
 def pocket_health() -> str:
-    """Per-service up/DOWN/DEGRADED liveness for every supervised service, plus
-    the 3 unconditional core HTTP probes (AD-7: conduwuit direct, matrix via
-    Caddy, the admin panel's own /login — full per-app probe parity is a
-    non-goal for M3, §13 OQ-2).
+    """Asks every installed app for a page, and says for each one whether it answers and
+    whether its program runs. Also asks cloudflared for its connections to Cloudflare.
 
-    DEGRADED (a *.degraded crash-loop marker under POCKET_STATE_DIR) takes
-    precedence over a momentary pidfile hit — mirrors admin/app.py's
-    gather_health() (admin/app.py:1099-1103): "a crash-looping service is NOT
-    healthy even if pgrep caught it mid-respawn." Backward-compatible with the
-    v0.3.0 shape: the header line and the "UP  "/"DOWN" per-service prefixes
-    are unchanged; DEGRADED and the probe section are additive."""
+    The apps are asked inside the phone, so this can't see trouble on the way through the
+    internet. "answers": "can't tell" means that a sign-in in front of the app answered."""
     _audit("pocket_health")
-    services = sorted(_supervised_services())
-    lines = []
-    up = 0
-    for name in services:
-        alive, pid = _service_live(name)
-        marker = _degraded_marker(name)
-        if marker:
-            status = "DEGRADED"
-        elif alive:
-            status = "UP  "
-            up += 1
-        else:
-            status = "DOWN"
-        suffix = f" (pid {pid})" if pid else ""
-        if marker:
-            suffix += f" — {marker}"
-        lines.append(f"{status} {name}{suffix}")
-    header = f"{up}/{len(services)} supervised services up"
-    out = header + ("\n" + "\n".join(lines) if lines else "")
-    probe_lines = []
-    for p in _CORE_HTTP_PROBES:
-        r = _probe(p)
-        probe_lines.append(
-            f"{'OK  ' if r['ok'] else 'FAIL'} {p['name']}"
-            + (f" (HTTP {r['code']})" if r["code"] else f" ({r['error']})"))
-    out += "\n\ncore HTTP probes:\n" + "\n".join(probe_lines)
+    apps, _ = _installed()
+    answers, tunnel = _ask_all(apps), _tunnel_connections()
+    rows, up, total = [], 0, 0
+    for app, (_, svcs, _) in apps.items():
+        row = {"app": app}
+        if app in answers:
+            ok, said = answers[app]
+            row["answers"] = {True: "yes, ", False: "no: ", None: "can't tell: "}[ok] + said
+        states = {svc: _service_state(svc) for svc in svcs}
+        up += sum(x == "running" for x in states.values())
+        total += len(states)
+        if states:
+            row["process"] = next(iter(states.values())) if len(set(states.values())) == 1 else states
+        rows.append(row)
+    yes = sum(ok is True for ok, _ in answers.values())
+    doc = {"summary": f"{yes} of {len(answers)} apps with a page answer, {up} of {total} services run",
+           "tunnel": "doesn't say" if tunnel is None else f"{tunnel} connections to Cloudflare", "apps": rows}
+    if _panic_mode():
+        doc["panic"] = _panic_words()
+    return _rows(doc)
+
+
+@mcp.tool()
+def pocket_app(app: str) -> str:
+    """Everything about one installed app, for "why is my RSS reader down?": address, version,
+    whether it answers, its programs, its newest backup, what is wrong and what to do. If
+    something is wrong, the end of its log is included. Names: see pocket_apps."""
+    _audit("pocket_app", app=app)
+    apps, _ = _installed()
+    name = _need_app(app, apps)
+    what, svcs, page = apps[name]
+    vhost, tunnel = _vhost(name), _tunnel_connections()
+    doc = {"app": name, "what": what}
+    if vhost:
+        doc["address"] = "https://" + vhost["host"].replace("*", "<site>")
+    version = _versions([name])[name]
+    if version:
+        doc["version"] = version
+    # The way in as well: an app can be fine behind a dead web server.
+    path = {n: apps[n] for n in dict.fromkeys(("cloudflared", "caddy", name)) if n in apps}
+    answers = _ask_all({name: apps[name]})
+    if name in answers:
+        ok, said = answers[name]
+        doc["answers"] = {True: "yes, ", False: "no: ", None: "can't tell: "}[ok] + said
+    if svcs:
+        doc["programs"] = {svc: _service_state(svc) for svc in svcs}
+    doc["tunnel"] = "doesn't say" if tunnel is None else f"{tunnel} connections to Cloudflare"
+    problems = _problems(path, answers, tunnel)
+    doc["problems"] = problems or "none found from inside the phone"
+    out = _rows(doc)
+    if any(p["where"] in (name, *svcs) for p in problems):
+        for svc in svcs[:1] + tuple(p["where"] for p in problems if p["where"] in svcs[1:]):
+            if f"{svc}.log" in _allowed_logs() and os.path.isfile(os.path.join(LOGS, f"{svc}.log")):
+                out += "\n\n" + pocket_logs(svc, 25)
     return out
 
 
@@ -1489,25 +1645,15 @@ if ENABLE["metrics"]:
 
 @mcp.tool()
 def pocket_problems() -> str:
-    """Everything currently wrong, and nothing else: crash-looping (DEGRADED)
-    services, DOWN services, and failing HTTP probes. Empty result means "all
-    green" — mirrors admin/app.py's /problems page (admin/app.py:3626-3686) as
-    structured JSON instead of HTML cards."""
+    """Only what is wrong now, causes first, each with a next step: a panic stop, full storage,
+    the tunnel, programs that are down or crash-looping, apps that don't answer. Start here
+    when the owner says "something doesn't work"."""
     _audit("pocket_problems")
-    degraded, down = [], []
-    for name in sorted(_supervised_services()):
-        marker = _degraded_marker(name)
-        if marker:
-            degraded.append({"service": name, "detail": marker})
-            continue
-        alive, _pid = _service_live(name)
-        if not alive:
-            down.append(name)
-    probe_fail = [p for p in (_probe(p) for p in _CORE_HTTP_PROBES) if not p["ok"]]
-    if not (degraded or down or probe_fail):
-        return json.dumps({"ok": True, "message": "no problems"}, indent=2)
-    return json.dumps({"ok": False, "degraded": degraded, "down": down,
-                        "failing_probes": probe_fail}, indent=2)
+    apps, _ = _installed()
+    problems = _problems(apps, _ask_all(apps), _tunnel_connections())
+    if not problems:
+        return _rows({"ok": True, "message": f"nothing wrong with {len(apps)} apps and services, seen from inside the phone"})
+    return _rows({"ok": False, "problems": problems})
 
 
 @mcp.tool()
