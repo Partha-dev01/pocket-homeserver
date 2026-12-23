@@ -187,7 +187,7 @@ site** by Caddy — there is no backend.
 ## Gatus — uptime / health dashboard (`status.${DOMAIN}`)
 
 A status page. It checks the chat server and itself until you add your own services to
-its config, and forgets its history when it restarts. Built from source on-device (a pinned Go toolchain compiles the pinned tag), then run in
+`/opt/gatus/config.yaml` in the userland (installers and updates keep them), and forgets its history when it restarts. Built from source on-device (a pinned Go toolchain compiles the pinned tag), then run in
 the userland behind the core Caddy.
 
 - **Login:** the status page has no app-level login by design — decide whether to

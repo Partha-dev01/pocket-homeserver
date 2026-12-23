@@ -314,3 +314,47 @@ def test_ittools_opens_at_the_address_of_a_tool(box):
         assert [get(p) for p in ("/", "/token-generator", "/assets/x.js")] == [b"the app", b"the app", b"a part"]
     finally:
         caddy.kill()
+
+
+@pytest.fixture()
+def gatus(box):
+    """Already built, so that only the config and the service are left to do."""
+    src = box.root / "opt/gatus-src"
+    for f, text in {"opt/go/bin/go": "echo go version go9.9.9 linux/arm64", "opt/gatus-src/gatus": "echo 9.9.9"}.items():
+        (box.root / f).parent.mkdir(parents=True, exist_ok=True)
+        (box.root / f).write_text(f"#!/bin/sh\n{text}\n")
+        (box.root / f).chmod(0o755)
+    (src / "go.mod").touch()
+    box.stub("git", "#!/bin/sh\necho v9.9.9\n")
+    box.stub("ss", "#!/bin/sh\nfor p in 9115 9116; do echo \"LISTEN 0 1 127.0.0.1:$p 0.0.0.0:*\"; done\n")
+    box.env.update(GO_VER="9.9.9", GATUS_VER="9.9.9")
+    box.config = box.root / "opt/gatus/config.yaml"
+    return box
+
+
+def test_gatus_keeps_the_checks_of_the_owner(gatus):
+    """The file says to add endpoints there, and every run wrote it anew."""
+    install(gatus, "gatus")
+    pid = (gatus.state / "gatus.pid").read_text()
+    mine = gatus.config.read_text() + "  - name: nas\n    url: http://192.0.2.9:8080/port\n"
+    mine = mine.replace('title: "example.org status"', 'title: "home"')
+    gatus.config.write_text(mine)
+    gatus.env["GATUS_PORT"] = "9116"
+    install(gatus, "gatus")
+    assert gatus.config.read_text() == mine.replace("port: 9115", "port: 9116")
+    assert (gatus.config.parent / "config.yaml.before-install").read_text() == mine
+    assert (gatus.state / "gatus.pid").read_text() != pid                       # it reads the file only at its start
+
+
+@pytest.mark.parametrize("web", ["web:\n  port: 9115\n", 'web:\n  address: "0.0.0.0"\n  port: 1 # mine\n', "web: {port: 9115}\n", ""])
+def test_a_gatus_open_to_the_network_is_closed_or_refused(gatus, web):
+    gatus.config.parent.mkdir(parents=True)
+    gatus.config.write_text(web + "endpoints:\n  - name: nas\n    url: tcp://192.0.2.9:22\n")
+    r = gatus.run("apps/gatus.sh")
+    text = gatus.config.read_text()
+    assert "nas" in text
+    if r.returncode == 0:
+        assert text.startswith('web:\n  address: "127.0.0.1"\n  port: 9115\n')
+    else:
+        assert "web" in r.stderr and not gatus.running("gatus")
+    assert (r.returncode == 0) == ("{" not in web)
