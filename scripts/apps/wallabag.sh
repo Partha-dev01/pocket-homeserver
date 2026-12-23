@@ -136,6 +136,27 @@ ok "php-fpm binary: ${WB_FPM_BIN}"
 fetch_verified "${WALLABAG_URL}" "${WALLABAG_LOCAL}" "${WALLABAG_SHA256}"
 ok "Wallabag ${WALLABAG_VERSION} tarball ready at ${WALLABAG_LOCAL} ($(wc -c < "${WALLABAG_LOCAL}") bytes)"
 
+# ── 2b. An existing database: stop Wallabag and copy it ──────────────────────
+# Wallabag's own installer (step 6) makes an administrator "wallabag" with the password
+# "wallabag". The mark is there until that login is closed. A run that was cut off in
+# between starts again; nobody can have used that database.
+UNFINISHED="${DB_BACKING}/.install-unfinished"
+DEFAULT_CLOSED="${DB_BACKING}/.default-login-closed"
+stop_fpm wallabag "${WB_FPM_CONF}"
+if [ -f "${UNFINISHED}" ]; then
+  warn "the last install of Wallabag did not finish — starting it again"
+  rm -f "${SQLITE_HOST}" "${SQLITE_HOST}"-* "${DEFAULT_CLOSED}"
+fi
+db_existed=0
+if [ -f "${SQLITE_HOST}" ]; then
+  db_existed=1
+  # The migrations in step 6 can't be undone.
+  db_copy="${SQLITE_HOST}.bak-$(date -u +%Y%m%dT%H%M%SZ)"
+  cp -a "${SQLITE_HOST}" "${db_copy}" \
+    || { rm -f "${db_copy}"; die "could not copy the Wallabag database (is the storage full?) — nothing was changed; start Wallabag again with: bash ${POCKET_ROOT}/scripts/ops/restart.sh wallabag"; }
+  ok "database copied → ${db_copy}"
+fi
+
 # ── 3. Extract the CODE into the userland (preserve data/ on upgrade) ────────
 # The tarball top dir is wallabag-<ver>/ and already carries vendor/. We copy its
 # CODE over ${WB_DIR}, leaving an existing data/ in place so an upgrade never
@@ -186,12 +207,6 @@ else
 fi
 [ -n "${WB_SECRET}" ] || die "Wallabag app secret is empty (check ${SECRET_FILE})"
 
-# Does the SQLite DB already exist on the host ext4 path? (Decides fresh-install
-# vs upgrade. Probe the HOST path — the in-userland path is only visible under the
-# bind mount.)
-db_existed=0
-[ -f "${SQLITE_HOST}" ] && db_existed=1
-
 # ── 5. Patch parameters.yml: SQLite + domain + secret + registration OFF ─────
 # Use the bundled Symfony Yaml component so every required key stays intact (only
 # the values we name change). The secret arrives on stdin (off the command line; an
@@ -217,56 +232,65 @@ printf '%s' "${WB_SECRET}" | proot-distro login debian \
      '" 2>&1 | { grep -v 'proot warning' || true; } || die "parameters.yml patch failed"
 
 # ── 6. Install (fresh) or migrate (upgrade) ──────────────────────────────────
-if [ "${db_existed}" -eq 0 ]; then
-  say "fresh DB — running wallabag:install (SQLite) then seeding the admin"
-  proot-distro login debian \
-    --bind "${DB_BACKING}:${DB_MOUNT}" \
-    -- bash -lc "
-      set -e
-      cd '${WB_DIR}'
-      mkdir -p data/db
-      # Non-interactive install: builds the schema + a default 'wallabag' admin.
-      php bin/console wallabag:install --no-interaction --env=prod
-    " 2>&1 | { grep -v 'proot warning' || true; } || die "wallabag:install failed (see output above)"
+wb_console() {
+  proot-distro login debian --bind "${DB_BACKING}:${DB_MOUNT}" \
+    -- bash -lc "cd '${WB_DIR}' && php bin/console $1 --env=prod" 2>&1 | { grep -v 'proot warning' || true; }
+}
+account_names() {
+  proot-distro login debian --bind "${DB_BACKING}:${DB_MOUNT}" -- bash -lc "php -r '
+    \$db = new PDO(\"sqlite:${WB_DIR}/${SQLITE_REL}\");
+    foreach (\$db->query(\"select username from wallabag_user\") as \$r) echo \$r[0], PHP_EOL;
+  '"
+}
+# The password goes in on stdin, where the commands ask for it, never on a command line.
+create_owner() {
+  say "creating the Wallabag admin '${WB_ADMIN_USER}'"
+  printf '%s\n' "${ADMIN_PASSWORD}" | wb_console "fos:user:create '${WB_ADMIN_USER}' '${WB_ADMIN_EMAIL}' --super-admin" \
+    || die "creating the Wallabag admin '${WB_ADMIN_USER}' failed — Wallabag was not started"
+}
+# Switching the account off is not enough: Wallabag 2.6 lets it sign in all the same.
+# A password that nobody knows does it, and ends the sessions that are open.
+# Without its recorded command, the watchdog can't start Wallabag again if this fails.
+close_default_login() {
+  openssl rand -hex 32 | wb_console "fos:user:change-password wallabag" \
+    && wb_console "fos:user:demote wallabag --super" \
+    && wb_console "fos:user:deactivate wallabag" && : > "${DEFAULT_CLOSED}" && return 0
+  rm -f "${POCKET_STATE_DIR}/wallabag.cmd"
+  die "could not close Wallabag's default login (wallabag/wallabag, an administrator) — Wallabag stays off until this script has run without an error"
+}
 
-  # Seed the real admin OFF-ARGV: the password is fed on STDIN (FOSUserBundle's
-  # create/change-password prompt reads it from the input stream when the password
-  # argument is omitted), so ${ADMIN_PASSWORD} never appears on any command line.
-  # If ADMIN_USER == 'wallabag' we re-password the default account; otherwise we
-  # create a new super-admin and DEACTIVATE the default 'wallabag' account so its
-  # well-known default password ('wallabag') can never log in.
-  say "seeding the Wallabag admin '${WB_ADMIN_USER}' (password via stdin, off-argv)"
+if [ "${db_existed}" -eq 0 ]; then
+  say "fresh DB — running wallabag:install (SQLite)"
+  mkdir -p "${DB_BACKING}/db" && : > "${UNFINISHED}" || die "cannot write to ${DB_BACKING}"
+  wb_console "wallabag:install --no-interaction" || die "wallabag:install failed (see output above)"
   if [ "${WB_ADMIN_USER}" = "wallabag" ]; then
-    printf '%s\n' "${ADMIN_PASSWORD}" | proot-distro login debian \
-      --bind "${DB_BACKING}:${DB_MOUNT}" \
-      -- bash -lc "cd '${WB_DIR}' && php bin/console fos:user:change-password wallabag --env=prod" \
-      2>&1 | { grep -v 'proot warning' || true; } || die "setting the wallabag admin password failed"
+    printf '%s\n' "${ADMIN_PASSWORD}" | wb_console "fos:user:change-password wallabag" \
+      || die "setting the wallabag admin password failed — Wallabag was not started"
   else
-    printf '%s\n' "${ADMIN_PASSWORD}" | proot-distro login debian \
-      --bind "${DB_BACKING}:${DB_MOUNT}" \
-      -- bash -lc "cd '${WB_DIR}' && php bin/console fos:user:create '${WB_ADMIN_USER}' '${WB_ADMIN_EMAIL}' --super-admin --env=prod" \
-      2>&1 | { grep -v 'proot warning' || true; } || die "creating the Wallabag super-admin failed"
-    # Kill the default account's well-known credential.
-    proot-distro login debian \
-      --bind "${DB_BACKING}:${DB_MOUNT}" \
-      -- bash -lc "cd '${WB_DIR}' && php bin/console fos:user:deactivate wallabag --env=prod" \
-      2>&1 | { grep -v 'proot warning' || true; } || warn "could not deactivate the default 'wallabag' account — do it manually (fos:user:deactivate wallabag)"
+    create_owner
+    close_default_login
   fi
+  rm -f "${UNFINISHED}"
   ok "Wallabag installed + admin '${WB_ADMIN_USER}' seeded (password from .env ADMIN_PASSWORD — change after first login)"
 else
-  # UPGRADE PATH (existing DB): SQLite migrations are a project-acknowledged
-  # fragile spot and are NOT cleanly reversible — back the DB up FIRST, then run
-  # the doctrine migrations. Fail closed: a failed migration aborts the install.
-  say "existing DB — backing up the SQLite file, then running doctrine migrations"
-  ts="$(date -u +%Y%m%dT%H%M%SZ)"
-  cp -a "${SQLITE_HOST}" "${DB_BACKING}/db/wallabag.sqlite.bak-${ts}" 2>/dev/null \
-    && ok "SQLite backed up → ${DB_BACKING}/db/wallabag.sqlite.bak-${ts}" \
-    || warn "could not back up the SQLite DB before migrating — proceeding cautiously"
-  proot-distro login debian \
-    --bind "${DB_BACKING}:${DB_MOUNT}" \
-    -- bash -lc "cd '${WB_DIR}' && php bin/console doctrine:migrations:migrate --no-interaction --env=prod" \
-    2>&1 | { grep -v 'proot warning' || true; } || die "doctrine migration failed — restore ${DB_BACKING}/db/wallabag.sqlite.bak-${ts} and investigate before retrying"
+  say "existing DB — running doctrine migrations"
+  wb_console "doctrine:migrations:migrate --no-interaction" \
+    || die "doctrine migration failed — restore ${db_copy} and investigate before retrying"
   ok "Wallabag DB migrated"
+  # Older versions of this script left the default login open.
+  if [ "${WB_ADMIN_USER}" != "wallabag" ] && [ ! -f "${DEFAULT_CLOSED}" ]; then
+    accounts="$(account_names)" || die "could not read Wallabag's accounts from ${SQLITE_HOST}"
+    others="$(grep -vx wallabag <<<"${accounts}" || true)"
+    [ -n "${others}" ] || create_owner
+    if grep -qx wallabag <<<"${accounts}"; then
+      close_default_login
+      warn "Wallabag's default login (wallabag/wallabag, an administrator) was open; it is closed now."
+      warn "If ${WB_HOST} could be reached, somebody may have used it. The other accounts: $(paste -sd' ' <<<"${others:-${WB_ADMIN_USER}}")"
+      warn "Remove those you don't know: in Wallabag, under Users management."
+    else
+      : > "${DEFAULT_CLOSED}"
+    fi
+  fi
 fi
 
 # ── 7. Clear + warm the Symfony prod cache (mandatory after any code swap) ───

@@ -272,6 +272,80 @@ def test_a_wallabag_upgrade_leaves_no_old_code_and_keeps_the_data(phone, rsync):
     assert (app / "web/app.php").exists()
 
 
+# Wallabag's own installer makes the account wallabag, password wallabag, with administrator
+# rights. This php keeps accounts in a file next to the database: "name password" per line.
+# Like the real 2.6.18, it doesn't care whether an account is switched off.
+WALLABAG_PHP = r"""#!/bin/bash
+set -e
+db=$(dirname "$0")/../home/.pocket/wallabag/db; users=$db/users
+printf '%s\n' "${*//$'\n'/ }" >> "$FAKE_ROOT/php.calls"
+[ -z "$BREAK" ] || case "$*" in *"$BREAK"*) echo broken >&2; exit 1 ;; esac
+case "$*" in
+  *wallabag:install*) echo made > "$db/wallabag.sqlite"; echo "wallabag wallabag" > "$users" ;;
+  *fos:user:create*) echo "$3 own" >> "$users" ;;
+  *fos:user:change-password*) IFS= read -r pw; [ ${#pw} -gt 40 ]; sed -i "s/^$3 .*/$3 random/" "$users" ;;
+  *wallabag_user*) cut -d' ' -f1 "$users" ;;
+esac
+exec "$(dirname "$0")/php.real" "$@"
+"""
+
+
+@pytest.fixture
+def wallabag(phone):
+    php = phone.root.parent / "bin/php"
+    php.rename(php.with_name("php.real"))
+    php.write_text(WALLABAG_PHP)
+    php.chmod(0o755)
+    phone.db = phone.home / ".pocket/wallabag/db"
+    phone.users = lambda: sorted((phone.db / "users").read_text().split("\n"))[1:]
+
+    def run(broken=""):
+        return subprocess.run(["bash", str(phone.repo / "scripts/apps/wallabag.sh")], env={**phone.env, "BREAK": broken},
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    phone.run = run
+    return phone
+
+
+def test_a_wallabag_install_that_was_cut_off_starts_again(wallabag):
+    assert wallabag.run("fos:user:create").returncode != 0
+    assert wallabag.users() == ["wallabag wallabag"] and not (wallabag.state / "wallabag.pid").exists()
+    assert wallabag.run().returncode == 0
+    assert wallabag.users() == ["admin own", "wallabag random"]
+    before = (wallabag.root / "php.calls").read_text().count("wallabag:install")
+    assert wallabag.run().returncode == 0                # finished now: the database stays
+    assert (wallabag.root / "php.calls").read_text().count("wallabag:install") == before
+
+
+@pytest.mark.parametrize("others", ["", "owner own\n"])
+def test_a_default_login_that_an_older_script_left_is_closed(wallabag, others):
+    wallabag.db.mkdir(parents=True)
+    (wallabag.db / "wallabag.sqlite").write_text("made")
+    (wallabag.db / "users").write_text("wallabag wallabag\n" + others)
+    r = wallabag.run()
+    assert r.returncode == 0, r.stderr[-800:]
+    assert wallabag.users() == (["owner own", "wallabag random"] if others else ["admin own", "wallabag random"])
+    assert "wallabag/wallabag" in r.stderr
+
+
+def test_wallabag_stays_off_while_its_default_login_is_open(wallabag):
+    wallabag.bash("supervise wallabag -- sleep 300")
+    r = wallabag.run("fos:user:change-password")
+    assert r.returncode != 0 and not (wallabag.root / "etc/caddy/apps/wallabag.caddy").exists()
+    assert not (wallabag.state / "wallabag.pid").exists()
+    assert wallabag.run("fos:user:change-password").returncode != 0      # and it doesn't forget
+
+
+def test_wallabag_is_not_migrated_without_a_copy(wallabag):
+    wallabag.db.mkdir(parents=True)
+    (wallabag.db / "wallabag.sqlite").write_text("made")
+    (wallabag.db / "users").write_text("admin own\n")
+    (wallabag.root.parent / "bin/cp").write_text('#!/bin/sh\ncase "$*" in *.bak-*) exit 1 ;; esac\nexec /bin/cp "$@"\n')
+    (wallabag.root.parent / "bin/cp").chmod(0o755)
+    assert wallabag.run().returncode != 0
+    calls = wallabag.root / "php.calls"
+    assert not calls.exists() or "migrations" not in calls.read_text()
+
+
 def test_going_back_to_an_older_snappymail_serves_the_older_one(phone):
     """index.php decides which version runs; the older code may still be in its own folder."""
     index = phone.root / "opt/snappymail/index.php"
