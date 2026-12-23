@@ -14,7 +14,7 @@ from fake_userland import Userland
 
 NPM = r"""#!/bin/bash
 echo "npm $*" >> "$NPM_LOG"
-case "$1" in install) mkdir -p node_modules ;; run) mkdir -p dist; cp ../index.js dist/built-from ;; esac
+case "$1" in install) mkdir -p node_modules ;; run) mkdir -p dist; cp ../index.js dist/built-from; echo "${ROUTER_BASE_PATH-/audiobookshelf}" > dist/built-for ;; esac
 """
 
 # Like the real one, it can't read a zip from standard input.
@@ -65,6 +65,13 @@ def test_install_leaves_everything_in_place(box):
     install(box, "v1.0.0")
     assert (box.app / "nusqlite3/libnusqlite3.so").read_text() == "extension"
     assert "export HOST=127.0.0.1" in (box.app / "run.sh").read_text()
+
+
+def test_the_web_page_is_built_for_the_path_the_server_uses(box):
+    """It was built for /audiobookshelf and served at the root, and stayed at "Loading..."."""
+    install(box, "v1.0.0")
+    assert "export ROUTER_BASE_PATH= " in (box.app / "run.sh").read_text()
+    assert (box.app / "client/dist/built-for").read_text() == "\n"
 
 
 def test_a_second_run_builds_nothing_and_still_succeeds(box):

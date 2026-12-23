@@ -196,6 +196,8 @@ in_debian "
   set -e
   export NODE_OPTIONS='--max-old-space-size=1536'
   export NUXT_TELEMETRY_DISABLED=1 CI=1
+  # The web page looks for its files under the path it was built for: the root, as in run.sh.
+  export ROUTER_BASE_PATH=
   npm config set maxsockets 1 2>/dev/null || true
   npm config set fetch-retries 6 2>/dev/null || true
   npm config set fetch-retry-mintimeout 20000 2>/dev/null || true
@@ -236,9 +238,8 @@ in_debian "mkdir -p '${ABS_CONFIG_PATH}' '${ABS_METADATA_PATH}' '${ABS_LIBRARY_M
 # ── 6. run.sh launcher (server on 127.0.0.1:${ABS_PORT}; native binaries pinned) ─
 # Runs INSIDE the userland. HOST=127.0.0.1 is the loopback bind (ABS defaults to
 # 0.0.0.0+:: when HOST is unset). ROUTER_BASE_PATH is set to EMPTY so routes are
-# served at root (upstream's default '/audiobookshelf' is used VERBATIM if unset —
-# Server.js assigns it to global.RouterBasePath with NO normalization — which would
-# serve every route under /audiobookshelf/*; we want root to match the vhost).
+# served at root, to match the vhost (upstream's default is '/audiobookshelf'). The
+# client build above has to use the same value.
 # SKIP_BINARIES_CHECK=1 stops ABS auto-downloading ffmpeg/the nunicode .so; the env
 # paths below point at the pre-placed pinned binaries (FFMPEG_PATH/FFPROBE_PATH are
 # MANDATORY even with the skip — see header). Entry is `node index.js` (package.json
