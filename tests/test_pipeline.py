@@ -358,6 +358,18 @@ def test_delete_removes_tree_and_registry(sites_env):
     assert jobs[0]["state"] == "done"
 
 
+def test_delete_forgets_the_webhook_secret(sites_env):
+    """Otherwise the next push to the old repository publishes the site again."""
+    art = make_dir_artifact(sites_env["staging"], "art", "<h1>v1</h1>")
+    assert deploy(sites_env, "hookedsite", art).returncode == 0
+    secrets = sites_env["state_dir"] / "sites-webhook"
+    secrets.mkdir()
+    for name in ("hookedsite", "other"):
+        (secrets / f"{name}.secret").write_text("x")
+    assert delete(sites_env, "hookedsite", ["--yes"]).returncode == 0
+    assert [f.name for f in secrets.iterdir()] == ["other.secret"]
+
+
 def test_delete_without_yes_noninteractive_refuses(sites_env):
     art = make_dir_artifact(sites_env["staging"], "art", "<h1>v1</h1>")
     deploy(sites_env, "site1", art)

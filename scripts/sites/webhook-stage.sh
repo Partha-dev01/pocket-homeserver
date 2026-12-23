@@ -86,10 +86,17 @@ OWNER_REPO_RE='^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$'
 # validate_site_name explains the same hazard for site names).
 [[ ${OWNER_REPO} =~ ${OWNER_REPO_RE} ]] \
   || die "invalid owner/repo '${OWNER_REPO}' — must match ${OWNER_REPO_RE}"
+OWNER_REPO="${OWNER_REPO,,}"         # Forgejo writes the folder names in lower case
 OWNER="${OWNER_REPO%%/*}"
 REPO="${OWNER_REPO#*/}"
 
-FORGEJO_REPOS_ROOT="${DEBIAN_ROOTFS}/opt/forgejo/data/repositories"
+# Forgejo's data is in ~/.pocket/forgejo. Only a session with that bind sees it at
+# /opt/forgejo/data (apps/forgejo.sh); in the rootfs that folder is empty.
+FORGEJO_DATA="${HOME}/.pocket/forgejo"
+FORGEJO_MOUNT=/opt/forgejo/data
+root="$(sed -n '/^\[repository\]/,/^\[/s/^ROOT *= *//p' "${FORGEJO_DATA}/app.ini" 2>/dev/null | head -1 || true)"
+case "${root}" in "${FORGEJO_MOUNT}"/*) ;; *) root="${FORGEJO_MOUNT}/repositories" ;; esac
+FORGEJO_REPOS_ROOT="${FORGEJO_DATA}${root#"${FORGEJO_MOUNT}"}"
 BARE_REPO="${FORGEJO_REPOS_ROOT}/${OWNER}/${REPO}.git"
 REAL_REPO="$(realpath -m -- "${BARE_REPO}")"
 REAL_ROOT="$(realpath -m -- "${FORGEJO_REPOS_ROOT}")"
@@ -109,7 +116,7 @@ SHA_RE='^[0-9a-f]{40}$'
 JOB_ID="${JOB_ID_ARG:-$(new_job_id)}"
 STAGED_HOST="${STAGING}/webhook-${JOB_ID}.zip"
 STAGED_USERLAND="$(host_to_userland "${STAGED_HOST}")"
-REPO_USERLAND="$(host_to_userland "${REAL_REPO}")"
+REPO_USERLAND="${root}${REAL_REPO#"${REAL_ROOT}"}"
 rm -f "${STAGED_HOST}"
 
 if ! command -v proot-distro >/dev/null 2>&1 || ! proot-distro login debian -- true >/dev/null 2>&1; then
@@ -123,7 +130,7 @@ TIMEOUT_S="${SITES_WEBHOOK_STAGE_TIMEOUT:-60}"
 # The path is already regex-gated + realpath-contained under the Forgejo
 # repositories root above, so trusting exactly this path is sound; NEVER widen
 # to '*', and per-invocation -c keeps the global git config untouched.
-if ! proot-distro login debian -- bash -lc \
+if ! proot-distro login debian --bind "${FORGEJO_DATA}:${FORGEJO_MOUNT}" -- bash -lc \
     "timeout '${TIMEOUT_S}' git -c safe.directory='${REPO_USERLAND}' -C '${REPO_USERLAND}' archive --format=zip -o '${STAGED_USERLAND}' -- '${SHA}'"; then
   rm -f "${STAGED_HOST}"
   die "git archive failed (site=${SITE_NAME} repo=${OWNER_REPO} sha=${SHA}, timeout ${TIMEOUT_S}s) — bad sha, corrupt repo, or timeout; see the output above"

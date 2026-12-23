@@ -83,6 +83,8 @@ job_log "${JOB_ID}" "deleting site '${SITE_NAME}' (${SITE_DIR})"
 
 rm -rf "${SITE_DIR:?}" || fail "failed to remove the site directory ${SITE_DIR}"
 job_log "${JOB_ID}" "site directory removed"
+# With its webhook secret, the next push to the old repository would publish it again.
+rm -f "${POCKET_STATE_DIR}/sites-webhook/${SITE_NAME}.secret"
 
 registry_remove_site "${SITE_NAME}" || fail "failed to remove the registry entry"
 job_log "${JOB_ID}" "registry entry removed"

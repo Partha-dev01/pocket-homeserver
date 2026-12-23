@@ -48,6 +48,8 @@ from pathlib import Path
 
 import pytest
 
+from fake_userland import Userland
+
 flask = pytest.importorskip("flask")
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -532,10 +534,7 @@ def test_webhook_admin_reserved_name_400(authed):
 @pytest.fixture()
 def stage_env(tmp_path):
     """Mirrors test_pipeline.py's sites_env fixture, PLUS the PREFIX seam so
-    PD_BASE (lib-sites.sh) resolves the Forgejo repositories root under an
-    isolated tmp tree instead of the real phone rootfs — the SAME technique
-    test_pipeline.py's test_deploy_rejects_byo_collision already uses for the
-    identical PD_BASE/PREFIX derivation, one level deeper."""
+    lib-sites.sh finds no real phone rootfs. Forgejo's data is in HOME."""
     sites_root = tmp_path / "sites-root"
     state_dir = tmp_path / "state"
     log_dir = tmp_path / "logs"
@@ -544,8 +543,7 @@ def stage_env(tmp_path):
     state_dir.mkdir()
     log_dir.mkdir()
 
-    repos_root = (prefix_dir / "var" / "lib" / "proot-distro" / "installed-rootfs"
-                  / "debian" / "opt" / "forgejo" / "data" / "repositories")
+    repos_root = tmp_path / "home/.pocket/forgejo/repositories"
     repos_root.mkdir(parents=True)
 
     env_file = tmp_path / ".env"
@@ -563,6 +561,7 @@ def stage_env(tmp_path):
         "POCKET_LOG_DIR": str(log_dir),
         "POCKET_ENV": str(env_file),
         "PREFIX": str(prefix_dir),
+        "HOME": str(tmp_path / "home"),
     })
     return {
         "env": env, "tmp_path": tmp_path, "sites_root": sites_root,
@@ -692,6 +691,25 @@ def test_webhook_stage_archives_head_commit_content_matches(stage_env):
     staged = Path(result.stdout.strip())
     assert staged.is_file()
     with zipfile.ZipFile(staged) as zf:
+        assert zf.read("hello.txt").decode() == "hello from the fixture repo\n"
+
+
+@pytest.mark.skipif(not HAVE_GIT, reason="needs git")
+@pytest.mark.parametrize("folder", ["repositories", "forgejo-repositories"], ids=["ours", "set-up-by-the-install-page"])
+def test_webhook_stage_finds_the_repo_where_forgejo_keeps_it(tmp_path, folder):
+    """In ~/.pocket/forgejo: only a session with that bind sees it at /opt/forgejo/data.
+    Forgejo writes the folder names in lower case."""
+    u = Userland(tmp_path)
+    data = u.home / ".pocket/forgejo"
+    bare, sha = make_bare_repo_with_commit(data / folder, "admin", "blog")
+    (data / "app.ini").write_text(f"[repository]\nROOT = /opt/forgejo/data/{folder}\n[log]\nROOT_PATH = /x\n")
+    sites = u.root / "var/www/sites"
+    sites.mkdir(parents=True)
+    old = (u.bin / "proot-distro").read_text()
+    u.stub("proot-distro", old.replace("for d in /opt ", "for d in /var/www /opt ").replace('exec bash -c "$FAKE_SERVICE"', 'exec "$@"'))
+    r = u.run("sites/webhook-stage.sh", "myblog", "admin/Blog", sha)
+    assert r.returncode == 0, r.stderr
+    with zipfile.ZipFile(r.stdout.strip()) as zf:
         assert zf.read("hello.txt").decode() == "hello from the fixture repo\n"
 
 
