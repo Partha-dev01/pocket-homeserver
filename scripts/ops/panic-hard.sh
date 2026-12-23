@@ -26,18 +26,21 @@ warn "HARD PANIC: taking the whole stack offline (admin panel preserved for reco
 
 # 1) Record it, so a watchdog tick can't start things again, then cut public ingress.
 panic_set hard
-unsupervise cloudflared
+export POCKET_DRAIN_SECS=3      # open connections too, but let the page that asked for this arrive
+unsupervise cloudflared || true
 
 # 2) Stop everything else still supervised, except the preserved set + cloudflared.
+names=()
 shopt -s nullglob
 for pidfile in "${POCKET_STATE_DIR}"/*.pid; do
   name="$(basename "${pidfile}" .pid)"
   case " ${PRESERVE} cloudflared " in
     *" ${name} "*) continue ;;
   esac
-  unsupervise "${name}"
+  names+=("${name}")
 done
 shopt -u nullglob
+unsupervise "${names[@]}" || true
 
 ok "HARD PANIC done — only the admin panel survives (loopback), and it stays that way across reboots."
 say "Recover the whole stack (core + every installed app) with:"

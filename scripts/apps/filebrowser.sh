@@ -47,7 +47,6 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
-. "${POCKET_ROOT}/scripts/lib/source-build.sh"     # stop_and_wait
 
 load_env
 require_var DOMAIN         "your apex domain (DNS on Cloudflare)"
@@ -146,7 +145,7 @@ ok "File Browser: ${ver}"
 # Flag names verified against File Browser v2 `config set` docs (filebrowser.org/cli).
 # ${DB_FILE} is only visible in the userland while the --bind mount below is active.
 # A running File Browser holds the db, and these commands would end with "timeout".
-stop_and_wait filebrowser
+unsupervise filebrowser
 proot-distro login debian \
   --bind "${DB_BACKING}:${DB_MOUNT}" \
   -- bash -lc "

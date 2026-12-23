@@ -83,8 +83,7 @@ backup_one() {
   TMP="${dest}.tmp"
 
   say "backing up ${app} (${dir})"
-  stop_app "$app"
-  tar --zstd -cf "${TMP}" -C "${dir}" . || rc=1
+  stop_app "$app" && tar --zstd -cf "${TMP}" -C "${dir}" . || rc=1
   start_stopped_apps || true          # it already warned; the copy is still good
   if [ "$rc" -ne 0 ] || [ ! -s "${TMP}" ]; then
     rm -f "${TMP}"; TMP=""

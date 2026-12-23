@@ -168,13 +168,25 @@ LAUNCH
 }
 cloudflared_cmd=( proot-distro login debian -- /usr/local/bin/pocket-cloudflared.sh )
 
-# ── --restart: stop everything first (reverse dependency order) ──────────────
+# ── --restart: stop everything first ─────────────────────────────────────────
+# The panel, the bot and the MCP server run --restart as their own child, in the process
+# group that stopping them would kill. Whichever one asked keeps running.
+asked_by() { [ -n "${own}" ] && [ "$(cat "${POCKET_STATE_DIR}/$1.pid" 2>/dev/null)" = "${own}" ]; }
 if [ "${RESTART}" -eq 1 ]; then
-  say "== restarting core stack =="
-  unsupervise cloudflared
-  unsupervise caddy
-  unsupervise matrix
-  unsupervise backup-daemon
+  say "== stopping the stack =="
+  own="$(own_group)"
+  names=(cloudflared caddy matrix backup-daemon)
+  shopt -s nullglob
+  for cmdfile in "${POCKET_STATE_DIR}"/*.cmd; do
+    name="$(basename "${cmdfile}" .cmd)"
+    case " ${names[*]} " in *" ${name} "*) continue ;; esac
+    # Only what the loop below starts again: not the lazy exobot-ui, unless it is off.
+    if [ ! -s "${cmdfile}" ] || is_held "${name}" || asked_by "${name}"; then continue; fi
+    if [ "${name}" = "exobot-ui" ] && ! module_off "${name}" >/dev/null; then continue; fi
+    names+=("${name}")
+  done
+  shopt -u nullglob
+  unsupervise "${names[@]}" || true
 fi
 
 # ── Start in dependency order (supervise no-ops if already running) ──────────
@@ -208,9 +220,6 @@ fi
 # on the next bring-up automatically.
 say "== bringing up installed apps =="
 extras=0
-# The panel and the MCP server run --restart as their own child, in the process
-# group that stopping them would kill. Whichever one asked keeps running.
-own_group="$(awk '{print $5}' "/proc/$$/stat" 2>/dev/null || true)"
 shopt -s nullglob
 for cmdfile in "${POCKET_STATE_DIR}"/*.cmd; do
   name="$(basename "${cmdfile}" .cmd)"
@@ -228,11 +237,8 @@ for cmdfile in "${POCKET_STATE_DIR}"/*.cmd; do
     off=""
   fi
   if [ -z "${off}" ] && ! may_start "${name}"; then extras=1; continue; fi
-  if [ "${RESTART}" -eq 1 ]; then
-    if [ -n "${own_group}" ] && [ "$(cat "${POCKET_STATE_DIR}/${name}.pid" 2>/dev/null)" = "${own_group}" ]; then
-      say "leaving ${name} running — this restart was started from it"; extras=1; continue
-    fi
-    unsupervise "${name}"
+  if [ "${RESTART}" -eq 1 ] && asked_by "${name}"; then
+    say "leaving ${name} running — this restart was started from it"; extras=1; continue
   fi
   if [ -n "${off}" ]; then
     extras=1

@@ -49,8 +49,7 @@ DEST="${DEST_DIR}/rootfs-${TS}.tar.zst"
 # ── Stop the homeserver for a consistent DB inside the rootfs ─────────────────
 say "stopping the homeserver for a consistent rootfs snapshot"
 hold_service matrix
-unsupervise matrix || true
-sleep 2
+unsupervise matrix || die "the homeserver still runs, so its database can't be copied"
 
 # ── tar + zstd the whole rootfs (from the Termux side) ────────────────────────
 # Tar from the parent dir so the archive contains a single top-level 'debian/', on

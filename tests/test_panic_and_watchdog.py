@@ -175,7 +175,7 @@ def test_backups_hold_what_they_stop():
         text = (ops / script).read_text(encoding="utf-8")
         assert text.index("hold_service matrix") < text.index("unsupervise matrix")
     lib = (REPO_ROOT / "scripts/lib/backup.sh").read_text(encoding="utf-8")
-    assert lib.index('hold_service "$svc"') < lib.index('unsupervise "$svc"')
+    assert lib.index('hold_service "$svc"') < lib.index('unsupervise "${running[@]}"')
 
 
 def test_boot_is_an_unattended_start():

@@ -64,7 +64,7 @@ done
 
 # ── Only the Matrix database ──────────────────────────────────────────────────
 restore_db_only() {
-  local dir="${OLD_ROOTFS}/var/lib/conduwuit" plain aside i pid
+  local dir="${OLD_ROOTFS}/var/lib/conduwuit" plain aside
   aside="${dir}/db.before-restore-$(date -u +%FT%H-%M-%SZ)"
   [ -n "$DB_BAK" ] || DB_BAK="$(latest_archive "${BACKUP_DIR}/db")"
   [ -n "$DB_BAK" ] && [ -f "$DB_BAK" ] || die "no db backup (looked in ${BACKUP_DIR}/db/*.tar.zst[.age]) — pass --db=<path>"
@@ -81,13 +81,7 @@ restore_db_only() {
   [ "$plain" = "$DB_BAK" ] || trap "rm -f $(printf '%q' "$plain")" EXIT
   assert_tar_safe "$plain" || die "db tarball failed its safety scan — nothing was changed"
   hold_service matrix
-  pid="$(cat "${POCKET_STATE_DIR}/matrix.pid" 2>/dev/null || true)"
-  unsupervise matrix
-  for i in $(seq 1 60); do
-    [ -n "$pid" ] && pgrep -g "$pid" >/dev/null 2>&1 || break
-    [ "$i" -lt 60 ] || die "the homeserver does not stop — nothing was changed"
-    sleep 0.5
-  done
+  unsupervise matrix || die "the homeserver does not stop — nothing was changed"
   [ ! -d "${dir}/db" ] || mv "${dir}/db" "$aside" || die "could not rename the current database — nothing was changed"
   if ! ( cd "$dir" && tar --zstd --no-same-owner -xf "$plain" ) || [ ! -f "${dir}/db/CURRENT" ]; then
     rm -rf "${dir:?}/db"
@@ -155,12 +149,11 @@ assert_tar_safe "$DB_PLAIN" || die "db tarball failed its safety scan — nothin
 # 1) stop supervised services (whatever is running on this host).
 say "stopping supervised services"
 hold_service _everything
+running=()
 shopt -s nullglob
-for pidfile in "${POCKET_STATE_DIR}"/*.pid; do
-  unsupervise "$(basename "$pidfile" .pid)" || true
-done
+for pidfile in "${POCKET_STATE_DIR}"/*.pid; do running+=("$(basename "$pidfile" .pid)"); done
 shopt -u nullglob
-sleep 3
+POCKET_DRAIN_SECS=0 unsupervise "${running[@]}" || die "a service does not stop — nothing was changed. To start the others again: bash ${POCKET_ROOT}/scripts/start-stack.sh"
 
 # 2) rename the existing rootfs aside as a rollback point (never delete).
 if [ -d "$OLD_ROOTFS" ]; then

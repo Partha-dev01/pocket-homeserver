@@ -60,7 +60,7 @@ in_stage() {
 # tree keeps the originals, so going back also undoes a database migration.
 build_swap() {
   local svc="$1" dir="$2" keep; shift 2
-  stop_and_wait "$svc"
+  unsupervise "$svc" || return 1
   for keep in "$@"; do
     _sb_run "[ ! -e '$dir/$keep' ] || { rm -rf '$dir.pocket-new/$keep' && cp -a '$dir/$keep' '$dir.pocket-new/$keep'; }" || return 1
   done
@@ -69,7 +69,7 @@ build_swap() {
 
 # build_restore SERVICE DIR — undo build_swap.
 build_restore() {
-  stop_and_wait "$1"
+  unsupervise "$1" || return 1
   _sb_run "set -e; [ -d '$2.pocket-prev' ]; rm -rf '$2.pocket-new'; mv '$2' '$2.pocket-new'; mv '$2.pocket-prev' '$2'; rm -rf '$2.pocket-new'"
 }
 
@@ -77,17 +77,4 @@ build_restore() {
 build_forget() {
   local d
   for d in "$@"; do _sb_run "rm -rf '$d.pocket-prev'" || true; done
-}
-
-# unsupervise only sends the signal; wait until nothing uses the files any more.
-stop_and_wait() {
-  local pid i
-  _supervisor_alive "$POCKET_STATE_DIR/$1.pid" "$1" || return 0
-  pid="$(cat "$POCKET_STATE_DIR/$1.pid")"
-  unsupervise "$1"
-  for i in $(seq 1 75); do
-    pgrep -g "$pid" >/dev/null 2>&1 || return 0
-    [ "$i" -lt 75 ] || kill -KILL "-$pid" 2>/dev/null || true
-    sleep 0.2
-  done
 }

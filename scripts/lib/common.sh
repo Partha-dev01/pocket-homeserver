@@ -264,22 +264,79 @@ _supervisor_alive() {
   fi
   return 0
 }
-# stop a supervised service by pidfile (kills the verified supervisor only).
+# own_group — the process group of this script. The panel, the bot and the MCP server run
+# scripts as their child, so for those it is the group of that service.
+# shellcheck disable=SC2086
+own_group() {
+  local s
+  s="$(cat "/proc/$$/stat" 2>/dev/null)" || return 0
+  set -- ${s##*) }
+  printf '%s\n' "${3:-}"
+}
+
+# unsupervise NAME... — stop services, and return when their programs have ended. All get
+# the signal at once, then there is one wait for all. Whatever is still there at its limit
+# is killed: a server that hangs in its shutdown keeps its database locked, and the next
+# one can't start. Fails if a program survives even that.
+#
+# Limits: 15 s. The Matrix server gets 30: it gives open client requests 10 s and
+# federation 5 s before it closes its database. POCKET_STOP_SECS replaces both.
+#
+# Caddy and cloudflared hold no data, but finish the open requests first, Caddy without
+# any limit. One of those can be the page that asked for this stop, so waiting for them
+# would wait for ourselves. They get the signal, and a timer kills what is left after
+# POCKET_DRAIN_SECS (30). With 0 they are killed at once.
+# shellcheck disable=SC2086     # a target can be several PIDs
 unsupervise() {
-  local name="$1" pidfile="$POCKET_STATE_DIR/$1.pid" pid
-  if _supervisor_alive "$pidfile" "$name"; then
-    pid="$(cat "$pidfile")"
-    # Prefer killing the whole process group (supervisor + child); fall back to
-    # the supervisor pid plus its direct children.
-    if ! kill -TERM "-$pid" 2>/dev/null; then
-      pkill -TERM -P "$pid" 2>/dev/null || true
-      kill -TERM "$pid" 2>/dev/null || true
-    fi
-    ok "stopped: $name"
-  else
-    ok "not running: $name"
-  fi
-  rm -f "$pidfile" "$POCKET_STATE_DIR/$name.degraded"   # stopped on purpose is not crash-looping
+  local name pid target own own_target="" rc=0 began=$SECONDS drain="${POCKET_DRAIN_SECS:-30}" waiting=() still
+  local -A targets=() limit=() killed=()
+  own="$(own_group)"
+  for name in "$@"; do
+    pid=""
+    if _supervisor_alive "$POCKET_STATE_DIR/$name.pid" "$name"; then pid="$(cat "$POCKET_STATE_DIR/$name.pid")"; fi
+    rm -f "$POCKET_STATE_DIR/$name.pid" "$POCKET_STATE_DIR/$name.degraded"   # stopped on purpose is not crash-looping
+    if [ -z "$pid" ]; then ok "not running: $name"; continue; fi
+    # The whole process group; without setsid the supervisor and its child.
+    target="-$pid"
+    kill -0 -- "$target" 2>/dev/null || target="$pid $(pgrep -P "$pid" | tr '\n' ' ')"
+    if [ "$pid" = "$own" ]; then own_target="$target"; continue; fi
+    kill -TERM -- $target 2>/dev/null || true
+    limit[$name]="${POCKET_STOP_SECS:-15}"
+    case "$name" in
+      matrix) limit[$name]="${POCKET_STOP_SECS:-30}" ;;
+      caddy|cloudflared)
+        if [ "$drain" -gt 0 ]; then _kill_later "$drain" "$target"; ok "stopped: $name"; continue; fi
+        limit[$name]=0 ;;
+    esac
+    targets[$name]="$target"; waiting+=("$name")
+  done
+  while [ "${#waiting[@]}" -gt 0 ]; do
+    still=()
+    for name in "${waiting[@]}"; do
+      if ! kill -0 -- ${targets[$name]} 2>/dev/null; then ok "stopped: $name"; continue; fi
+      if [ -n "${killed[$name]:-}" ]; then
+        if [ $((SECONDS - killed[$name])) -ge 10 ]; then warn "$name is still running and can't be killed"; rc=1; continue; fi
+      elif [ $((SECONDS - began)) -ge "${limit[$name]}" ]; then
+        [ "${limit[$name]}" -eq 0 ] || warn "$name did not end within ${limit[$name]} s — killing it"
+        kill -KILL -- ${targets[$name]} 2>/dev/null || true
+        killed[$name]=$SECONDS
+      fi
+      still+=("$name")
+    done
+    waiting=("${still[@]}")
+    [ "${#waiting[@]}" -eq 0 ] || sleep 0.2
+  done
+  # Last, because it ends this script too.
+  [ -z "$own_target" ] || kill -TERM -- $own_target 2>/dev/null || true
+  return "$rc"
+}
+# _kill_later SECS TARGET — in a session of its own, because it outlives the caller.
+_kill_later() {
+  local launcher=nohup
+  command -v setsid >/dev/null 2>&1 && launcher=setsid
+  "$launcher" bash -c 'for ((i = 0; i < $1; i++)); do sleep 1; kill -0 -- $2 2>/dev/null || exit 0; done; kill -KILL -- $2' \
+    _ "$1" "$2" </dev/null >/dev/null 2>&1 &
+  disown 2>/dev/null || true
 }
 
 # ── Reasons to leave a service stopped ───────────────────────────────────────
@@ -489,7 +546,7 @@ assert_loopback_listener() {
     dump="$(_pocket_ss_dump "$mode" || true)"
     for p in $ports; do
       if _pocket_port_wildcard "$dump" "$p"; then
-        unsupervise "$name"
+        unsupervise "$name" || true
         die "${name} is listening on a WILDCARD address for :${p} — refusing to leave a LAN-exposed service running. Stopped it (check the app's bind config)."
       fi
     done
@@ -509,7 +566,7 @@ assert_loopback_listener() {
   dump="$(_pocket_ss_dump "$mode" || true)"
   for p in $ports; do
     if _pocket_port_wildcard "$dump" "$p"; then
-      unsupervise "$name"
+      unsupervise "$name" || true
       die "${name} is listening on a WILDCARD address for :${p} — refusing to leave it running. Stopped it."
     fi
   done

@@ -18,7 +18,9 @@ load_env
 
 warn "SOFT PANIC: stopping the Cloudflare Tunnel — public access goes OFF"
 panic_set soft          # first, so a watchdog tick can't start it again
-unsupervise cloudflared
+# cloudflared would go on with open requests for up to 30 s. The page that asked for the
+# panic can be one of them, so it gets a moment.
+POCKET_DRAIN_SECS=3 unsupervise cloudflared || true
 
 ok "SOFT PANIC done — the box is no longer reachable from the internet."
 say "It stays off, across reboots too, until you start the stack yourself:"

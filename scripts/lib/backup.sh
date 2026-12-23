@@ -45,22 +45,16 @@ app_services() {
 # Only services that were running are stopped, and only those are started again.
 _BACKUP_STOPPED=()
 
+# Fails if a program could not be ended: its files must not be copied then.
 stop_app() {
-  local svc pid i
+  local svc running=()
   while IFS= read -r svc; do
     _supervisor_alive "$POCKET_STATE_DIR/$svc.pid" "$svc" || continue
-    pid="$(cat "$POCKET_STATE_DIR/$svc.pid")"
-    _BACKUP_STOPPED+=("$svc")
     hold_service "$svc"
-    unsupervise "$svc"
-    # unsupervise only sends the signal. Wait for the process group to exit, so
-    # nothing is still writing when the copy starts.
-    for i in $(seq 1 30); do
-      pgrep -g "$pid" >/dev/null 2>&1 || break
-      [ "$i" -lt 30 ] || { warn "$svc did not stop in 15s — killing it"; kill -KILL "-$pid" 2>/dev/null || true; }
-      sleep 0.5
-    done
+    running+=("$svc")
   done < <(app_services "$1")
+  _BACKUP_STOPPED+=("${running[@]}")
+  unsupervise "${running[@]}"
 }
 
 start_stopped_apps() {

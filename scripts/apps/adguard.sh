@@ -468,7 +468,7 @@ else
   bad_wild="$(printf '%s\n' "${sockets}" | awk '{print $4}' \
     | grep -E "^(0\.0\.0\.0|\*|\[::\]|::):(${AGH_UI_PORT}|${AGH_DNS_PORT})\$" || true)"
   if [ -n "${bad_wild}" ]; then
-    unsupervise adguard
+    unsupervise adguard || true
     die "AdGuard is listening on a WILDCARD address (${bad_wild//$'\n'/ }) for its OWN port — refusing to leave a LAN-exposed resolver. Stopped it. Check ${CONFIG_MOUNT}."
   fi
   ok "socket audit clean — AdGuard's ports (${AGH_UI_PORT}/${AGH_DNS_PORT}) are loopback-only (no wildcard bind)"

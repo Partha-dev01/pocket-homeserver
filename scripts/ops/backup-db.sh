@@ -40,9 +40,7 @@ DEST="${DEST_DIR}/db-${TS}.tar.zst"
 # ── Stop the homeserver for a consistent snapshot ─────────────────────────────
 say "stopping the homeserver for a consistent DB snapshot"
 hold_service matrix
-unsupervise matrix || true
-# Give RocksDB a moment to flush + release the lock after the supervisor stop.
-sleep 2
+unsupervise matrix || die "the homeserver still runs, so its database can't be copied"
 
 # ── tar + zstd the db/ directory from INSIDE the userland ─────────────────────
 # The backup dir is bind-mounted in; tar writes to a fixed inflight name (so no

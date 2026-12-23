@@ -36,13 +36,19 @@ case "$(panic_mode):$svc" in
   hard:*)           refuse_during_panic ;;
 esac
 
+# Started by the very service it restarts (the MCP server can do that), this script would
+# end with it. Go on in a session of its own; nobody reads the output any more.
+if [ "$(own_group)" = "$(cat "${POCKET_STATE_DIR}/${svc}.pid" 2>/dev/null)" ] && command -v setsid >/dev/null 2>&1; then
+  exec setsid bash "$0" "$svc" >>"${POCKET_LOG_DIR}/${svc}.log" 2>&1
+fi
+
 cmdfile="${POCKET_STATE_DIR}/${svc}.cmd"
 
 if [ -f "$cmdfile" ]; then
   mapfile -t _cmd < "$cmdfile"
   [ "${#_cmd[@]}" -gt 0 ] || die "recorded launch command for '$svc' is empty ($cmdfile)"
   say "restarting '$svc'"
-  unsupervise "$svc"
+  unsupervise "$svc" || true
   supervise "$svc" -- "${_cmd[@]}"
   ok "restart issued for '$svc'"
   exit 0
