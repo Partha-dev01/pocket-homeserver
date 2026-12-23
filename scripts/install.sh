@@ -46,8 +46,8 @@ core_steps=(
   "prereqs:steps/00-prereqs.sh"
   "userland:steps/10-install-userland.sh"
   "cloudflared:steps/20-install-cloudflared.sh"
+  "render-config:render-config.sh"      # before the two that deploy what it writes
   "caddy:steps/30-install-caddy.sh"
-  "render-config:render-config.sh"
   "matrix:steps/40-install-matrix.sh"
   "element:steps/50-install-element.sh"
   "auth-gateway:steps/60-install-auth-gw.sh"
@@ -198,7 +198,15 @@ done
 # written its vhost into /etc/caddy/apps, so Caddy loads them all on first start.
 # start-stack.sh re-supervises core + every installed app, so this also restores
 # the whole stack on a plain re-run (e.g. after a reboot).
-run_step "start" "start-stack.sh"
+# After --force it restarts everything: what runs would otherwise be the old versions and
+# settings until the next reboot.
+if [ "$FORCE" -eq 1 ] && [ "$CHECK" -eq 0 ]; then
+  say "=== restart ==="
+  panic_clear          # like every deliberate start
+  bash "$HERE/start-stack.sh" --restart
+else
+  run_step "start" "start-stack.sh"
+fi
 
 # Optional Matrix bootstrap — runs AFTER the stack is up, because it needs the
 # homeserver reachable. Deliberately NOT a core_step: it self-gates on

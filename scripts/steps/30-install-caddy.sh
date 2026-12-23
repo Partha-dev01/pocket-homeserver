@@ -78,22 +78,25 @@ run_once "caddy-apt-${CADDY_MIN}" -- in_debian "CADDY_MIN='${CADDY_MIN}'"'
 
 # ── 2. Ensure the rendered Caddyfile exists ──────────────────────────────────
 RENDERED="${POCKET_ROOT}/config/rendered/Caddyfile"
-if [ ! -f "${RENDERED}" ]; then
-  say "rendered Caddyfile missing — running render-config.sh"
+# Also after an update that changed the template, if only this step is run again.
+if [ ! -f "${RENDERED}" ] || [ "${POCKET_ROOT}/config/Caddyfile.tmpl" -nt "${RENDERED}" ]; then
+  say "rendering the Caddyfile"
   bash "${POCKET_ROOT}/scripts/render-config.sh" || die "render-config.sh failed"
 fi
 [ -f "${RENDERED}" ] || die "rendered Caddyfile still missing at ${RENDERED}"
 
 # ── 3. Deploy it into the userland (/etc/caddy/Caddyfile) ────────────────────
 # Stream the rendered file over stdin so we never hardcode the rootfs path.
-say "deploying rendered Caddyfile into the userland (/etc/caddy/Caddyfile)"
+# Checked before it replaces the old one: with a broken file, the next start of Caddy
+# would take every address down.
+say "checking the rendered Caddyfile inside the userland"
 in_debian 'mkdir -p /etc/caddy'
-proot-distro login debian -- bash -lc 'cat > /etc/caddy/Caddyfile' < "${RENDERED}" \
+proot-distro login debian -- bash -lc 'cat > /etc/caddy/Caddyfile.new' < "${RENDERED}" \
   || die "failed to copy the Caddyfile into the userland"
+in_debian 'caddy validate --config /etc/caddy/Caddyfile.new --adapter caddyfile' \
+  || die "Caddy rejects the new configuration (see above) — the old one stays in use"
 
-# ── 4. Validate inside the userland (fail closed) ────────────────────────────
-say "validating the Caddyfile inside the userland"
-in_debian 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile' \
-  || die "caddy validate FAILED — refusing to leave a broken Caddyfile in place"
+# ── 4. Put it in place ───────────────────────────────────────────────────────
+in_debian 'mv -f /etc/caddy/Caddyfile.new /etc/caddy/Caddyfile' || die "failed to replace /etc/caddy/Caddyfile"
 
 ok "Caddy installed + rendered Caddyfile deployed and validated"
