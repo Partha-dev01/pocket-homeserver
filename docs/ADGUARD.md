@@ -27,9 +27,8 @@ on this stack is the DoH endpoint, which is exactly what ships. A real network-w
 
 ## How it installs
 
-A single pinned, sha256-verified Go binary (`AdGuardHome_linux_arm64.tar.gz`,
-`AGH_VER=0.107.77`, fail-closed `fetch_verified`,
-`AGH_SHA256=e095d38e67cd72e0190fbe5f23177c0bdafd35ba83cf387b8147cd70d842b9d2`)
+A single pinned, sha256-verified Go binary (`AdGuardHome_linux_arm64.tar.gz`;
+`bash scripts/ops/update.sh --list` shows the version) is
 extracted into the userland at `/opt/adguard/AdGuardHome`. No apt package, no Docker.
 `apache2-utils` (htpasswd) is installed in the userland **only** to generate the
 admin bcrypt hash off-argv. Supervised with `AdGuardHome --no-check-update -c <config>

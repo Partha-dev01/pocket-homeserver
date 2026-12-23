@@ -16,10 +16,7 @@ Tunnel. It is **optional and OFF by default** — enable it with `ENABLE_FORGEJO
 
 A single **static Go binary**, fetched as a **raw `linux-arm64` binary** (not a
 tarball) from the canonical Codeberg release, pinned by exact version + sha256 and
-verified fail-closed via `fetch_verified`:
-
-- `FORGEJO_VER=15.0.3`
-- `FORGEJO_SHA256=788ffe2fdbebff177f5bc73d54ef1827ab0d5704813b97cb22590602427e9af4`
+verified fail-closed. `bash scripts/ops/update.sh --list` shows the version.
 
 It is installed with `install -m 0755` into the userland at `/opt/forgejo/forgejo`
 (no extraction step). The only runtime dependency is `git` (ensured in the

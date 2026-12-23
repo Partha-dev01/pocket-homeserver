@@ -14,10 +14,8 @@ without a Cloudflare hostname. It is **optional and OFF by default** — enable 
 `scripts/steps/90-install-tailscale.sh` installs it. It has **no Caddy vhost and no public
 hostname**: Tailscale is its own transport.
 
-The pinned tarball is fetched and verified fail-closed via `fetch_verified`:
-
-- `TS_VER=1.98.4`
-- `TS_SHA256=3cb068eb1368b6bb218d0ef0aa0a7a679a7156b7c979e2279cc2c2321b5f05c7`
+The pinned tarball is fetched and verified fail-closed.
+`bash scripts/ops/update.sh --list` shows the version.
 
 It extracts the exact `tailscale_${TS_VER}_arm64/tailscaled` + `…/tailscale` binaries
 (pinned inner paths) into the userland at `/opt/tailscale`.
