@@ -199,6 +199,16 @@ def test_an_env_file_that_cannot_be_read_is_not_replaced(tmp_path, monkeypatch):
     assert envf.read_text() == "DOMAIN=example.org\n"
 
 
+def test_trilium_is_looked_for_under_the_name_it_runs_as(monkeypatch):
+    """0.108 calls its program main.mjs. The panel looked for main.cjs and always said DOWN."""
+    import re
+    monkeypatch.setitem(A.ENABLE, "trilium", True)
+    pattern = next(p["pattern"] for p in A._build_health_procs() if p["name"] == "trilium")
+    text = (REPO_ROOT / "scripts/apps/trilium.sh").read_text(encoding="utf-8")
+    program = re.search(r'^MAIN_JS="\$\{INSTALL_DIR\}/(.+)"', text, re.M)[1]
+    assert re.search(pattern, f"/opt/trilium/node/bin/node /opt/trilium/{program}")
+
+
 # ── danger zone ──────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("key", [k for k in A.DANGER_META if A._script_present(k)])

@@ -1080,7 +1080,7 @@ def _build_health_procs():
     if ENABLE["radicale"]:
         procs.append({"name": "radicale", "pattern": "/opt/radicale/venv/bin/radicale"})
     if ENABLE["trilium"]:
-        procs.append({"name": "trilium", "pattern": "/opt/trilium/main.cjs"})
+        procs.append({"name": "trilium", "pattern": "/opt/trilium/main\\.mjs"})
     if ENABLE["vaultwarden"]:
         procs.append({"name": "vaultwarden", "pattern": "vaultwarden/run.sh"})
     if ENABLE["dufs"]:
