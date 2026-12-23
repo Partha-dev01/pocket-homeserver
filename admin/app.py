@@ -38,6 +38,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 from functools import wraps
 
@@ -1544,42 +1545,18 @@ def gather_stats():
 
 
 # ---------- CSS + templates ----------
-# Inline brand mark — the pocket-homeserver logo (a teal phone + server-rack +
-# signal-wave glyph on a dark rounded tile). Kept verbatim so the admin header
-# chip matches the site favicon / app icon exactly.
-LOGO_MARK_SVG = r'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 500" width="100%" height="100%" aria-hidden="true">
-<defs>
-<filter id="neon-glow" x="-20%" y="-20%" width="140%" height="140%">
-<feDropShadow dx="0" dy="0" stdDeviation="8" flood-color="#3de09c" flood-opacity="0.7"/>
-</filter>
-<mask id="logo-mask">
-<rect x="150" y="80" width="200" height="380" rx="30" fill="white"/>
-<rect x="175" y="140" width="150" height="260" rx="10" fill="black"/>
-<rect x="310" y="210" width="50" height="128" fill="black"/>
-<rect x="230" y="105" width="40" height="8" rx="4" fill="black"/>
-<rect x="230" y="430" width="40" height="12" rx="6" fill="black"/>
-<rect x="260" y="215" width="155" height="32" rx="8" fill="white"/>
-<rect x="260" y="258" width="155" height="32" rx="8" fill="white"/>
-<rect x="260" y="301" width="155" height="32" rx="8" fill="white"/>
-<rect x="275" y="226" width="30" height="10" rx="3" fill="black"/>
-<circle cx="369" cy="231" r="3.5" fill="black"/><circle cx="382" cy="231" r="3.5" fill="black"/><circle cx="395" cy="231" r="3.5" fill="black"/>
-<rect x="275" y="269" width="30" height="10" rx="3" fill="black"/>
-<circle cx="369" cy="274" r="3.5" fill="black"/><circle cx="382" cy="274" r="3.5" fill="black"/><circle cx="395" cy="274" r="3.5" fill="black"/>
-<rect x="275" y="312" width="30" height="10" rx="3" fill="black"/>
-<circle cx="369" cy="317" r="3.5" fill="black"/><circle cx="382" cy="317" r="3.5" fill="black"/><circle cx="395" cy="317" r="3.5" fill="black"/>
-</mask>
-</defs>
-<rect width="500" height="500" fill="#131615"/>
-<g stroke="#2c8e72" stroke-width="14" stroke-linecap="round" fill="none" opacity="0.85">
-<path d="M 180,40 A 70,70 0 0,0 90,110"/>
-<path d="M 150,15 A 110,110 0 0,0 50,120"/>
-<path d="M 320,40 A 70,70 0 0,1 410,110"/>
-<path d="M 350,15 A 110,110 0 0,1 450,120"/>
-</g>
-<g filter="url(#neon-glow)">
-<rect x="0" y="0" width="500" height="500" fill="#3de09c" mask="url(#logo-mask)"/>
-</g>
-</svg>'''
+# Inline brand mark: a P that is a pocket around a phone. It takes the text colour; .brand .mark
+# sets it. The same drawing is in docs/img/logo.svg.
+LOGO_MARK_PATH = ("M18 58.5a3.5 3.5 0 0 1-7 0V17A15 15 0 0 1 26 2H38A15 15 0 0 1 53 17V34A15 15 0 0 1 38 49H27a3.5 3.5 0 0 1 0-7H38A8 8 0 0 0 46 34V17A8 8 0 0 0 38 9H26A8 8 0 0 0 18 17Z"
+                  "M28 14h8a4 4 0 0 1 4 4v15a4 4 0 0 1-4 4h-8a4 4 0 0 1-4-4V18a4 4 0 0 1 4-4Zm.75 17.5a1.25 1.25 0 0 0 0 2.5h6.5a1.25 1.25 0 0 0 0-2.5Z")
+LOGO_MARK_SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="100%" height="100%" aria-hidden="true">'
+                 f'<path fill="currentColor" fill-rule="evenodd" d="{LOGO_MARK_PATH}"/></svg>')
+# In a browser tab: a drawing of its own on a grid of 16, so that the gap around the phone stays open.
+TAB_ICON = "data:image/svg+xml," + urllib.parse.quote(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><style>path{fill:#1f8a6c}'
+    "@media(prefers-color-scheme:dark){path{fill:#40c8a0}}</style>"
+    '<path fill-rule="evenodd" d="M5 15a1 1 0 0 1-2 0V4A4 4 0 0 1 7 0H10A4 4 0 0 1 14 4V8A4 4 0 0 1 10 12H8a1 1 0 0 1 0-2H10A2 2 0 0 0 12 8V4A2 2 0 0 0 10 2H7A2 2 0 0 0 5 4Z'
+    'M7 3h3a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"/></svg>')
 
 CSS = """
 /* ===== design tokens (indigo/blue/teal) ===== */
@@ -1672,8 +1649,7 @@ header {
   background:color-mix(in srgb,var(--bg) 82%,transparent); backdrop-filter:saturate(140%) blur(10px);
 }
 .brand { display:flex; align-items:center; gap:.5rem; font-weight:700; font-size:1.12rem }
-.brand .mark { width:1.6rem; height:1.6rem; display:grid; place-items:center; border-radius:8px;
-  overflow:hidden; box-shadow:var(--shadow-sm) }
+.brand .mark { width:1.6rem; height:1.6rem; color:var(--teal) }
 .brand .mark svg { width:100%; height:100%; display:block }
 .brand .word { background:var(--grad); -webkit-background-clip:text; background-clip:text; color:transparent }
 .brand .sub { color:var(--muted); font-weight:600; font-size:.78rem; letter-spacing:.12em; text-transform:uppercase; margin-left:.1rem }
@@ -1872,7 +1848,7 @@ def render(title, body_html, hide_nav=False):
         '<meta name="apple-mobile-web-app-capable" content="yes">'
         f'<meta name="apple-mobile-web-app-title" content="{e(BRAND)}">'
         '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">'
-        '<link rel="icon" type="image/svg+xml" href="/icon.svg">'
+        f'<link rel="icon" type="image/svg+xml" href="{TAB_ICON}">'
         '<link rel="apple-touch-icon" href="/icon.svg">'
     )
     brand = ('<div class=brand><span class=mark>' + LOGO_MARK_SVG + '</span>'
@@ -6114,13 +6090,11 @@ def sse_events():
 
 
 # ---------- PWA assets (no auth — these must load to install) ----------
-_ICON_LETTER = (BRAND.strip()[:1] or "p").upper()
+# Full tile, with the mark inside the circle that launchers may cut out ("maskable").
 _ICON_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">'
-    '<rect width="512" height="512" rx="80" fill="#0a0c12"/>'
-    '<text x="256" y="340" font-family="ui-monospace,Menlo,monospace" '
-    f'font-size="280" font-weight="700" text-anchor="middle" fill="#e7e9ee">{html.escape(_ICON_LETTER)}</text>'
-    '<rect x="64" y="430" width="384" height="14" rx="4" fill="#40c8a0"/>'
+    '<rect width="512" height="512" fill="#0a0c12"/>'
+    f'<path transform="translate(115.15 119.2) scale(4.5)" fill="#40c8a0" fill-rule="evenodd" d="{LOGO_MARK_PATH}"/>'
     "</svg>"
 )
 

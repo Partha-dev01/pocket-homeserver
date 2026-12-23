@@ -1,12 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="home server">
-  <defs>
-    <linearGradient id="pk" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#3b6bff"/>
-      <stop offset="0.5" stop-color="#8a4dff"/>
-      <stop offset="1" stop-color="#e6559b"/>
-    </linearGradient>
-  </defs>
-  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#pk)"/>
-  <!-- four-point sparkle, sides pinched toward centre -->
-  <path d="M32 9 C33.4 24.6 39.4 30.6 55 32 C39.4 33.4 33.4 39.4 32 55 C30.6 39.4 24.6 33.4 9 32 C24.6 30.6 30.6 24.6 32 9 Z" fill="#ffffff"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="pocket-homeserver"><style>path{fill:#1f8a6c}@media(prefers-color-scheme:dark){path{fill:#40c8a0}}</style><path fill-rule="evenodd" d="M5 15a1 1 0 0 1-2 0V4A4 4 0 0 1 7 0H10A4 4 0 0 1 14 4V8A4 4 0 0 1 10 12H8a1 1 0 0 1 0-2H10A2 2 0 0 0 12 8V4A2 2 0 0 0 10 2H7A2 2 0 0 0 5 4ZM7 3h3a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"/></svg>
