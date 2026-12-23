@@ -8,6 +8,7 @@ import re
 import socket
 import threading
 import time
+from xml.etree import ElementTree
 
 import pytest
 
@@ -252,6 +253,14 @@ def test_the_stream_sends_only_what_the_page_does_not_have(env, cloudflared):
     assert "Problems" in loud["nav"]["html"] and "Problems" not in text      # the tab comes without a reload
 
 
+def test_the_problems_tab_counts_what_the_dashboard_counts(cloudflared, monkeypatch):
+    monkeypatch.setattr(A, "_SEEN_BAD", [0, 0.0])
+    cloudflared.connections = 0
+    assert "Problems <span class=count>1<" in page("/") and "Problems <span class=count>1<" in page("/logs")
+    monkeypatch.setattr(A, "_SEEN_BAD", [1, time.time() - 61])          # nobody looked for a minute
+    assert "Problems" not in page("/logs")
+
+
 # ── charts ───────────────────────────────────────────────────────────────────
 
 def test_a_chart_shows_only_what_was_measured(env, monkeypatch):
@@ -266,6 +275,12 @@ def test_a_chart_shows_only_what_was_measured(env, monkeypatch):
     assert re.search(r'class=ln d="([^"]*)"', chart)[1].count("M") == 2          # the hours between stay empty
     env()
     assert "since you opened this page" in page("/") and A._history() == {}
+
+
+def test_the_icon_is_the_mark_in_real_colours():
+    svg = signed_in().get("/icon.svg").get_data(as_text=True)
+    ElementTree.fromstring(svg)
+    assert "var(" not in svg and "#40c8a0" in svg and A.LOGO_MARK_SVG.split("<defs>")[1].split("</defs>")[0] in svg
 
 
 # ── the theme button, the catalog ────────────────────────────────────────────

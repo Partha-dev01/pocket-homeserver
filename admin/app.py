@@ -2145,7 +2145,8 @@ def _readings_html(s):
 
 
 # ---------- CSS + templates ----------
-# The website's mark (pocket-site, Nav.astro): a phone, a server rack, signal waves.
+# The website's mark (pocket-site, Nav.astro): a phone, a server rack, signal waves. The only copy: /icon.svg is made
+# from it. Keep the viewBox 0 0 500 500 and quote every attribute inside.
 LOGO_MARK_SVG = '''<svg class=mark viewBox="0 0 500 500" fill=none aria-hidden=true>
 <defs>
 <mask id="logo-mask">
@@ -2165,7 +2166,7 @@ LOGO_MARK_SVG = '''<svg class=mark viewBox="0 0 500 500" fill=none aria-hidden=t
 <circle cx="369" cy="317" r="3.5" fill="black"/><circle cx="382" cy="317" r="3.5" fill="black"/><circle cx="395" cy="317" r="3.5" fill="black"/>
 </mask>
 </defs>
-<g stroke="var(--accent-dim)" stroke-width="14" stroke-linecap="round" opacity="0.85">
+<g fill="none" stroke="var(--accent-dim)" stroke-width="14" stroke-linecap="round" opacity="0.85">
 <path d="M 180,40 A 70,70 0 0,0 90,110"/>
 <path d="M 150,15 A 110,110 0 0,0 50,120"/>
 <path d="M 320,40 A 70,70 0 0,1 410,110"/>
@@ -2252,6 +2253,7 @@ main { padding-block:var(--s-5) var(--s-8) }
 .top { position:sticky; top:0; z-index:100; padding-top:env(safe-area-inset-top); margin-bottom:var(--s-2) }
 .top::before { content:""; position:absolute; inset:0; z-index:-1; border-bottom:1px solid var(--glass-border);
   background:var(--glass-bg); -webkit-backdrop-filter:var(--glass-blur); backdrop-filter:var(--glass-blur) }
+.vt .top::before { background:linear-gradient(var(--glass-bg),var(--glass-bg)),var(--bg) }      /* a part of a transition can't blur what is behind it */
 .top .wrap { display:flex; align-items:center; gap:var(--s-3); height:var(--nav-h) }
 .brand { display:inline-flex; align-items:center; gap:var(--s-2); min-width:0; color:var(--text); font-weight:600 }
 .brand:hover { text-decoration:none } .brand .mark { width:26px; height:26px; flex:none; transition:transform var(--dur) var(--ease) }
@@ -2527,13 +2529,13 @@ details>summary.small { cursor:pointer; padding:var(--s-1) 0 }
 /* ===== between pages (Chrome 126, Safari 18.2, Firefox 162; others just load the page) ===== */
 @media (prefers-reduced-motion:no-preference) {
   @view-transition { navigation:auto }
-  .top { view-transition-name:top } .nav .at { view-transition-name:at }
+  .nav .at { view-transition-name:at }
   /* What is new is there at once, and parts only slide to their new place. No fade: on a busy computer the old picture is
      sometimes gone before the new one is there, and that one dark frame is the flicker. */
   ::view-transition-old(*) { display:none } ::view-transition-new(*) { animation:none }
   ::view-transition-group(at) { animation-duration:320ms; animation-timing-function:var(--ease) }
   /* A change inside the page: only these parts take part, the rest is not touched. */
-  .vt { view-transition-name:none } .vt #alerts { view-transition-name:alerts } .vt #path { view-transition-name:path } .vt .tiles { view-transition-name:tiles } .vt .duo { view-transition-name:duo } .vt .foot { view-transition-name:foot } .vt .pop.show { view-transition-name:pop }
+  .vt { view-transition-name:none } .vt .top { view-transition-name:top } .vt #alerts { view-transition-name:alerts } .vt #path { view-transition-name:path } .vt .tiles { view-transition-name:tiles } .vt .duo { view-transition-name:duo } .vt .foot { view-transition-name:foot } .vt .pop.show { view-transition-name:pop }
 }
 
 /* ===== narrower ===== */
@@ -2550,7 +2552,7 @@ details>summary.small { cursor:pointer; padding:var(--s-1) 0 }
   .tab.wide { display:none } .menu .slim { display:grid } .more { position:static } .more>summary { width:100% }
   .tab,.more>summary { flex-direction:column; justify-content:center; gap:3px; min-height:50px; padding:4px 0; font-size:.72rem; line-height:1.2 } .tab .ic,.more .dots { display:block; width:21px; height:21px } .more>summary .chev { display:none } .tab .at,.more .at { inset:0 1px }
   .menu { position:fixed; inset:auto var(--s-3) calc(72px + env(safe-area-inset-bottom)); width:auto; max-height:70svh; overflow-y:auto; transform-origin:88% 100%; animation-name:lift } @keyframes lift { from { opacity:0; transform:translateY(12px) scale(.98) } } .menu a { min-height:52px }
-  button,.btn { min-height:44px } .acts .bare { width:44px; height:44px } .box { padding:var(--s-4) } .path { padding:var(--s-4) var(--s-3) var(--s-3) } .path>header .told { order:9; flex-basis:100% } .path .told:empty { display:none } .path h2 { flex:1 0 100%; font-size:var(--fs-md) } .path>header form { margin-left:auto } .path>header form button { min-height:40px } .path>header { min-height:0; margin-bottom:var(--s-3) } .pico { width:44px; height:44px } .pico .ic { width:21px; height:21px } .picos { gap:12px 9px }
+  button,button.small,.btn { min-height:44px } summary.small { min-height:44px; line-height:44px } input:not([type]) { min-height:44px; font-size:1rem } .acts .bare { width:44px; height:44px } .box { padding:var(--s-4) } .path { padding:var(--s-4) var(--s-3) var(--s-3) } .path>header .told { order:9; flex-basis:100% } .path .told:empty { display:none } .path h2 { flex:1 0 100%; font-size:var(--fs-md) } .path>header form { margin-left:auto } .path>header form button { min-height:40px } .path>header { min-height:0; margin-bottom:var(--s-3) } .pico { width:44px; height:44px } .pico .ic { width:21px; height:21px } .picos { gap:12px 9px }
   .tiles { gap:var(--s-3) } .tile { padding:var(--s-3) } .tile .val { font-size:1.35rem } .tile .val small { display:block; margin:0; font-size:var(--fs-xs); line-height:1.4 } .tile .cap :nth-child(2) { display:none }
   .svcs { grid-template-columns:minmax(0,1fr) } .svc { min-height:62px; grid-template-columns:34px minmax(0,1fr) auto 44px } .svc .who small { display:none } .svc .act button { width:44px; height:44px; border-color:var(--glass-border) }
   .apps { grid-template-columns:1fr } .app { padding:var(--s-4) } .app .end:empty { display:none } .ask:not([open])>summary { padding-inline:1.7em } .app .end,.ask input { min-height:44px } .ask input,.ask button,.ask[open]>summary { height:44px } .ask[open]>summary { width:44px } .ask form { right:52px } .flash.row .grow { flex:1 1 10rem }
@@ -2983,7 +2985,7 @@ var Path = (function () {
     (function go() { post("/check", new URLSearchParams({_csrf: token, app: key}), function (r) { if (r.k) r0 = r; else if (r.wait) again++; }, function () {
       if (!r0 && again && again < 10) { setTimeout(go, 3000); return; }
       var r = r0 || {ok: false, say: "the connection broke"}; ANS[key] = [r.ok, r.ms, r.say, Date.now() / 1000];
-      function end() { delete held[key]; if (later && !busy()) settle(later); }
+      function end() { delete held[key]; if (later && !busy()) settle(later); else if (!es) renew(); }
       var el = app(key), sick = el && /^(down|crash|bad)$/.test(el.dataset.s); done(r);
       if (!r.ok) return end();
       if (sick) heal(key, r.ms, end); else { if (el && routes[key]) { send(routes[key], {v: .7}, function () { flash(el, .9); ringAt(el, 70); }); } end(); }
@@ -3215,7 +3217,8 @@ function renew() {
   fetch("/", {credentials: "same-origin"}).then(function (r) { return r.text(); }).then(function (t) {
     var n = new DOMParser().parseFromString(t, "text/html").getElementById("svc"), el = $("#svc");
     if (!n) { location.href = "/login"; return; }
-    put(el, {html: n.innerHTML, sig: n.dataset.sig});
+    put(el, {html: n.innerHTML, sig: n.dataset.sig}); if (es || !Path) return;
+    n = n.ownerDocument.getElementById("path"); Path.apply({html: n.innerHTML, sig: n.dataset.sig}, []);
   }).catch(function () {});
 }
 function services(svc) {
@@ -3316,13 +3319,17 @@ _PAGES = (
 )
 
 
+_SEEN_BAD = [0, 0.0]          # how many services the last look found broken, and when
+
+
 def _nav_html(cur):
     pages = [p for p in _PAGES if p[4] is None or ENABLE.get(p[4])]
     first = [p[0] for p in _PAGES[:6]]
     tabs, menu = [p for p in pages if p[0] in first], [p for p in pages if p[0] not in first]
-    # Loud, and only there while a service keeps crashing.
-    degraded = _degraded_names()
-    if degraded:
+    # Loud, and only there while something is broken. No look of its own at the services: the marker files
+    # of crashed ones, and what the dashboard saw within the last minute.
+    problems = max(len(_degraded_names()), _SEEN_BAD[0] if time.time() - _SEEN_BAD[1] < 60 else 0)
+    if problems:
         tabs.insert(1, ("/problems", "Problems", "alert", "What is broken, and the way out", None))
 
     def on(href):
@@ -3331,7 +3338,7 @@ def _nav_html(cur):
     on_phone = [p[0] for p in tabs if p[0] != "/problems"][:4]
     for href, label, icon, about, _ in tabs + menu:
         here = ' aria-current=page' if on(href) else ""
-        count = f' <span class=count>{len(degraded)}</span>' if href == "/problems" else ""
+        count = f' <span class=count>{problems}</span>' if href == "/problems" else ""
         if href not in on_phone:            # on a phone these tabs are in the menu
             slim = "" if href not in first + ["/problems"] else "slim"
             item += (f'<a class="{slim}{" on" if here else ""}" href="{href}"{here}><span class=chip>{_ico(icon)}</span>'
@@ -3570,7 +3577,7 @@ def login():
 <h1>Sign in</h1><p>to the admin panel of this server</p>
 <form method=post class=block>
 <input type=hidden name=_csrf value="{e(new_csrf())}">
-<label for=pw>Admin password</label>{err_html}
+{err_html}<label for=pw>Admin password</label>
 <input id=pw name=password type=password autocomplete=current-password autofocus required>
 <button class=primary type=submit>Sign in</button>
 </form>
@@ -3638,6 +3645,7 @@ def _live_part(ident, cls, markup):
 def dashboard():
     s = gather_stats()
     rows, csrf = service_list(s), new_csrf()
+    _SEEN_BAD[:] = sum(r["state"] in _BAD for r in rows), time.time()
     if panic_mode():
         restart_all = "<li><p><small>What the panic stopped can't be restarted until the panic ends.</small></p></li>"
     else:
@@ -7530,9 +7538,10 @@ def sse_events():
                     if i % _CHECK_EVERY == 0:
                         s = gather_stats_cached()
                         rows = service_list(s)
+                        _SEEN_BAD[:] = sum(r["state"] in _BAD for r in rows), time.time()
                         b = s.get("battery") or {}
                         web = next((x for x in s["services"] if x["name"] == "caddy"), {})
-                        msg.update(check=1, web_ms=web.get("ms") if web.get("up") else None, bad=sum(r["state"] in _BAD for r in rows), batt=html.unescape(_battery_words(b)),
+                        msg.update(check=1, web_ms=web.get("ms") if web.get("up") else None, bad=_SEEN_BAD[0], batt=html.unescape(_battery_words(b)),
                                    temp=s.get("max_temp") or b.get("temp"), net=_net_html(s.get("net")))
                         parts = {"nav": _signed(_nav_html("/")), "alerts": _signed(_alerts_html(rows)), "path": _signed(_path_html(rows, csrf)), "svc": _states(rows)}
                         msg.update({k: v for k, v in parts.items() if sent.get(k) != v and v["sig"] != have.get(k)})
@@ -7561,15 +7570,11 @@ def sse_events():
 
 
 # ---------- PWA assets (no auth — these must load to install) ----------
-_ICON_LETTER = (BRAND.strip()[:1] or "p").upper()
-_ICON_SVG = (
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">'
-    '<rect width="512" height="512" rx="80" fill="#0a0c12"/>'
-    '<text x="256" y="340" font-family="ui-monospace,Menlo,monospace" '
-    f'font-size="280" font-weight="700" text-anchor="middle" fill="#e7e9ee">{html.escape(_ICON_LETTER)}</text>'
-    '<rect x="64" y="430" width="384" height="14" rx="4" fill="#40c8a0"/>'
-    "</svg>"
-)
+# The mark in the dark theme's colours, with room around it: a phone cuts the icon into its own shape.
+_ICON_SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 500"><rect width="500" height="500" rx="78" fill="#0a0c12"/>'
+             '<g transform="translate(95 95) scale(.62)">'
+             + re.sub(r"var\((--[\w-]+)\)", lambda m: re.search(m[1] + r":([^;]+);", CSS)[1], LOGO_MARK_SVG.split(">", 1)[1].rsplit("</svg>", 1)[0])
+             + "</g></svg>")
 
 @app.route("/icon.svg")
 def pwa_icon():
