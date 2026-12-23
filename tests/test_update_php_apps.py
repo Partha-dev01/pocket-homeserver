@@ -34,7 +34,7 @@ def app(phone, request):   # noqa: F811
     (phone.repo / "config/versions.env").write_text(f'{ver}="${{{ver}:-1}}"\n{sha}="${{{sha}:-{sums["1"]}}}"\n'
                                                     f"SNAPPYMAIL_URL=file://{phone.data}/snappymail-${{SNAPPYMAIL_VERSION:-}}.tar.gz\n")
     env.write_text(re.sub(r"SNAPPYMAIL_URL=.*\n", "", env.read_text()))
-    phone.env.update(POCKET_HEALTHY_SECS="1", POCKET_RESPAWN_MIN="0", UPDATE_POLL_SECS="0.2")
+    phone.env.update(POCKET_HEALTHY_SECS="3", POCKET_RESPAWN_MIN="0", UPDATE_POLL_SECS="0.2")
     phone.install(script)
     shown = phone.root / shows
     assert "'1'" in shown.read_text()

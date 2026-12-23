@@ -26,7 +26,8 @@ echo "memos ${STUCK_AT:-$MEMOS_VER}"
 X
 supervise memos -- proot-distro login debian -- /opt/memos/memos
 """
-FAST = {"POCKET_HEALTHY_SECS": "1", "POCKET_RESPAWN_MIN": "0", "UPDATE_POLL_SECS": "0.2"}
+# With 1 s, a program that ends at once looks healthy on a busy computer.
+FAST = {"POCKET_HEALTHY_SECS": "3", "POCKET_RESPAWN_MIN": "0", "UPDATE_POLL_SECS": "0.2"}
 TO = ("--to", "2.0.0", "--sha256", "b" * 64, "--confirm")
 
 

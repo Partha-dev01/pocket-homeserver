@@ -34,7 +34,7 @@ def box(tmp_path):
     # The download, by the version in its address.
     u.stub("curl", '#!/bin/bash\nfor v in 1.0.0 2.0.0; do case "$*" in *"/v$v/"*) want=$v ;; esac; done\n'
            'while [ "$1" != -o ]; do shift; done\nprintf "#!/bin/sh\\necho \'continuwuity %s (abc)\'\\n" "$want" > "$2"\n')
-    u.env.update(POCKET_HEALTHY_SECS="1", POCKET_RESPAWN_MIN="0", UPDATE_POLL_SECS="0.2", FAKE_SERVICE=f"""
+    u.env.update(POCKET_HEALTHY_SECS="3", POCKET_RESPAWN_MIN="0", UPDATE_POLL_SECS="0.2", FAKE_SERVICE=f"""
         case "$FAKE_CMD" in *conduwuit*)
           v="$(bash {u.root}/opt/conduwuit/conduwuit | cut -d' ' -f2)"
           [ "$v" = 1.0.0 ] && ! grep -q 1.0.0 {u.db}/format && {{ echo "database is newer"; exit 1; }}

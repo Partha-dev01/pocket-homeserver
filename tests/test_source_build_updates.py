@@ -32,7 +32,7 @@ printf '#!/bin/sh\\n[ -f "$(dirname "$0")/installed" ]\\n' > "$3/bin/python"
 printf '#!/bin/sh\\necho "pip $*"; case "$*" in *" -e ."*) cp VERSION "$(dirname "$0")/installed" ;; esac\\n' > "$3/bin/pip"
 chmod +x "$3/bin/python" "$3/bin/pip"
 """
-FAST = {"POCKET_HEALTHY_SECS": "1", "POCKET_RESPAWN_MIN": "0", "UPDATE_POLL_SECS": "0.2"}
+FAST = {"POCKET_HEALTHY_SECS": "3", "POCKET_RESPAWN_MIN": "0", "UPDATE_POLL_SECS": "0.2"}
 
 
 def git(repo, *args):
