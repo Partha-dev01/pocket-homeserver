@@ -105,7 +105,7 @@ COMMANDS = {
     "backup-now":     (["backup-db.sh"],                    None),
     "full-backup":    (["backup-all.sh"],                   None),
     "rotate-backups": (["rotate-backups.sh"],               60),
-    "restart-stack":  (["../start-stack.sh", "--restart"],  180),
+    "restart-stack":  (["../start-stack.sh", "--restart"],  None),
     "invite-token":   (["user-invite.sh"],                  120),
 }
 
@@ -165,9 +165,16 @@ def handle(event):
                 reply(msg)
                 return
         if timeout is None:
-            reply(f"▶ `!{cmd}` started. It can take long, and the chat server is off while it copies. "
-                  f"I post the result here when it is done; the panel shows it too, in the log `{BACKUP_LOG}`.")
-            run_in_background(cmd, spec)
+            restart = cmd == "restart-stack"
+            log_name = RESTART_LOG if restart else BACKUP_LOG
+            what = ("Chat and apps are off for a minute or two." if restart else
+                    "It can take long, and the chat server is off while it copies.")
+            reply(f"▶ `!{cmd}` started. {what} "
+                  f"I post the result here when it is done; the panel shows it too, in the log `{log_name}`.")
+            # start-stack.sh spares the service that started it, and knows it by the
+            # process group. In a session of its own it would stop this bot as well,
+            # and nobody would post the result.
+            run_in_background(cmd, spec, log_name, own_session=not restart)
             return
         reply(f"▶ running `!{cmd}`…")
         rc, out = run_script(spec, timeout)
@@ -186,19 +193,21 @@ def _script_cmd(argv):
 
 
 BACKUP_LOG = "adminbot-backup"
+RESTART_LOG = "adminbot-restart"
 RESULT_RETRY_S = 15
 
 
-def run_in_background(name, argv):
-    """Run a backup to its end, however long it takes, also if this bot stops. Killed
-    half-way it would leave no archive and the chat server switched off."""
+def run_in_background(name, argv, log_name, own_session):
+    """Run a script to its end, however long it takes, with own_session also if this bot
+    stops. Killed half-way, a backup would leave no archive, and both a backup and a
+    restart would leave the chat server switched off."""
     try:
         os.makedirs(LOG_DIR, exist_ok=True)
-        path = os.path.join(LOG_DIR, BACKUP_LOG + ".log")
+        path = os.path.join(LOG_DIR, log_name + ".log")
         with open(path, "ab") as log_file:
             start = log_file.tell()
             p = subprocess.Popen(_script_cmd(argv), stdin=subprocess.DEVNULL, stdout=log_file,
-                                 stderr=subprocess.STDOUT, start_new_session=True)
+                                 stderr=subprocess.STDOUT, start_new_session=own_session)
     except Exception as e:
         reply(f"❌ `!{name}` could not be started: {e}")
         return

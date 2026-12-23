@@ -46,7 +46,7 @@ This is the whole trust boundary, so it is worth stating plainly:
 | `!private-list` / `!private-add <mxid>` / `!private-remove <mxid>` | manage the user-filter private list | see [FILTERS.md](FILTERS.md) |
 | `!backup-now` / `!full-backup` | start a backup in the background; the bot posts the result when it is done | audited; output in `adminbot-backup.log` |
 | `!rotate-backups` | delete backups beyond the number to keep | audited |
-| `!restart-stack` | restart the core stack and every app; refused while a panic is active | **confirm-gated** (re-send within 60 s) |
+| `!restart-stack` | restart the core stack and every app in the background; the bot posts the result. Refused while a panic is active | **confirm-gated** (re-send within 60 s); output in `adminbot-restart.log` |
 
 ## Setup
 
