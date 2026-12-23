@@ -7,7 +7,6 @@
 
 [global]
 server_name        = "${MATRIX_SERVER_NAME}"
-database_backend   = "rocksdb"
 database_path      = "/var/lib/conduwuit/db"
 address            = "127.0.0.1"
 port               = 8448
@@ -42,9 +41,10 @@ allow_federation        = false
 allow_outgoing_presence = false
 allow_incoming_presence = false
 
-# Keep the room directory private (no anonymous enumeration).
+# No room list for other servers, and no names and pictures of users for strangers. The
+# room list for strangers on this server has no setting; the Caddyfile refuses it.
 allow_public_room_directory_over_federation = false
-allow_public_room_directory_without_auth    = false
+require_auth_for_profile_requests           = true
 
 # Sign-in with name and password only. The server's other way, OAuth, sends people to
 # pages under https://${MATRIX_SERVER_NAME}/_continuwuity/, which nothing here serves:

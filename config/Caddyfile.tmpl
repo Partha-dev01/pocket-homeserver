@@ -74,6 +74,16 @@ http://chat.${DOMAIN}:${CADDY_PORT} {
 
 	# Matrix Client-Server / federation API → homeserver on loopback.
 	handle /_matrix/* {
+		# The homeserver tells anybody the names and topics of published rooms, signed in
+		# or not, and has no setting against it. OPTIONS never carries the sign-in.
+		@stranger {
+			path_regexp ^/_matrix/client/.*(publicRooms|summary)
+			not method OPTIONS
+			header !Authorization
+		}
+		header @stranger Content-Type application/json
+		header @stranger Access-Control-Allow-Origin *
+		respond @stranger `{"errcode":"M_MISSING_TOKEN","error":"Sign in first."}` 401
 		reverse_proxy 127.0.0.1:8448
 	}
 
