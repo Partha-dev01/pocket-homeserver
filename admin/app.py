@@ -1015,9 +1015,9 @@ def _build_http_probes():
         probes.append({"name": "forgejo /api/healthz", "service": "forgejo", "host": f"git.{DOMAIN}",
                        "path": "/api/healthz", "expect": 200, "scheme": "loopback"})
     if ENABLE["adguard"]:
-        # /control/status is an unauthenticated 200 liveness endpoint.
-        probes.append({"name": "adguard /control/status", "service": "adguard", "host": f"dns.{DOMAIN}",
-                       "path": "/control/status", "expect": 200, "scheme": "loopback"})
+        # The sign-in page; /control/status answers 401 without a sign-in.
+        probes.append({"name": "adguard /login.html", "service": "adguard", "host": f"dns.{DOMAIN}",
+                       "path": "/login.html", "expect": 200, "scheme": "loopback"})
     # NB: Tailscale + proxy-routes are intentionally NOT HTTP-probed — Tailscale has no
     # public hostname (tailnet only; its liveness is the tailscaled process-check), and
     # proxy-routes runs no process at all (it only generates Caddy vhosts).

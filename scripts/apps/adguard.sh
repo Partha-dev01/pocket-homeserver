@@ -475,20 +475,20 @@ else
 fi
 
 # ── 9. Best-effort health check ──────────────────────────────────────────────
-# /control/status is an unauthenticated liveness endpoint (returns JSON). A non-200
+# The sign-in page is open to everybody (/control/status answers 401). No answer
 # here is a WARNING (the supervisor keeps retrying), not fatal.
-say "waiting for AdGuard /control/status on 127.0.0.1:${AGH_UI_PORT}"
+say "waiting for AdGuard's sign-in page on 127.0.0.1:${AGH_UI_PORT}"
 healthy=0
 for _ in $(seq 1 30); do
-  if curl -fsS -m 3 -o /dev/null "http://127.0.0.1:${AGH_UI_PORT}/control/status" 2>/dev/null; then
+  if curl -fsS -m 3 -o /dev/null "http://127.0.0.1:${AGH_UI_PORT}/login.html" 2>/dev/null; then
     healthy=1; break
   fi
   sleep 1
 done
 if [ "${healthy}" -eq 1 ]; then
-  ok "AdGuard Home healthy on 127.0.0.1:${AGH_UI_PORT} (/control/status)"
+  ok "AdGuard Home healthy on 127.0.0.1:${AGH_UI_PORT}"
 else
-  warn "AdGuard not yet answering /control/status on :${AGH_UI_PORT} — check ${POCKET_LOG_DIR}/adguard.log (the supervisor keeps retrying)"
+  warn "AdGuard not yet answering on :${AGH_UI_PORT} — check ${POCKET_LOG_DIR}/adguard.log (the supervisor keeps retrying)"
 fi
 
 # ── 10. Closing notes (manual Cloudflare + the scope reality) ─────────────────

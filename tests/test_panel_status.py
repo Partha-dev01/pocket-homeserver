@@ -371,3 +371,24 @@ def test_a_missing_script_is_not_offered(scripts):
     scripts.unlink()
     assert "/confirm/close-registration" not in page("/danger") and "/confirm/rotate-reg-token" in page("/danger")
     assert signed_in().get("/confirm/close-registration").status_code == 404
+
+
+def test_a_running_adguard_is_shown_as_running(monkeypatch):
+    """Its /control/status wants a sign-in (401), so the panel always called it down."""
+    class AdGuard(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200 if self.path == "/login.html" else 401)
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+    server = HTTPServer(("127.0.0.1", 0), AdGuard)
+    threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
+    monkeypatch.setattr(A, "CADDY_PORT", str(server.server_port))
+    monkeypatch.setitem(A.ENABLE, "adguard", True)
+    try:
+        probe, = [p for p in A._build_http_probes() if p["service"] == "adguard"]
+        assert PROBE(probe)["ok"]
+    finally:
+        server.shutdown()
+        server.server_close()

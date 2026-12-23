@@ -79,10 +79,13 @@ def test_kavita_settings_open_to_the_network_are_replaced(kavita):
 
 
 def test_adguard_installs_and_can_be_run_again(box):
+    # As the real one, it wants a sign-in for its status, but not for its sign-in page.
+    box.stub("curl", '#!/bin/sh\ncase "$*" in *-f*/control/*) exit 22 ;; esac\n')
     box.env["AGH_VER"] = "9.9.9"
     cached(box, "AGH", "AdGuardHome_9.9.9_linux_arm64.tar.gz", tarball({"./AdGuardHome/AdGuardHome": "#!/bin/sh\necho v9.9.9\n"}))
     for _ in range(2):
-        install(box, "adguard")
+        r = install(box, "adguard")
+        assert "not yet answering" not in r.stderr
     assert "address: 127.0.0.1:9129" in (box.home / ".pocket/adguard/AdGuardHome.yaml").read_text()
     assert (box.home / ".pocket/adguard/work").is_dir()
 
