@@ -137,11 +137,6 @@ Some apps are built on the phone. That can take 40 minutes or more for one app, 
 | update an app | menu 10 shows the versions and the command. The update saves the app's data first and goes back if the new version doesn't run. [The chat server can't go back](docs/UPDATING.md) |
 | take it off the internet at once | menu 8, or the danger page of the panel. It stays off, also after a reboot, until you start it again |
 
-<p align="center">
-<a href="docs/ADMIN.md"><img src="docs/img/admin-dashboard.png" alt="The web panel: load, memory, battery and temperature at the top, the state of the services with restart buttons on the left, details of the phone on the right." width="640"></a>
-<br><sub>The web panel, from an example installation.</sub>
-</p>
-
 If you use an AI client that speaks MCP, such as Claude Desktop or Claude Code, it can look after the server
 over SSH: it may only read until you allow more ([docs/MCP.md](docs/MCP.md)). It is off by default.
 
