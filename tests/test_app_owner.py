@@ -79,7 +79,7 @@ def test_the_owner_is_there_before_the_address(box):
     r = box.install()
     assert r.returncode == 0, r.stderr
     assert box.app.owner == ("owner", PASSWORD) and box.app.public is False
-    assert box.vhost.exists()
+    assert box.vhost.exists() and "command not found" not in r.stderr
     no_secret(box, r)
 
 

@@ -386,7 +386,7 @@ http://${ABS_HOST}:${CADDY_PORT} {
 	# OPTIONAL Matrix-SSO gateway add-on (single sign-on across apps). Disabled by
 	# default — the default front door is ABS's own login + Cloudflare Access at the
 	# edge. To enable, run the optional Matrix-auth gateway and uncomment the block
-	# INSIDE the catch-all `handle` below (see docs/APP_AUTH.md). It lives inside that
+	# INSIDE the catch-all handle below (see docs/APP_AUTH.md). It lives inside that
 	# handle (NOT at site level) so Caddy's directive ordering cannot hoist forward_auth
 	# ahead of the @absapi handle above — the ABS token API stays exempt regardless of
 	# ordering. It gates ONLY the browser UI. The /authgw/* handler keeps the login form

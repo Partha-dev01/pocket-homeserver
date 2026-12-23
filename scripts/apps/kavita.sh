@@ -334,9 +334,9 @@ http://books.${DOMAIN}:${CADDY_PORT} {
 	# By default this stays COMMENTED OUT: the hostname is gated by Cloudflare Access
 	# at the edge and Kavita keeps its own native login. To front the browser UI with
 	# the Matrix-SSO gateway instead, run that add-on and uncomment the three parts
-	# INSIDE the catch-all `handle` below. They live inside this handle block (NOT at
+	# INSIDE the catch-all handle below. They live inside this handle block (NOT at
 	# site level) so Caddy's directive ordering cannot hoist forward_auth ahead of the
-	# OPDS `handle /api/opds/*` above — OPDS stays exempt regardless of ordering. The
+	# OPDS handle /api/opds/* above — OPDS stays exempt regardless of ordering. The
 	# /authgw/* handler keeps the login form reachable (else the 302-to-login loops),
 	# request_header strips any client-forged Remote-User before the gate, and
 	# forward_auth gates everything else (the SPA + its XHR /api calls ride the cookie):
