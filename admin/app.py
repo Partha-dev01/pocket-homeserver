@@ -2145,35 +2145,9 @@ def _readings_html(s):
 
 
 # ---------- CSS + templates ----------
-# The website's mark (pocket-site, Nav.astro): a phone, a server rack, signal waves. The only copy: /icon.svg is made
-# from it. Keep the viewBox 0 0 500 500 and quote every attribute inside.
-LOGO_MARK_SVG = '''<svg class=mark viewBox="0 0 500 500" fill=none aria-hidden=true>
-<defs>
-<mask id="logo-mask">
-<rect x="150" y="80" width="200" height="380" rx="30" fill="white"/>
-<rect x="175" y="140" width="150" height="260" rx="10" fill="black"/>
-<rect x="310" y="210" width="50" height="128" fill="black"/>
-<rect x="230" y="105" width="40" height="8" rx="4" fill="black"/>
-<rect x="230" y="430" width="40" height="12" rx="6" fill="black"/>
-<rect x="260" y="215" width="155" height="32" rx="8" fill="white"/>
-<rect x="260" y="258" width="155" height="32" rx="8" fill="white"/>
-<rect x="260" y="301" width="155" height="32" rx="8" fill="white"/>
-<rect x="275" y="226" width="30" height="10" rx="3" fill="black"/>
-<circle cx="369" cy="231" r="3.5" fill="black"/><circle cx="382" cy="231" r="3.5" fill="black"/><circle cx="395" cy="231" r="3.5" fill="black"/>
-<rect x="275" y="269" width="30" height="10" rx="3" fill="black"/>
-<circle cx="369" cy="274" r="3.5" fill="black"/><circle cx="382" cy="274" r="3.5" fill="black"/><circle cx="395" cy="274" r="3.5" fill="black"/>
-<rect x="275" y="312" width="30" height="10" rx="3" fill="black"/>
-<circle cx="369" cy="317" r="3.5" fill="black"/><circle cx="382" cy="317" r="3.5" fill="black"/><circle cx="395" cy="317" r="3.5" fill="black"/>
-</mask>
-</defs>
-<g fill="none" stroke="var(--accent-dim)" stroke-width="14" stroke-linecap="round" opacity="0.85">
-<path d="M 180,40 A 70,70 0 0,0 90,110"/>
-<path d="M 150,15 A 110,110 0 0,0 50,120"/>
-<path d="M 320,40 A 70,70 0 0,1 410,110"/>
-<path d="M 350,15 A 110,110 0 0,1 450,120"/>
-</g>
-<rect width="500" height="500" fill="var(--accent)" mask="url(#logo-mask)"/>
-</svg>'''
+# The mark. The only copy: /icon.svg is made from it. One path in the text colour, which --mark sets for each theme.
+LOGO_MARK_SVG = '''<svg class=mark viewBox="0 0 64 64" aria-hidden=true>
+<path fill="currentColor" fill-rule="evenodd" d="M18 58.5a3.5 3.5 0 0 1-7 0V17A15 15 0 0 1 26 2H38A15 15 0 0 1 53 17V34A15 15 0 0 1 38 49H27a3.5 3.5 0 0 1 0-7H38A8 8 0 0 0 46 34V17A8 8 0 0 0 38 9H26A8 8 0 0 0 18 17ZM28 14h8a4 4 0 0 1 4 4v15a4 4 0 0 1-4 4h-8a4 4 0 0 1-4-4V18a4 4 0 0 1 4-4Zm.75 17.5a1.25 1.25 0 0 0 0 2.5h6.5a1.25 1.25 0 0 0 0-2.5Z"/></svg>'''
 
 # The website's values under the website's names (pocket-site, src/styles/tokens.css).
 _THEME_SHARED = """
@@ -2194,7 +2168,7 @@ _THEME_DARK = """
   color-scheme:dark;
   --bg:#0a0c12; --bg-elev:#0e111a; --surface:#141826; --surface-2:#1b2030; --border:#262c3d; --scroll:#5b647c;
   --text:#e7ebf3; --text-dim:#aab2c5; --text-muted:#7f8aa3;
-  --accent:#40c8a0; --accent-bright:#5fe0bb; --accent-dim:#2c8e72; --on-accent:#04130e;
+  --mark:#40c8a0; --accent:#40c8a0; --accent-bright:#5fe0bb; --accent-dim:#2c8e72; --on-accent:#04130e;
   --danger:#ff6b73; --on-danger:#26070a; --warning:#f2b65a;
   --glass-bg:rgba(20,24,38,.55); --glass-border:rgba(255,255,255,.08); --glass-hi:rgba(255,255,255,.10);
   --glass-shadow:0 8px 28px rgba(0,0,0,.45);
@@ -2206,7 +2180,7 @@ _THEME_LIGHT = """
   color-scheme:light;
   --bg:#f3f5fa; --bg-elev:#eaeef6; --surface:#ffffff; --surface-2:#edf1f8; --border:#d5dcea; --scroll:#8892aa;
   --text:#141826; --text-dim:#434d65; --text-muted:#5b6680;
-  --accent:#40c8a0; --accent-bright:#08735a; --accent-dim:#6fbfa6; --on-accent:#04130e;
+  --mark:#1f8a6c; --accent:#40c8a0; --accent-bright:#08735a; --accent-dim:#6fbfa6; --on-accent:#04130e;
   --danger:#bb2438; --on-danger:#ffffff; --warning:#8a5600;
   --glass-bg:rgba(255,255,255,.82); --glass-border:rgba(24,34,66,.11); --glass-hi:rgba(255,255,255,.95);
   --glass-shadow:0 8px 28px rgba(30,42,80,.09);
@@ -2256,7 +2230,7 @@ main { padding-block:var(--s-5) var(--s-8) }
 .vt .top::before { background:linear-gradient(var(--glass-bg),var(--glass-bg)),var(--bg) }      /* a part of a transition can't blur what is behind it */
 .top .wrap { display:flex; align-items:center; gap:var(--s-3); height:var(--nav-h) }
 .brand { display:inline-flex; align-items:center; gap:var(--s-2); min-width:0; color:var(--text); font-weight:600 }
-.brand:hover { text-decoration:none } .brand .mark { width:26px; height:26px; flex:none; transition:transform var(--dur) var(--ease) }
+.brand:hover { text-decoration:none } .brand .mark { color:var(--mark); width:26px; height:26px; flex:none; transition:transform var(--dur) var(--ease) }
 .brand:hover .mark { transform:translateY(-1px) }
 .brand .word { font-family:var(--font-mono); font-size:var(--fs-sm); letter-spacing:-.01em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .brand .sub { color:var(--text-muted); font-size:var(--fs-xs); letter-spacing:var(--tracking-wide); text-transform:uppercase }
@@ -7584,11 +7558,10 @@ def sse_events():
 
 
 # ---------- PWA assets (no auth — these must load to install) ----------
-# The mark in the dark theme's colours, with room around it: a phone cuts the icon into its own shape.
-_ICON_SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 500"><rect width="500" height="500" rx="78" fill="#0a0c12"/>'
-             '<g transform="translate(95 95) scale(.62)">'
-             + re.sub(r"var\((--[\w-]+)\)", lambda m: re.search(m[1] + r":([^;]+);", CSS)[1], LOGO_MARK_SVG.split(">", 1)[1].rsplit("</svg>", 1)[0])
-             + "</g></svg>")
+# The mark on a dark square, small enough for the circle that a phone may cut out of it ("maskable").
+_ICON_SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" fill="#0a0c12"/>'
+             '<g transform="translate(115.15 119.2) scale(4.5)" color="#40c8a0">'
+             + LOGO_MARK_SVG.split(">", 1)[1].rsplit("</svg>", 1)[0].strip() + "</g></svg>")
 
 @app.route("/icon.svg")
 def pwa_icon():

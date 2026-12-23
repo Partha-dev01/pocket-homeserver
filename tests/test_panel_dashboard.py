@@ -285,10 +285,11 @@ def test_a_chart_shows_only_what_was_measured(env, monkeypatch):
     assert "since you opened this page" in page("/") and A._history() == {}
 
 
-def test_the_icon_is_the_mark_in_real_colours():
+def test_the_icon_is_the_mark():
     svg = signed_in().get("/icon.svg").get_data(as_text=True)
     ElementTree.fromstring(svg)
-    assert "var(" not in svg and "#40c8a0" in svg and A.LOGO_MARK_SVG.split("<defs>")[1].split("</defs>")[0] in svg
+    shape = re.search(r' d="([^"]+)"', A.LOGO_MARK_SVG)[1]
+    assert "var(" not in svg and 'color="#40c8a0"' in svg and shape in svg and shape in page("/")
 
 
 # ── the theme button, the catalog ────────────────────────────────────────────
