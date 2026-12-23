@@ -43,7 +43,12 @@ gated_apps() {
 # _vhost_gate on|off — fill the @gate line, or replace what is there, on stdin.
 # The gateway's own pages are not behind the gate, or signing in would ask for a
 # sign-in; its /oidc/ pages for programs on the phone are not for the outside.
-# forward_auth sets Remote-User itself, whatever the visitor sent.
+#
+# An app may trust Remote-User, so what a visitor sends in it must never arrive. On gated
+# pages forward_auth replaces it. Caddy runs request_header after forward_auth, wherever
+# they stand, so there it may only remove the others; everywhere else it removes them all.
+# (PHP and Python programs read Remote_User as the same name.) A gate inside a `handle`
+# doesn't cover the rest of the site: such a site block has a request_header of its own.
 _vhost_gate() {
   awk -v on="$1" -v port="${AUTHGW_PORT:-9095}" '
     { all[++n] = $0; if ($0 ~ /^[ \t]*# @end$/) filled = 1 }
@@ -55,10 +60,14 @@ _vhost_gate() {
         if (on == "on") {
           print t "# Matrix sign-in: GATED_APPS in .env, docs/APP_AUTH.md"
           print t "@gated not path /authgw/*" (open == "" ? "" : " " open)
+          print t "@open path /authgw/*" (open == "" ? "" : " " open)
           print t "forward_auth @gated 127.0.0.1:" port " {"
           print t "\turi /authgw/verify"
           print t "\tcopy_headers Remote-User"
           print t "}"
+          print t "request_header @gated -Remote_*"
+          print t "request_header @gated -Remote-Admin"
+          print t "request_header @open -Remote*"
           print t "handle /authgw/* {"
           print t "\t@authgw_private path /authgw/oidc/token /authgw/oidc/userinfo /authgw/oidc/jwks /authgw/oidc-rs/jwks"
           print t "\trespond @authgw_private 404"
@@ -66,7 +75,10 @@ _vhost_gate() {
           print t "\t\theader_up X-Real-IP {client_ip}"
           print t "\t}"
           print t "}"
-        } else print t "# No Matrix sign-in here. To ask for one: GATED_APPS in .env, docs/APP_AUTH.md"
+        } else {
+          print t "# No Matrix sign-in here. To ask for one: GATED_APPS in .env, docs/APP_AUTH.md"
+          print t "request_header -Remote*"
+        }
         print t "# @end"
         if (filled) while (i < n && all[i] !~ /^[ \t]*# @end$/) i++
       }
@@ -96,7 +108,8 @@ _vhost_core() {
         # `handle {` around everything else changes nothing by itself
         if (l == "handle {") { d = 1; for (j = i; d > 0 && ++j <= n; ) { if (line[j] ~ /\{$/) d++; else if (line[j] == "}") d-- } if (!d) line[j] = "}#"; continue }
         if (l == "}#") continue
-        if (l ~ /^http:\/\/[^ ]+ \{$/ || l == "request_header -Remote-User" || l ~ /^@gated not path \/authgw\/\*/) continue
+        if (l ~ /^http:\/\/[^ ]+ \{$/ || l ~ /^request_header (@gated |@open )?-Remote[-_a-zA-Z]*\*?$/ ||
+            l ~ /^@(gated not|open) path \/authgw\/\*/) continue
         if (l == "handle /authgw/* {" || l == "forward_auth 127.0.0.1:9095 {" || l == "forward_auth 127.0.0.1:" gw " {" ||
             l == "forward_auth @gated 127.0.0.1:" gw " {") { j = ours(i); if (j) { i = j; continue } }
         # since v1.1.0: PHP on a socket, Wallabag and IT-Tools addresses, the visitor in front of the vault

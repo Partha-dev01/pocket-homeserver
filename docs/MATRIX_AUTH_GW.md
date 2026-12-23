@@ -69,10 +69,14 @@ again; [APP_AUTH.md](APP_AUTH.md) has the details. Each of them then gets this i
 
 ```caddy
 	@gated not path /authgw/* /health
+	@open path /authgw/* /health
 	forward_auth @gated 127.0.0.1:9095 {
 		uri /authgw/verify
 		copy_headers Remote-User
 	}
+	request_header @gated -Remote_*
+	request_header @gated -Remote-Admin
+	request_header @open -Remote*
 	handle /authgw/* {
 		@authgw_private path /authgw/oidc/token /authgw/oidc/userinfo /authgw/oidc/jwks /authgw/oidc-rs/jwks
 		respond @authgw_private 404
@@ -87,9 +91,11 @@ If you put the gateway in front of a site block of your own, three things matter
 - **The sign-in page must not be behind the sign-in.** Caddy runs `forward_auth` before
   every `handle`, wherever it stands in the file, so `/authgw/*` has to be left out with a
   matcher as above.
-- **Don't remove `Remote-User` with `request_header`.** That runs after `forward_auth` and
-  takes away the name the app should get. A name sent by the visitor never arrives:
-  `copy_headers` replaces it.
+- **`Remote-User` may only come from the gateway.** On gated pages `copy_headers` replaces
+  what a visitor sent. Don't remove it there with `request_header`: that runs after
+  `forward_auth` and takes away the name the app should get. On every page that is not
+  gated, do remove it. The apps' files do this with and without a gate, so an app that
+  trusts the name can't be fooled when you switch its gate off.
 - **Leave the session cookie alone before the gate.** To hide it from the app, use
   `header_up -Cookie` inside the app's `reverse_proxy`.
 

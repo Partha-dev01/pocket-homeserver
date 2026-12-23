@@ -44,6 +44,7 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/edge.sh"
 
 load_env
 
@@ -280,18 +281,16 @@ STARTUI
 
   # Caddy vhost for the AI host. Plain HTTP on the local edge (the CF tunnel
   # terminates public TLS). NO native auth — gate at the Cloudflare edge and/or
-  # with the optional Matrix-SSO gateway block (commented). Do NOT restart Caddy.
-  say "writing the Caddy vhost → /etc/caddy/apps/exobot-ui.caddy"
-  proot-distro login "${_ui_distro}" -- bash -lc 'mkdir -p /etc/caddy/apps && cat > /etc/caddy/apps/exobot-ui.caddy' <<CADDY
+  # with a Matrix sign-in (GATED_APPS in .env).
+  install_vhost exobot-ui <<CADDY
 # ============================================================================
 # exobot web UI (on-device AI chat) — ${AI_HOST}   (NO native auth)
 # Public hostname ${AI_HOST}; bound to loopback (the Cloudflare Tunnel forwards
 # public traffic here). Gradio app on 127.0.0.1:${UI_PORT}.
 #
 # AUTH (REQUIRED): this UI has NO login of its own. You MUST protect ${AI_HOST}
-# either with a Cloudflare Access policy at the edge (the default) or with the
-# OPTIONAL Matrix-SSO gateway block below (uncomment it; the /authgw/* handler
-# MUST precede the gated catch-all). See docs/APP_AUTH.md.
+# either with a Cloudflare Access policy at the edge (the default) or with a
+# Matrix sign-in (GATED_APPS in .env). See docs/APP_AUTH.md.
 # Installed by scripts/steps/81-install-exobot.sh.
 # ============================================================================
 http://${AI_HOST}:${CADDY_PORT} {
@@ -304,17 +303,7 @@ http://${AI_HOST}:${CADDY_PORT} {
 		-Server
 	}
 
-	# ── OPTIONAL: Matrix-SSO gateway add-on (default is Cloudflare Access) ──
-	# handle /authgw/* {
-	# 	reverse_proxy 127.0.0.1:${AUTHGW_PORT:-9095} {
-	# 		header_up X-Real-IP {client_ip}
-	# 	}
-	# }
-	# request_header -Remote-User
-	# forward_auth 127.0.0.1:${AUTHGW_PORT:-9095} {
-	# 	uri /authgw/verify
-	# 	copy_headers Remote-User
-	# }
+	# @gate
 
 	# Stream Gradio (websockets / SSE) straight through to the loopback UI.
 	reverse_proxy 127.0.0.1:${UI_PORT} {
@@ -323,11 +312,6 @@ http://${AI_HOST}:${CADDY_PORT} {
 	}
 }
 CADDY
-  ok "wrote /etc/caddy/apps/exobot-ui.caddy"
-
-  in_ui 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile' \
-    || die "caddy validate FAILED — refusing to leave a broken vhost in place (fix /etc/caddy/apps/exobot-ui.caddy)"
-  ok "Caddyfile still valid with the exobot-ui vhost added"
 
   # Supervise the waker (Termux-native). It lazy-starts/idle-stops the UI via the
   # start-ui.sh wrapper, passed off-argv through the environment.
@@ -343,7 +327,7 @@ CADDY
   say "  1. In the Tunnel config add a Public Hostname:"
   say "       ${AI_HOST}  ->  http://localhost:${CADDY_PORT}  (the local Caddy edge, plain HTTP)"
   say "  2. Add a Cloudflare Access policy protecting ${AI_HOST} (REQUIRED — the UI has no login),"
-  say "     OR enable the Matrix-SSO gateway block in the vhost (see docs/APP_AUTH.md)."
+  say "     OR put a Matrix sign-in in front: GATED_APPS=exobot-ui in .env (see docs/APP_AUTH.md)."
 fi
 
 # ── Closing notes ─────────────────────────────────────────────────────────────

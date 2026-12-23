@@ -233,6 +233,9 @@ install_vhost navidrome <<EOF
 http://music.${DOMAIN}:${CADDY_PORT} {
 	bind ${CADDY_BIND}
 
+	# Navidrome can trust Remote-User, and /rest/* and /share/* below have no gate.
+	request_header -Remote*
+
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options nosniff

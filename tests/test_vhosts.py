@@ -185,6 +185,42 @@ def test_routes_of_the_owner_can_be_gated_too(box):
     assert not any(gated(f.read_text()) for f in files)
 
 
+# ── every installer ──────────────────────────────────────────────────────────
+
+BLOCKS = {}                                                                     # app: its site block, a bash heredoc
+for script in sorted([*(REPO_ROOT / "scripts/apps").glob("*.sh"), REPO_ROOT / "scripts/steps/81-install-exobot.sh"]):
+    m = re.search(r'^ *install_vhost "?([\w-]+?)-?(?:\$\{sub\})?"? <<(\w+)[^\n]*\n(.*?)\n\2\n', script.read_text(encoding="utf-8"), re.M | re.S)
+    if m:
+        BLOCKS[m[1]] = m[3]
+V110 = dict(re.findall(r"^=== (\S+)\n(.*?)(?=^===|\Z)", (REPO_ROOT / "tests/vhosts-v1.1.0.txt").read_text(encoding="utf-8"), re.M | re.S))
+CANNOT_SIGN_IN = {"radicale", "vaultwarden"}
+
+
+def render(box, app, block, port="9000", **fixed):
+    """The block as the installer writes it, with every ${..PORT} the same."""
+    env = {}
+    for name in re.findall(r"\$\{(\w+)", block):
+        env[name] = (port if name.lower().endswith("port") else f"/run/pocket/{app}.sock" if name.endswith("SOCK")
+                     else "x.example.org" if name.endswith(("HOST", "fqdn")) else str(box.tmp / "site"))
+    env.update(DOMAIN="example.org", CADDY_BIND="127.0.0.1", CADDY_PORT="8443", host="127.0.0.1", AUTHGW_PORT="9095")
+    env.update(fixed)
+    r = subprocess.run(["bash", "-c", f"cat <<EOF\n{block}\nEOF"], env={**box.env, **env}, capture_output=True, text=True, check=True)
+    return r.stdout
+
+
+@pytest.mark.parametrize("app", BLOCKS)
+def test_the_files_of_v110_are_recognised(box, app):
+    """One that isn't would stay as it is, and FreshRSS for example would not answer after the update."""
+    old, name = render(box, app, V110[app]), "byo-x" if app == "byo" else app
+    uncommented = re.sub(r"(?m)^(\s*)# ", r"\1", old)
+    assert (uncommented == old) == (app in CANNOT_SIGN_IN)
+    for text, gate in ((old, "off"), (uncommented, "off" if app in CANNOT_SIGN_IN else "hand")):
+        (box.apps / f"{name}.caddy").write_text(text)
+        r = box.write(render(box, app, BLOCKS[app]), name=name)
+        assert r.returncode == 0 and "by hand" not in r.stderr, r.stderr
+        assert f"gate={gate} " in (box.apps / f"{name}.caddy").read_text().splitlines()[-1]
+
+
 # ── with the real Caddy ──────────────────────────────────────────────────────
 
 def serve(answer):
@@ -213,38 +249,41 @@ def gateway(req):
     return 200, {}, "sign in here"
 
 
-INSTALLERS = sorted(p for p in (REPO_ROOT / "scripts/apps").glob("*.sh") if re.search("^install_vhost ", p.read_text(encoding="utf-8"), re.M))
+def app_seen(req):
+    return 200, {}, "app " + ",".join(f"{k}={v}" for k, v in req.headers.items() if k.lower().startswith("remote"))
+
+
+FORGED = {"Remote-User": "root", "Remote_User": "root", "Remote-Admin": "1"}
+PATHS = ("/", "/health", "/api/health", "/api/healthz", "/ping", "/rest/x", "/share/x", "/dns-query", "/api/x", "/public/x",
+         "/feed/x", "/hls/x", "/status", "/healthcheck", "/api/opds/x", "/login.html", "/HEALTH", "//health", "/x/../health")
 
 
 @pytest.mark.skipif(not shutil.which("caddy"), reason="caddy not installed")
-@pytest.mark.parametrize("installer", INSTALLERS, ids=lambda p: p.stem)
-def test_the_gate_of_every_app_works(box, installer):
-    """Uncommented, the old block was an endless redirect: the sign-in page asked for a sign-in."""
-    text = installer.read_text(encoding="utf-8")
-    body = re.search(r"install_vhost (\S+) <<EOF[^\n]*\n(.*?)\nEOF\n", text, re.S)[2]
-    if "# @gate" not in body:
-        assert installer.stem in ("radicale", "vaultwarden")
+@pytest.mark.parametrize("gate", [True, False], ids=["gate", "no-gate"])
+@pytest.mark.parametrize("app", BLOCKS)
+def test_every_app_in_the_real_caddy(box, app, gate):
+    """Uncommented, the old block was an endless redirect: the sign-in page asked for a sign-in.
+    An app may trust Remote-User, so it must only ever come from the gateway."""
+    if gate and app in CANNOT_SIGN_IN:
+        assert "# @gate" not in BLOCKS[app]
         return
-    app, gw = serve(lambda q: (200, {}, f"app {q.headers.get_all('Remote-User')}")), serve(gateway)
+    backend, gw = serve(app_seen), serve(gateway)
     with socket.create_server(("127.0.0.1", 0)) as s:
         port = s.getsockname()[1]
-    site = box.tmp / "site"
-    site.mkdir()
-    (site / "index.html").write_text("app static")
-    names = set(re.findall(r"\$\{(\w+)\}", body))
-    env = {n: str(app.server_port) if n.endswith("PORT") else "x.example.org" if n.endswith("HOST") else str(site) for n in names}
-    env.update(DOMAIN="example.org", CADDY_BIND="127.0.0.1", CADDY_PORT=str(port))
-    body = subprocess.run(["bash", "-c", f"cat <<EOF\n{body}\nEOF"], env={**box.env, **env}, capture_output=True, text=True).stdout
-    body = re.sub(r"php_fastcgi [^\n{]*(\{.*?\})?", f"reverse_proxy 127.0.0.1:{app.server_port}", body, flags=re.S)
-    r = box.write(body, name=installer.stem, GATED_APPS=installer.stem, AUTHGW_PORT=str(gw.server_port))
+    (box.tmp / "site").mkdir()
+    (box.tmp / "site/index.html").write_text("app static")
+    body = render(box, app, BLOCKS[app], port=str(backend.server_port), CADDY_PORT=str(port))
+    body = re.sub(r"php_fastcgi [^\n{]*(\{.*?\})?", f"reverse_proxy 127.0.0.1:{backend.server_port}", body, flags=re.S)
+    name = "byo-x" if app == "byo" else app
+    r = box.write(body, name=name, GATED_APPS=name if gate else "", PROXY_ROUTES="x=127.0.0.1:1", AUTHGW_PORT=str(gw.server_port))
     assert r.returncode == 0, r.stderr
     conf = box.tmp / "Caddyfile"
-    conf.write_text("{\n\tadmin off\n\tauto_https off\n}\n" + (box.apps / f"{installer.stem}.caddy").read_text())
+    conf.write_text("{\n\tadmin off\n\tauto_https off\n}\n" + (box.apps / f"{name}.caddy").read_text())
     caddy = subprocess.Popen([shutil.which("caddy"), "run", "--config", str(conf), "--adapter", "caddyfile"], stderr=subprocess.PIPE, text=True)
 
     def get(path="/", **headers):
         c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-        c.request("GET", path, headers={"Host": re.search(r"http://([\w.-]+):", body)[1], **{k.replace("_", "-"): v for k, v in headers.items()}})
+        c.request("GET", path, headers={"Host": re.search(r"http://([\w.-]+):", body)[1], **headers})
         a = c.getresponse()
         return a.status, a.getheader("Location") or a.read().decode()
     try:
@@ -254,13 +293,19 @@ def test_the_gate_of_every_app_works(box, installer):
                     break
             assert caddy.poll() is None, caddy.stderr.read()[-600:]
             time.sleep(0.05)
-        assert get() == (302, "/authgw/login") == get(Remote_User="root")
-        assert get("/authgw/login") == (200, "sign in here")
-        assert get("/authgw/oidc/token")[0] == 404                              # for programs on the phone only
-        static = installer.stem == "ittools"
-        for forged in ({}, {"Remote_User": "root"}):
-            assert get(Cookie="session=good", **forged) == (200, "app static" if static else "app ['alice']")
+        plain = "app static" if app == "ittools" else "app "
+        if gate:
+            assert get() == (302, "/authgw/login") == get(**FORGED)
+            assert get("/authgw/login") == (200, "sign in here")
+            assert get("/authgw/oidc/token")[0] == 404                          # for programs on the phone only
+            signed_in = (200, "app static" if app == "ittools" else "app Remote-User=alice")
+            assert get(Cookie="session=good") == signed_in == get(Cookie="session=good", **FORGED)
+        else:
+            assert get() == (200, plain)
+        for path in PATHS:
+            answer = get(path, **FORGED)[1]
+            assert "root" not in answer and "Remote" not in answer.title(), path
     finally:
         caddy.kill()
-        app.shutdown()
+        backend.shutdown()
         gw.shutdown()

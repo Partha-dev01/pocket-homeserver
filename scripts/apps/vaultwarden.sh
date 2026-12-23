@@ -267,6 +267,9 @@ install_vhost vaultwarden <<EOF
 http://vault.${DOMAIN}:${CADDY_PORT} {
 	bind ${CADDY_BIND}
 
+	# Nobody outside may send the name that the sign-in gateway sends.
+	request_header -Remote*
+
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options nosniff

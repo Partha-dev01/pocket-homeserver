@@ -1,0 +1,574 @@
+# The site blocks that v1.1.0 (ed67fbe) wrote to /etc/caddy/apps, as in its installers. Left
+# out: comments, except the block that owners were told to uncomment. For test_vhosts.py.
+=== adguard
+http://dns.${DOMAIN}:${CADDY_PORT} {
+	bind ${CADDY_BIND}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		Referrer-Policy no-referrer
+		-Server
+	}
+	handle /dns-query* {
+		reverse_proxy 127.0.0.1:${AGH_UI_PORT}
+	}
+	handle {
+		# handle /authgw/* {
+		# 	reverse_proxy 127.0.0.1:9095 {
+		# 		header_up X-Real-IP {client_ip}
+		# 	}
+		# }
+		# request_header -Remote-User
+		# forward_auth 127.0.0.1:9095 {
+		# 	uri /authgw/verify
+		# 	copy_headers Remote-User
+		# }
+		reverse_proxy 127.0.0.1:${AGH_UI_PORT}
+	}
+}
+=== audiobookshelf
+http://${ABS_HOST}:${CADDY_PORT} {
+	bind ${CADDY_BIND}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		X-Frame-Options SAMEORIGIN
+		-Server
+	}
+	@absapi path /api/* /public/* /feed/* /status /healthcheck /ping /hls/*
+	handle @absapi {
+		reverse_proxy 127.0.0.1:${ABS_PORT} {
+			flush_interval -1
+			transport http {
+				read_timeout 600s
+				write_timeout 600s
+			}
+			header_up Host {http.request.host}
+			header_up X-Forwarded-Proto https
+		}
+	}
+	handle {
+		# handle /authgw/* {
+		# 	reverse_proxy 127.0.0.1:9095 {
+		# 		header_up X-Real-IP {client_ip}
+		# 	}
+		# }
+		# request_header -Remote-User
+		# forward_auth 127.0.0.1:9095 {
+		# 	uri /authgw/verify
+		# 	copy_headers Remote-User
+		# }
+		reverse_proxy 127.0.0.1:${ABS_PORT} {
+			flush_interval -1
+			transport http {
+				read_timeout 600s
+				write_timeout 600s
+			}
+			header_up Host {http.request.host}
+			header_up X-Forwarded-Proto https
+		}
+	}
+}
+=== dufs
+http://files.${DOMAIN}:${CADDY_PORT} {
+	bind ${CADDY_BIND}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		Referrer-Policy no-referrer
+		-Server
+	}
+	# handle /authgw/* {
+	# 	reverse_proxy 127.0.0.1:9095 {
+	# 		header_up X-Real-IP {client_ip}
+	# 	}
+	# }
+	# request_header -Remote-User
+	# forward_auth 127.0.0.1:9095 {
+	# 	uri /authgw/verify
+	# 	copy_headers Remote-User
+	# }
+	reverse_proxy 127.0.0.1:${DUFS_PORT} {
+		flush_interval -1
+		transport http {
+			dial_timeout 10s
+			response_header_timeout 5m
+			read_timeout 0
+			write_timeout 0
+		}
+	}
+}
+=== filebrowser
+http://files.${DOMAIN}:${CADDY_PORT} {
+	bind ${CADDY_BIND}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		Referrer-Policy no-referrer
+		-Server
+	}
+	# handle /authgw/* {
+	# 	reverse_proxy 127.0.0.1:9095 {
+	# 		header_up X-Real-IP {client_ip}
+	# 	}
+	# }
+	# request_header -Remote-User
+	# forward_auth 127.0.0.1:9095 {
+	# 	uri /authgw/verify
+	# 	copy_headers Remote-User
+	# }
+	reverse_proxy 127.0.0.1:${FB_PORT}
+}
+=== forgejo
+http://git.${DOMAIN}:${CADDY_PORT} {
+	bind ${CADDY_BIND}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		Referrer-Policy no-referrer
+		-Server
+	}
+	# handle /authgw/* {
+	# 	reverse_proxy 127.0.0.1:9095 {
+	# 		header_up X-Real-IP {client_ip}
+	# 	}
+	# }
+	# request_header -Remote-User
+	# forward_auth 127.0.0.1:9095 {
+	# 	uri /authgw/verify
+	# 	copy_headers Remote-User
+	# }
+	reverse_proxy 127.0.0.1:${FORGEJO_PORT} {
+		flush_interval -1
+		transport http {
+			dial_timeout 10s
+			response_header_timeout 5m
+			read_timeout 0
+			write_timeout 0
+		}
+	}
+}
+=== freshrss
+http://${FR_HOST}:${CADDY_PORT} {
+	bind ${CADDY_BIND}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		Cross-Origin-Opener-Policy same-origin
+		-Server
+	}
+	root * ${FR_WEBROOT}
+	# handle /authgw/* {
+	# 	reverse_proxy 127.0.0.1:9095 {
+	# 		header_up X-Real-IP {client_ip}
+	# 	}
+	# }
+	# request_header -Remote-User
+	# forward_auth 127.0.0.1:9095 {
+	# 	uri /authgw/verify
+	# 	copy_headers Remote-User
+	# }
+	php_fastcgi 127.0.0.1:${FR_FPM_PORT}
+	file_server
+}
+=== gatus
+http://${GATUS_HOST}:${CADDY_PORT} {
+	bind ${CADDY_BIND}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		Referrer-Policy no-referrer
+		-Server
+	}
+	# handle /authgw/* {
+	# 	reverse_proxy 127.0.0.1:9095 {
+	# 		header_up X-Real-IP {client_ip}
+	# 	}
+	# }
+	# request_header -Remote-User
+	# forward_auth 127.0.0.1:9095 {
+	# 	uri /authgw/verify
+	# 	copy_headers Remote-User
+	# }
+	reverse_proxy 127.0.0.1:${GATUS_PORT}
+}
+=== ittools
+http://tools.${DOMAIN}:${CADDY_PORT} {
+	bind ${CADDY_BIND}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		Cross-Origin-Opener-Policy same-origin
+		Cross-Origin-Resource-Policy same-origin
+		-Server
+	}
+	# handle /authgw/* {
+	# 	reverse_proxy 127.0.0.1:9095 {
+	# 		header_up X-Real-IP {client_ip}
+	# 	}
+	# }
+	# request_header -Remote-User
+	# forward_auth 127.0.0.1:9095 {
+	# 	uri /authgw/verify
+	# 	copy_headers Remote-User
+	# }
+	root * ${SERVE_ROOT}
+	file_server
+}
+=== kavita
+http://books.${DOMAIN}:${CADDY_PORT} {
+	bind ${CADDY_BIND}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		Referrer-Policy no-referrer
+		-Server
+	}
+	handle /api/opds/* {
+		reverse_proxy 127.0.0.1:${KAVITA_PORT}
+	}
+	handle {
+		# handle /authgw/* {
+		# 	reverse_proxy 127.0.0.1:9095 {
+		# 		header_up X-Real-IP {client_ip}
+		# 	}
+		# }
+		# request_header -Remote-User
+		# forward_auth 127.0.0.1:9095 {
+		# 	uri /authgw/verify
+		# 	copy_headers Remote-User
+		# }
+		reverse_proxy 127.0.0.1:${KAVITA_PORT}
+	}
+}
+=== linkding
+http://${LD_HOST}:${CADDY_PORT} {
+	bind ${CADDY_BIND}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+	handle_path /static/* {
+		@ld_favicon file {
+			root ${LD_DATA_USERLAND}/favicons
+		}
+		handle @ld_favicon {
+			root * ${LD_DATA_USERLAND}/favicons
+			header Cache-Control "public, max-age=86400"
+			file_server
+		}
+		@ld_preview file {
+			root ${LD_DATA_USERLAND}/previews
+		}
+		handle @ld_preview {
+			root * ${LD_DATA_USERLAND}/previews
+			header Cache-Control "public, max-age=86400"
+			file_server
+		}
+		handle {
+			root * ${LD_DIR}/static
+			header Cache-Control "public, max-age=86400"
+			file_server
+		}
+	}
+	handle /health {
+		reverse_proxy 127.0.0.1:${LD_PORT} {
+			header_up Host {http.request.host}
+			header_up X-Forwarded-Proto https
+		}
+	}
+	# handle /authgw/* {
+	# 	reverse_proxy 127.0.0.1:9095 {
+	# 		header_up X-Real-IP {client_ip}
+	# 	}
+	# }
+	# request_header -Remote-User
+	# forward_auth 127.0.0.1:9095 {
+	# 	uri /authgw/verify
+	# 	copy_headers Remote-User
+	# }
+	handle {
+		reverse_proxy 127.0.0.1:${LD_PORT} {
+			header_up Host {http.request.host}
+			header_up X-Forwarded-Proto https
+		}
+	}
+}
+=== memos
+http://notes.${DOMAIN}:${CADDY_PORT} {
+	bind ${CADDY_BIND}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		Referrer-Policy no-referrer
+		-Server
+	}
+	# handle /authgw/* {
+	# 	reverse_proxy 127.0.0.1:9095 {
+	# 		header_up X-Real-IP {client_ip}
+	# 	}
+	# }
+	# request_header -Remote-User
+	# forward_auth 127.0.0.1:9095 {
+	# 	uri /authgw/verify
+	# 	copy_headers Remote-User
+	# }
+	reverse_proxy 127.0.0.1:${MEMOS_PORT}
+}
+=== navidrome
+http://music.${DOMAIN}:${CADDY_PORT} {
+	bind ${CADDY_BIND}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		Referrer-Policy no-referrer
+		-Server
+	}
+	handle /rest/* {
+		reverse_proxy 127.0.0.1:${ND_PORT}
+	}
+	handle /share/* {
+		reverse_proxy 127.0.0.1:${ND_PORT}
+	}
+	handle {
+		# handle /authgw/* {
+		# 	reverse_proxy 127.0.0.1:9095 {
+		# 		header_up X-Real-IP {client_ip}
+		# 	}
+		# }
+		# request_header -Remote-User
+		# forward_auth 127.0.0.1:9095 {
+		# 	uri /authgw/verify
+		# 	copy_headers Remote-User
+		# }
+		reverse_proxy 127.0.0.1:${ND_PORT}
+	}
+}
+=== pingvin
+http://${PV_HOST}:${CADDY_PORT} {
+	bind ${CADDY_BIND}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		X-Frame-Options DENY
+		Cross-Origin-Opener-Policy same-origin
+		-Server
+	}
+	# handle /authgw/* {
+	# 	reverse_proxy 127.0.0.1:9095 {
+	# 		header_up X-Real-IP {client_ip}
+	# 	}
+	# }
+	# request_header -Remote-User
+	# forward_auth 127.0.0.1:9095 {
+	# 	uri /authgw/verify
+	# 	copy_headers Remote-User
+	# }
+	handle /api/* {
+		reverse_proxy 127.0.0.1:${PV_BACKEND_PORT} {
+			flush_interval -1
+			transport http {
+				read_timeout 300s
+				write_timeout 300s
+			}
+			header_up Host {http.request.host}
+			header_up X-Forwarded-Proto https
+		}
+	}
+	handle {
+		reverse_proxy 127.0.0.1:${PV_FRONTEND_PORT} {
+			header_up Host {http.request.host}
+			header_up X-Forwarded-Proto https
+			header_down Location "https?://localhost:${PV_FRONTEND_PORT}" "https://${PV_HOST}"
+			header_down Location "https?://127\.0\.0\.1:${PV_FRONTEND_PORT}" "https://${PV_HOST}"
+		}
+	}
+}
+=== byo
+http://${fqdn}:${CADDY_PORT} {
+	bind ${CADDY_BIND}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		Referrer-Policy no-referrer
+		-Server
+	}
+	# handle /authgw/* {
+	# 	reverse_proxy 127.0.0.1:9095 {
+	# 		header_up X-Real-IP {client_ip}
+	# 	}
+	# }
+	# request_header -Remote-User
+	# forward_auth 127.0.0.1:9095 {
+	# 	uri /authgw/verify
+	# 	copy_headers Remote-User
+	# }
+	reverse_proxy ${host}:${port}
+}
+=== radicale
+http://dav.${DOMAIN}:${CADDY_PORT} {
+	bind ${CADDY_BIND}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+	reverse_proxy 127.0.0.1:${RADICALE_PORT} {
+		flush_interval -1
+		header_up Host {host}
+		header_up X-Forwarded-Proto https
+	}
+}
+=== searxng
+http://${SX_HOST}:${CADDY_PORT} {
+	bind ${CADDY_BIND}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		Cross-Origin-Opener-Policy same-origin
+		-Server
+	}
+	# handle /authgw/* {
+	# 	reverse_proxy 127.0.0.1:9095 {
+	# 		header_up X-Real-IP {client_ip}
+	# 	}
+	# }
+	# request_header -Remote-User
+	# forward_auth 127.0.0.1:9095 {
+	# 	uri /authgw/verify
+	# 	copy_headers Remote-User
+	# }
+	reverse_proxy 127.0.0.1:${SX_PORT} {
+		header_up Host {http.request.host}
+		header_up X-Forwarded-Proto https
+	}
+}
+=== sites
+${VHOST_RENDERED}
+=== trilium
+http://wiki.${DOMAIN}:${CADDY_PORT} {
+	bind ${CADDY_BIND}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+	# handle /authgw/* {
+	# 	reverse_proxy 127.0.0.1:9095 {
+	# 		header_up X-Real-IP {client_ip}
+	# 	}
+	# }
+	# request_header -Remote-User
+	# forward_auth 127.0.0.1:9095 {
+	# 	uri /authgw/verify
+	# 	copy_headers Remote-User
+	# }
+	reverse_proxy 127.0.0.1:${TR_PORT}
+}
+=== vaultwarden
+http://vault.${DOMAIN}:${CADDY_PORT} {
+	bind ${CADDY_BIND}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		Referrer-Policy same-origin
+		-Server
+	}
+	reverse_proxy 127.0.0.1:${VW_PORT}
+}
+=== vikunja
+http://${VK_HOST}:${CADDY_PORT} {
+	bind ${CADDY_BIND}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		Referrer-Policy no-referrer
+		-Server
+	}
+	# handle /authgw/* {
+	# 	reverse_proxy 127.0.0.1:9095 {
+	# 		header_up X-Real-IP {client_ip}
+	# 	}
+	# }
+	# request_header -Remote-User
+	# forward_auth 127.0.0.1:9095 {
+	# 	uri /authgw/verify
+	# 	copy_headers Remote-User
+	# }
+	reverse_proxy 127.0.0.1:${VK_PORT}
+}
+=== wallabag
+http://read.${DOMAIN}:${CADDY_PORT} {
+	bind ${CADDY_BIND}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+	root * ${WB_WEBROOT}
+	# handle /authgw/* {
+	# 	reverse_proxy 127.0.0.1:9095 {
+	# 		header_up X-Real-IP {client_ip}
+	# 	}
+	# }
+	# request_header -Remote-User
+	# forward_auth 127.0.0.1:9095 {
+	# 	uri /authgw/verify
+	# 	copy_headers Remote-User
+	# }
+	php_fastcgi 127.0.0.1:${WB_FPM_PORT} {
+		try_files {path} /app.php?{query}
+	}
+	file_server
+}
+=== exobot-ui
+http://${AI_HOST}:${CADDY_PORT} {
+	bind ${CADDY_BIND}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+	# handle /authgw/* {
+	# 	reverse_proxy 127.0.0.1:${AUTHGW_PORT:-9095} {
+	# 		header_up X-Real-IP {client_ip}
+	# 	}
+	# }
+	# request_header -Remote-User
+	# forward_auth 127.0.0.1:${AUTHGW_PORT:-9095} {
+	# 	uri /authgw/verify
+	# 	copy_headers Remote-User
+	# }
+	reverse_proxy 127.0.0.1:${UI_PORT} {
+		header_up Host {http.request.host}
+		header_up X-Forwarded-Proto https
+	}
+}

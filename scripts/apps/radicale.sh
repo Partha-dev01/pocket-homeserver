@@ -217,6 +217,9 @@ install_vhost radicale <<EOF
 http://dav.${DOMAIN}:${CADDY_PORT} {
 	bind ${CADDY_BIND}
 
+	# Radicale can trust Remote-User, so nobody outside may send it.
+	request_header -Remote*
+
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options nosniff
