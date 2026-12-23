@@ -209,6 +209,7 @@ _FLAGS = {
     "user-admin": "ENABLE_USER_ADMIN",
     "offsite": "ENABLE_OFFSITE_BACKUP",
     "alerts": "ENABLE_ALERTS",
+    "assistant": "ENABLE_ASSISTANT",
 }
 _SWITCH_RE = re.compile(r"""^\s*(?:export\s+)?(ENABLE_[A-Z0-9_]+|EXOBOT_UI|MCP_TRANSPORT)="""
                         r"""(?:"([^"]*)"|'([^']*)'|([^\s#]*))""")
@@ -300,6 +301,8 @@ SCRIPTS_OK = {
     "restart-metrics-sampler": {"argv": ["ops/restart.sh", "metrics-sampler"], "kind": "restart"},
     "restart-user-filter":  {"argv": ["ops/restart.sh", "user-filter"],  "kind": "restart"},
     "restart-media-filter": {"argv": ["ops/restart.sh", "media-filter"], "kind": "restart"},
+    "restart-assistant":   {"argv": ["ops/restart.sh", "assistant"],    "kind": "restart"},
+    "install-assistant":   {"argv": ["steps/91-install-assistant.sh"],  "kind": "install"},
     # danger-tier (go through the two-page typed confirmation)
     "rotate-reg-token":  {"argv": ["ops/rotate-registration-token.sh"], "kind": "danger"},
     "close-registration": {"argv": ["ops/close-registration.sh"],       "kind": "danger"},
@@ -1284,6 +1287,8 @@ def _build_health_procs():
         # server script — so the child cmdline carries `pocket-mcp.py`. Restart
         # from the shell (ops/restart.sh mcp).
         procs.append({"name": "mcp", "pattern": "pocket-mcp\\.py"})
+    if ENABLE["assistant"]:
+        procs.append({"name": "assistant", "pattern": "pocket-assistant\\.py"})
     return procs
 
 refresh_switches()
@@ -1833,6 +1838,7 @@ _ICONS = {
     "dots": '<path d="M4.5 9h.01M9 9h.01M13.5 9h.01" stroke-width="2.6"/>',
     "chevron": '<path d="M5.2 7.2 9 11l3.8-3.8"/>',
     "restart": '<path d="M14.7 9a5.7 5.7 0 1 1-1.65-4.05M14.7 3.2v3.2h-3.2"/>',
+    "up": '<path d="M9 14.5v-11M4.8 7.7 9 3.5l4.2 4.2"/>',
     "check": '<path d="M4.2 9.5 7.5 12.8 13.8 5.6"/>',
     "cross": '<path d="M5 5l8 8M13 5l-8 8"/>',
     "leave": '<path d="M10.5 3.8H5a1 1 0 0 0-1 1v8.4a1 1 0 0 0 1 1h5.5M8 9h7M12.6 6.6 15 9l-2.4 2.4"/>',
@@ -1900,6 +1906,7 @@ SERVICES = {
     "maddy":            ("Mail server", "mail", "", "job", "Keeps and sends your mail"),
     "mail-drain":       ("Mail pick-up", "mail", "", "job", "Fetches new mail from Cloudflare"),
     "mcp":              ("MCP server", "plug", "", "job", "Lets an AI client operate this server"),
+    "assistant":        ("Assistant", "bot", "", "job", "Answers on its page and runs its jobs"),
 }
 # Switched on, but without a process of their own: the web server answers for them.
 _STATIC_APPS = ("sites", "ittools", "proxy-routes")
@@ -3433,6 +3440,7 @@ _INTRO_JS = ('<script>try{if(!sessionStorage.seen&&!matchMedia("(prefers-reduced
 # address, label, icon, one line for the menu, the switch it needs. The first six are tabs, the others are in "More".
 _PAGES = (
     ("/", "Dashboard", "home", "", None),
+    ("/assistant", "Assistant", "bot", "Ask your server, give it jobs", None),
     ("/catalog", "Apps", "grid", "Install another app", "app-catalog"),
     ("/health", "Health", "pulse", "Every check, one by one", None),
     ("/backups", "Backups", "archive", "Snapshots and copies", None),
@@ -3453,7 +3461,7 @@ _SEEN_BAD = [0, 0.0]          # how many services the last look found broken, an
 
 def _nav_html(cur):
     pages = [p for p in _PAGES if p[4] is None or ENABLE.get(p[4])]
-    first = [p[0] for p in _PAGES[:6]]
+    first = [p[0] for p in _PAGES[:7] if p[0] != "/assistant" or ENABLE.get("assistant")]      # a tab once it is switched on
     tabs, menu = [p for p in pages if p[0] in first], [p for p in pages if p[0] not in first]
     # Loud, and only there while something is broken. No look of its own at the services: the marker files
     # of crashed ones, and what the dashboard saw within the last minute.
@@ -3543,7 +3551,7 @@ def _version_html():
                "What this version needs stands in CHANGELOG.md under Update. If you are not sure, <code>bash scripts/install.sh --force</code> in Termux, in that folder, is always enough, but takes longer.") + "</p>")
 
 
-def render(title, body_html, hide_nav=False):
+def render(title, body_html, hide_nav=False, head=""):
     theme = request.cookies.get("theme", "auto")
     theme_attr = f" data-theme={theme}" if theme in ("dark", "light") else ""
     brand = (f'<a class=brand href="/">{LOGO_MARK_SVG}<span class=word>{e(BRAND)}</span>'
@@ -3577,7 +3585,7 @@ def render(title, body_html, hide_nav=False):
         '<meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover">'
         + pwa_head + _INTRO_JS % (not hide_nav) +
         f"<title>{e(title)}</title>"
-        f'<link rel="stylesheet" href="/admin.css?v={_CSS_VER}"><script defer src="/admin.js?v={_JS_VER}"></script></head>'
+        f'<link rel="stylesheet" href="/admin.css?v={_CSS_VER}"><script defer src="/admin.js?v={_JS_VER}"></script>{head}</head>'
         f"<body>{page}</body></html>"
     )
 
@@ -10050,6 +10058,626 @@ def sse_events():
     r.headers["Cache-Control"] = "no-cache"
     r.headers["X-Accel-Buffering"] = "no"
     r.headers["Connection"] = "keep-alive"
+    return r
+
+
+# ---------- the assistant (optional, ENABLE_ASSISTANT) ----------
+# One page with four parts. The answers come from the service in scripts/assistant, on the loopback only; this is its
+# only client and adds the sign-in, the CSRF check and the password question. No request stays open while the model
+# thinks: the page asks for what is new, because the panel has four threads.
+ASSISTANT_PORT = int(_env("ASSISTANT_PORT", "9140") or "9140")
+ASSISTANT_KEY_FILE = os.path.join(_env("ASSISTANT_HOME") or os.path.join(os.path.expanduser("~"), ".pocket", "assistant"), "panel.key")
+_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+_ASSISTANT_GONE = {"error": "The assistant doesn't answer.", "todo": "Restart it, or read its log."}
+
+
+def _engine(method, path, body=None, timeout=6):
+    """(status, answer). Status 0: the service isn't there. An error always has the keys error and todo."""
+    link = http.client.HTTPConnection("127.0.0.1", ASSISTANT_PORT, timeout=timeout)
+    try:
+        link.request(method, path, None if body is None else json.dumps(body),
+                     {"X-Pocket-Key": read_file(ASSISTANT_KEY_FILE).strip(), "Content-Type": "application/json"})
+        r = link.getresponse()
+        status, got = r.status, json.loads(r.read(4 << 20) or b"{}")
+    except (OSError, ValueError, http.client.HTTPException):
+        return 0, dict(_ASSISTANT_GONE)
+    finally:
+        link.close()
+    if status >= 400 and not (isinstance(got, dict) and got.get("error")):
+        got = {"error": f"The assistant answered with error {status}.", "todo": "Read its log."}
+    return status, got
+
+
+def _assistant_post(method, path, body, action, **note):
+    """For the page's script: pass it on and answer as JSON. The audit log gets who and what, never the text."""
+    status, got = _engine(method, path, body)
+    log_audit(action, ok=0 < status < 400, **note)
+    return json_response(got, status or 502)
+
+
+def _assistant_on():
+    if not ENABLE.get("assistant"):
+        abort(404)
+
+
+def _id_or_404(ident):
+    if not _ID_RE.match(ident or ""):
+        abort(404)
+    return ident
+
+
+_PARTS = (("/assistant", "Chat"), ("/assistant/jobs", "Jobs"), ("/assistant/skills", "Skills"), ("/assistant/connect", "Connect"))
+
+
+def _assistant_page(title, body):
+    here = next((h for h, _ in reversed(_PARTS) if request.path.startswith(h) and (h != "/assistant" or request.path == h)), "")
+    parts = "".join(f'<a class="part{" on" if h == here else ""}" href="{h}"{" aria-current=page" if h == here else ""}>'
+                    f'{"<i class=at></i>" if h == here else ""}{label}</a>' for h, label in _PARTS)
+    return render(f"{title} — {BRAND} admin",
+                  f'<header class=as-head><h1>Assistant</h1><nav class=parts aria-label="Parts of the assistant">{parts}</nav></header>{body}',
+                  head=f'<link rel="stylesheet" href="/assistant.css?v={_ASSISTANT_VER}"><script defer src="/assistant.js?v={_ASSISTANT_VER}"></script>')
+
+
+def _notice(kind, icon, text, more=""):
+    return f'<div class="flash {kind} row" role=status>{_ico(icon)}<span class=grow>{text}</span>{more}</div>'
+
+
+def _assistant_notices(status, st, csrf):
+    """What keeps it from working, the most important first, each with the way out."""
+    if panic_mode() == "hard" or (not status and _stopped_by_panic("assistant")):
+        return _panic_banner() + _notice("warn", "alert", "<strong>The assistant is stopped too.</strong> It comes back when the panic ends.")
+    if not status:
+        if _never_started("assistant"):
+            return _notice("warn", "alert", "<strong>The assistant is still being set up,</strong> or its installer failed.",
+                           '<a href="/logs/adminweb-async">Read the install log</a>')
+        button = _restart_form({"cmd": "restart-assistant", "name": "the assistant"}, csrf, "small")
+        return _notice("err", "alert", "<strong>The assistant isn't running.</strong> Your server works without it.",
+                       f'<a href="/logs/assistant">Log</a><span id=s-assistant>{button}</span>')
+    out = _panic_banner() if st.get("paused") == "panic" else ""
+    if st.get("paused") == "panic":
+        out += _notice("warn", "alert", "<strong>It only looks.</strong> During an emergency stop the assistant changes nothing, and its jobs wait.")
+    mcp, model = st.get("mcp") or {}, st.get("model") or {}
+    if mcp.get("ok") is False:
+        out += _notice("err", "plug", f"<strong>It can't see your server.</strong> {e(mcp.get('error') or 'The MCP server did not start.')}",
+                       '<a href="/assistant/connect">Test it</a>')
+    if model.get("where") and not model.get("reachable"):
+        out += _notice("err", "bot", f"<strong>The model doesn't answer.</strong> {e(model.get('error') or '')}",
+                       '<a href="/assistant/model">Choose a model</a>')
+    return out
+
+
+_WHERE = {"phone": "on this phone", "network": "on another computer at home", "provider": "at a provider, over the internet"}
+
+
+def _model_card(model):
+    where = model.get("where")
+    if not where:
+        return ""
+    sec = model.get("seconds")
+    good = model.get("reachable")
+    words = ("answers" + (f", the last time in {round(sec)} s" if sec else "")) if good else "doesn't answer"
+    leaves = (f'<p class=small>{e(model["leaves"])}</p>' if model.get("leaves") else
+              '<p class=small>Nothing you ask or it reads leaves your home.</p>')
+    return f"""<section class=box><h2><span class=chip>{_ico("bot")}</span>Its model<a class="btn small push" href="/assistant/model">Change</a></h2>
+<p class=mname><b>{e(model.get("name") or "")}</b><small>{_WHERE.get(where, "")}</small></p>
+<p class=st data-s={"up" if good else "down"}><i class=dot></i>{words}</p>{leaves}</section>"""
+
+
+def _may_card(levels):
+    def row(icon, what, how, tools=()):
+        seen = "".join(f"<li>{e(t['title'])}</li>" for t in tools)
+        head = f'<span class=chip>{_ico(icon)}</span><span><b>{what}</b><small>{how}</small></span>'
+        return (f'<li><details><summary>{head}{_ico("chevron", "chev")}</summary><ul>{seen}</ul></details></li>' if seen else f'<li class=no>{head}</li>')
+    return f"""<section class=box><h2><span class=chip>{_ico("shield")}</span>What it may do</h2><ul class=may>
+{row("search", "Look", "by itself", levels.get("look", ()))}
+{row("restart", "Restart, back up", "asks you each time", levels.get("repair", ()))}
+{row("up", "Update an app", "asks you each time", levels.get("update", ()))}
+{row("lock", "Delete, restore, passwords, settings", "never")}</ul></section>"""
+
+
+def _chats_card(chats, cur, csrf):
+    if not chats:
+        return ""
+    items = "".join(
+        f'<li{" class=on" if c["id"] == cur else ""}><a href="/assistant?chat={e(c["id"])}"><b>{e(c["title"])}</b>'
+        f'<small>{"answering now" if c.get("running") else _stamp(c["at"])}</small></a>'
+        f'<form method=post action="/assistant/chat/{e(c["id"])}/delete" class=twice><input type=hidden name=_csrf value="{e(csrf)}">'
+        f'<button class=quiet aria-label="Delete the chat: {e(c["title"])}">{_ico("cross")}<span>Delete</span></button></form></li>'
+        for c in chats[:8] if _ID_RE.match(str(c.get("id"))))
+    return (f'<section class=box><h2><span class=chip>{_ico("clock")}</span>Earlier<a class="btn small push" href="/assistant?new=1">New chat</a></h2>'
+            f'<ul class=chats>{items}</ul></section>')
+
+
+def _stamp(t):
+    """A unix time as <time>; the panel's script turns it into the reader's time."""
+    return time.strftime('<time datetime="%Y-%m-%dT%H:%M:%SZ">%Y-%m-%d, %H:%M UTC</time>', time.gmtime(int(t or 0)))
+
+
+def _newest_backup():
+    """Days since the newest backup file, None without one."""
+    newest = 0
+    for bucket in BACKUP_BUCKETS:
+        for name in _listdir(os.path.join(BACKUP_DIR, bucket)):
+            if _SAFE_BKP_NAME.match(name):
+                try:
+                    newest = max(newest, os.path.getmtime(os.path.join(BACKUP_DIR, bucket, name)))
+                except OSError:
+                    pass
+    return int((time.time() - newest) / 86400) if newest else None
+
+
+def _questions(rows, s):
+    """Questions worth asking now, from what the panel sees: (icon, colour, text)."""
+    out = [(r["icon"], "bad", f'{r["name"]} {"" if r["state"] == "crash" else "is "}{r["words"]}: why?')
+           for r in rows if r["state"] in ("crash", "down")][:2]
+    for d in s.get("storage") or []:
+        if d["pct"] >= 85 and len(out) < 3:
+            out.append(("archive", "warn", f'The storage is {d["pct"]} % full: what takes the space?'))
+            break
+    out.append(("pulse", "", "Is everything all right?"))
+    days = _newest_backup()
+    out.append(("archive", "warn", "There is no backup yet: how do I make one?") if days is None else
+               ("archive", "warn", f"The last backup is {days} days old: is that a problem?") if days > 7 else
+               ("archive", "", "When was the last backup made?"))
+    out.append(("grid", "", "Are there updates for my apps?"))
+    return out[:4]
+
+
+def _password_form(action, do, name, csrf, fields=""):
+    """A button that opens the password field in place, as on the page of the apps."""
+    return f"""<details class=ask name=ask><summary class="btn small" aria-label="{do} {e(name)}"><span class=go>{do}</span>{_ico("cross", "x")}</summary>
+<form method=post action="{action}"><input type=hidden name=_csrf value="{e(csrf)}">{fields}
+<input type=password name=password placeholder="Admin password" aria-label="Admin password, to {do.lower()} {e(name)}" autocomplete=current-password required>
+<button class="small primary" type=submit>{do}</button></form></details>"""
+
+
+def _first_steps(model):
+    """The first visit. `model` is None while the assistant is switched off."""
+    csrf = new_csrf()
+    if model is None and _script_present("install-assistant"):
+        switch = '<div class=end>' + _password_form("/assistant/switch-on", "Switch on", "the assistant", csrf) + "</div>"
+    else:
+        switch = "" if model is not None else ("<p class=small>Set <code>ENABLE_ASSISTANT=true</code> in <code>.env</code> and run "
+                                               "<code>scripts/steps/91-install-assistant.sh</code> in Termux.</p>")
+    now = 1 if model is None else 2
+    steps = ((1, "Switch it on", "It is a small program on this phone. It waits for your questions and runs the jobs you give it.", switch),
+             (2, "Choose its model", "The model does the thinking. It can run on this phone, on another computer at home, or at a provider.",
+              '<div class=end><a class="btn primary" href="/assistant/model">Choose a model</a></div>' if now == 2 else ""),
+             (3, "Ask something", "For example why an app is down. It looks by itself, and asks you before it changes anything.", ""))
+    items = "".join(f'<li class="app glass{" done" if n < now else " next" if n == now else ""}"><div class=hd><span class="chip big">{_ico("check") if n < now else n}</span>'
+                    f'<div><h2>{title}</h2></div></div><p>{text}</p>{end}</li>' for n, title, text, end in steps)
+    return f"""<p class="lede first">An AI that looks after this server with you: it answers questions, finds faults, and does regular jobs while you are away.
+You decide what it may do.</p><ol class="apps steps">{items}</ol>"""
+
+
+@app.route("/assistant/switch-on", methods=["POST"])
+@login_required
+def assistant_switch_on():
+    if not csrf_ok(): abort(403)
+    if not _script_present("install-assistant"):
+        abort(404)
+    pw = request.form.get("password", "")
+    if not pw or not confirm_password(pw):
+        log_audit("assistant-switch-on", ok=False, reason="bad-password")
+        flash_msg("Wrong admin password. The assistant stays off.", "err")
+        return redirect(url_for("assistant_chat"))
+    wrote = env_set("ENABLE_ASSISTANT", True)
+    started = wrote and run_script_detached("install-assistant")[0]
+    log_audit("assistant-switch-on", ok=bool(started), enable_written=wrote)
+    flash_msg("The assistant is being set up. That takes a few minutes; this page tells you when it is ready." if started else
+              "The assistant could not be switched on: " + ("its installer did not start." if wrote else ".env could not be written."), "ok" if started else "err")
+    return redirect(url_for("assistant_chat"))
+
+
+@app.route("/assistant")
+@login_required
+def assistant_chat():
+    if not ENABLE.get("assistant"):
+        return _assistant_page("assistant", _first_steps(None))
+    csrf = new_csrf()
+    status, st = _engine("GET", "/state")
+    notices = _assistant_notices(status, st, csrf)
+    if not status:
+        return _assistant_page("assistant", notices)
+    model = st.get("model") or {}
+    if not model.get("where"):
+        return _assistant_page("assistant", notices + _first_steps(model))
+    cur = request.args.get("chat") or ("" if request.args.get("new") else st.get("busy") or "")
+    log = {"events": [], "next": 0, "running": False}
+    if cur and _ID_RE.match(cur):
+        code, got = _engine("GET", f"/chats/{cur}?after=0")
+        log, cur = (got, cur) if code == 200 else (log, "")
+    code, chats = _engine("GET", "/chats")
+    s = gather_stats_cached()
+    tries = "".join(f'<button type=submit name=text value="{e(t)}"><span class="chip {c}">{_ico(i)}</span>{e(t)}</button>'
+                    for i, c, t in _questions(service_list(s), s))
+    levels = st.get("levels") or {}
+    change = [t["name"] for k in ("repair", "update") for t in levels.get(k, ())]
+    hidden = f'<input type=hidden name=_csrf value="{e(csrf)}">'
+    usual = model.get("seconds") or 0
+    body = f"""{notices}<div class="duo talk">
+<section class="glass chat" id=chat aria-label="Chat" data-chat="{e(cur)}" data-usual="{e(usual)}" data-change="{e(json.dumps(change))}" data-log="{e(json.dumps(log))}">
+<div id=log class=log>
+<form class=hello id=hello method=post action="/assistant/chat"{" hidden" if log["events"] else ""}>{hidden}<span class="chip big">{_ico("bot")}</span>
+<h2>Ask your server something</h2><p>It looks by itself. Before it changes anything, it asks you.</p><div class=tries>{tries}</div></form></div>
+<noscript><p class="flash warn">The chat needs JavaScript. <a href="/assistant/jobs">Jobs</a>, <a href="/assistant/skills">skills</a> and
+<a href="/assistant/connect">connecting your own AI</a> work without it.</p></noscript>
+<form id=say class=say method=post action="/assistant/chat">{hidden}<div class=field>
+<textarea name=text rows=1 maxlength=4000 placeholder="Your question" aria-label="Your question" required></textarea>
+<button class="primary go" type=submit aria-label="Send" title="Send">{_ico("up")}</button>
+<button class=halt type=button aria-label="Stop the answer" title="Stop the answer" hidden><i></i></button></div></form>
+<div class=sr id=said role=status></div></section>
+<div class=side>{_model_card(model)}{_may_card(levels)}{_chats_card(chats if code == 200 else [], cur, csrf)}</div></div>"""
+    return _assistant_page("assistant", body)
+
+
+@app.route("/assistant/chat", methods=["POST"])
+@login_required
+def assistant_ask():
+    _assistant_on()
+    if not csrf_ok(): abort(403)
+    text, chat = (request.form.get("text") or "").strip()[:4000], request.form.get("chat") or None
+    if chat: _id_or_404(chat)
+    if not text:
+        return json_response({"error": "There is no question.", "todo": "Write one first."}, 400)
+    status, got = _engine("POST", "/chat", {"chat": chat, "text": text})
+    log_audit("assistant-chat", chat=got.get("chat") or chat, ok=0 < status < 400)
+    if "application/json" in request.headers.get("Accept", ""):
+        return json_response(got, status or 502)
+    return redirect(url_for("assistant_chat", chat=got.get("chat") or chat))
+
+
+@app.route("/assistant/chat/<ident>")
+@login_required
+def assistant_more(ident):
+    _assistant_on()
+    status, got = _engine("GET", f"/chats/{_id_or_404(ident)}?after={request.args.get('after', 0, int)}")
+    if status == 200 and not got["running"]:        # it may have repaired something
+        _SEEN_BAD[:] = sum(r["state"] in _BAD for r in service_list(gather_stats_cached())), time.time()
+        got["nav"] = _signed(_nav_html("/assistant"))
+    return json_response(got, status or 502)
+
+
+@app.route("/assistant/answer", methods=["POST"])
+@login_required
+def assistant_answer():
+    _assistant_on()
+    if not csrf_ok(): abort(403)
+    chat, ident, allow = _id_or_404(request.form.get("chat")), _id_or_404(request.form.get("id")), request.form.get("allow") == "yes"
+    return _assistant_post("POST", "/chat/answer", {"chat": chat, "id": ident, "allow": allow}, "assistant-answer", chat=chat, question=ident, allow=allow)
+
+
+@app.route("/assistant/stop", methods=["POST"])
+@login_required
+def assistant_stop():
+    _assistant_on()
+    if not csrf_ok(): abort(403)
+    chat = _id_or_404(request.form.get("chat"))
+    return _assistant_post("POST", "/chat/stop", {"chat": chat}, "assistant-stop", chat=chat)
+
+
+@app.route("/assistant/chat/<ident>/delete", methods=["POST"])
+@login_required
+def assistant_chat_delete(ident):
+    _assistant_on()
+    if not csrf_ok(): abort(403)
+    status, got = _engine("DELETE", f"/chats/{_id_or_404(ident)}")
+    log_audit("assistant-chat-delete", chat=ident, ok=0 < status < 400)
+    if not 0 < status < 400:
+        flash_msg(f'{got["error"]} {got.get("todo") or ""}', "err")
+    return redirect(url_for("assistant_chat", new=1))
+
+
+_ASSISTANT_CSS = r"""
+.as-head { display:flex; align-items:center; gap:var(--s-3) var(--s-5); flex-wrap:wrap; margin:0 0 var(--s-4) } .as-head h1 { font-size:var(--fs-lg) }
+.parts { display:flex; gap:2px; margin-left:auto } .part { position:relative; padding:.45em .95em; border-radius:var(--r-md); color:var(--text-dim); font-weight:500; text-align:center; white-space:nowrap }
+.part:hover { color:var(--text); background:var(--surface-2); text-decoration:none } .part.on { color:var(--accent-bright); background:none }
+.part .at { position:absolute; inset:0; z-index:-1; border-radius:var(--r-md); background:color-mix(in srgb,var(--accent) 12%,transparent); border:1px solid color-mix(in srgb,var(--accent) 30%,transparent) }
+.box h2 .push { margin-left:auto } .flash.row a { font-weight:600 }
+
+/* ===== the chat ===== */
+.talk { --card:color-mix(in srgb,var(--surface) 55%,var(--bg)); align-items:stretch }
+.talk>.side { align-self:start }
+.chat { display:flex; flex-direction:column; min-width:0; min-height:calc(100svh - var(--nav-h) - 150px); padding:var(--s-5) var(--s-5) 0 }
+.log { flex:1; display:flex; flex-direction:column; gap:var(--s-5); min-width:0 }
+.hello { display:grid; justify-items:center; gap:var(--s-2); margin:auto; padding:var(--s-5) 0; text-align:center } .hello[hidden] { display:none }
+.hello h2 { margin-top:var(--s-2); font-size:var(--fs-md) } .hello p { margin:0; color:var(--text-dim) }
+.tries { display:grid; gap:var(--s-2); width:min(30rem,100%); margin-top:var(--s-4) }
+.tries button { justify-content:flex-start; gap:var(--s-3); padding:var(--s-2) var(--s-4) var(--s-2) var(--s-2); border-radius:var(--r-lg); font-weight:500; line-height:1.35; text-align:left; white-space:normal }
+.me { align-self:flex-end; max-width:min(80%,36rem); padding:var(--s-2) var(--s-4); border-radius:var(--r-lg) var(--r-lg) var(--r-sm) var(--r-lg); white-space:pre-wrap; overflow-wrap:anywhere;
+  background:color-mix(in srgb,var(--accent) 13%,var(--surface)); border:1px solid color-mix(in srgb,var(--accent) 30%,transparent) }
+.it { display:grid; grid-template-columns:32px minmax(0,1fr); gap:var(--s-3); align-items:start } .it>.body { display:grid; gap:var(--s-3); min-width:0; padding-top:4px }
+.it>.chip { position:relative } .it.busy>.chip::before { content:""; position:absolute; inset:-5px; border-radius:50%; background:conic-gradient(transparent 25%,var(--accent-bright));
+  -webkit-mask:radial-gradient(closest-side,transparent calc(100% - 3px),#000 calc(100% - 2px)); mask:radial-gradient(closest-side,transparent calc(100% - 3px),#000 calc(100% - 2px)); animation:turn .9s linear infinite } .it.busy>.chip { border-radius:50% }
+.words { overflow-wrap:anywhere } .words>* { margin:0 } .words>*+* { margin-top:.7em } .words ul,.words ol { padding-left:1.3em } .words li+li { margin-top:.25em } .words b { font-weight:600 } .words pre { font-size:var(--fs-xs) }
+.mean { margin:0; color:var(--text-muted); font-size:var(--fs-xs); font-variant-numeric:tabular-nums } .aside { margin:0; color:var(--text-muted); font-size:var(--fs-xs) }
+
+/* one line for each look; while it runs a light goes along it, afterwards it can be opened */
+.looks { min-width:0; border:1px solid var(--border); border-radius:var(--r-md); background:color-mix(in srgb,var(--surface) 70%,transparent); overflow:clip }
+.looks summary { position:relative; display:flex; align-items:center; gap:var(--s-3); min-height:40px; padding:var(--s-1) var(--s-3); color:var(--text-dim); font-size:var(--fs-xs); line-height:1.35; cursor:pointer; list-style:none }
+.looks summary::-webkit-details-marker { display:none } .looks summary:hover { color:var(--text); background:color-mix(in srgb,var(--surface-2) 60%,transparent) }
+.looks summary b { flex:1; min-width:0; font-weight:500 } .looks summary .ms { color:var(--text-muted); font-variant-numeric:tabular-nums; white-space:nowrap } .looks summary .chev { width:14px; height:14px; transition:transform var(--dur) var(--ease) } .looks details[open]>summary>.chev,details.looks[open]>summary>.chev { transform:rotate(180deg) }
+.look+.look,.looks>summary~.look { border-top:1px solid color-mix(in srgb,var(--border) 70%,transparent) } .looks[data-live]>summary { display:none } .looks[data-live]>summary+.look { border-top:0 }
+.tick { position:relative; display:grid; place-items:center; flex:none; width:18px; height:18px; color:var(--accent-bright) } .tick .ic { width:16px; height:16px }
+.look[data-s=running] .tick::before { content:""; position:absolute; inset:1px; border-radius:50%; background:conic-gradient(transparent 25%,var(--accent-bright)); -webkit-mask:radial-gradient(closest-side,transparent calc(100% - 3px),#000 calc(100% - 2px)); mask:radial-gradient(closest-side,transparent calc(100% - 3px),#000 calc(100% - 2px)); animation:turn .9s linear infinite }
+.look:not([data-s=done]) .tick .ok-ic,.look:not([data-s=failed]) .tick .no-ic,.look:not([data-s=refused]) .tick .lk-ic { display:none } .look[data-s=running]>summary { color:var(--text); cursor:progress } .look[data-s=running]>summary .chev { visibility:hidden }
+.look[data-s=failed] .tick { color:var(--danger) } .look[data-s=refused] .tick { color:var(--warning) }
+.look.now[data-s=done] .ok-ic path { stroke-dasharray:16; animation:draw .45s var(--ease-in-out) both }
+.look[data-s=running]>summary::after { content:""; position:absolute; left:0; bottom:0; width:38%; height:2px; border-radius:2px; background:linear-gradient(90deg,transparent,var(--accent-bright)); animation:along 1.5s var(--ease-in-out) infinite } @keyframes along { from { transform:translateX(-100%) } to { transform:translateX(265%) } }
+.looks.change { border-color:color-mix(in srgb,var(--accent) 35%,transparent); background:color-mix(in srgb,var(--accent) 8%,var(--surface)) } .looks.change summary { color:var(--text) } .looks.change summary b { font-weight:600 }
+.seen { padding:0 var(--s-3) var(--s-3) 42px } .seen p { margin:0 0 var(--s-2); color:var(--text-muted); font-size:var(--fs-xs) } .seen pre { max-height:16rem; margin:0; padding:var(--s-3); overflow:auto; font-size:.75rem }
+
+/* the question before a change */
+.qu { position:relative; display:grid; gap:var(--s-3); padding:var(--s-4) var(--s-5) var(--s-5); border:1px solid color-mix(in srgb,var(--warning) 60%,transparent); border-radius:var(--r-lg);
+  background:linear-gradient(180deg,color-mix(in srgb,var(--warning) 9%,transparent),transparent 70%),var(--surface); box-shadow:0 10px 34px -12px color-mix(in srgb,var(--warning) 35%,transparent) }
+.qu.now { animation:come .5s var(--ease) } @keyframes come { from { opacity:0; transform:translateY(14px) } }
+.qu .hd { display:flex; align-items:center; gap:var(--s-3) } .qu .hd small { display:block; color:var(--warning); font-size:var(--fs-xs); font-weight:600; line-height:1.4 } .qu h3 { font-size:var(--fs-md); line-height:1.25; overflow-wrap:anywhere }
+.qu dl { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:var(--s-2) var(--s-4); margin:0; line-height:1.5 } .qu dt { color:var(--text-muted) } .qu dd { margin:0; overflow-wrap:anywhere } .qu dd.own { color:var(--text-dim) }
+.qu .does { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2) var(--s-3); margin-top:var(--s-1) } .qu .does button { min-width:8.5em } .qu .fine { margin:0; color:var(--text-muted); font-size:var(--fs-xs) }
+.said { display:flex; align-items:center; gap:var(--s-3); padding:var(--s-2) var(--s-3); border-radius:var(--r-md); border:1px solid var(--border); font-size:var(--fs-xs); color:var(--text-dim); line-height:1.4 } .said b { color:var(--text); font-weight:600 } .said.yes .tick { color:var(--accent-bright) } .said .tick { color:var(--text-muted) }
+
+/* the field stays in sight */
+.say { position:sticky; bottom:0; z-index:5; display:block; max-width:none; margin:var(--s-5) calc(-1*var(--s-5)) 0; padding:var(--s-3) var(--s-5) var(--s-4); border-radius:0 0 var(--r-lg) var(--r-lg); background:linear-gradient(180deg,transparent,var(--card) 14px) }
+.field { display:flex; align-items:flex-end; gap:var(--s-2); padding:6px; border:1px solid var(--border); border-radius:26px; background:var(--bg-elev); transition:border-color var(--dur-fast) var(--ease) } .field:hover { border-color:var(--scroll) } .field:focus-within { border-color:var(--accent-bright) }
+.field textarea { flex:1; height:40px; max-height:11rem; margin:0; padding:9px var(--s-3); border:0; background:none; font-size:1rem; line-height:22px; resize:none } .field textarea:focus-visible { outline:0 }
+.field button { flex:none; width:40px; height:40px; min-height:0; padding:0 } .field button .ic { width:19px; height:19px } .field .halt i { width:12px; height:12px; border-radius:3px; background:currentColor } .field [hidden] { display:none }
+.chat.still .go { opacity:.4; box-shadow:none }
+
+/* beside it */
+.mname { display:grid; margin:0; line-height:1.35 } .mname b { font-family:var(--font-mono); font-weight:600; overflow-wrap:anywhere } .mname small { color:var(--text-muted); font-size:var(--fs-xs) }
+.side .st { display:flex; align-items:center; gap:.7em; margin:var(--s-2) 0; color:var(--text-dim); font-size:var(--fs-xs) }
+/* first visit */
+.first { margin:0 0 var(--s-5) } .steps .chip { font-weight:700 } .steps h2 { font-size:var(--fs-md) } .steps .next { border-color:var(--accent-dim) } .steps li:not(.next):not(.done) { opacity:.75 } .steps .end:has(>.btn) { justify-content:flex-start }
+.may,.chats { margin:0; padding:0; list-style:none } .may>li+li,.chats>li+li { border-top:1px solid color-mix(in srgb,var(--border) 70%,transparent) }
+.may summary,.may .no { display:flex; align-items:center; gap:var(--s-3); padding:var(--s-2) 0; list-style:none } .may summary { cursor:pointer } .may summary::-webkit-details-marker { display:none } .may summary:hover b { color:var(--accent-bright) }
+.may summary>span:nth-child(2) { flex:1 } .may b,.chats b { display:block; font-weight:600; line-height:1.35 } .may small,.chats small { color:var(--text-muted); font-size:var(--fs-xs) } .may .chev { width:14px; height:14px; color:var(--text-muted); transition:transform var(--dur) var(--ease) } .may details[open] .chev { transform:rotate(180deg) }
+.may ul { margin:0 0 var(--s-3) 44px; padding:0 0 0 1em; color:var(--text-dim); font-size:var(--fs-xs) } .may .no .chip { color:var(--text-muted); background:var(--surface-2); border-color:var(--border) }
+.chats>li { display:flex; align-items:center; gap:var(--s-2) } .chats a { flex:1; min-width:0; padding:var(--s-2) 0; color:var(--text) } .chats a:hover { text-decoration:none } .chats a:hover b,.chats .on b { color:var(--accent-bright) } .chats b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:500 }
+.twice button { width:34px; height:34px; min-height:0; padding:0 } .twice button span { display:none } .twice.sure button { width:auto; padding:0 .8em; color:var(--danger) } .twice.sure button .ic { display:none } .twice.sure button span { display:inline }
+@media (prefers-reduced-motion:no-preference) { .parts .at { view-transition-name:part } ::view-transition-group(part) { animation-duration:320ms; animation-timing-function:var(--ease) } }
+@media (max-width:1080px) { .chat { min-height:min(640px,calc(100svh - var(--nav-h) - 150px)) } }
+@media (max-width:720px) {
+  .as-head { margin-bottom:var(--s-3) } .as-head h1 { font-size:var(--fs-md) } .parts { width:100%; margin:0; display:grid; grid-template-columns:repeat(4,1fr) } .part { padding:0 2px; line-height:44px }
+  .chat { min-height:calc(100svh - var(--nav-h) - 196px); padding:var(--s-4) var(--s-3) 0 } .say { bottom:calc(62px + env(safe-area-inset-bottom)); margin-inline:calc(-1*var(--s-3)); padding:var(--s-3) var(--s-3) }
+  .it { grid-template-columns:28px minmax(0,1fr); gap:var(--s-2) } .it>.chip { width:28px; height:28px } .it>.body { padding-top:2px } .me { max-width:88% } .looks summary { min-height:44px; gap:var(--s-2) } .seen { padding-left:var(--s-3) }
+  .qu { margin-left:-36px; padding:var(--s-4) } .qu dl { grid-template-columns:minmax(0,1fr); gap:0 } .qu dd+dt { margin-top:var(--s-2) } .qu .does { display:grid; grid-template-columns:1fr 1fr } .qu .does button { min-width:0; min-height:48px } .qu .fine { grid-column:1/-1 }
+  .field button { width:44px; height:44px } .field textarea { height:44px; padding-block:11px } .tries button { min-height:48px } .twice button { width:44px; height:44px }
+}
+"""
+
+
+# Text of the model and answers of tools only ever go into textContent: no markup, no links, no pictures.
+_ASSISTANT_JS = r"""(function () {
+"use strict";
+var D = document, calm = matchMedia("(prefers-reduced-motion: reduce)");
+function $(s, r) { return (r || D).querySelector(s); }
+function $$(s, r) { return Array.prototype.slice.call((r || D).querySelectorAll(s)); }
+function el(tag, cls, text) { var x = D.createElement(tag); if (cls) x.className = cls; if (text != null) x.textContent = text; return x; }
+function ico(name, cls) { var s = el("span"); s.innerHTML = ICONS[name]; s = s.firstChild; if (cls) s.classList.add(cls); return s; }
+function tick(names) { var t = el("span", "tick"); names.forEach(function (n) { t.appendChild(ico(n[0], n[1])); }); return t; }
+function clock(t) { return new Date(t * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", hourCycle: "h23"}); }
+function took(ms) { return ms == null ? "" : (ms / 1000).toFixed(ms < 9950 ? 1 : 0) + " s"; }
+var csrf = ($("input[name=_csrf]") || {}).value;
+
+/* the panel's own answers; anything else is a page: signed out, or refused */
+function call(path, body) {
+  return fetch(path, {method: body ? "POST" : "GET", body: body && new URLSearchParams(body), headers: {Accept: "application/json"}, credentials: "same-origin"}).then(function (r) {
+    if (r.redirected) { location.href = "/login"; throw 0; }
+    return r.json().catch(function () { throw {error: "The panel refused it (" + r.status + ").", todo: "Load the page again."}; }).then(function (d) { if (!r.ok) throw d; return d; });
+  });
+}
+
+/* ---- a little formatting: paragraphs, lists, bold, code. Built from text nodes, everything else stays as it was written ---- */
+function inline(to, s) {
+  s.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/).forEach(function (x) {
+    if (/^\*\*.+\*\*$/.test(x)) to.appendChild(el("b", "", x.slice(2, -2))); else if (/^`.+`$/.test(x)) to.appendChild(el("code", "", x.slice(1, -1))); else if (x) to.appendChild(D.createTextNode(x));
+  });
+}
+function format(box, src) {
+  var out = D.createDocumentFragment(), list = null, para = null, pre = null;
+  src.split("\n").forEach(function (l) {
+    if (/^\s*```/.test(l)) { if (pre) pre = null; else { pre = el("pre", "", ""); out.appendChild(pre); } list = para = null; return; }
+    if (pre) { pre.textContent += (pre.textContent ? "\n" : "") + l; return; }
+    var item = /^\s*([-*\u2022]|\d+[.)])\s+(.*)$/.exec(l), head = /^#{1,6}\s+(.*)$/.exec(l);
+    if (item) { var tag = /\d/.test(item[1]) ? "ol" : "ul"; if (!list || list.localName !== tag) { list = el(tag); if (tag === "ol") list.start = parseInt(item[1], 10); out.appendChild(list); } inline(list.appendChild(el("li")), item[2]); para = null; return; }
+    if (!l.trim()) { para = null; return; }
+    if (head) { inline(out.appendChild(el("p")).appendChild(el("b")), head[1]); list = para = null; return; }
+    if (para) para.appendChild(D.createElement("br")); else { para = el("p"); out.appendChild(para); }
+    list = null; inline(para, l);
+  });
+  box.textContent = ""; box.appendChild(out);
+}
+$$(".words[data-md]").forEach(function (b) { format(b, b.textContent); });
+
+/* ---- the events of a chat or of a run, drawn one after the other ---- */
+function Talk(log, change, live) {
+  var turn = null, tools = {}, asks = {}, self = {quiet: true, question: null}, typing = null;
+  function now(x) { if (!self.quiet) x.classList.add("now"); return x; }
+  function it() {
+    if (!turn) { turn = {box: el("article", "it"), words: null, looks: null}; turn.box.appendChild(el("span", "chip")).appendChild(ico("bot")); turn.body = turn.box.appendChild(el("div", "body")); log.appendChild(turn.box); }
+    return turn;
+  }
+  function put(x) { var t = it(); if (t.doing) t.body.insertBefore(x, t.doing); else t.body.appendChild(x); return x; }
+  /* words come in lumps; they are laid out at a reader's speed, never slower than they arrive */
+  function flush() { if (typing) { clearInterval(typing.timer); format(typing.box, typing.src); typing = null; } }
+  function write(more) {
+    var t = it();
+    if (!t.words) { flush(); t.words = {box: put(el("div", "words")), src: ""}; }
+    var w = t.words; w.src += more;
+    if (self.quiet || calm.matches || D.hidden) { flush(); format(w.box, w.src); return; }
+    if (typing) return;
+    w.shown = w.shown || 0; typing = w;
+    w.timer = setInterval(function () {
+      var keep = self.atEnd(); w.shown += Math.max(2, Math.ceil((w.src.length - w.shown) / 9));
+      if (w.shown >= w.src.length) { w.shown = w.src.length; clearInterval(w.timer); typing = null; }
+      format(w.box, w.src.slice(0, w.shown)); if (keep) self.follow();
+    }, 40);
+  }
+  /* finished looks fold up into one line */
+  function fold() {
+    var t = turn, g = t && t.looks; if (!g) return; t.looks = null;
+    var n = $$(".look", g).length, h = g.offsetHeight; g.removeAttribute("data-live");
+    if (n < 2) { g.replaceWith(single(g)); return; }
+    var bad = $$(".look[data-s=failed],.look[data-s=refused]", g).length, sum = $("summary", g);
+    $("b", sum).textContent = "Looked at " + n + " things" + (bad ? ", " + bad + " without an answer" : ""); g.open = false;
+    if (!self.quiet && !calm.matches && g.animate) g.animate([{height: h + "px"}, {height: g.offsetHeight + "px"}], {duration: 320, easing: "cubic-bezier(.22,1,.36,1)"});
+  }
+  function single(g) { var d = el("div", "looks"); d.appendChild($(".look", g)); return d; }
+  function tool(e) {
+    var x = tools[e.id];
+    if (!x) {
+      var t = it(), row = now(el("details", "look")), s = row.appendChild(el("summary")), big = change.indexOf(e.name) >= 0; t.words = null; flush();
+      s.appendChild(tick([["check", "ok-ic"], ["cross", "no-ic"], ["lock", "lk-ic"]])); s.appendChild(el("b")); s.appendChild(el("span", "ms")); s.appendChild(ico("chevron", "chev"));
+      s.addEventListener("click", function (c) { if (row.dataset.s === "running") c.preventDefault(); });
+      if (big) { fold(); put(el("div", "looks change")).appendChild(row); }
+      else {
+        if (!t.looks) { t.looks = put(el("details", "looks")); t.looks.open = true; t.looks.dataset.live = 1; var all = t.looks.appendChild(el("summary")); all.appendChild(tick([["search"]])); all.appendChild(el("b")); all.appendChild(ico("chevron", "chev")); }
+        t.looks.appendChild(row);
+      }
+      x = tools[e.id] = row;
+    }
+    x.dataset.s = e.refused ? "refused" : e.state; $("b", x).textContent = e.title; $(".ms", x).textContent = took(e.ms);
+    if (e.state === "running") return;
+    var old = $(".seen", x); if (old) old.remove();
+    var seen = x.appendChild(el("div", "seen")), p = seen.appendChild(el("p", "", "The tool ")), args = Object.keys(e.args || {});
+    p.appendChild(el("code", "", e.name));
+    p.appendChild(D.createTextNode((args.length ? " with " + args.map(function (k) { return k + " = " + (typeof e.args[k] === "object" ? JSON.stringify(e.args[k]) : e.args[k]); }).join(", ") : "") + (e.refused ? " was refused:" : " answered:")));
+    seen.appendChild(el("pre", "", e.result || "(nothing)"));
+    if (e.refused) x.open = true;
+  }
+  function ask(e) {
+    var t = it(), q = now(el("section", "qu")), hd = q.appendChild(el("div", "hd")), who = el("div"), dl = el("dl"), does = el("div", "does"); t.words = null; flush(); fold();
+    q.setAttribute("role", "group"); q.setAttribute("aria-label", "The assistant asks for your permission: " + e.title);
+    hd.appendChild(el("span", "chip warn")).appendChild(ico("alert")); hd.appendChild(who);
+    who.appendChild(el("small", "", "It asks for your permission")); who.appendChild(el("h3", "", e.title));
+    dl.appendChild(el("dt", "", "What happens")); dl.appendChild(el("dd", "", e.what));
+    if (e.why) { dl.appendChild(el("dt", "", "Its reason")); dl.appendChild(el("dd", "own", "\u201c" + e.why + "\u201d")); }
+    q.appendChild(dl); q.appendChild(does);
+    [["Allow once", true, "primary"], ["Don\u2019t", false, ""]].forEach(function (b) {
+      var x = does.appendChild(el("button", b[2], b[0])); x.type = "button"; x.setAttribute("aria-label", b[0] + ": " + e.title);
+      if (!self.quiet) { x.disabled = true; setTimeout(function () { x.disabled = false; }, 700); }        /* it appears where somebody may be about to click */
+      x.addEventListener("click", function () { $$("button", q).forEach(function (y) { y.disabled = true; }); live.answer(e, b[1], q); });
+    });
+    does.appendChild(el("p", "fine", "Nothing happens before you answer." + (e.expires ? " Without an answer by " + clock(e.expires) + " it stays as it is." : "")));
+    put(q); asks[e.id] = {box: q, e: e}; self.question = e; if (!self.quiet) live.say("The assistant asks for your permission: " + e.title + " " + e.what);
+  }
+  function answered(e) {
+    var a = asks[e.id], p = el("div", "said" + (e.allow ? " yes" : "")), s = el("span"); self.question = null; if (!a) return;
+    p.appendChild(tick([[e.allow ? "check" : "cross"]])); p.appendChild(s);
+    s.appendChild(el("b", "", a.e.title)); s.appendChild(D.createTextNode(e.allow ? " You allowed it once, " + clock(e.t) + "." : e.by === "owner" ? " You said no, " + clock(e.t) + ". Nothing was changed." : e.by === "time" ? " You didn\u2019t answer in time. Nothing was changed." : " Stopped. Nothing was changed."));
+    var had = a.box.contains(D.activeElement); a.box.replaceWith(p); if (had) live.focus();
+  }
+  self.add = function (e) {
+    if (e.type === "user") { flush(); fold(); if (turn) { turn.box.classList.remove("busy"); if (turn.doing) turn.doing.remove(); if (!turn.body.firstChild) turn.box.remove(); } turn = null; $$(".me.sent", log).forEach(function (x) { x.remove(); }); log.appendChild(el("div", "me", e.text)); }
+    else if (e.type === "text") { if (!it().words) fold(); write(e.text); }
+    else if (e.type === "tool") tool(e);
+    else if (e.type === "ask") ask(e);
+    else if (e.type === "answered") { answered(e); if (turn) turn.words = null; }
+    else if (e.type === "error") { flush(); fold(); var b = put(el("div", "flash err")); b.appendChild(el("strong", "", e.text)); if (e.todo) b.appendChild(D.createTextNode(" " + e.todo)); if (e.code === "no_model" || e.code === "model_unreachable" || e.code === "no_tools" || e.code === "key_refused") { b.appendChild(D.createTextNode(" ")); var l = b.appendChild(el("a", "", "Choose a model")); l.href = "/assistant/model"; } }
+    else if (e.type === "done") { fold(); if (e.reason === "stopped") put(el("p", "aside", "You stopped it here.")); else if (e.reason === "limit") put(el("p", "aside", "It stopped here: " + (e.text || "the limit for one answer is reached") + ".")); }
+  };
+  self.busy = function (on, words) {
+    if (!on) { if (turn) { turn.box.classList.remove("busy"); if (turn.doing) turn.doing.remove(); turn.doing = null; } return; }
+    var t = it(), wait = !!self.question || !!$(".look[data-s=running]", t.box); t.box.classList.toggle("busy", !self.question);
+    if (!t.doing) t.doing = t.body.appendChild(el("p", "mean"));
+    t.doing.hidden = wait || !words; if (t.doing.textContent !== words) t.doing.textContent = words;
+  };
+  self.words = function () { return turn ? $$(".words", turn.box).map(function (w) { return w.textContent; }).join(" ") : ""; };
+  self.atEnd = self.follow = function () {};
+  return self;
+}
+
+/* a run of a job, to read */
+$$(".log[data-run]").forEach(function (log) {
+  var d = JSON.parse(log.dataset.run), t = Talk(log, JSON.parse(log.dataset.change || "[]"), {});
+  d.events.forEach(t.add); t.quiet = false;
+});
+
+var chat = $("#chat");
+if (chat) (function () {
+  var log = $("#log"), form = $("#say"), field = $("textarea", form), go = $(".go", form), halt = $(".halt", form), said = $("#said"), hello = $("#hello"),
+      id = chat.dataset.chat, next = 0, running = false, doing = "", since = 0, timer = 0, asking = false, fails = 0, beat = 0, usual = +chat.dataset.usual || 0;
+  function say(t) { said.textContent = t; }
+  var talk = Talk(log, JSON.parse(chat.dataset.change), {
+    say: say, focus: function () { field.focus({preventScroll: true}); },
+    answer: function (e, allow, box) {
+      call("/assistant/answer", {_csrf: csrf, chat: id, id: e.id, allow: allow ? "yes" : "no"}).then(poll, function (x) { if (x === 0) return; note(x, box); poll(); });
+    }
+  });
+  /* the end of the talk stays in sight, unless somebody has scrolled up to read */
+  talk.atEnd = function () { return log.getBoundingClientRect().bottom - form.getBoundingClientRect().top < 90; };
+  talk.follow = function () { var d = log.getBoundingClientRect().bottom - form.getBoundingClientRect().top + 8; if (d > 0) scrollBy({top: d, behavior: "instant"}); };
+  function note(x, at) {
+    var b = el("div", "flash err"); b.appendChild(el("strong", "", x.error || "The connection broke.")); b.appendChild(D.createTextNode(" " + (x.todo || "Try it again.")));
+    $$(".flash.err.note", chat).forEach(function (o) { o.remove(); }); b.classList.add("note"); if (at) at.appendChild(b); else form.insertBefore(b, form.firstChild);
+    $$("button", at || el("i")).forEach(function (y) { y.disabled = false; });
+  }
+  function status() {
+    var s = Math.round((Date.now() - since) / 1000), w = doing || "Thinking";
+    if (fails) w = "The connection broke, trying again\u2026"; else if (s >= 3) w += ", " + s + " s" + (s >= 8 && usual > 12 ? " (its last answer took " + Math.round(usual) + " s)" : "");
+    talk.busy(running, w);
+  }
+  function mode(on) {
+    if (on !== running) { running = on; since = Date.now(); }
+    halt.hidden = !on; go.hidden = on; chat.classList.toggle("still", on); status();
+    clearInterval(beat); if (on) beat = setInterval(function () { if (!D.hidden) status(); }, 1000);
+  }
+  function take(d) {
+    var keep = talk.atEnd(), got = 0;
+    d.events.forEach(function (e) { if (e.n > next) { next = e.n; got++; talk.add(e); } });
+    if (got) { since = Date.now(); if (hello) hello.hidden = true; }
+    doing = d.doing || "";
+    if (running && !d.running && !talk.quiet) say(talk.words());
+    mode(d.running); if (keep && got) talk.follow();
+    var nav = $(".nav"); if (d.nav && nav.dataset.sig !== d.nav.sig && !$("details[open]", nav)) { nav.innerHTML = d.nav.html; nav.dataset.sig = d.nav.sig; }     /* the panel's own markup */
+  }
+  function poll() {
+    clearTimeout(timer); if (D.hidden || !id || asking) return;
+    asking = true;
+    call("/assistant/chat/" + encodeURIComponent(id) + "?after=" + next).then(function (d) {
+      asking = false; fails = 0; take(d); if (d.running) timer = setTimeout(poll, talk.question ? 1500 : 450);
+    }, function (x) {
+      asking = false; if (x === 0) return; fails++; if (x && x.code === "not_found") { mode(false); return note(x); }
+      status(); if (fails > 8) { fails = 0; mode(false); return note({error: x.error || "The connection broke.", todo: x.todo || "Load the page again."}); }
+      timer = setTimeout(poll, Math.min(8000, 700 * fails));
+    });
+  }
+  function send(text) {
+    text = text.trim(); if (!text || running) return;
+    $$(".note", chat).forEach(function (o) { o.remove(); }); hello.hidden = true;
+    var me = log.appendChild(el("div", "me sent", text)); field.value = ""; grow(); talk.follow(); go.disabled = true;
+    call("/assistant/chat", {_csrf: csrf, chat: id, text: text}).then(function (d) {
+      go.disabled = false; id = d.chat; if (history.replaceState) history.replaceState(null, "", "/assistant?chat=" + encodeURIComponent(id)); mode(true); poll();
+    }, function (x) { go.disabled = false; if (x === 0) return; me.remove(); hello.hidden = !!$(".me,.it", log); field.value = text; grow(); note(x); });
+  }
+  function grow() { field.style.height = ""; if (field.scrollHeight > field.clientHeight + 2) field.style.height = Math.min(176, field.scrollHeight) + "px"; }
+  form.addEventListener("submit", function (e) { e.preventDefault(); send(field.value); });
+  field.addEventListener("input", grow);
+  field.addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(field.value); } });
+  hello.addEventListener("submit", function (e) { e.preventDefault(); if (e.submitter) send(e.submitter.value); });
+  halt.addEventListener("click", function () { halt.disabled = true; call("/assistant/stop", {_csrf: csrf, chat: id}).then(function () { halt.disabled = false; field.focus(); poll(); }, function (x) { halt.disabled = false; if (x !== 0) note(x); }); });
+  D.addEventListener("visibilitychange", function () { if (!D.hidden && running) poll(); });
+  take(JSON.parse(chat.dataset.log)); talk.quiet = false; if (running) { talk.follow(); poll(); } else if ($(".it", log)) talk.follow();
+  if (matchMedia("(pointer:fine)").matches) field.focus({preventScroll: true});
+})();
+
+/* a second click deletes */
+$$("form.twice").forEach(function (f) {
+  f.addEventListener("submit", function (e) { if (f.classList.contains("sure")) return; e.preventDefault(); f.classList.add("sure"); setTimeout(function () { f.classList.remove("sure"); }, 4000); });
+});
+})();
+"""
+_ASSISTANT_JS = _ASSISTANT_JS.replace("ICONS[name]", "(" + json.dumps({k: _ico(k) for k in ("bot", "check", "cross", "lock", "search", "alert", "chevron")}) + ")[name]")
+_ASSISTANT_VER = hashlib.sha256((_ASSISTANT_CSS + _ASSISTANT_JS).encode("utf-8")).hexdigest()[:12]
+
+
+@app.route("/assistant.<kind>")
+def assistant_file(kind):
+    if kind not in ("css", "js"):
+        abort(404)
+    r = make_response(_ASSISTANT_CSS if kind == "css" else _ASSISTANT_JS)
+    r.headers["Content-Type"] = "text/css; charset=utf-8" if kind == "css" else "text/javascript; charset=utf-8"
+    r.headers["Cache-Control"] = "public,max-age=31536000,immutable"
     return r
 
 
