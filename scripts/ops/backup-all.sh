@@ -7,11 +7,10 @@
 # (often ~1 GB) and slow, so the admin panel launches it DETACHED — watch
 # progress in ${POCKET_LOG_DIR}/backup-all.log or on the panel's /backups page.
 #
-# App *data* (Linkding/Pingvin/etc.) lives on the large volume under ${DATA_DIR},
-# NOT in the rootfs, so it is captured by backing up the volume itself — it is
-# deliberately out of scope here. The homeserver is stopped during the tar for a
-# consistent DB; other apps keep running (their on-rootfs SQLite, e.g. Pingvin's,
-# is captured best-effort — stop those apps too if you need a fully quiescent
+# App data is not in here: most apps keep it in ~/.pocket (scripts/ops/backup-apps.sh),
+# their media on the large volume under ${DATA_DIR}. The homeserver is stopped during the
+# tar for a consistent DB; other apps keep running (their on-rootfs SQLite, e.g.
+# Pingvin's, is captured best-effort — stop those apps too if you need a fully quiescent
 # snapshot). See docs/BACKUPS.md.
 #
 # Output:  ${BACKUP_DIR}/rootfs/rootfs-<UTC>.tar.zst  (+ a .sha256 sidecar).
@@ -35,16 +34,16 @@ ROOTFS="$(debian_rootfs)"
 
 DEST_DIR="${BACKUP_DIR}/rootfs"
 LOCK="${POCKET_STATE_DIR}/.backup.lock"
+REPORT="${POCKET_STATE_DIR}/.backup-all.report"
+TS="$(date -u +%FT%H-%MZ)"
+DEST="${DEST_DIR}/rootfs-${TS}.tar.zst"
 mkdir -p "${DEST_DIR}" "${POCKET_STATE_DIR}"
 
 # ── Single-backup lock (shared with backup-db) ───────────────────────────────
 if ! (set -o noclobber; : > "${LOCK}") 2>/dev/null; then
   die "another backup appears to be in progress (lock: ${LOCK}) — aborting"
 fi
-trap 'release_service matrix; rm -f "${LOCK}"' EXIT
-
-TS="$(date -u +%FT%H-%MZ)"
-DEST="${DEST_DIR}/rootfs-${TS}.tar.zst"
+trap 'release_service matrix; rm -f "${LOCK}" "${REPORT}" "${DEST}.tmp"' EXIT
 
 # ── Stop the homeserver for a consistent DB inside the rootfs ─────────────────
 say "stopping the homeserver for a consistent rootfs snapshot"
@@ -52,26 +51,52 @@ hold_service matrix
 unsupervise matrix || die "the homeserver still runs, so its database can't be copied"
 
 # ── tar + zstd the whole rootfs (from the Termux side) ────────────────────────
+# proot puts an empty file or folder with mode 000 at each of its mount points while a
+# session runs, and a killed session leaves them there. tar can't open those.
+is_mount_point() {
+  local content
+  if [ ! -e "$1" ] && [ ! -L "$1" ]; then return 0; fi      # its session has ended since
+  if [ -L "$1" ] || [ "$(stat -c %a "$1")" != 0 ]; then return 1; fi
+  if [ ! -d "$1" ]; then [ ! -s "$1" ]; return; fi
+  chmod 500 "$1" 2>/dev/null || return 1
+  content="$(ls -A "$1")" || content="unknown"
+  chmod 000 "$1"
+  [ -z "${content}" ]
+}
+
 # Tar from the parent dir so the archive contains a single top-level 'debian/', on
 # both proot-distro layouts (the v5 directory is called 'rootfs'). The transform
 # renames members and hard-link targets but leaves symlink targets alone (flag S).
+# With --ignore-failed-read tar goes on after a file it can't read and reports it as a
+# warning. A list made before the copy would miss sessions that start during it.
 say "archiving the Debian rootfs (${ROOTFS}) — this can take several minutes"
 rootfs_name="$(basename "${ROOTFS}")"
-if tar --zstd --transform "flags=rhS;s,^${rootfs_name},debian," \
-     -cf "${DEST}.tmp" -C "$(dirname "${ROOTFS}")" "${rootfs_name}"; then
-  mv -f "${DEST}.tmp" "${DEST}"
-else
-  rm -f "${DEST}.tmp"
-  # Always try to bring the homeserver back even on failure.
-  release_service matrix
-  bash "${POCKET_ROOT}/scripts/start-stack.sh" --auto >/dev/null 2>&1 || true
-  die "rootfs tar failed"
-fi
+rc=0
+LC_ALL=C tar --zstd --ignore-failed-read --quoting-style=escape --transform "flags=rhS;s,^${rootfs_name},debian," \
+  -cf "${DEST}.tmp" -C "$(dirname "${ROOTFS}")" "${rootfs_name}" 2>"${REPORT}" || rc=$?
+unread=0 mounts=0
+while IFS= read -r line; do
+  if [[ "${line}" = *": Warning: "* ]]; then
+    path="${line#"tar: ${rootfs_name}/"}"; path="${path%": Warning: Cannot open: Permission denied"}"
+    # An escaped character: no mount point has one, and the name is not the real one.
+    if [[ "${path}" != *\\* && "${path}" != *": Warning: "* ]] && is_mount_point "${ROOTFS}/${path}"; then
+      mounts=$((mounts + 1)); continue
+    fi
+    unread=$((unread + 1))
+  fi
+  printf '%s\n' "${line}" >&2
+done < "${REPORT}"
+[ "${mounts}" -eq 0 ] || say "left out ${mounts} empty mount points of proot"
 
-# ── Bring the homeserver back up ──────────────────────────────────────────────
+# ── Bring the homeserver back up, however the copy went ───────────────────────
 say "restarting the homeserver"
 release_service matrix
 bash "${POCKET_ROOT}/scripts/start-stack.sh" --auto >/dev/null 2>&1 || warn "homeserver restart reported a problem — check ${POCKET_LOG_DIR}/matrix.log"
+
+# 1 means that a file changed or went away during the copy: normal, other apps are running.
+[ "${rc}" -le 1 ] || die "rootfs tar failed (exit code ${rc})"
+[ "${unread}" -eq 0 ] || die "${unread} file(s) or folder(s) can't be read (see above), so there is no backup"
+mv -f "${DEST}.tmp" "${DEST}"
 
 # ── Integrity sidecar ─────────────────────────────────────────────────────────
 [ -s "${DEST}" ] || die "rootfs archive was not produced at ${DEST}"
