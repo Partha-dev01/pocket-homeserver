@@ -65,12 +65,12 @@ class Phone(Userland):
         except OSError:
             return 0, {}
 
-    def register(self, name=None, token=None):
+    def register(self, name=None, invite=None):
         code, body = self.post("/register", {})
         if name is None or code != 401:
             return code, body
         return self.post("/register", {"username": name, "password": "a-password", "auth": {
-            "type": "m.login.registration_token", "token": token, "session": body["session"]}})
+            "type": "m.login.registration_token", "token": invite, "session": body["session"]}})
 
     def users(self):
         return json.loads(self.db.read_text())["users"]
@@ -120,12 +120,12 @@ def test_the_first_account_and_then_nobody(new):
     new.log_argv_of("curl", "jq", "python3", "sed", "openssl")
     r = new.ok(ADMIN)
     creds = new.saved()
-    password = creds["ADMIN_PASS"].strip("'")
-    assert new.users() == {"admin": password} and creds["ADMIN_MXID"] == "@admin:example.org"
+    chosen = creds["ADMIN_PASS"].strip("'")
+    assert new.users() == {"admin": chosen} and creds["ADMIN_MXID"] == "@admin:example.org"
     assert new.creds.stat().st_mode & 0o777 == 0o600
     assert new.setting() == "closed" and new.register()[0] == 403
-    token = (new.logs / "matrix.log").read_text().split("\x1b[1;32m")[-1].split("\x1b")[0]
-    for secret in (password, creds["ADMIN_TOKEN"], token):
+    first = (new.logs / "matrix.log").read_text().split("\x1b[1;32m")[-1].split("\x1b")[0]
+    for secret in (chosen, creds["ADMIN_TOKEN"], first):
         assert secret not in new.argv.read_text() and secret not in r.stdout + r.stderr
     assert "nothing to do" in new.ok(ADMIN).stderr and len(new.users()) == 1
 

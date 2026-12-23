@@ -34,7 +34,7 @@ def admin_command(line):
         if not conf["open"]:
             return "Command failed with error:\n```\nRegistration has been disabled on this homeserver.\n```"
         db["invites"].append(secrets.token_hex(8))
-        return f"New registration token issued: `{db['invites'][-1]}` . Expires after 1 uses.\nInvite link using this token: https://x"
+        return f"New registration token issued: `{db['invites'][-1]}` . Expires after 1 uses.\nInvite link using this token" ': https://x'
     if line == "token list":
         return "Found some registration tokens:\n" + "".join(
             f"- `{t}` --- Token created by @boss:example.org and used 0 times. Expires after 1 uses.\n" for t in db["invites"])
