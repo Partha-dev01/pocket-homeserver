@@ -114,7 +114,7 @@ def test_good_backups_are_proven_and_live_data_stays_as_it_is(phone):
     phone.pack("db", "db", ["-C", str(phone.chat().parent), "db"])
     before = everything_in(live)
     out = phone.verify()
-    assert "chat: proven: all 7 data files of the database are complete, 1 uploaded files" in out
+    assert "chat: proven: all 7 data files of the database are complete, 1 uploaded file" in out
     assert "memos: proven: 3 files, 1 database without damage" in out
     assert everything_in(live) == before
     assert phone.items()["memos"]["proven"] and phone.items()["chat"]["proven"]
@@ -191,7 +191,7 @@ def test_a_link_to_live_data_in_the_archive_is_not_followed(phone):
     (fake / "app.db").symlink_to(live / "app.db")
     (fake / "folder").symlink_to(live)
     phone.pack("apps", "memos", ["-C", str(fake), "."])
-    assert "1 files, no SQLite database" in phone.verify("memos")
+    assert "1 file, no SQLite database" in phone.verify("memos")
     assert everything_in(live) == before
 
 
@@ -226,9 +226,58 @@ def test_an_encrypted_backup(phone):
     assert phone.items()["memos"]["result"] == "checksum only" and "proven" not in phone.items()["memos"]
     phone.conf(BACKUP_AGE_RECIPIENT=recipient, BACKUP_AGE_IDENTITY=key)
     assert "memos: proven" in phone.verify("memos")
-    (arc,) = (phone.data / "backups/apps").glob("*.age")
+    (arc,) = (phone.data / "backups/apps").glob("memos-*.age")
     arc.write_bytes(arc.read_bytes() + b"x")
     assert "checksum is wrong" in phone.verify("memos", ok=False)
+
+
+@needs_age
+def test_the_settings_and_keys(phone):
+    """ops/backup-settings.sh writes them only encrypted. Without the private key nobody can look inside."""
+    key = phone.tmp / "age.key"
+    subprocess.run(["age-keygen", "-o", str(key)], check=True, capture_output=True)
+    recipient = subprocess.run(["age-keygen", "-y", str(key)], check=True, capture_output=True, text=True).stdout.strip()
+    phone.app()
+    assert phone.run("backup-apps.sh").returncode == 0
+    assert "settings:" not in phone.verify(ok=False)                            # no key was made: nothing to prove
+    phone.conf(BACKUP_AGE_RECIPIENT=recipient)
+    assert "settings: NOT proven (missing)" in phone.verify(ok=False)
+    for f in (phone.data / "backups/apps").iterdir():
+        f.unlink()
+    (phone.data / "secrets").mkdir()
+    (phone.data / "secrets/bot.env").write_text("TOKEN=in-the-clear")
+    assert phone.run("backup-apps.sh").returncode == 0
+    out = phone.verify("settings")
+    assert "settings: checksum is right, but NOT proven" in out and "key is not on this phone" in out
+    out = phone.verify("settings", f"--key={key}")
+    assert "settings: proven: 2 files" in out and "in-the-clear" not in out + phone.state.read_text()
+    (arc,) = (phone.data / "backups/apps").glob("settings-*.age")
+    arc.write_bytes(arc.read_bytes()[:-9])
+    assert "checksum is wrong" in phone.verify("settings", ok=False)
+
+
+def test_the_messages_from_site_forms(phone):
+    """One SQLite file in the state folder. An archive without it proves nothing."""
+    (phone.tmp / "state").mkdir()
+    db = sqlite3.connect(phone.tmp / "state/sites-forms.db")
+    db.execute("CREATE TABLE message (text TEXT)")
+    db.commit()
+    db.close()
+    assert phone.run("backup-apps.sh").returncode == 0
+    assert "sites-forms: proven: 1 file, 1 database" in phone.verify("sites-forms")
+    (phone.tmp / "other").mkdir()
+    (phone.tmp / "other/readme").write_text("x")
+    for f in (phone.data / "backups/apps").iterdir():
+        f.unlink()
+    phone.pack("apps", "sites-forms", ["-C", str(phone.tmp / "other"), "."])
+    assert "sites-forms.db is missing" in phone.verify("sites-forms", ok=False)
+
+
+def test_the_webmail(phone):
+    (phone.data / "snappymail/_data_").mkdir(parents=True)
+    (phone.data / "snappymail/_data_/book.sqlite").write_text("x")
+    assert phone.run("backup-apps.sh").returncode == 0
+    assert "snappymail: proven: 1 file" in phone.verify("snappymail")
 
 
 def test_what_a_killed_run_left_behind_is_deleted(phone):

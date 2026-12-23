@@ -31,7 +31,8 @@ SEND_SECS = 30
 DAY = 86400
 KINDS = ("power", "battery_low", "battery_hot", "card", "disk", "interrupted", "service", "tunnel", "backup", "restore", "exposed")
 LABELS = {"matrix": "chat (Matrix)", "caddy": "the web server (Caddy)", "adminweb": "the admin panel",
-          "phone": "the internal storage", "card": "the storage for your data", "system": "the whole system"}
+          "phone": "the internal storage", "card": "the storage for your data", "system": "the whole system",
+          "settings": "the settings and keys", "snappymail": "the webmail", "sites-forms": "messages from site forms"}
 
 
 def iso(t):
@@ -486,6 +487,8 @@ def doctor():
         yield "ok", f"backups were read back successfully on {proven[:10]}"
     elif not tests:
         yield "warn", "no backup was ever read back. To prove yours: bash scripts/ops/verify-backup.sh"
+    if not ENV.get("BACKUP_AGE_RECIPIENT"):
+        yield "warn", "your settings and keys are in no backup, because they are only saved encrypted. How: bash scripts/ops/backup-settings.sh"
     for host, item in state.get("exposure", {}).get("addresses", {}).items():
         if item["result"] == "open":
             yield "fail", f"{host} is open to everybody without a sign-in (docs/APP_AUTH.md)"

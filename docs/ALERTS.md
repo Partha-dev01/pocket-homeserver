@@ -36,7 +36,7 @@ for example without internet, it goes out in the next round.
 | `service` | doesn't run, crashes again and again, or (chat and the web server) doesn't answer twice in a row | |
 | `interrupted` | a restore was cut off in the middle, and nothing starts until it has run again | |
 | `tunnel` | not connected to Cloudflare | |
-| `backup` | no new backup of the chat or an app for too long | `ALERT_BACKUP_DAYS` (2, 8 or 32, from your backup schedule) |
+| `backup` | no new backup of the chat, an app or the settings for too long | `ALERT_BACKUP_DAYS` (2, 8 or 32, from your backup schedule) |
 | `restore` | the last test of a backup failed (below) | |
 | `exposed` | an app without a login is open to everybody (below) | |
 
@@ -59,7 +59,7 @@ make a dead phone look alive. It is never written to a log.
 ## Can I get my data back?
 
 ```sh
-bash scripts/ops/verify-backup.sh                # chat, and every app that has data
+bash scripts/ops/verify-backup.sh                # chat, every app that has data, the settings
 bash scripts/ops/verify-backup.sh vaultwarden    # only one
 ```
 
@@ -71,7 +71,8 @@ full size.
 - **proven**: the backup can be read and its databases are without damage. It doesn't start the
   app, so it can't promise that a different version of the app accepts the data.
 - **checksum only**: the backup is encrypted and its key is not on this phone, as it should be.
-  To prove it, unpack one on the computer that has the key.
+  The settings and keys are always encrypted. To prove such a backup, copy your private key file
+  to the phone, add `--key=FILE` to the command, and delete the file again.
 - **no space**: it needs room for one unpacked backup plus 300 MB, and says how much.
 
 The full system backup (`rootfs-…`) is not covered. `alerts.sh status` shows when each backup
@@ -136,7 +137,7 @@ All times are UTC, like `2026-12-23T04:00:00Z`. A field is missing until its che
 | `phone` | `battery` (%), `plugged`, `temperature` (°C), `disks` (`phone` and `card`, each with `used` in % and `free_gb`). `null`: the phone didn't say |
 | `services` | name: `running`, `down`, `crashing`, `silent` (doesn't answer) or `stopped` (on purpose) |
 | `tunnel` | number of connections as text, or `down`, `crashing`, `stopped`, `unknown` |
-| `backups` | name: `file` and `time` of the newest one, or `missing_since`. `chat` is the Matrix server, `system` the full backup |
+| `backups` | name: `file` and `time` of the newest one, or `missing_since`. `chat` is the Matrix server, `settings` your `.env` and keys, `system` the full backup |
 | `restore_test` | `time`, and `items`. Name: `result` (`proven`, `failed`, `missing`, `checksum only`, `not checked`, `no space`), `detail`, `archive`, `checked`, and `proven`, the last time it worked |
 | `exposure` | `time`, and `addresses`. Host: `app`, `detail`, and `result` (`open`, `unsure`, `app`, `login`, `gateway`, `access`, `refused`, `public`, `no answer`) |
 | `message`, `heartbeat` | the last one: `sent`, `error`, and `time` or `last` |

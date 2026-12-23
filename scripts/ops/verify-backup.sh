@@ -2,8 +2,9 @@
 #
 # ops/verify-backup.sh: prove that the newest backups can be read back.
 #
-#   bash scripts/ops/verify-backup.sh                 # chat, and every app that has data
+#   bash scripts/ops/verify-backup.sh                 # chat, every app that has data, the settings
 #   bash scripts/ops/verify-backup.sh vaultwarden     # only the named ones ("chat" is the Matrix server)
+#   bash scripts/ops/verify-backup.sh --key=FILE      # with your private age key, for encrypted backups
 #
 # For each: compare the checksum, decrypt, unpack into a scratch folder on internal
 # storage, check the databases in it, delete it again. The live data is not touched and
@@ -29,9 +30,10 @@ KEEP_FREE_KB=$((300 * 1024))          # what the running server keeps while we u
 names=() all=""
 for arg in "$@"; do
   case "$arg" in
-    -h|--help) sed -n '3,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    chat) names+=(chat) ;;
-    *) is_data_app "$arg" || die "unknown name '$arg'. Known: chat ${POCKET_DATA_APPS[*]}"; names+=("$arg") ;;
+    -h|--help) sed -n '3,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --key=*) BACKUP_AGE_IDENTITY="${arg#--key=}" ;;
+    chat|settings) names+=("$arg") ;;
+    *) is_data_app "$arg" || die "unknown name '$arg'. Known: chat ${POCKET_DATA_APPS[*]} settings"; names+=("$arg") ;;
   esac
 done
 if [ "${#names[@]}" -eq 0 ]; then
@@ -40,6 +42,10 @@ if [ "${#names[@]}" -eq 0 ]; then
     case " ${BACKUP_APPS_SKIP:-} " in *" $app "*) continue ;; esac
     if app_has_data "$app"; then names+=("$app"); fi
   done
+  # The settings and keys are only saved encrypted, so only with a key.
+  if [ -n "${BACKUP_AGE_RECIPIENT:-}" ] && [ -f "${POCKET_ROOT}/scripts/ops/backup-settings.sh" ]; then
+    case " ${BACKUP_APPS_SKIP:-} " in *" settings "*) ;; *) names+=(settings) ;; esac
+  fi
 fi
 
 # Reading everything back is heavy, and nobody waits for it.
@@ -68,6 +74,9 @@ room_for() {
   return 1
 }
 
+# The file without which an archive is worth nothing, where we know it.
+needed_file() { case "$1" in settings) echo env ;; sites-forms) echo sites-forms.db ;; esac; }
+
 # prove NAME ARCHIVE — sets RESULT and DETAIL.
 prove() {
   local name="$1" arc="$2" plain need err kind=app
@@ -81,12 +90,12 @@ prove() {
   plain="$arc"
   if [[ "$arc" = *.age ]]; then
     if [ ! -s "${BACKUP_AGE_IDENTITY:-}" ] || ! command -v age >/dev/null 2>&1; then
-      RESULT="checksum only" DETAIL="it is encrypted and the key is not on this phone, so nobody can look inside here"
+      RESULT="checksum only" DETAIL="it is encrypted and the key is not on this phone, so nobody can look inside here. With the key: --key=FILE"
       [ -f "$arc.sha256" ] || { RESULT="not checked"; DETAIL="$DETAIL; there is no checksum either"; }
       return
     fi
     room_for "$(du -k "$arc" | cut -f1)" || { RESULT="no space"; return; }
-    plain="$(POCKET_STATE_DIR="$SCRATCH"; maybe_decrypt "$arc")" || { DETAIL="can't be decrypted with the key in BACKUP_AGE_IDENTITY"; return; }
+    plain="$(POCKET_STATE_DIR="$SCRATCH"; maybe_decrypt "$arc")" || { DETAIL="can't be decrypted. Is it the right key?"; return; }
   fi
 
   assert_tar_safe "$plain" || { DETAIL="the archive can't be read to its end, or is not one of ours"; return; }
@@ -99,7 +108,7 @@ prove() {
   [ "$plain" = "$arc" ] || rm -f "$plain"
   chmod -R u+rwX "$SCRATCH/files"
   [ "$name" != chat ] || kind=chat
-  if DETAIL="$(python3 "$CHECK" "$kind" "$SCRATCH/files" 2>&1)"; then RESULT=proven; fi
+  if DETAIL="$(python3 "$CHECK" "$kind" "$SCRATCH/files" $(needed_file "$name") 2>&1)"; then RESULT=proven; fi
   DETAIL="$(tail -n 1 <<<"$DETAIL" | tr '\t' ' ')"
   [ -f "$arc.sha256" ] || DETAIL="$DETAIL (there is no checksum file)"
 }

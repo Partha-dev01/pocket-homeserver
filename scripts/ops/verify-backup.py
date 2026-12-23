@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """verify-backup.py: the part of ops/verify-backup.sh that looks into unpacked files.
 
-    app DIR      check every SQLite database below DIR
-    chat DIR     check that the Matrix server's database (RocksDB) is complete
-    json         turn "name TAB result TAB detail TAB archive" lines into the state for alerts.py
+    app DIR [FILE]   check every SQLite database below DIR; FILE has to be there
+    chat DIR         check that the Matrix server's database (RocksDB) is complete
+    json             turn "name TAB result TAB detail TAB archive" lines into the state for alerts.py
 
 app and chat print what they found and exit with 1 if something is damaged or missing.
 DIR must be a copy: opening a database can change it.
@@ -21,6 +21,10 @@ import urllib.parse
 
 class Damaged(Exception):
     pass
+
+
+def count(n, what):
+    return f"{n} {what}{'' if n == 1 else 's'}"
 
 
 def regular_files(root):
@@ -63,8 +67,10 @@ def check_sqlite(path):
         db.close()
 
 
-def check_app(root):
+def check_app(root, needed=None):
     databases, files = 0, list(regular_files(root))
+    if needed and not (os.path.isfile(os.path.join(root, needed)) and os.path.getsize(os.path.join(root, needed))):
+        raise Damaged(f"{needed} is missing in it, or empty")
     for path in files:
         if not os.path.exists(path):                    # a -wal file, gone with its database closed
             continue
@@ -79,8 +85,8 @@ def check_app(root):
     if not files:
         raise Damaged("the archive holds no files")
     if not databases:
-        return f"{len(files)} files, no SQLite database among them"
-    return f"{len(files)} files, {databases} database{'s' if databases > 1 else ''} without damage"
+        return f"{count(len(files), 'file')}, no SQLite database among them"
+    return f"{count(len(files), 'file')}, {count(databases, 'database')} without damage"
 
 
 # ── RocksDB ──────────────────────────────────────────────────────────────────
@@ -199,7 +205,7 @@ def check_chat(root):
         if there != size or end != bytes.fromhex("f7cff485b741e288"):
             raise Damaged(f"{os.path.basename(path)} is not complete")
     media = sum(1 for _ in regular_files(os.path.join(base, "media")))
-    return f"all {len(live)} data files of the database are complete, {media} uploaded files"
+    return f"all {len(live)} data files of the database are complete, {count(media, 'uploaded file')}"
 
 
 def as_json():
@@ -215,10 +221,10 @@ def as_json():
 def main():
     if sys.argv[1:] == ["json"]:
         return as_json()
-    if len(sys.argv) != 3 or sys.argv[1] not in ("app", "chat"):
+    if len(sys.argv) not in (3, 4) or sys.argv[1] not in ("app", "chat"):
         sys.exit(__doc__)
     try:
-        print((check_chat if sys.argv[1] == "chat" else check_app)(sys.argv[2]))
+        print((check_chat if sys.argv[1] == "chat" else check_app)(*sys.argv[2:]))
     except Damaged as e:
         print(e)
         sys.exit(1)

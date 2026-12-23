@@ -98,6 +98,10 @@ backups() {
     case " ${BACKUP_APPS_SKIP:-} " in *" $app "*) continue ;; esac
     if app_has_data "$app"; then fact backup "$app" "$(latest_archive "${BACKUP_DIR}/apps" "$app-")"; fi
   done
+  # The settings and keys are only saved encrypted, so only with a key.
+  if [ -n "${BACKUP_AGE_RECIPIENT:-}" ] && [ -f "${POCKET_ROOT}/scripts/ops/backup-settings.sh" ]; then
+    case " ${BACKUP_APPS_SKIP:-} " in *" settings "*) ;; *) fact backup settings "$(latest_archive "${BACKUP_DIR}/apps" settings-)" ;; esac
+  fi
   if [ "${ENABLE_BACKUP_DAEMON:-false}" = "true" ]; then
     fact backup system "$(latest_archive "${BACKUP_DIR}/rootfs" rootfs-)"
   fi

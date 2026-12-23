@@ -348,6 +348,29 @@ def test_a_backup_that_is_too_old_or_missing(quick):
     assert "There is a new backup again: chat, memos, the whole system." in quick.messages()
 
 
+def test_the_age_of_the_other_backups(quick):
+    """The webmail, the messages from site forms, and the settings, which exist only with a key."""
+    (quick.data / "snappymail").mkdir()
+    (quick.data / "snappymail/x").write_text("x")
+    (quick.state / "sites-forms.db").write_text("x")
+    quick.check()
+    assert set(quick.saved()["backups"]) == {"chat", "snappymail", "sites-forms"}
+    quick.config("BACKUP_AGE_RECIPIENT=age1x")
+    for name in ("snappymail", "sites-forms", "settings"):
+        quick.backup("apps", name, days=9)
+    (settings,) = (quick.data / "backups/apps").glob("settings-*")
+    settings.rename(f"{settings}.age")
+    quick.check()
+    assert "No new backup for too long: messages from site forms, the webmail, the settings and keys." in quick.messages()
+    quick.config("BACKUP_AGE_RECIPIENT=age1x", "BACKUP_APPS_SKIP=settings")
+    quick.check()
+    assert "settings" not in quick.saved()["backups"]
+    quick.config("BACKUP_AGE_RECIPIENT=age1x")
+    (quick.repo / "scripts/ops/backup-settings.sh").unlink()                    # a version that can't save them yet
+    quick.check()
+    assert "settings" not in quick.saved()["backups"]
+
+
 def test_a_message_that_could_not_be_sent_goes_out_later(quick):
     quick.curl(fails=True)
     quick.battery(**{**FINE, "plugged": "UNPLUGGED"})
@@ -505,7 +528,10 @@ def test_the_doctor_tells_about_alerts_and_backups(quick):
         r = quick.run("ops/doctor.sh", FAKE_SERVICE="exit 0")
         return r.stdout[r.stdout.index("== Alerts and backups"):r.stdout.index("== Health")]
     quick.config(on="false")
-    assert "alerts are off" in doctor() and "no backup was ever read back" in doctor()
+    out = doctor()
+    assert "alerts are off" in out and "no backup was ever read back" in out and "settings and keys are in no backup" in out
+    quick.config("BACKUP_AGE_RECIPIENT=age1x", on="false")
+    assert "settings and keys" not in doctor()
     quick.config(cmd="")
     out = doctor()
     assert "nobody gets them" in out and "haven't run for an hour" in out
