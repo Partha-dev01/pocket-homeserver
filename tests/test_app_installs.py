@@ -1,4 +1,4 @@
-"""tests/test_app_installs.py — Forgejo, Kavita, AdGuard, Trilium, Audiobookshelf and IT-Tools install, and run with the config they were given.
+"""tests/test_app_installs.py — Forgejo, Kavita, AdGuard, Trilium, Audiobookshelf, Linkding and IT-Tools install, and run with the config they were given.
 
 The real install scripts run with small stand-ins for the apps. A mount exists only
 during the command that asks for it, as on the phone: a config written without the
@@ -9,6 +9,7 @@ import io
 import shutil
 import socket
 import subprocess
+import sys
 import tarfile
 import time
 import urllib.request
@@ -17,6 +18,7 @@ import zipfile
 import pytest
 
 from fake_userland import Userland
+from test_source_build_updates import upstream
 
 
 def tarball(files, mode="w:gz"):
@@ -148,6 +150,44 @@ def test_an_old_one_is_stopped_first(request, app, process):
         assert old.wait(timeout=5) != 0
     finally:
         old.kill()
+
+
+PYPROJECT = """[project]
+name = "linkding"
+version = "1.45.0"
+dependencies = ["django>=6.0", "uwsgi>=2.0.31"]
+"""
+UV_LOCK = """version = 1
+[[package]]
+name = "django"
+version = "6.0.7"
+source = { registry = "https://pypi.org/simple" }
+[[package]]
+name = "linkding"
+version = "1.45.0"
+source = { virtual = "." }
+"""
+
+
+def test_linkding_installs_the_locked_dependencies_and_not_its_folder(box):
+    """pip refuses upstream's folder: "Multiple top-level packages discovered in a flat-layout"."""
+    box.stub("npm", "#!/bin/sh\nexit 0\n")
+    box.stub("python3", f"""#!/bin/bash
+[ "$1 $2" = "-m venv" ] || exit 0
+mkdir -p "$3/bin"
+printf '#!/bin/bash\\n[ "$*" != - ] || exec {sys.executable} -\\necho key\\n' > "$3/bin/python"
+printf '#!/bin/bash\\necho "$*" >> "$FAKE_ROOT/pip"\\n' > "$3/bin/pip"
+printf '#!/bin/sh\\n' > "$3/bin/gunicorn"
+chmod +x "$3"/bin/*
+""")
+    box.env.update(LINKDING_VERSION="1.45.0", LINKDING_REPO=upstream(
+        box.tmp / "ld.git", {"manage.py": "", "pyproject.toml": PYPROJECT, "uv.lock": UV_LOCK}, ("v1.45.0",)))
+    install(box, "linkding")
+    asked = (box.root / "pip").read_text().splitlines()
+    assert asked[-1] == "install -r .pocket-wanted -c .pocket-locked gunicorn"
+    assert not [a for a in asked if a.endswith("/opt/linkding")]
+    assert (box.root / "opt/linkding/.pocket-wanted").read_text() == "django>=6.0\n"
+    assert (box.root / "opt/linkding/.pocket-locked").read_text() == "django==6.0.7\n"
 
 
 @pytest.mark.skipif(not shutil.which("caddy"), reason="caddy not installed")

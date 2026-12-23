@@ -58,9 +58,8 @@ in_debian() { proot-distro login debian -- bash -lc "$1"; }
 # ── Pinned release ───────────────────────────────────────────────────────────
 # Pin an EXACT upstream git tag (env-overridable) rather than tracking a floating
 # branch, so an upgrade is a deliberate bump (and the new-member / source patches
-# noted in docs/LINKDING-style notes can be re-reviewed). Version copied verbatim
-# from the reference deployment (the upstream clone's version.txt = 1.45.0, git
-# tag v1.45.0). Upstream ships NO release tarball + NO published sha256 for a
+# noted in docs/LINKDING-style notes can be re-reviewed).
+# Upstream ships NO release tarball + NO published sha256 for a
 # source build — it distributes a Docker image — so there is no fetch_verified
 # pin here; integrity is the pinned git tag fetched over HTTPS from the canonical
 # repo. (Do NOT invent a sha256.)
@@ -95,7 +94,7 @@ in_debian 'true' >/dev/null 2>&1 || die "proot-distro debian not reachable — i
 # ── 1. Build/runtime deps inside the userland ────────────────────────────────
 # Linkding ${LINKDING_VERSION} requires Python >= 3.13 and Django 6.0; build it
 # from source into a venv. git fetches the pinned tag, npm builds the frontend
-# bundle, and pip installs the project + its deps. (build-essential/pkg-config/
+# bundle, and pip installs the Python dependencies. (build-essential/pkg-config/
 # libffi/libssl/libicu are needed to compile a few wheels.) UNCERTAINTY: this
 # expects the userland's Debian to provide python3 >= 3.13 — confirm with
 # `proot-distro login debian -- python3 --version`; on older Debian you may need
@@ -113,9 +112,7 @@ in_debian "python3 -c 'import sys; raise SystemExit(0 if sys.version_info[:2] >=
 
 # ── 2. Fetch the pinned source + build the venv + frontend (run inside userland) ─
 # Idempotent: clone-or-fetch to the exact tag, (re)create the venv only if absent,
-# build the JS bundle, then `pip install .` (project + deps from pyproject.toml).
-# gunicorn is installed explicitly because it is NOT a Linkding dependency (the
-# reference deployment serves with gunicorn rather than upstream's uwsgi).
+# build the JS bundle, then install the Python dependencies.
 say "building Linkding ${LINKDING_VERSION} into ${LD_DIR} (git + venv + frontend; first run is slow)"
 in_debian "
   set -e
@@ -133,12 +130,21 @@ in_debian "
     npm run build
     echo '${LINKDING_TAG}' > '${LD_DIR}/.frontend-built'
   fi
-  # Python venv + project install (pip, not uv — more portable). Re-runs are cheap.
+  # Python venv (pip, not uv — more portable). Re-runs are cheap. Upstream's tree is not
+  # an installable package, so install what its pyproject.toml asks for, in the versions
+  # of its uv.lock. Not uwsgi: it would be compiled here, and gunicorn serves the app.
   [ -x '${LD_DIR}/.venv/bin/python' ] || python3 -m venv '${LD_DIR}/.venv'
   '${LD_DIR}/.venv/bin/pip' install --upgrade pip wheel >/dev/null
-  '${LD_DIR}/.venv/bin/pip' install '${LD_DIR}'
+  '${LD_DIR}/.venv/bin/python' - <<'PY'
+import tomllib
+load = lambda name: tomllib.load(open(name, 'rb'))
+wanted = [d for d in load('pyproject.toml')['project']['dependencies'] if not d.startswith('uwsgi')]
+locked = [p['name'] + '==' + p['version'] for p in load('uv.lock')['package'] if 'registry' in p['source']]
+open('.pocket-wanted', 'w').write('\n'.join(wanted) + '\n')
+open('.pocket-locked', 'w').write('\n'.join(locked) + '\n')
+PY
   # gunicorn is the WSGI server we run (not a Linkding dependency); install it too.
-  '${LD_DIR}/.venv/bin/pip' install gunicorn
+  '${LD_DIR}/.venv/bin/pip' install -r .pocket-wanted -c .pocket-locked gunicorn
 " 2>&1 | { grep -v 'proot warning' || true; } || die "Linkding build failed inside the userland (see output above)"
 
 # Fail closed: the build tree + venv binaries must exist.
