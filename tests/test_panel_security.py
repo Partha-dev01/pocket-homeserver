@@ -162,6 +162,22 @@ def test_signing_out_ends_a_copy_of_the_session_too():
     assert other.get("/tokens").status_code == 200
 
 
+def test_one_live_stream_per_session(monkeypatch):
+    """Each takes one of the panel's four threads. The cookie changes with every page, so
+    each tab counted as a session of its own and the fourth one stopped the panel."""
+    monkeypatch.setattr(A, "gather_stats_cached", lambda ttl=0: {"services": []})
+    c, _ = signed_in()
+    streams = []
+    for _ in range(3):
+        time.sleep(1.1)                                     # the cookie's time stamp counts seconds
+        c.get("/tokens")
+        r = c.get("/events", buffered=False)
+        streams.append((r, next(iter(r.response))))
+    assert [b"toomany" in (x if isinstance(x, bytes) else x.encode()) for _, x in streams] == [False, True, True]
+    for r, _ in streams:
+        r.close()
+
+
 # ── danger zone ──────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("key", [k for k in A.DANGER_META if A._script_present(k)])

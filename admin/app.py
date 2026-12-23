@@ -4112,14 +4112,16 @@ def sites_deploy_log(job_id):
         abort(404)
     if not _SITE_JOB_RE.fullmatch(job_id):
         abort(400)
-    sid = request.cookies.get("session", "") or (request.remote_addr or "?")
+    sid = session["csrf"]        # not the cookie: it is written again with each page
 
     def stream():
         with _SITE_SSE_SESSIONS_LOCK:
-            if _SITE_SSE_SESSIONS.get(sid, 0) >= _SITE_SSE_MAX_PER_SESSION:
-                yield "event: toomany\ndata: {}\n\n"
-                return
-            _SITE_SSE_SESSIONS[sid] = _SITE_SSE_SESSIONS.get(sid, 0) + 1
+            full = _SITE_SSE_SESSIONS.get(sid, 0) >= _SITE_SSE_MAX_PER_SESSION
+            if not full:
+                _SITE_SSE_SESSIONS[sid] = _SITE_SSE_SESSIONS.get(sid, 0) + 1
+        if full:
+            yield "event: toomany\ndata: {}\n\n"
+            return
         try:
             log_path = os.path.join(LOGS, f"site-deploy-{job_id}.log")
             state_path = os.path.join(STATE, f"site-job-{job_id}.json")
@@ -6055,14 +6057,16 @@ abuse contact. Nothing is sent automatically.</p>
 def sse_events():
     """Server-sent events for the dashboard — a small JSON payload each second
     with just the bits that change."""
-    sid = request.cookies.get("session", "") or (request.remote_addr or "?")
+    sid = session["csrf"]        # not the cookie: it is written again with each page
 
     def stream():
         with _SSE_SESSIONS_LOCK:
-            if _SSE_SESSIONS.get(sid, 0) >= _SSE_MAX_PER_SESSION:
-                yield "retry: 30000\nevent: toomany\ndata: {}\n\n"
-                return
-            _SSE_SESSIONS[sid] = _SSE_SESSIONS.get(sid, 0) + 1
+            full = _SSE_SESSIONS.get(sid, 0) >= _SSE_MAX_PER_SESSION
+            if not full:
+                _SSE_SESSIONS[sid] = _SSE_SESSIONS.get(sid, 0) + 1
+        if full:                     # not inside the lock: a slow reader would hold it
+            yield "retry: 30000\nevent: toomany\ndata: {}\n\n"
+            return
         try:
             i = 0
             svc_html = ""
