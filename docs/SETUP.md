@@ -1,17 +1,14 @@
 # Setup guide
 
-> **Status: maturing.** The install scripts have landed, so the configuration
-> and bring-up commands below are concrete. A few phone-side preparation steps
-> vary by vendor and are described in general terms.
-
 This guide takes a spare Android phone from nothing to a running Matrix
 homeserver reachable at `https://chat.${DOMAIN}`. It is written for someone who
 has not done this before; every step says *what* you are doing and *why*.
 
 ## Prerequisites
 
-- **A spare Android phone** you can leave plugged in. A mid-range phone with
-  ~3 GB RAM and a roomy SD card is plenty. No root required.
+- **A spare Android phone** you can leave plugged in, with an SD card or enough free
+  internal storage. No root required. How much memory you need depends on the apps you
+  turn on; we have not measured it.
 - **A domain name** whose DNS you can move to Cloudflare.
 - **A free Cloudflare account.**
 - **Basic terminal comfort** (copy/paste commands, edit a text file).
@@ -19,7 +16,7 @@ has not done this before; every step says *what* you are doing and *why*.
 ## Overview
 
 You will: prepare the phone, install a Linux userland on it, create a Cloudflare
-Tunnel, fill in one config file, run the installer, create your admin user, and
+Tunnel, fill in one config file, run the installer, create your chat account, and
 verify. In order:
 
 1. Prepare the phone
@@ -29,7 +26,7 @@ verify. In order:
 5. Prepare storage
 6. Configure `.env`
 7. Install and start the stack
-8. Create your admin user
+8. Create the first chat account
 9. Enable the apps you want
 10. Verify
 
@@ -49,8 +46,9 @@ the power features that would kill it:
 - Grant **storage access** so it can use the SD card.
 - Set a **strong screen lock** and confirm **device encryption** is on.
 
-Keep the phone on a charger. (Vendor skins differ; the goal is simply: never let
-the OS "clean up" the terminal app.)
+Keep the phone on a charger. Menus differ between makers; the goal is that Android never
+stops the terminal app. [ANDROID.md](ANDROID.md) has the details, among them a limit since
+Android 12 that can stop parts of your server.
 
 ## 2. Install Termux + add-ons
 
@@ -63,8 +61,9 @@ Play Store builds, which are outdated and incompatible):
 - **Termux:API** — provides wake-lock and `termux-job-scheduler`, which the
   installer uses for the self-heal watchdog.
 
-Open **Termux:Boot** once after installing it so Android allows it to run at
-boot, and install its package inside Termux later with `pkg install termux-api`.
+Open **Termux:Boot** and **Termux:API** once after installing them, so that Android
+allows them to run. The `termux-api` package inside Termux is something else than the app;
+the installer adds it for you.
 
 Then update packages, install git, and clone this repository — inside Termux:
 
@@ -82,7 +81,8 @@ The server software runs in a Debian userland provided by `proot-distro` (no roo
 needed). You don't run this by hand — the installer's first steps
 ([`scripts/steps/00-prereqs.sh`](../scripts/steps/00-prereqs.sh) and
 [`10-install-userland.sh`](../scripts/steps/10-install-userland.sh)) install
-`proot-distro` and the Debian rootfs at `${ROOTFS_DIR}` for you in step 7.
+`proot-distro` and Debian for you in step 7. `proot-distro` decides where Debian goes;
+`ROOTFS_DIR` in `.env` does not change that.
 
 ## 4. Set up Cloudflare (domain + tunnel)
 
@@ -130,9 +130,13 @@ each hostname you expose, add an Access **application + policy**:
 
 ## 5. Prepare storage
 
-Pick the large volume for bulk data (media, backups, logs). On most phones this
-is the SD card, mounted at something like `/storage/XXXX-XXXX`. Set `DATA_DIR` to
-a folder on it (e.g. `/storage/XXXX-XXXX/pocket-homeserver`).
+Pick a large volume for backups, logs, media libraries and shared files. On most phones
+this is the SD card, at something like `/storage/XXXX-XXXX`. `DATA_DIR` will be a folder on
+it (e.g. `/storage/XXXX-XXXX/pocket-homeserver`).
+
+The phone's **internal storage** needs room too. The Debian system, the databases of all
+apps, and the files people upload in chat are there, not in `DATA_DIR`. See
+[BACKUPS.md](BACKUPS.md#where-your-data-is) for what is where.
 
 ## 6. Configure `.env`
 
@@ -159,7 +163,7 @@ Either way, the values you must set before first start:
 
 | Variable | What to put |
 |---|---|
-| `DOMAIN` | your apex domain (DNS on Cloudflare) |
+| `DOMAIN` | your apex domain (DNS on Cloudflare). Everybody's chat name contains it, and the chat server can't be renamed later |
 | `DATA_DIR` | folder on your large volume / SD card |
 | `CF_TUNNEL_TOKEN` | the tunnel token from step 4 |
 | `ADMIN_USER` / `ADMIN_PASSWORD` | the admin panel login (use a strong password) |
@@ -177,62 +181,76 @@ directly (the wizard in step 6 can also launch it for you):
 ./scripts/install.sh           # run it
 ```
 
-This brings up, in order: the reverse proxy, the tunnel connector, the Matrix
-homeserver, the auth gateway, the admin panel, and any apps you enabled — each
-under a supervisor that restarts it if it dies.
+This installs everything, then starts the chat server, the web server (Caddy), the
+tunnel, the admin panel and the apps you turned on. Each one is restarted if it dies.
+Some apps are built on the phone, which can take 15 to 40 minutes or more
+([APPS.md](APPS.md)).
 
 The installer **remembers what's already done**: each completed step is recorded
 on your data volume and skipped next time, so re-runs are fast and an interrupted
 install resumes where it left off. Run it again any time — it's the same command
 that brings the whole stack back up after a reboot. `./scripts/install.sh
---status` shows what's installed and running; `--force` redoes everything (use it
-after you change `.env`); `--reset` forgets the markers.
+--status` shows what's installed and running; `--force` redoes everything;
+`--reset` forgets the markers.
 
-## 8. Create your admin user
-
-Registration is **closed by default** — the homeserver ships with
-`allow_registration = false`, so signup is off until you explicitly open it. To
-create your first account, mint a fresh registration token and open token-gated
-signup in one step:
+**After you change `.env`:** a plain re-run installs newly enabled *apps*, but skips every
+other step that is done, and running services keep their old settings. To apply any change,
+run these three:
 
 ```bash
-bash scripts/ops/rotate-registration-token.sh
+bash scripts/render-config.sh
+bash scripts/install.sh --force
+bash scripts/start-stack.sh --restart     # everything is unreachable for a moment
 ```
 
-(Same thing from the menu: `./pocket.sh` → **Rotate credentials** → *Matrix
-registration token*; or from the admin panel's danger zone.) The script edits the
-live homeserver config to set `allow_registration = true` with a new token,
-restarts the homeserver, and **prints the working token** (also saved `0600` to
-`${DATA_DIR}/secrets/registration-token.txt`).
+## 8. Create the first chat account
 
-Then open `https://chat.${DOMAIN}`, choose to create an account on your server,
-and supply that token when prompted. **The first account you create becomes the
-server admin.**
+The first chat account is the **administrator** of your chat server. Make it with:
 
-**Close registration again** when the accounts you want exist. Until then, anyone
-who gets hold of the token can create one:
+```bash
+bash scripts/bootstrap/create-admin.sh
+```
+
+(Menu: `./pocket.sh` → **Chat accounts** → *Make the first account*.) It asks for a name
+and a password. If you press Enter instead of typing a password, it makes one and tells you
+where it is saved. Then open `https://chat.${DOMAIN}` and sign in with them.
+
+You can't create this account in the browser: a new server accepts only a one-time code
+from its own log, which the script reads for you.
+
+**Let others in.** Nobody can sign up without an invite from you:
+
+```bash
+bash scripts/ops/user-invite.sh       # one invite; "user-invite.sh 3" makes three
+```
+
+(Menu: **Chat accounts** → *Invite one person*.) Send each person one invite, privately.
+They open `https://chat.${DOMAIN}`, choose **Create an account**, pick a name and a
+password, and enter the invite as the *registration token*. An invite works once. It has no
+end date: it stays valid until it is used or you close registration.
+
+**Take back unused invites:**
 
 ```bash
 bash scripts/ops/close-registration.sh
 ```
 
-(Menu: **Rotate credentials** → *Close Matrix registration*.) It restarts the
-homeserver and checks that new accounts are refused.
+This closes registration and restarts the chat server for a moment. Existing accounts are
+not affected.
 
-> **Heads-up:** re-running `./scripts/install.sh`, with or without `--force`, keeps
-> registration as it is and reminds you while it is open. Up to v1.1.0 this page
-> said a re-run closes it. It did not: if you opened it back then, close it now.
+More about accounts: [USERS.md](USERS.md).
 
-To add accounts later, run `scripts/ops/rotate-registration-token.sh` again. It
-mints a new token and reopens signup. See [ADMIN.md](ADMIN.md) for managing the
-token from the panel.
+> **Coming from v1.1.0 or older?** Run `create-admin.sh` once and sign in with your existing
+> first account. Invites need that. If you ever opened registration, close it now: this page
+> used to say that running the installer again closes it, and it did not.
 
 ## 9. Enable the apps you want
 
 In `.env`, flip the `ENABLE_*` toggles for the apps you want (bookmarks, RSS,
-notes, tasks, file sharing, metasearch, a developer toolbox, status page), then
-re-run the installer. Each enabled app is served on its own subdomain — see
-[APPS.md](APPS.md) for what each one is.
+notes, tasks, file sharing, metasearch, a developer toolbox, status page) to `true`,
+then re-run the installer. If the server was already running, also restart Caddy so that it
+serves the new addresses: `bash scripts/ops/restart.sh caddy`. Each app has its own
+subdomain — see [APPS.md](APPS.md) for what each one is.
 
 For each app you enable, also add its tunnel **public hostname** and a
 **Cloudflare Access** application/policy as described in step 4 — otherwise the app
@@ -275,16 +293,19 @@ once the Termux:API app is installed, run `bash scripts/steps/75-install-boot.sh
 
 > **Android FBE note:** Termux:Boot scripts only run after the *first unlock*
 > following a reboot (file-based encryption). That one unlock is the only manual
-> step; everything else is automatic. Verify with `termux-job-scheduler --pending`
+> step. Verify with `termux-job-scheduler --pending`
 > (the watchdog job) and `tail -f ${POCKET_LOG_DIR}/watchdog.log`.
 
-## Troubleshooting (where to look)
+## Something doesn't work
 
-- **Service down?** Check its log under `${POCKET_LOG_DIR}` and let the supervisor
-  respawn it; re-running `./scripts/install.sh` is always safe.
-- **Site unreachable?** Check the Cloudflare Tunnel connector status first; a
-  down connector means the phone-side tunnel isn't running.
-- **App returns a login loop or 502?** Check the auth gateway and the reverse
-  proxy config for that hostname.
+```bash
+bash scripts/ops/doctor.sh
+```
 
-If something stays down, capture the relevant log lines and open an issue.
+It checks the most common problems, changes nothing and shows no passwords. Then see
+[TROUBLESHOOTING.md](TROUBLESHOOTING.md).
+
+## Next: backups
+
+Nothing is backed up until you say so. Read [BACKUPS.md](BACKUPS.md) before you put
+anything important on the phone.

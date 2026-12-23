@@ -15,28 +15,33 @@ ENABLE_LINKDING=true
 ./scripts/install.sh
 ```
 
-| App | Hostname | What it is | Served as | Persistent data |
+| App | Hostname | What it is | Served as | Your data |
 |---|---|---|---|---|
-| **Linkding** | `links.${DOMAIN}` | bookmarks | Django + gunicorn | `${DATA_DIR}/linkding` |
-| **Pingvin Share** | `share.${DOMAIN}` | file sharing | NestJS API + Next.js UI | `${DATA_DIR}/pingvin` |
-| **FreshRSS** | `rss.${DOMAIN}` | RSS / Atom reader | PHP + php-fpm | `${DATA_DIR}/freshrss` |
-| **Memos** | `notes.${DOMAIN}` | notes / quick capture | single Go binary | `${DATA_DIR}/memos` |
-| **Vikunja** | `tasks.${DOMAIN}` | tasks / kanban / GTD | single Go binary (API+UI) | `${DATA_DIR}/vikunja` |
-| **SearXNG** | `search.${DOMAIN}` | private metasearch | Python (Flask) + uWSGI | none (stateless) |
+| **Linkding** | `links.${DOMAIN}` | bookmarks | Django + gunicorn | `~/.pocket/linkding` |
+| **Pingvin Share** | `share.${DOMAIN}` | file sharing | NestJS API + Next.js UI | database in the Debian system, uploads in `${DATA_DIR}/pingvin/uploads` |
+| **FreshRSS** | `rss.${DOMAIN}` | RSS / Atom reader | PHP + php-fpm | `~/.pocket/freshrss` |
+| **Memos** | `notes.${DOMAIN}` | notes / quick capture | single Go binary | `~/.pocket/memos` |
+| **Vikunja** | `tasks.${DOMAIN}` | tasks / kanban / GTD | single Go binary (API+UI) | `~/.pocket/vikunja` |
+| **SearXNG** | `search.${DOMAIN}` | private metasearch | Python (Flask) + uWSGI | none |
 | **IT-Tools** | `tools.${DOMAIN}` | client-side dev toolbox | static site | none (client-side) |
-| **Pocket Pages** | `<site>.${DOMAIN}` | static-site hosting: atomic deploys + rollback; opt-in git-push-to-deploy, share/widget deploy, forms, analytics ([docs](SITES.md)) | Caddy wildcard vhost (static) | in-userland `/var/www/sites` |
+| **Pocket Pages** | `<site>.${DOMAIN}` | static-site hosting: atomic deploys + rollback; opt-in git-push-to-deploy, share/widget deploy, forms, analytics ([docs](SITES.md)) | Caddy wildcard vhost (static) | `/var/www/sites` in the Debian system |
 | **Gatus** | `status.${DOMAIN}` | uptime / health dashboard | single Go binary | config only |
-| **Wallabag** | `read.${DOMAIN}` | read-later / article saver | PHP + php-fpm | `$HOME/.pocket/wallabag` (ext4) |
-| **Radicale** | `dav.${DOMAIN}` | calendar + contacts (CalDAV/CardDAV) | Python venv | `$HOME/.pocket/radicale` (ext4) |
-| **Trilium** | `wiki.${DOMAIN}` | notes / wiki | bundled Node + better-sqlite3 | `$HOME/.pocket/trilium` (ext4) |
-| **Vaultwarden** | `vault.${DOMAIN}` | password manager (Bitwarden-compat) | Rust binary (image-extracted) | `$HOME/.pocket/vaultwarden` (ext4) |
-| **Navidrome** | `music.${DOMAIN}` | music streaming (Subsonic) | single Go binary | `$HOME/.pocket/navidrome` (ext4) + SD library |
-| **Kavita** | `books.${DOMAIN}` | manga / comics / ebooks | .NET binary (+libicu) | `$HOME/.pocket/kavita` (ext4) + SD library |
-| **Audiobookshelf** | `audiobooks.${DOMAIN}` | audiobooks / podcasts | Node (built from source) | `$HOME/.pocket/audiobookshelf` (ext4) + SD library |
-| **Forgejo** | `git.${DOMAIN}` | git forge (repos / issues / PRs) | single Go binary | `$HOME/.pocket/forgejo` (ext4) |
-| **AdGuard Home** | `dns.${DOMAIN}` | filtering DNS-over-HTTPS resolver | single Go binary | `$HOME/.pocket/adguard` (ext4) |
+| **Wallabag** | `read.${DOMAIN}` | read-later / article saver | PHP + php-fpm | `~/.pocket/wallabag` |
+| **Radicale** | `dav.${DOMAIN}` | calendar + contacts (CalDAV/CardDAV) | Python venv | `~/.pocket/radicale` |
+| **Trilium** | `wiki.${DOMAIN}` | notes / wiki | bundled Node + better-sqlite3 | `~/.pocket/trilium` |
+| **Vaultwarden** | `vault.${DOMAIN}` | password manager (Bitwarden-compat) | Rust binary (image-extracted) | `~/.pocket/vaultwarden` |
+| **Navidrome** | `music.${DOMAIN}` | music streaming (Subsonic) | single Go binary | `~/.pocket/navidrome` + your library folder |
+| **Kavita** | `books.${DOMAIN}` | manga / comics / ebooks | .NET binary (+libicu) | `~/.pocket/kavita` + your library folder |
+| **Audiobookshelf** | `audiobooks.${DOMAIN}` | audiobooks / podcasts | Node (built from source) | `~/.pocket/audiobookshelf` + your library folder |
+| **Forgejo** | `git.${DOMAIN}` | git forge (repos / issues / PRs) | single Go binary | `~/.pocket/forgejo` |
+| **AdGuard Home** | `dns.${DOMAIN}` | filtering DNS-over-HTTPS resolver | single Go binary | `~/.pocket/adguard` |
 
-> The **v0.9 "platform & networking"** modules are documented separately because they
+`~/.pocket` is in your Termux home folder, on the phone's internal storage. It is **not** in
+`${DATA_DIR}`: copying `${DATA_DIR}` does not save your apps. Use
+`bash scripts/ops/backup-apps.sh`; see [BACKUPS.md](BACKUPS.md#where-your-data-is). Dufs,
+FileBrowser and Syncthing are described in [FILES.md](FILES.md).
+
+> The **"platform & networking"** modules are documented separately because they
 > don't all fit the one-app-one-hostname shape: **Forgejo** (git forge —
 > [FORGEJO.md](FORGEJO.md)) and **AdGuard Home** (DoH-over-tunnel resolver —
 > [ADGUARD.md](ADGUARD.md)) are normal hostname'd apps and appear in the table above;
@@ -47,14 +52,13 @@ ENABLE_LINKDING=true
 > trust-boundary note). All are opt-in and off by default; each has a full **Resource &
 > Risk** section in its dedicated doc.
 
-> The **v0.7 "productivity & security"** set (Wallabag/Radicale/Trilium/Vaultwarden)
-> and the **v0.8 "media"** set (Navidrome/Kavita/Audiobookshelf) are heavier
+> The **"productivity & security"** set (Wallabag/Radicale/Trilium/Vaultwarden)
+> and the **"media"** set (Navidrome/Kavita/Audiobookshelf) are heavier
 > and each has a dedicated page with a full **Resource & Risk** section and the auth
 > details: [READLATER.md](READLATER.md), [DAV.md](DAV.md), [NOTES.md](NOTES.md),
 > [VAULT.md](VAULT.md), and [MEDIA.md](MEDIA.md) (the three media apps + a photo-gallery
-> roadmap note + the Jellyfin "why docs-only" note). Unlike the first batch of apps (which bind-mount data from the
-> exFAT SD), these keep their DB/index on **ext4** at `$HOME/.pocket/<app>` and only the
-> bulk media **library** sits on the SD. Several speak **native/token auth** —
+> note + the Jellyfin "why docs-only" note). The media **library** can be on the SD card.
+> Several speak **native/token auth** —
 > **Vaultwarden, Radicale**, and the media apps' **Subsonic / OPDS / mobile** clients —
 > and need a Cloudflare Access **service-token** (or a per-path bypass) rather than the
 > interactive login gate (see [APP_AUTH.md](APP_AUTH.md)).
@@ -69,12 +73,14 @@ Every app follows the same model, so once you understand one you understand all:
 - **Self-contained vhost.** Each installer writes `/etc/caddy/apps/<app>.caddy`
   inside the userland (the core Caddyfile imports `/etc/caddy/apps/*.caddy`) and
   runs `caddy validate` fail-closed, so a bad vhost never takes the edge down.
-- **Data on the large volume.** Anything that must survive a rootfs rebuild
-  (databases, uploads, secrets) lives under `${DATA_DIR}/<app>` and is
-  bind-mounted into the userland — so wiping/reinstalling Debian keeps your data.
-- **Pinned + verified downloads.** Binaries and source tarballs are pinned to an
-  exact version and checked against a `sha256` fail-closed (see
-  [SECURITY.md](SECURITY.md)).
+- **Data outside the Debian system.** Databases are in `~/.pocket/<app>`, so
+  reinstalling Debian keeps them. An SD card can't hold them: its file system has no
+  file locks, and databases break on it. Pingvin is the exception, its database is
+  inside the Debian system.
+- **Checked downloads.** Every version is pinned, and downloaded programs are checked
+  against a `sha256`. Linkding, Pingvin, SearXNG, Gatus and Audiobookshelf are built
+  from source at a pinned version, Radicale comes from PyPI: those have no such
+  checksum (see [SECURITY.md](SECURITY.md)).
 - **Supervised + idempotent.** Each long-running app runs under the same
   supervisor as the core stack (restarted on crash, survives reboot), and every
   installer is safe to re-run.
@@ -97,7 +103,7 @@ Python virtualenv inside the userland and served with gunicorn.
 
 - **Login:** Linkding's own Django login. The installer creates an initial
   superuser from `ADMIN_USER` / `ADMIN_PASSWORD`; public sign-up is off.
-- **Data:** `${DATA_DIR}/linkding` (SQLite DB, the Django `SECRET_KEY`, cached
+- **Data:** `~/.pocket/linkding` (SQLite DB, the Django `SECRET_KEY`, cached
   favicons/previews). The persisted secret key means sessions survive restarts.
 
 ## Pingvin Share — file sharing (`share.${DOMAIN}`)
@@ -108,7 +114,8 @@ backend.
 
 - **Login:** Pingvin's own accounts; self-registration is off and the hostname is
   additionally gated at the edge.
-- **Data:** uploaded files live under `${DATA_DIR}/pingvin/uploads`.
+- **Data:** uploaded files are in `${DATA_DIR}/pingvin/uploads`. The database is inside
+  the Debian system (`/opt/pingvin/data`), so only `ops/backup-all.sh` saves it.
 - ⚠ **First run is very slow** — two `npm install`s plus a Next.js and a Nest
   build on a phone can take 15–40+ minutes. It is the heaviest step in the whole
   stack; the build caps the V8 heap so it can't OOM-kill the live stack. Re-runs
@@ -128,7 +135,7 @@ and every Android app can reach a loopback port. Wallabag and webmail do the sam
   and anonymous access are off. The installer creates an initial admin from
   `ADMIN_USER` / `ADMIN_PASSWORD` (idempotent) — change the password after first
   login.
-- **Data:** `${DATA_DIR}/freshrss` (SQLite DB, config, feed cache). Upgrades keep
+- **Data:** `~/.pocket/freshrss` (SQLite DB, config, feed cache). Upgrades keep
   the existing `data/` dir.
 
 ## Memos — notes / quick capture (`notes.${DOMAIN}`)
@@ -141,7 +148,7 @@ supervised on `127.0.0.1:9110`.
   `ADMIN_USER` / `ADMIN_PASSWORD` and turns sign-up off. On an install that already
   has accounts it changes nothing, but warns while sign-up is open: switch on
   **Disallow user registration** in Memos' settings.
-- **Data:** `${DATA_DIR}/memos` (SQLite DB + uploads); survives a rootfs rebuild.
+- **Data:** `~/.pocket/memos` (SQLite DB + uploads).
 
 ## Vikunja — tasks / kanban / GTD (`tasks.${DOMAIN}`)
 
@@ -151,8 +158,7 @@ frontend in one binary at `/opt/vikunja`.
 - **Login:** Vikunja's native login; registration is off and local login is on,
   so new accounts are created by an admin from inside Vikunja. Service/JWT secrets
   are persisted under `${DATA_DIR}/secrets` so users aren't logged out on restart.
-- **Data:** `${DATA_DIR}/vikunja` (SQLite DB + attachments). **Back this up
-  before upgrading**, then bump the version + sha256 and re-run.
+- **Data:** `~/.pocket/vikunja` (SQLite DB + attachments).
 
 ## SearXNG — private metasearch (`search.${DOMAIN}`)
 
@@ -179,8 +185,8 @@ site** by Caddy — there is no backend.
 
 ## Gatus — uptime / health dashboard (`status.${DOMAIN}`)
 
-A status page that probes your services and shows their health/history. Built
-from source on-device (a pinned Go toolchain compiles the pinned tag), then run in
+A status page. It checks the chat server and itself until you add your own services to
+its config, and forgets its history when it restarts. Built from source on-device (a pinned Go toolchain compiles the pinned tag), then run in
 the userland behind the core Caddy.
 
 - **Login:** the status page has no app-level login by design — decide whether to
@@ -192,8 +198,10 @@ the userland behind the core Caddy.
 
 ## Enabling, disabling, and upgrading
 
-- **Enable:** set `ENABLE_<APP>=true` in `.env`, then `./scripts/install.sh`. The
-  app installs and its vhost is loaded on the next edge (re)start.
+- **Enable:** set `ENABLE_<APP>=true` in `.env`, then `./scripts/install.sh`. If the
+  server was already running, restart Caddy so that it serves the new address:
+  `bash scripts/ops/restart.sh caddy`. Add the public hostname and a Cloudflare Access
+  policy ([SETUP.md](SETUP.md), step 4).
 - **Disable:** set the flag to `false`, then run `scripts/start-stack.sh --restart`
   (everything is unreachable while it runs), or reboot the phone. This works for
   every module with an `ENABLE_` flag, bots and the honeypot included:
