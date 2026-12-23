@@ -17,6 +17,8 @@
 #     class on this stack — see docs/RESILIENCE.md),
 #   - bind-mounts your MUSIC LIBRARY (read-mostly bulk media; the exFAT SD is fine
 #     for this) at /opt/navidrome/music,
+#   - creates the admin from ${ADMIN_USER}/${ADMIN_PASSWORD} over loopback, unless there
+#     is one; without an admin there is no public address,
 #   - writes a self-contained Caddy site block for music.${DOMAIN} to
 #     /etc/caddy/apps/navidrome.caddy (the core Caddyfile imports
 #     /etc/caddy/apps/*.caddy) and validates it fail-closed,
@@ -48,6 +50,7 @@ set -euo pipefail
 load_env
 require_var DOMAIN   "your apex domain (DNS on Cloudflare)"
 require_var DATA_DIR "folder on your large volume / SD card"
+require_var ADMIN_PASSWORD "the initial Navidrome admin password (set in .env)"
 require_cmd proot-distro
 require_cmd curl
 
@@ -107,6 +110,16 @@ mkdir -p "${MUSIC_BACKING}" 2>/dev/null \
 # ── Preflight: the userland must exist ───────────────────────────────────────
 in_debian 'true' >/dev/null 2>&1 || die "proot-distro debian not reachable — install the userland first (run scripts/install.sh)"
 
+# ── Has it an owner already? ─────────────────────────────────────────────────
+# Asked in the database, because the server can be busy for minutes after an update.
+# Empty if there is no administrator yet, or if this can't be read.
+owners="$(python3 - "${DATA_BACKING}/navidrome.db" <<'PY' 2>/dev/null || true
+import pathlib, sqlite3, sys
+db = sqlite3.connect(pathlib.Path(sys.argv[1]).as_uri() + "?mode=ro", uri=True)
+print(", ".join(ascii(name) for name, in db.execute("SELECT user_name FROM user WHERE is_admin")))
+PY
+)"
+
 # ── 1. Download the release tarball, sha256-verified fail-closed ─────────────
 # fetch_verified (from common.sh) reuses a cached copy that already matches the
 # pin, and deletes + aborts on any mismatch.
@@ -130,7 +143,128 @@ in_debian "mkdir -p ${DATA_MOUNT} ${MUSIC_MOUNT}" \
   || die "failed to create the ${DATA_MOUNT}/${MUSIC_MOUNT} mountpoints in the userland"
 ok "data backing ${DATA_BACKING} (ext4) → ${DATA_MOUNT}; music ${MUSIC_BACKING} → ${MUSIC_MOUNT} (bound at start time)"
 
-# ── 4. Caddy vhost → /etc/caddy/apps/navidrome.caddy (validate fail-closed) ──
+# ── 4. FAIL-CLOSED loopback guard ────────────────────────────────────────────
+# ┌── SECURITY-LOAD-BEARING ───────────────────────────────────────────────────
+# │ Navidrome's Address option DEFAULTS to 0.0.0.0 (verified in upstream
+# │ conf/configuration.go: viper.SetDefault("address", "0.0.0.0")). proot shares
+# │ the host network namespace, so 0.0.0.0 would expose the music server on the
+# │ phone's REAL Wi-Fi/cell interfaces — a verified past-outage class. We force
+# │ loopback via ND_ADDRESS=127.0.0.1 on the launch env (step 5) and additionally
+# │ refuse to start unless the env we are about to pass is exactly 127.0.0.1. We
+# │ pass config via ND_* ENV (not a config file), so the guard checks the value we
+# │ are about to launch with rather than grepping a file.
+# └────────────────────────────────────────────────────────────────────────────
+ND_ADDRESS_VALUE="127.0.0.1"
+case "${ND_ADDRESS_VALUE}" in
+  127.0.0.1) : ;;
+  *) die "ND_ADDRESS is '${ND_ADDRESS_VALUE}', not 127.0.0.1 — refusing to start a LAN-exposed music server (Navidrome defaults to 0.0.0.0)" ;;
+esac
+ok "Navidrome bind confirmed loopback (ND_ADDRESS=${ND_ADDRESS_VALUE})"
+
+# ── 5. Supervise Navidrome on loopback ───────────────────────────────────────
+# Navidrome reads ND_* env (prefix ND, '.'→'_' replacer — confirmed upstream).
+#   ND_ADDRESS=127.0.0.1   → loopback only (overrides the 0.0.0.0 default).
+#   ND_PORT=${ND_PORT}     → loopback port Caddy reverse_proxies to.
+#   ND_DATAFOLDER          → db + cache on the ext4 bind (NEVER exFAT).
+#   ND_MUSICFOLDER         → the bulk library bind (exFAT SD ok; read-mostly).
+#   ND_SCANNER_SCHEDULE    → conservative @every 24h (Scanner.Schedule). The FIRST
+#                            scan of a large library is heavy; "0" disables it.
+# Two bind-mounts at launch: ext4 data → ${DATA_MOUNT}, library → ${MUSIC_MOUNT}.
+# The shared supervisor respawns it on crash with an identity-checked pidfile and
+# records the exact argv (incl. both binds) to ${name}.cmd for drift-free restart.
+say "supervising Navidrome (Go binary in the userland, bind 127.0.0.1:${ND_PORT})"
+supervise navidrome -- \
+  proot-distro login debian \
+  --bind "${DATA_BACKING}:${DATA_MOUNT}" \
+  --bind "${MUSIC_BACKING}:${MUSIC_MOUNT}" \
+  -- env ND_ADDRESS="${ND_ADDRESS_VALUE}" ND_PORT="${ND_PORT}" \
+         ND_DATAFOLDER="${DATA_MOUNT}" ND_MUSICFOLDER="${MUSIC_MOUNT}" \
+         ND_SCANNER_SCHEDULE='@every 24h' \
+         "${BIN}"
+
+# ── 5b. FAIL-CLOSED post-start loopback backstop (ss wildcard check) ─────────
+# Navidrome is a Go binary; its Address option defaults to 0.0.0.0 and Go issues
+# raw SYS_BIND syscalls, so the env assert above is backed by an empirical socket
+# audit: refuse to leave a wildcard listener for :${ND_PORT} running. See
+# assert_loopback_listener in lib/common.sh (the Photoview lesson).
+assert_loopback_listener navidrome "${ND_PORT}"
+
+# ── 6. Best-effort health check ──────────────────────────────────────────────
+# Navidrome serves GET /ping → 200 (chi middleware.Heartbeat("/ping"), confirmed
+# upstream). The Go binary + proot cold start can take a few seconds; poll the
+# loopback port. A non-200 here is a WARNING (the supervisor keeps retrying), not
+# fatal, unless the owner's account is still to be made.
+say "waiting for Navidrome to answer on 127.0.0.1:${ND_PORT}"
+healthy=0 tries=40
+[ -n "${owners}" ] || tries=300
+for _ in $(seq 1 "${tries}"); do
+  if curl -fsS -m 3 -o /dev/null "http://127.0.0.1:${ND_PORT}/ping" 2>/dev/null; then
+    healthy=1; break
+  fi
+  sleep 1
+done
+if [ "${healthy}" -eq 1 ]; then
+  ok "Navidrome healthy on 127.0.0.1:${ND_PORT} (/ping)"
+else
+  warn "Navidrome not yet answering on :${ND_PORT}/ping — check ${POCKET_LOG_DIR}/navidrome.log (the supervisor keeps retrying; a big first scan can delay readiness)"
+fi
+
+# ── 7. The owner's account, before there is an address ───────────────────────
+# Navidrome makes whoever opens it first the administrator. So the account is made here,
+# over loopback, with the request that its first page sends. (ND_DEVAUTOCREATEADMINPASSWORD
+# is no choice: always the name "admin", and Navidrome logs the password.) The password
+# reaches python through the environment, which load_env has filled.
+no_address() {
+  # An older install may have an address already, and the running Caddy still serves it.
+  if in_debian "[ -e /etc/caddy/apps/navidrome.caddy ]"; then
+    in_debian "rm -f /etc/caddy/apps/navidrome.caddy"
+    if _supervisor_alive "${POCKET_STATE_DIR}/caddy.pid" caddy; then
+      bash "${POCKET_ROOT}/scripts/ops/restart.sh" caddy || warn "Caddy still serves ${ND_HOST} — restart it: bash ${POCKET_ROOT}/scripts/ops/restart.sh caddy"
+    fi
+  fi
+  die "Navidrome has no owner yet, so ${ND_HOST} gets no address: the first visitor would become its administrator. $1 Then run this again: bash ${POCKET_ROOT}/scripts/apps/navidrome.sh"
+}
+made=kept
+if [ -z "${owners}" ]; then
+  [ "${healthy}" -eq 1 ] || no_address "It does not answer; see ${POCKET_LOG_DIR}/navidrome.log."
+  made="$(python3 - "${ND_PORT}" <<'PY'
+import http.client, json, os, sys
+
+
+def post(path, **body):
+    c = http.client.HTTPConnection("127.0.0.1", int(sys.argv[1]), timeout=60)
+    c.request("POST", path, json.dumps(body), {"Content-Type": "application/json"})
+    r = c.getresponse()
+    return r.status, r.read()
+
+
+me = {"username": os.environ.get("ADMIN_USER") or "admin", "password": os.environ["ADMIN_PASSWORD"]}
+try:
+    status, _ = post("/auth/createAdmin", **me)
+    if status == 403:
+        sys.exit(print("kept"))                 # it has accounts
+    if status != 200:
+        sys.exit("Navidrome refused the first account (HTTP %d)" % status)
+    status, body = post("/auth/login", **me)
+    if status != 200 or not json.loads(body).get("isAdmin"):
+        sys.exit("Navidrome accepted the first account, but signing in with it fails (HTTP %d)" % status)
+    print("created")
+except (OSError, http.client.HTTPException, ValueError) as e:
+    sys.exit("Navidrome: %s" % type(e).__name__)
+PY
+)" || no_address "See the line above and ${POCKET_LOG_DIR}/navidrome.log."
+fi
+if [ "${made}" = created ]; then
+  ok "Navidrome admin '${ADMIN_USER:-admin}' created"
+  owner_note="SIGN IN as '${ADMIN_USER:-admin}' with ADMIN_PASSWORD from .env, and change the password there."
+else
+  ok "Navidrome has an administrator already — no account was changed"
+  owner_note="ADMINISTRATORS: ${owners:-see Settings > Users}. Their passwords were not changed.
+  Up to v1.1.0 the first visitor became the administrator. If you don't know one of
+  them, or can't sign in, somebody else may have been first."
+fi
+
+# ── 8. Caddy vhost → /etc/caddy/apps/navidrome.caddy (validate fail-closed) ──
 # A self-contained site block so enabling Navidrome never requires hand-editing the
 # core Caddyfile (it imports /etc/caddy/apps/*.caddy). The listener style MUST
 # match the other vhosts: explicit `http://<host>:${CADDY_PORT}` + `bind
@@ -224,78 +358,13 @@ ok "Navidrome vhost written + Caddyfile validates"
 # afterward (scripts/start-stack.sh). If the stack is ALREADY running, the new
 # vhost is not live until Caddy reloads — see the closing notes.
 
-# ── 5. FAIL-CLOSED loopback guard ────────────────────────────────────────────
-# ┌── SECURITY-LOAD-BEARING ───────────────────────────────────────────────────
-# │ Navidrome's Address option DEFAULTS to 0.0.0.0 (verified in upstream
-# │ conf/configuration.go: viper.SetDefault("address", "0.0.0.0")). proot shares
-# │ the host network namespace, so 0.0.0.0 would expose the music server on the
-# │ phone's REAL Wi-Fi/cell interfaces — a verified past-outage class. We force
-# │ loopback via ND_ADDRESS=127.0.0.1 on the launch env (step 6) and additionally
-# │ refuse to start unless the env we are about to pass is exactly 127.0.0.1. We
-# │ pass config via ND_* ENV (not a config file), so the guard checks the value we
-# │ are about to launch with rather than grepping a file.
-# └────────────────────────────────────────────────────────────────────────────
-ND_ADDRESS_VALUE="127.0.0.1"
-case "${ND_ADDRESS_VALUE}" in
-  127.0.0.1) : ;;
-  *) die "ND_ADDRESS is '${ND_ADDRESS_VALUE}', not 127.0.0.1 — refusing to start a LAN-exposed music server (Navidrome defaults to 0.0.0.0)" ;;
-esac
-ok "Navidrome bind confirmed loopback (ND_ADDRESS=${ND_ADDRESS_VALUE})"
-
-# ── 6. Supervise Navidrome on loopback ───────────────────────────────────────
-# Navidrome reads ND_* env (prefix ND, '.'→'_' replacer — confirmed upstream).
-#   ND_ADDRESS=127.0.0.1   → loopback only (overrides the 0.0.0.0 default).
-#   ND_PORT=${ND_PORT}     → loopback port Caddy reverse_proxies to.
-#   ND_DATAFOLDER          → db + cache on the ext4 bind (NEVER exFAT).
-#   ND_MUSICFOLDER         → the bulk library bind (exFAT SD ok; read-mostly).
-#   ND_SCANNER_SCHEDULE    → conservative @every 24h (Scanner.Schedule). The FIRST
-#                            scan of a large library is heavy; "0" disables it.
-# Two bind-mounts at launch: ext4 data → ${DATA_MOUNT}, library → ${MUSIC_MOUNT}.
-# The shared supervisor respawns it on crash with an identity-checked pidfile and
-# records the exact argv (incl. both binds) to ${name}.cmd for drift-free restart.
-say "supervising Navidrome (Go binary in the userland, bind 127.0.0.1:${ND_PORT})"
-supervise navidrome -- \
-  proot-distro login debian \
-  --bind "${DATA_BACKING}:${DATA_MOUNT}" \
-  --bind "${MUSIC_BACKING}:${MUSIC_MOUNT}" \
-  -- env ND_ADDRESS="${ND_ADDRESS_VALUE}" ND_PORT="${ND_PORT}" \
-         ND_DATAFOLDER="${DATA_MOUNT}" ND_MUSICFOLDER="${MUSIC_MOUNT}" \
-         ND_SCANNER_SCHEDULE='@every 24h' \
-         "${BIN}"
-
-# ── 6b. FAIL-CLOSED post-start loopback backstop (ss wildcard check) ─────────
-# Navidrome is a Go binary; its Address option defaults to 0.0.0.0 and Go issues
-# raw SYS_BIND syscalls, so the env assert above is backed by an empirical socket
-# audit: refuse to leave a wildcard listener for :${ND_PORT} running. See
-# assert_loopback_listener in lib/common.sh (the Photoview lesson).
-assert_loopback_listener navidrome "${ND_PORT}"
-
-# ── 7. Best-effort health check ──────────────────────────────────────────────
-# Navidrome serves GET /ping → 200 (chi middleware.Heartbeat("/ping"), confirmed
-# upstream). The Go binary + proot cold start can take a few seconds; poll the
-# loopback port. A non-200 here is a WARNING (the supervisor keeps retrying), not
-# fatal.
-say "waiting for Navidrome to answer on 127.0.0.1:${ND_PORT}"
-healthy=0
-for _ in $(seq 1 40); do
-  if curl -fsS -m 3 -o /dev/null "http://127.0.0.1:${ND_PORT}/ping" 2>/dev/null; then
-    healthy=1; break
-  fi
-  sleep 1
-done
-if [ "${healthy}" -eq 1 ]; then
-  ok "Navidrome healthy on 127.0.0.1:${ND_PORT} (/ping)"
-else
-  warn "Navidrome not yet answering on :${ND_PORT}/ping — check ${POCKET_LOG_DIR}/navidrome.log (the supervisor keeps retrying; a big first scan can delay readiness)"
-fi
-
-# ── 8. Closing notes (manual Cloudflare + scope) ─────────────────────────────
+# ── 9. Closing notes (manual Cloudflare + scope) ─────────────────────────────
 cat >&2 <<EOF
 
 $(ok "Navidrome installed + supervised on 127.0.0.1:${ND_PORT} (data on ${DATA_BACKING}, music ${MUSIC_BACKING})" 2>&1)
 
-  FIRST RUN: open music.${DOMAIN} and create the first admin account immediately
-  (the FIRST visitor becomes the admin — do this before exposing it publicly).
+  ${owner_note}
+
   The first library scan of ${MUSIC_BACKING} runs in the background and can be
   heavy (CPU + I/O) on a phone; the schedule afterward is conservative (@every 24h).
 
