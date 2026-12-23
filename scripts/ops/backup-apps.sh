@@ -56,22 +56,20 @@ else
 fi
 
 DEST_DIR="${BACKUP_DIR}/apps"
-LOCK="${POCKET_STATE_DIR}/.backup.lock"
 TMP=""
 mkdir -p "${DEST_DIR}" "${POCKET_STATE_DIR}"
 
 # ── One backup at a time (lock shared with backup-db / backup-all) ───────────
-if ! (set -o noclobber; : > "${LOCK}") 2>/dev/null; then
-  die "another backup appears to be in progress (lock: ${LOCK}) — aborting"
-fi
+lock_backups
 # However this ends, start what we stopped and leave no partial archive behind.
 cleanup() {
   start_stopped_apps || true
   [ -z "${TMP}" ] || rm -f "${TMP}"
-  rm -f "${LOCK}"
+  drop_lock .backup
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
+rm -f "${DEST_DIR}"/*.tar.zst.tmp      # from a backup that Android killed
 
 TS="$(date -u +%FT%H-%MZ)"
 failed=()

@@ -234,9 +234,9 @@ def test_an_app_that_never_ran_was_not_stopped_by_the_panic(panic, env):
 
 
 def test_the_panel_and_the_launcher_agree_on_what_a_panic_stops():
-    """start-stack.sh decides; the panel only repeats its rule."""
-    text = (REPO_ROOT / "scripts/start-stack.sh").read_text(encoding="utf-8")
-    assert 'soft) [ "$1" != "cloudflared" ]' in text and 'hard) [ "$1" = "adminweb" ]' in text
+    """panic_stops in common.sh decides; the panel only repeats its rule."""
+    text = (REPO_ROOT / "scripts/lib/common.sh").read_text(encoding="utf-8")
+    assert 'soft) [ "$1" = "cloudflared" ]' in text and 'hard) [ "$1" != "adminweb" ]' in text
     for mode, stopped in (("soft", {"cloudflared"}), ("hard", {"cloudflared", "matrix", "memos"})):
         assert {n for n in ("cloudflared", "matrix", "memos", "adminweb") if A._stopped_by_panic(n, mode)} == stopped
 

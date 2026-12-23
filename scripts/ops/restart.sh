@@ -30,11 +30,7 @@ if is_held "$svc" || is_held _everything; then
   die "'$svc' is stopped while a backup or restore uses its files — it starts again when that finishes"
 fi
 # A restart must not bring back what a panic stopped.
-case "$(panic_mode):$svc" in
-  soft:cloudflared) refuse_during_panic ;;
-  hard:adminweb)    ;;
-  hard:*)           refuse_during_panic ;;
-esac
+if panic_stops "$svc"; then refuse_during_panic; fi
 
 # Started by the very service it restarts (the MCP server can do that), this script would
 # end with it. Go on in a session of its own; nobody reads the output any more.
@@ -47,9 +43,13 @@ cmdfile="${POCKET_STATE_DIR}/${svc}.cmd"
 if [ -f "$cmdfile" ]; then
   mapfile -t _cmd < "$cmdfile"
   [ "${#_cmd[@]}" -gt 0 ] || die "recorded launch command for '$svc' is empty ($cmdfile)"
+  state_writable || die "'$svc' was not restarted: ${STATE_UNWRITABLE}"
   say "restarting '$svc'"
   unsupervise "$svc" || true
+  # Stopping can take half a minute, and a panic may have come in that time.
+  if panic_stops "$svc"; then refuse_during_panic; fi
   supervise "$svc" -- "${_cmd[@]}"
+  if panic_stops "$svc"; then POCKET_DRAIN_SECS=3 unsupervise "$svc" || true; refuse_during_panic; fi
   ok "restart issued for '$svc'"
   exit 0
 fi

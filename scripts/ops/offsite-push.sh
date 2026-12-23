@@ -65,13 +65,11 @@ RPREFIX=""
 [ -n "${S3_PREFIX:-}" ] && RPREFIX="${S3_PREFIX%/}/"
 
 # ── Single-instance lock (mirrors the backup scripts) ────────────────────────
-LOCK="${POCKET_STATE_DIR}/.offsite.lock"
-mkdir -p "${POCKET_STATE_DIR}" 2>/dev/null || true
-if ! ( set -C; : > "${LOCK}" ) 2>/dev/null; then
-  warn "another offsite push holds ${LOCK} — skipping this run"
+if ! take_lock .offsite; then
+  warn "another offsite push is running — skipping this run"
   exit 0
 fi
-trap 'rm -f "${LOCK}"' EXIT
+trap 'drop_lock .offsite' EXIT
 
 uploaded=0 skipped=0 failed=0
 
@@ -100,6 +98,7 @@ upload_dir() {  # upload_dir <subdir>
 prune_remote() {  # prune_remote <subdir> <keep> [name-prefix]
   local subdir="$1" keep="$2" prefix="${3:-}" k n drop i
   local keys=()
+  [ "${keep}" -ge 1 ] || keep=1
   while IFS= read -r k; do [ -n "${k}" ] && keys+=("${k}"); done \
     < <(python3 "${S3PY}" list "${RPREFIX}${subdir}/${prefix}" 2>/dev/null | grep -E '\.tar\.zst\.age$' | sort)
   n=${#keys[@]}

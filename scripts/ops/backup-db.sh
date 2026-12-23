@@ -24,15 +24,12 @@ require_var DATA_DIR "folder on your large volume / SD card"
 require_cmd proot-distro
 
 DEST_DIR="${BACKUP_DIR}/db"
-LOCK="${POCKET_STATE_DIR}/.backup.lock"
 INFLIGHT="db-inflight.tar.zst"          # fixed name inside the bind mount (no quoting)
 mkdir -p "${DEST_DIR}" "${POCKET_STATE_DIR}"
 
-# ── Single-backup lock (noclobber) ───────────────────────────────────────────
-if ! (set -o noclobber; : > "${LOCK}") 2>/dev/null; then
-  die "another backup appears to be in progress (lock: ${LOCK}) — aborting"
-fi
-trap 'release_service matrix; rm -f "${LOCK}" "${DEST_DIR}/${INFLIGHT}"' EXIT
+# ── Single-backup lock ───────────────────────────────────────────────────────
+lock_backups
+trap 'release_service matrix; rm -f "${DEST_DIR}/${INFLIGHT}"; drop_lock .backup' EXIT
 
 TS="$(date -u +%FT%H-%MZ)"
 DEST="${DEST_DIR}/db-${TS}.tar.zst"

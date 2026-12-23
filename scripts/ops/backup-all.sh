@@ -5,7 +5,7 @@
 # This tars the ENTIRE proot-distro Debian rootfs (all installed binaries +
 # configs + the conduwuit DB, which lives inside the rootfs). It is large
 # (often ~1 GB) and slow, so the admin panel launches it DETACHED — watch
-# progress in ${POCKET_LOG_DIR}/backup-all.log or on the panel's /backups page.
+# progress in ${POCKET_LOG_DIR}/adminweb-async.log or on the panel's /backups page.
 #
 # App data is not in here: most apps keep it in ~/.pocket (scripts/ops/backup-apps.sh),
 # their media on the large volume under ${DATA_DIR}. The homeserver is stopped during the
@@ -33,17 +33,15 @@ ROOTFS="$(debian_rootfs)"
 [ -d "${ROOTFS}" ] || die "Debian rootfs not found at ${ROOTFS} — install the userland first (scripts/install.sh)"
 
 DEST_DIR="${BACKUP_DIR}/rootfs"
-LOCK="${POCKET_STATE_DIR}/.backup.lock"
 REPORT="${POCKET_STATE_DIR}/.backup-all.report"
 TS="$(date -u +%FT%H-%MZ)"
 DEST="${DEST_DIR}/rootfs-${TS}.tar.zst"
 mkdir -p "${DEST_DIR}" "${POCKET_STATE_DIR}"
 
 # ── Single-backup lock (shared with backup-db) ───────────────────────────────
-if ! (set -o noclobber; : > "${LOCK}") 2>/dev/null; then
-  die "another backup appears to be in progress (lock: ${LOCK}) — aborting"
-fi
-trap 'release_service matrix; rm -f "${LOCK}" "${REPORT}" "${DEST}.tmp"' EXIT
+lock_backups
+trap 'release_service matrix; rm -f "${REPORT}" "${DEST}.tmp"; drop_lock .backup' EXIT
+rm -f "${DEST_DIR}"/rootfs-*.tmp      # from a backup that Android killed
 
 # ── Stop the homeserver for a consistent DB inside the rootfs ─────────────────
 say "stopping the homeserver for a consistent rootfs snapshot"
@@ -89,6 +87,7 @@ done < "${REPORT}"
 [ "${mounts}" -eq 0 ] || say "left out ${mounts} empty mount points of proot"
 
 # ── Bring the homeserver back up, however the copy went ───────────────────────
+if [ "${rc}" -gt 1 ]; then rm -f "${DEST}.tmp"; fi      # on a full card the restart needs the room
 say "restarting the homeserver"
 release_service matrix
 bash "${POCKET_ROOT}/scripts/start-stack.sh" --auto >/dev/null 2>&1 || warn "homeserver restart reported a problem — check ${POCKET_LOG_DIR}/matrix.log"
@@ -114,6 +113,7 @@ if [ -n "${BACKUP_AGE_RECIPIENT:-}" ]; then
       rm -f "${DEST}" "${DEST}.sha256"
       ok "encrypted backup: ${DEST}.age (plaintext removed)"
     else
+      rm -f "${DEST}.age"        # half a file, and restore would prefer it
       warn "age encryption failed — keeping the plaintext archive"
     fi
   else

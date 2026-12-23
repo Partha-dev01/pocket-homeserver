@@ -55,21 +55,24 @@ case "${1:-}" in
   *) die "usage: start-stack.sh [--restart | --auto]" ;;
 esac
 
+state_writable || die "nothing was started: ${STATE_UNWRITABLE}"
 if is_held _everything; then
   if [ "${AUTO}" -eq 1 ]; then say "a restore is running — starting nothing"; exit 0; fi
   die "a restore is running — wait for it to finish"
 fi
 if [ "${RESTART}" -eq 1 ]; then refuse_during_panic; fi
 [ "${AUTO}" -eq 1 ] || panic_clear
-PANIC="$(panic_mode)"
-[ -z "${PANIC}" ] || warn "${PANIC} panic is active — end it with: bash ${POCKET_ROOT}/scripts/start-stack.sh"
+[ -z "$(panic_mode)" ] || warn "$(panic_mode) panic is active — end it with: bash ${POCKET_ROOT}/scripts/start-stack.sh"
 
 may_start() {
   if is_held "$1"; then say "leaving $1 stopped — a backup is copying its files"; return 1; fi
-  case "${PANIC}" in
-    soft) [ "$1" != "cloudflared" ] ;;
-    hard) [ "$1" = "adminweb" ] ;;
-  esac
+  ! panic_stops "$1"
+}
+# This script can run for minutes. A panic or a backup that begins in the meantime stops
+# what has a pidfile, so look again once the service has one: one of the two sees the other.
+start() {
+  supervise "$@" || return 0
+  may_start "$1" || POCKET_DRAIN_SECS=3 unsupervise "$1" || true
 }
 
 # ── Modules that are off ─────────────────────────────────────────────────────
@@ -189,15 +192,15 @@ fi
 
 # ── Start in dependency order (supervise no-ops if already running) ──────────
 say "== starting core stack =="
-if may_start matrix; then supervise matrix -- "${matrix_cmd[@]}"; fi
+if may_start matrix; then start matrix -- "${matrix_cmd[@]}"; fi
 if may_start caddy; then
   _supervisor_alive "${POCKET_STATE_DIR}/caddy.pid" caddy || sync_vhosts
-  supervise caddy -- "${caddy_cmd[@]}"
+  start caddy -- "${caddy_cmd[@]}"
 fi
 if may_start cloudflared; then
   say "staging cloudflared token (0600, kept off argv)"
   stage_cloudflared || die "failed to stage the cloudflared token in the userland"
-  supervise cloudflared -- "${cloudflared_cmd[@]}"
+  if may_start cloudflared; then start cloudflared -- "${cloudflared_cmd[@]}"; fi
 fi
 
 # ── Scheduled backup daemon (opt-in; flag-gated, NOT .cmd-driven) ─────────────
@@ -206,7 +209,7 @@ fi
 # snapshot stops/starts the homeserver, so core should be up first).
 if [ "${ENABLE_BACKUP_DAEMON:-false}" = "true" ] && may_start backup-daemon; then
   say "== starting scheduled backup daemon =="
-  supervise backup-daemon -- bash "${POCKET_ROOT}/scripts/ops/backup-daemon.sh"
+  start backup-daemon -- bash "${POCKET_ROOT}/scripts/ops/backup-daemon.sh"
 fi
 
 # ── Bring up every installed app / extra service ─────────────────────────────
@@ -252,7 +255,7 @@ for cmdfile in "${POCKET_STATE_DIR}"/*.cmd; do
     [ -n "${!var:-}" ] || [ "${var}" = "ENABLE_ADMIN" ] \
       || warn "${var} is not set in .env, so ${name} starts — set it to true, or to false to turn it off"
   done
-  supervise "${name}" -- "${_cmd[@]}"
+  start "${name}" -- "${_cmd[@]}"
   extras=1
 done
 shopt -u nullglob

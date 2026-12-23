@@ -153,6 +153,52 @@ run_once() {
   "$@" && mark_done "$name"
 }
 
+# ── One script at a time ─────────────────────────────────────────────────────
+# take_lock NAME — rc 0 if this script now holds the lock, 1 if a running script has it, 2
+# if the card is full or read-only. The file names the script and its PID. Android can
+# kill a script at any moment, and a lock that outlives its owner would stop every later
+# backup, so such a lock is taken over. (No flock: it fails on an exFAT card.)
+take_lock() {
+  local lock="$POCKET_STATE_DIR/$1.lock" owner pid name
+  state_writable || return 2
+  if _new_lock "$lock"; then return 0; fi
+  owner="$(cat "$lock" 2>/dev/null || true)"
+  read -r pid name <<<"$owner" || true
+  if [ -z "$pid" ]; then
+    # From v1.1.0, which wrote no PID. A full backup can take hours.
+    [ -n "$(find "$lock" -mmin +360 2>/dev/null)" ] || return 1
+  elif [ "$pid" != "$$" ] && kill -0 "$pid" 2>/dev/null; then
+    if [ ! -r "/proc/$pid/cmdline" ] || tr '\0' ' ' < "/proc/$pid/cmdline" | grep -qF -- "$name"; then return 1; fi
+  fi
+  # Only one script can move the file away. If that was already a new lock, give it back.
+  mv "$lock" "$lock.$$" 2>/dev/null || return 1
+  if [ "$(cat "$lock.$$" 2>/dev/null || true)" != "$owner" ]; then mv -n "$lock.$$" "$lock"; return 1; fi
+  rm -f "$lock.$$"
+  _new_lock "$lock"
+}
+_new_lock() { (set -o noclobber; printf '%s %s\n' "$$" "${0##*/}" > "$1") 2>/dev/null; }
+drop_lock() { rm -f "$POCKET_STATE_DIR/$1.lock"; }
+# lock_backups — for the scripts in ops/ that write backups. They share one lock.
+lock_backups() {
+  local rc=0
+  take_lock .backup || rc=$?
+  case "$rc" in
+    0) ;;
+    1) die "another backup is running (${POCKET_STATE_DIR}/.backup.lock) — try again when it has finished" ;;
+    *) die "no backup: ${STATE_UNWRITABLE}" ;;
+  esac
+}
+
+# state_writable — can a pidfile be written? A service without one can't be stopped, also
+# not by a panic, and every run of the watchdog would start it once more.
+STATE_UNWRITABLE="the state folder can't be written — the card is full, read-only or missing"
+state_writable() {
+  local probe="$POCKET_STATE_DIR/.write-test.$$" rc=0
+  { mkdir -p "$POCKET_STATE_DIR" && printf 'x\n' > "$probe"; } 2>/dev/null || rc=1
+  rm -f "$probe" 2>/dev/null || true
+  return "$rc"
+}
+
 # ── Process supervision ─────────────────────────────────────────────────────
 # supervise NAME -- cmd ...
 # Detached respawn loop with a pidfile. On restart it identity-checks the live
@@ -168,11 +214,30 @@ run_once() {
 # the OPTIONAL one-shot POCKET_ALERT_CMD. This stops a corrupt-DB crash loop
 # from silently hammering storage for hours unnoticed — the failure mode behind
 # the RocksDB-corruption post-mortem (see docs/RESILIENCE.md).
+#
+# The boot launcher, the watchdog, the panel and a backup can all start services at the
+# same moment. Two of them must not start the same one: a stop, also a panic stop, knows
+# only the PID in the pidfile, and the other one would go on running.
 supervise() {
+  local _ rc
+  mkdir -p "$POCKET_STATE_DIR" "$POCKET_LOG_DIR"
+  for _ in {1..600}; do
+    rc=0; take_lock "$1.start" || rc=$?
+    case "$rc" in
+      0) _supervise "$@" || rc=$?
+         drop_lock "$1.start"
+         return "$rc" ;;
+      2) warn "$1 was not started: ${STATE_UNWRITABLE}"; return 1 ;;
+    esac
+    sleep 0.1
+  done
+  warn "$1 was not started: another script has been starting it for a minute"
+  return 1
+}
+_supervise() {
   local name="$1"; shift; [ "${1:-}" = "--" ] && shift
   local pidfile="$POCKET_STATE_DIR/$name.pid"
   local log="$POCKET_LOG_DIR/$name.log"
-  mkdir -p "$POCKET_STATE_DIR" "$POCKET_LOG_DIR"
   # Record the launch argv (one element per line), so that ops/restart.sh and
   # start-stack.sh can start this exact command again. Also for a running service: an
   # upgrade may have changed the command. Written only if it changed, and in one step,
@@ -375,17 +440,36 @@ _kill_later() {
 #
 # A panic stop records itself as "soft" (tunnel off) or "hard" (everything off).
 # It holds until somebody starts the stack deliberately.
-panic_mode()  { cat "$POCKET_STATE_DIR/panic" 2>/dev/null || true; }
+panic_mode() {
+  local mode
+  [ -e "$POCKET_STATE_DIR/panic" ] || return 0
+  mode="$(cat "$POCKET_STATE_DIR/panic" 2>/dev/null || true)"
+  printf '%s\n' "${mode:-soft}"     # empty: the card was full. The tunnel at least stays off
+}
 panic_clear() { rm -f "$POCKET_STATE_DIR/panic"; }
+# panic_stops NAME — does the active panic keep this service stopped?
+panic_stops() {
+  case "$(panic_mode)" in
+    soft) [ "$1" = "cloudflared" ] ;;
+    hard) [ "$1" != "adminweb" ] ;;
+    *)    return 1 ;;
+  esac
+}
 refuse_during_panic() {
   [ -z "$(panic_mode)" ] || die "a $(panic_mode) panic is active, so nothing was restarted — end it first: bash ${POCKET_ROOT}/scripts/start-stack.sh"
 }
+# panic_set soft|hard — fails if the card is full. Stopping services frees a little room,
+# so the panic scripts call it once more afterwards.
 panic_set() {
-  mkdir -p "$POCKET_STATE_DIR"
   if [ "$1" = "soft" ] && [ "$(panic_mode)" = "hard" ]; then return 0; fi
-  printf '%s\n' "$1" > "$POCKET_STATE_DIR/panic" \
-    || warn "could not record the panic — the watchdog may start services again within 15 minutes"
+  # The boot launcher that v1.1.0 wrote starts everything without --auto, which ends a
+  # panic. An update does not run its installer again.
+  local boot="$HOME/.termux/boot/00-pocket-homeserver.sh"
+  [ ! -f "$boot" ] || sed -i 's|scripts/start-stack\.sh" >>|scripts/start-stack.sh" --auto >>|' "$boot" \
+    || warn "could not change $boot — a reboot may end the panic"
+  { mkdir -p "$POCKET_STATE_DIR" && printf '%s\n' "$1" > "$POCKET_STATE_DIR/panic"; } 2>/dev/null
 }
+PANIC_UNRECORDED="could not record the panic: ${STATE_UNWRITABLE}. The watchdog or a reboot may start services again"
 
 # A backup or restore holds each service it stops, so that nothing starts it while
 # its files are being copied. "_everything" holds the whole stack. The hold names

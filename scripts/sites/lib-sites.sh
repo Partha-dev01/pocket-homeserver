@@ -490,24 +490,20 @@ sites_purge_old_jobs() {
 }
 
 # ── AD-3: serialized global build lock (hugo/node tiers) ────────────────────
-# sites_build_lock_acquire — plain `noclobber` lock (portable; no flock(1)
-# dependency), matching the exact pattern ops/backup-all.sh already uses for
-# its single-backup lock. Builds must NEVER run concurrently (AD-3: node's RAM
+# sites_build_lock_acquire — take_lock (lib/common.sh), like the backup scripts.
+# Builds must NEVER run concurrently (AD-3: node's RAM
 # ceiling assumes it owns the whole userland while it runs). On success sets
-# SITES_BUILD_LOCK_HELD to the lock path so the CALLER's own EXIT trap can
+# SITES_BUILD_LOCK_HELD so the CALLER's own EXIT trap can
 # release it on ANY exit path, including a hard `die`/`exit` from inside the
 # build — a function-local `trap ... RETURN` would NOT fire in that case, only
 # a script-level EXIT trap does.
 sites_build_lock_acquire() {
-  mkdir -p "${POCKET_STATE_DIR}"
-  local lock="${POCKET_STATE_DIR}/site-build.lock"
-  if ! (set -o noclobber; : > "${lock}") 2>/dev/null; then
-    die "another site build is already in progress (lock: ${lock}) — builds are serialized (AD-3); try again shortly"
-  fi
-  SITES_BUILD_LOCK_HELD="${lock}"
+  take_lock site-build \
+    || die "another site build is already in progress (lock: ${POCKET_STATE_DIR}/site-build.lock) — builds are serialized (AD-3); try again shortly"
+  SITES_BUILD_LOCK_HELD=1
 }
 sites_build_lock_release() {
-  [ -n "${SITES_BUILD_LOCK_HELD:-}" ] && rm -f "${SITES_BUILD_LOCK_HELD}"
+  [ -n "${SITES_BUILD_LOCK_HELD:-}" ] && drop_lock site-build
   SITES_BUILD_LOCK_HELD=""
 }
 
