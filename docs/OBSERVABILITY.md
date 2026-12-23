@@ -43,8 +43,9 @@ POCKET_METRICS_BATTERY=true  # poll the battery (self-disables if Termux:API abs
 
 Independent of the sampler, the panel surfaces trouble loudly:
 
-- a **Problems banner** on the dashboard and a **`problems (N)`** nav tab appear
-  the moment any service is crash-looping (`DEGRADED`) or a core service is down;
+- the dashboard shows a broken app, tunnel or web server in its card at the top, with
+  a restart button (anything else as a banner), and a **Problems** tab with the number
+  appears as soon as a service is crash-looping (`DEGRADED`) or down;
 - the **`/problems`** page lists each unhealthy service with its crash-loop marker,
   a restart button, and a link to its log;
 - a **run doctor** button runs [`ops/doctor.sh`](../scripts/ops/doctor.sh) (the

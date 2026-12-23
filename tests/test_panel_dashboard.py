@@ -163,7 +163,10 @@ def test_checks_do_not_pile_up(apps):
     first = check()
     next(first)                                              # it runs, and nobody has read the rest yet
     assert messages(check()) == ({}, {"wait": 3})
-    assert messages(check(app="memos"))[0]["memos"]["ok"]    # a restarted app doesn't wait for the others
+    single = check(app="memos")                              # a restarted app doesn't wait for that,
+    next(single)
+    assert messages(check(app="freshrss"))[1] == {"wait": 3} # but the next one does: the panel has four threads
+    assert messages(single)[1]["end"]
     assert messages(first)[1]["end"]
     assert 0 < messages(check())[1]["wait"] <= A._CHECK_PAUSE_S
 

@@ -6200,7 +6200,7 @@ def danger_page():
 # ---------- "check now": ask every app through the web server, once ----------
 _ANSWERS = {}                # service -> [answered, ms, what went wrong, when]: what the last question brought
 _CHECK_LOCK = threading.Lock()
-_CHECKING = set()            # what is being asked right now: "" for everything, or one restarted app
+_CHECKING = set()            # "all", "app": one of each at a time, because each holds one of the panel's few threads
 _CHECK_PAUSE_S = 10          # between two full checks, whoever asks
 _CHECK_LAST = 0.0
 _CHECK_WAIT_S = 25           # how long a restarted app may take until it answers
@@ -6279,12 +6279,13 @@ def check_now():
 
     def stream():
         global _CHECK_LAST
+        kind = "app" if key else "all"
         with _CHECK_LOCK:
             wait = 0 if key else max(0, round(_CHECK_LAST + _CHECK_PAUSE_S - time.time()))
-            if not wait and key in _CHECKING:
+            if not wait and kind in _CHECKING:
                 wait = 3
             if not wait:
-                _CHECKING.add(key)
+                _CHECKING.add(kind)
         if wait:
             yield f"data: {json.dumps({'wait': wait})}\n\n"
             return
@@ -6294,7 +6295,7 @@ def check_now():
             yield f"data: {json.dumps({'end': 1, 'pause': _CHECK_PAUSE_S})}\n\n"
         finally:
             with _CHECK_LOCK:
-                _CHECKING.discard(key)
+                _CHECKING.discard(kind)
                 if not key:
                     _CHECK_LAST = time.time()
     r = make_response(stream(), 200)

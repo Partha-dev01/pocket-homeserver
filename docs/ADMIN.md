@@ -49,7 +49,7 @@ break-glass path if the edge is misbehaving.
 
 | Page | What it shows / does |
 |---|---|
-| **dashboard** (`/`) | live stat chips (uptime/load/RAM/battery), stack health, per-service quick-restart buttons |
+| **dashboard** (`/`) | the way from the internet to your apps, live numbers with their last 24 hours, every service with its address, state and restart button — see below |
 | **health** (`/health`) | HTTP endpoint probes, cloudflared's live connections to Cloudflare, process liveness; refreshed every 30 s. Nothing here tests your public addresses from outside |
 | **stats** (`/stats`) | device / CPU / memory / thermal / network detail |
 | **backups** (`/backups`) | list + delete backups; back up the chat, the apps' data or the whole Debian system; push encrypted backups off-device (when `ENABLE_OFFSITE_BACKUP`) |
@@ -58,9 +58,29 @@ break-glass path if the edge is misbehaving.
 | **metrics** (`/metrics`) | sparklines + a 24h health strip (when `ENABLE_METRICS`) — see [OBSERVABILITY.md](OBSERVABILITY.md) |
 | **users** (`/users`) | list / create / reset-password / suspend / deactivate (when `ENABLE_USER_ADMIN`): see [USERS.md](USERS.md) |
 | **problems** (`/problems`) | appears when a service is crash-looping or down: per-service detail + restart + a *run doctor* button |
-| **catalog** (`/catalog`) | one-click enable + install of an optional module (when `ENABLE_APP_CATALOG`) — see below |
+| **apps** (`/catalog`) | one-click enable + install of an optional module (when `ENABLE_APP_CATALOG`) — see below |
 | **sites** (`/sites`) | drag-drop static-site deploys, live deploy log, rollback, QR share, guarded delete (when `ENABLE_SITES`) — see below |
 | **danger** (`/danger`) | rotations + panic kill-switches, behind a two-page typed confirmation |
+
+### The dashboard
+
+The card at the top shows the way a visitor takes: internet, tunnel, web server, apps.
+The light stops where something is broken. That part turns red and says what is wrong,
+with the restart button next to it.
+
+- Point at a part, tap it or go there with Tab (arrow keys move between the apps): its
+  way lights up and its details open. A click or Enter keeps them open, with buttons for
+  the app's page, its log and a restart. Escape closes them.
+- **Check now** asks every app once, through the web server on the phone, and shows each
+  answer and how long it took. A page that asks for a login counts as an answer. An amber
+  mark means: the process runs, but the app didn't answer. The panel waits 10 seconds
+  before the next check. Your public addresses are not tested from outside.
+- A **restart** counts as done when the app answers again. If it doesn't within 25 seconds,
+  the row says so and links to the log.
+- The numbers are measured on the phone. Without `ENABLE_METRICS` the small charts start
+  empty when you open the page.
+- The page updates itself while it is visible, and rests in a hidden tab. Without
+  JavaScript, or with reduced motion switched on, everything works without the animations.
 
 ### The action surface
 
@@ -131,7 +151,7 @@ by design, a remote-install surface — so it is built fail-closed:
   plus token-shaped strings, are scrubbed before any log is rendered.
 - The panel reads the `ENABLE_*` switches from `.env` whenever that file changes, so
   the module shows up at once: first as *not started yet*, then with its state.
-- **Restart caddy when the install is done** (dashboard, *quick restart*). Caddy
+- **Restart the web server when the install is done** (dashboard, `caddy`). Caddy
   learns new addresses only when it starts; until then the module's web address
   shows an empty page, and its health probe says so.
 - Data deletion / uninstall stays **CLI-only** — the catalog only enables + installs.
