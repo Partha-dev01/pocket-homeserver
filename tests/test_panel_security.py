@@ -151,6 +151,17 @@ def test_rotation_signs_out_other_sessions_only(monkeypatch):
     assert stolen.get("/tokens").status_code == 302
 
 
+def test_signing_out_ends_a_copy_of_the_session_too():
+    c, csrf = signed_in()
+    other, _ = signed_in()
+    copy = A.app.test_client()
+    copy.set_cookie("session", c.get_cookie("session").value)
+    assert copy.get("/tokens").status_code == 200
+    c.post("/logout", data={"_csrf": csrf})
+    assert copy.get("/tokens").status_code == 302
+    assert other.get("/tokens").status_code == 200
+
+
 # ── danger zone ──────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("key", [k for k in A.DANGER_META if A._script_present(k)])

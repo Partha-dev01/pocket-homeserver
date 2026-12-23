@@ -601,6 +601,10 @@ def _load_fails():
 # SECRET_KEY, but won't carry the current BOOT_NONCE → redirect to /login).
 BOOT_NONCE = secrets.token_hex(16)
 
+# The session lives in the cookie, so a copy of the cookie would outlive a sign-out.
+# The CSRF value names the session. A restart forgets this list, and ends every session.
+_SIGNED_OUT = set()
+
 # Up to 5 fails / 15 min, then exponential backoff per-IP on lifetime fails:
 # 6th fail = 30 min lockout, 7th = 60 min, ... capped at 24h.
 _BASE_LOCKOUT_S = 15 * 60
@@ -697,7 +701,8 @@ def login_required(f):
     def inner(*a, **kw):
         if not session.get("auth"):
             return redirect(url_for("login"))
-        if session.get("boot_nonce") != BOOT_NONCE or session.get("pw_id") != _password_id():
+        if (session.get("boot_nonce") != BOOT_NONCE or session.get("pw_id") != _password_id()
+                or session.get("csrf") in _SIGNED_OUT):
             session.clear()
             return redirect(url_for("login"))
         return f(*a, **kw)
@@ -2078,6 +2083,7 @@ def login():
 def logout():
     if not csrf_ok(): abort(403)
     log_audit("logout")
+    _SIGNED_OUT.add(session["csrf"])
     session.clear()
     return redirect(url_for("login"))
 
