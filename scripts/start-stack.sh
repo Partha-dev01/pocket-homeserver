@@ -171,17 +171,15 @@ cloudflared_cmd=( proot-distro login debian -- /usr/local/bin/pocket-cloudflared
 # ── --restart: stop everything first ─────────────────────────────────────────
 # The panel, the bot and the MCP server run --restart as their own child, in the process
 # group that stopping them would kill. Whichever one asked keeps running.
-asked_by() { [ -n "${own}" ] && [ "$(cat "${POCKET_STATE_DIR}/$1.pid" 2>/dev/null)" = "${own}" ]; }
 if [ "${RESTART}" -eq 1 ]; then
   say "== stopping the stack =="
-  own="$(own_group)"
   names=(cloudflared caddy matrix backup-daemon)
   shopt -s nullglob
   for cmdfile in "${POCKET_STATE_DIR}"/*.cmd; do
     name="$(basename "${cmdfile}" .cmd)"
     case " ${names[*]} " in *" ${name} "*) continue ;; esac
     # Only what the loop below starts again: not the lazy exobot-ui, unless it is off.
-    if [ ! -s "${cmdfile}" ] || is_held "${name}" || asked_by "${name}"; then continue; fi
+    if [ ! -s "${cmdfile}" ] || is_held "${name}" || started_by "${name}"; then continue; fi
     if [ "${name}" = "exobot-ui" ] && ! module_off "${name}" >/dev/null; then continue; fi
     names+=("${name}")
   done
@@ -237,7 +235,7 @@ for cmdfile in "${POCKET_STATE_DIR}"/*.cmd; do
     off=""
   fi
   if [ -z "${off}" ] && ! may_start "${name}"; then extras=1; continue; fi
-  if [ "${RESTART}" -eq 1 ] && asked_by "${name}"; then
+  if [ "${RESTART}" -eq 1 ] && started_by "${name}"; then
     say "leaving ${name} running — this restart was started from it"; extras=1; continue
   fi
   if [ -n "${off}" ]; then

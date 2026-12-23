@@ -252,6 +252,9 @@ supervise() {
     done
   ' _sv "$name" "$pidfile" "$POCKET_STATE_DIR" "${POCKET_ALERT_CMD:-}" "$@" >>"$log" 2>&1 </dev/null &
   disown 2>/dev/null || true
+  # The supervisor writes its pidfile itself. A stop or a panic before that would miss it.
+  local _
+  for _ in {1..100}; do [ ! -s "$pidfile" ] || break; sleep 0.05; done
   ok "started: $name (log: $log)"
 }
 _supervisor_alive() {
@@ -272,6 +275,11 @@ own_group() {
   s="$(cat "/proc/$$/stat" 2>/dev/null)" || return 0
   set -- ${s##*) }
   printf '%s\n' "${3:-}"
+}
+# started_by NAME — is this script a child of that service? Stopping it would stop the script.
+started_by() {
+  local own; own="$(own_group)"
+  [ -n "$own" ] && [ "$own" = "$(cat "$POCKET_STATE_DIR/$1.pid" 2>/dev/null)" ]
 }
 
 # unsupervise NAME... — stop services, and return when their programs have ended. All get

@@ -126,6 +126,20 @@ def test_several_services_are_waited_for_together(phone):
     assert not any(p.alive(n) for n in ("one", "two", "three", "four"))
 
 
+def test_a_stop_right_after_a_start_finds_the_service(tmp_path):
+    """The supervisor writes its pidfile itself. On a busy phone that takes a moment."""
+    p = Phone(tmp_path)
+    p.stub("setsid", '#!/bin/sh\nsleep 0.3\nexec /usr/bin/setsid "$@"\n')
+    p.app("vaultwarden", "while :; do sleep 0.1; done\n")
+    r = p.lib(f'supervise vaultwarden -- bash "{p.tmp}/vaultwarden.sh"; unsupervise vaultwarden')
+    try:
+        assert "stopped: vaultwarden" in r.stderr
+        time.sleep(0.5)
+        assert not p.alive("vaultwarden")
+    finally:
+        subprocess.run(["pkill", "-KILL", "-f", str(tmp_path)])
+
+
 @pytest.mark.parametrize("name", ["caddy", "cloudflared"])
 def test_a_restart_asked_for_through_the_web_can_answer(phone, name):
     """The panel's answer travels through Caddy and the tunnel. Waiting for them would
@@ -181,3 +195,13 @@ def test_the_mcp_server_can_restart_itself(phone):
     p.run("start-stack.sh")
     assert until(lambda: (p.tmp / "starts").exists() and (p.tmp / "starts").read_text().count("x") == 2)
     assert until(lambda: p.running("mcp"))
+
+
+def test_a_restart_works_where_proc_cannot_be_read(phone):
+    """Then the script can't know its process group. With no pidfile either, "nothing" is
+    not the same service, and it must not start itself again and again."""
+    p = phone()
+    p.stub("cat", '#!/bin/bash\ncase "$1" in /proc/*/stat) exit 1 ;; esac\nexec /usr/bin/cat "$@"\n')
+    p.app("vaultwarden", "while :; do sleep 0.1; done\n")
+    assert p.run("ops/restart.sh", "vaultwarden", timeout=15).returncode == 0
+    assert until(lambda: p.alive("vaultwarden"))

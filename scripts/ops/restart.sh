@@ -38,7 +38,7 @@ esac
 
 # Started by the very service it restarts (the MCP server can do that), this script would
 # end with it. Go on in a session of its own; nobody reads the output any more.
-if [ "$(own_group)" = "$(cat "${POCKET_STATE_DIR}/${svc}.pid" 2>/dev/null)" ] && command -v setsid >/dev/null 2>&1; then
+if started_by "$svc" && command -v setsid >/dev/null 2>&1; then
   exec setsid bash "$0" "$svc" >>"${POCKET_LOG_DIR}/${svc}.log" 2>&1
 fi
 
