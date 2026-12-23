@@ -105,7 +105,8 @@ class Talk:
 
     def end(self):
         with self.lock:
-            self.events, self.running, self.doing = self.joined(), False, None
+            # The pieces of text stay as they are in memory: the page may have read only some of them.
+            self.running, self.doing = False, None
             self.save()
 
     def halt(self):

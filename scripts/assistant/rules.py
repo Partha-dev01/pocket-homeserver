@@ -45,6 +45,7 @@ class Tool:
         self.switch, self.minutes = switch or level != "look", minutes
 
 
+OLD = "The oldest backups beyond the number in .env are removed, as after every backup."
 SERVICE = {"service": {**TEXT, "description": "name of the service, for example freshrss, caddy, matrix"}}
 APP = {"app": {**TEXT, "description": "name of the app, for example freshrss"}}
 
@@ -103,18 +104,18 @@ TOOLS = {
                                  "Restart the whole server. Only if several services are broken.", minutes=10),
     "pocket_backup_app": Tool("repair", "Back up one app", "Back up {app}", "Backed up {app}",
                               "Make a new backup now, of one app, or of all apps with \"all\". Only if the owner wants a new one.", APP, ("app",),
-                              what="{app} stops for a short time while its data is copied. Nothing is deleted.", minutes=15),
+                              what="{app} stops for a short time while its data is copied. " + OLD, minutes=15),
     "pocket_backup_db": Tool("repair", "Back up the chat", "Back up the chat", "Backed up the chat", "Make a new backup of the chat now. Only if the owner wants a new one.",
-                             what="The chat stops for some minutes while its database is copied. Nothing is deleted.", minutes=15),
+                             what="The chat stops for some minutes while its database is copied. " + OLD, minutes=15),
     "pocket_backup_all": Tool("repair", "Back up the whole system", "Back up the whole system", "Backed up the whole system",
                               "Make a new full backup of the system now. It can take an hour. Only if the owner wants a new one.",
-                              what="The chat stops while files are copied. A full backup can take an hour and needs several gigabytes.",
+                              what="The chat stops while files are copied. A full backup can take an hour and needs several gigabytes. " + OLD,
                               minutes=2),
     # ── update ──
     "pocket_update_app": Tool("update", "Update an app", "Update {app}", "Updated {app}",
                               "Update one app that pocket_updates has named.", APP, ("app",),
                               what="{app} can't be used for some minutes, or longer if it has to be built on the phone. Its data is backed up "
-                                   "first, and if the new version does not run, the old one comes back by itself.", minutes=30),
+                                   "first. If the new version does not run, the old one is put back.", minutes=30),
 }
 NEVER = ["emergency stop", "deleting", "restoring a backup", "users", "passwords and tokens", "sites", "settings", "shell commands"]
 WHERE = (("panic", "Emergency stop: the page Danger zone of the panel."), ("user", "Users: the page Users of the panel."),
@@ -123,10 +124,10 @@ WHERE = (("panic", "Emergency stop: the page Danger zone of the panel."), ("user
          ("site", "Websites: the page Sites of the panel."), ("offsite", "Copies outside the phone: scripts/ops/offsite-push.sh."))
 
 RESTART = {
-    "caddy": "No address works for about half a minute, this page included. No data is touched.",
-    "cloudflared": "Nothing can be reached from outside for up to a minute, this page included. No data is touched.",
-    "matrix": "The chat can't be reached for up to a minute. Messages are kept.",
-    "adminweb": "This page is gone for some seconds. No data is touched.",
+    "caddy": "No address works for about half a minute, this page included. Uploads and downloads that are running are cut off.",
+    "cloudflared": "Nothing can be reached from outside for up to a minute, this page included. Uploads and downloads that are running are cut off.",
+    "matrix": "The chat can't be reached for up to a minute. Uploads that are running are cut off.",
+    "adminweb": "This page is gone for some seconds.",
 }
 
 
@@ -146,11 +147,11 @@ def title(name, args, past=False):
 def what(name, args):
     """What will happen, for the question to the owner. Never from the model."""
     if name == "pocket_restart_service":
-        text = RESTART.get(args["service"], "{service} can't be used for about half a minute. Its data is not touched.")
+        text = RESTART.get(args["service"], "{service} can't be used for about half a minute. What it is doing at that moment is cut off.")
     elif name == "pocket_restart_stack":
-        text = "Nothing can be reached for some minutes, this page included. No data is touched."
+        text = "Nothing can be reached for some minutes, this page included. What is running at that moment is cut off."
     elif args.get("app") == "all":
-        text = "Each app stops for a short time while its data is copied. Nothing is deleted."
+        text = "Each app stops for a short time while its data is copied. " + OLD
     else:
         text = TOOLS[name].what
     text = fill(text, args)

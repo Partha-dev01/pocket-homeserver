@@ -501,6 +501,21 @@ def test_next_time():
     assert r.returncode == 0, r.stderr
 
 
+def test_problems_in_plain_words(a):
+    code = ("import jobs, rules, time; rules.services = lambda: ['freshrss', 'memos']\n"
+            "now = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())\n"
+            "def said(d): return [p['what'] for p in jobs.read_problems(d)]\n"
+            "loop = 'crash-looping: it ended 5 times in a row right after its start, since ' + now + ', last exit code 1'\n"
+            "assert said({'problems': [{'where': 'freshrss', 'problem': loop}]}) == ['FreshRSS keeps crashing since ' + time.strftime('%H:%M') + '.']\n"
+            "assert said({'problems': [{'where': 'memos', 'problem': 'its program is not running', 'next': 'x'}]}) == ['Memos is not running.']\n"
+            "assert said({'degraded': [{'service': 'memos', 'detail': 'service=memos\\trc=1\\tfails=5\\tsince=2026-11-03T10:00:00Z'}], 'down': ['freshrss']})"
+            " == ['Memos keeps crashing since 03 November, 11:00.', 'FreshRSS is not running.']\n"
+            "assert said({'problems': [{'where': 'storage', 'problem': 'the card is full'}]}) == ['Storage: the card is full.']\n")
+    r = subprocess.run([sys.executable, "-c", code], cwd=a.root / "scripts/assistant", env={**a.env, "TZ": "Europe/Berlin", "PYTHONDONTWRITEBYTECODE": "1"},
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+
+
 def test_a_low_battery(a):
     (a.tmp / "bin/termux-battery-status").write_text('#!/bin/sh\necho \'{"percentage": 9, "plugged": "UNPLUGGED", "temperature": 30.1}\'\n')
     (a.tmp / "bin/termux-battery-status").chmod(0o755)

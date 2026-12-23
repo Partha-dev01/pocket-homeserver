@@ -157,21 +157,34 @@ def read_problems(d):
     known, out = rules.services(), []
 
     def add(where, text, todo=None):
-        where = base.one_line(where, 60)
+        where, text = base.one_line(where, 60), base.one_line(text, 300)
         name = rules.app_name(where)
+        since = re.search(r"since[ =](\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)", text)
+        if text.startswith(("crash-looping", "service=")):
+            text = " keeps crashing" + (f" since {clock(since[1])}." if since else ".")
+        elif text.startswith("its program is not running"):
+            text = " is not running" + text[len("its program is not running"):].rstrip(".") + "."
+        else:
+            text = f": {text.rstrip('.')}."
         out.append({"id": where, "kind": "service" if where in known else where, "service": where if where in known else None,
-                    "what": base.one_line(f"{name[:1].upper()}{name[1:]}: {text}", 300), "todo": base.one_line(todo, 300) or None})
+                    "what": name[:1].upper() + name[1:] + text, "todo": base.one_line(todo, 300) or None})
     for p in d.get("problems") or []:
         add(p.get("where"), p.get("problem"), p.get("next"))
     for p in d.get("degraded") or []:
-        add(p.get("service"), "it crashes again and again")
+        add(p.get("service"), "service=" + str(p.get("detail")))
     for name in d.get("down") or []:
-        add(name, "it does not run")
+        add(name, "its program is not running")
     for p in d.get("failing_probes") or []:
         where = {"conduwuit (local)": "matrix", "matrix via caddy": "caddy", "admin panel": "adminweb"}.get(p.get("name"))
         if where in known and where not in {x["id"] for x in out}:
             add(where, "it does not answer")
     return out
+
+
+def clock(iso):
+    """A UTC time as the owner's clock shows it, with the day if it isn't today."""
+    t = time.localtime(calendar.timegm(time.strptime(iso, "%Y-%m-%dT%H:%M:%SZ")))
+    return time.strftime("%H:%M" if t[:3] == time.localtime()[:3] else "%d %B, %H:%M", t)
 
 
 def battery(watch):
