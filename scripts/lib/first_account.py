@@ -141,6 +141,11 @@ class trilium:
         return True
 
 
+class memos:
+    # memos.sh makes its account, because it also closes the sign-up.
+    query = "SELECT username FROM user WHERE role IN ('HOST', 'ADMIN')"
+
+
 def owners(app, database):
     db = sqlite3.connect(pathlib.Path(database).as_uri() + "?mode=ro", uri=True)
     # ascii(): a stranger may have chosen the name, with control characters for this terminal.

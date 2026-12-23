@@ -48,5 +48,5 @@ no_address() {
         || warn "Caddy still serves $3. Restart it: bash ${POCKET_ROOT}/scripts/ops/restart.sh caddy"
     fi
   fi
-  die "$2 has no owner yet, so $3 gets no address: the first visitor would become its administrator. $4 Then run this again: bash ${POCKET_ROOT}/scripts/apps/$1.sh"
+  die "$3 gets no address: $2 is not set up for you yet, and a stranger could be faster. $4 Then run this again: bash ${POCKET_ROOT}/scripts/apps/$1.sh"
 }

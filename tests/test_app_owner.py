@@ -124,7 +124,7 @@ def published(u):
 
 def refused(u, r, caddy):
     assert r.returncode != 0
-    assert not u.vhost.exists() and "no owner" in r.stderr
+    assert not u.vhost.exists() and "gets no address" in r.stderr
     assert (u.state / "caddy.pid").read_text() != caddy     # the running one still had the address
 
 

@@ -8,6 +8,7 @@ import hashlib
 import io
 import json
 import socket
+import sqlite3
 import tarfile
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -50,6 +51,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(400, {"code": 3, "message": "invalid username: " + body["username"]})
             role = "USER" if m.users else "ADMIN"
             if "validateOnly=true" not in self.path:
+                m.public = m.vhost.exists()
                 m.users[body["username"]] = (body["password"], role)
             return self.reply(200, {"username": body["username"], "role": role})
         if call == "POST/auth/signin":
@@ -91,6 +93,7 @@ def make_box(tmp_path, version="0.31.0"):
 def box(tmp_path, request):
     u = make_box(tmp_path)
     u.memos = Memos(int(u.env["MEMOS_PORT"]), request.param)
+    u.vhost = u.memos.vhost = u.root / "etc/caddy/apps/memos.caddy"
     threading.Thread(target=u.memos.serve_forever, daemon=True).start()
     yield u
     u.memos.shutdown()
@@ -102,6 +105,7 @@ def test_a_new_install_gets_an_admin_and_no_sign_up(box):
     r = box.run("apps/memos.sh")
     assert r.returncode == 0, r.stderr
     assert box.memos.users == {"owner": (PASSWORD, "ADMIN")} and box.memos.closed
+    assert box.memos.public is False and box.vhost.exists()             # the account came before the address
     assert "sign-up is closed" in r.stderr
     assert PASSWORD not in box.argv.read_text() and PASSWORD not in r.stderr
     assert r.stderr.index("1. Cloudflare Access") < r.stderr.index("2. Public hostname")
@@ -116,16 +120,51 @@ def test_an_existing_install_is_left_alone_but_reported(box):
     assert not box.memos.closed and list(box.memos.users) == ["somebody"]
 
 
-def test_it_does_not_claim_success_when_it_failed(box):
+def published(u):
+    """An older install has an address, and the running Caddy serves it."""
+    u.vhost.parent.mkdir(parents=True, exist_ok=True)
+    u.vhost.write_text("from v1.1.0")
+    u.lib("supervise caddy -- proot-distro login debian -- caddy run")
+    return (u.state / "caddy.pid").read_text()
+
+
+def test_no_address_while_sign_up_is_open(box):
+    caddy = published(box)
     box.memos.ignore_setting = True
     r = box.run("apps/memos.sh")
-    assert r.returncode == 0 and "NOT SAFE TO PUBLISH YET" in r.stderr and "sign-up is closed" not in r.stderr
+    assert r.returncode != 0 and "gets no address" in r.stderr and "sign-up is closed" not in r.stderr
+    assert not box.vhost.exists() and (box.state / "caddy.pid").read_text() != caddy
+
+
+def test_no_address_if_memos_does_not_answer(box):
+    box.memos.shutdown()
+    box.memos.server_close()
+    box.stub("seq", "#!/bin/sh\necho 1\n")                # one try instead of minutes
+    r = box.run("apps/memos.sh")
+    assert r.returncode != 0 and "gets no address" in r.stderr and not box.vhost.exists()
+
+
+def test_a_memos_with_an_owner_keeps_its_address_while_it_starts_slowly(box):
+    data = box.home / ".pocket/memos"
+    data.mkdir(parents=True)
+    db = sqlite3.connect(data / "memos_prod.db")
+    db.execute("CREATE TABLE user (username TEXT, role TEXT)")
+    db.execute("INSERT INTO user VALUES ('stranger', 'ADMIN')")
+    db.commit()
+    db.close()
+    box.memos.shutdown()
+    box.memos.server_close()
+    box.stub("seq", "#!/bin/sh\necho 1\n")
+    r = box.run("apps/memos.sh")
+    assert r.returncode == 0 and box.vhost.exists()
+    assert "not yet answering" in r.stderr and "ADMINISTRATORS: 'stranger'" in r.stderr
 
 
 def test_a_name_memos_does_not_accept(box):
     box.dotenv("ENABLE_MEMOS=true\nADMIN_USER=the_owner\nADMIN_PASSWORD=long-enough-pw\n")
     r = box.run("apps/memos.sh")
-    assert "invalid username: the_owner" in r.stderr and "NOT SAFE TO PUBLISH YET" in r.stderr
+    assert "invalid username: the_owner" in r.stderr and "gets no address" in r.stderr
+    assert r.returncode != 0 and not box.vhost.exists()
 
 
 @pytest.mark.parametrize("version,tag", [("0.31.0", "v0.31.0"), ("26.11.3", "26.11.3")])
