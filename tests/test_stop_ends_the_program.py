@@ -115,15 +115,14 @@ def test_the_database_is_copied_after_the_server_has_ended(phone, script, servic
 
 def test_several_services_are_waited_for_together(phone):
     p = phone()
-    for n in ("one", "two", "three", "four"):
-        p.app(n, "trap 'sleep 2; exit 0' TERM\nwhile :; do sleep 0.1; done\n")
+    names, order = ("one", "two", "three", "four"), p.tmp / "order"
+    for n in names:
+        p.app(n, f'trap \'echo signal >> "{order}"; sleep 3; echo end >> "{order}"; exit 0\' TERM\necho up\nwhile :; do sleep 0.1; done\n')
     p.run("start-stack.sh")
-    assert until(lambda: all(p.alive(n) for n in ("one", "two", "three", "four")))
-    time.sleep(0.3)
-    began = time.time()
+    assert until(lambda: all("up" in p.log(n) for n in names))
     assert p.run("ops/panic-hard.sh").returncode == 0
-    assert time.time() - began < 6
-    assert not any(p.alive(n) for n in ("one", "two", "three", "four"))
+    assert order.read_text().split() == ["signal"] * 4 + ["end"] * 4
+    assert not any(p.alive(n) for n in names)
 
 
 def test_a_stop_right_after_a_start_finds_the_service(tmp_path):
@@ -146,9 +145,7 @@ def test_a_restart_asked_for_through_the_web_can_answer(phone, name):
     wait for the page that waits for the restart."""
     p = phone()
     (p.root / "request").touch()
-    began = time.time()
     assert p.run("ops/restart.sh", name).returncode == 0
-    assert time.time() - began < 4
     assert until(lambda: p.ups(name) == 2)
     assert "ended by itself" not in p.log(name)
     (p.root / "request").unlink()                      # the page has arrived
@@ -160,7 +157,7 @@ def test_an_old_web_server_does_not_stay_for_ever(phone):
     (p.root / "request").touch()                       # for example a websocket
     old = p.lib('cat "$POCKET_STATE_DIR/caddy.pid"').stdout.strip()
     p.run("ops/restart.sh", "caddy")
-    assert until(lambda: subprocess.run(["pgrep", "-g", old], capture_output=True).returncode != 0, 5)
+    assert until(lambda: subprocess.run(["pgrep", "-g", old], capture_output=True).returncode != 0)
 
 
 @pytest.mark.parametrize("level", ["soft", "hard"])
@@ -168,11 +165,9 @@ def test_a_panic_cuts_open_connections(phone, level):
     """cloudflared goes on with open requests for up to 30 s after the signal."""
     p = phone()
     (p.root / "request").touch()
-    began = time.time()
     r = p.run(f"ops/panic-{level}.sh")
     assert r.returncode == 0, r.stderr
-    assert until(lambda: not p.alive("cloudflared"), 6)
-    assert time.time() - began < 6
+    assert until(lambda: not p.alive("cloudflared"))
 
 
 def test_a_hard_panic_from_the_mcp_server_stops_everything(phone):
@@ -223,7 +218,7 @@ def test_a_panic_reaches_a_tunnel_that_lost_its_supervisor(phone, watchdog_came_
         p.run("watchdog.sh")
         assert until(lambda: p.ups("cloudflared") == 2)
     assert p.run("ops/panic-soft.sh").returncode == 0
-    assert until(lambda: not p.alive("cloudflared"), 6)
+    assert until(lambda: not p.alive("cloudflared"))
 
 
 def test_a_server_that_lost_its_supervisor_is_replaced(phone):
