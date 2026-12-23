@@ -46,6 +46,7 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/first-account.sh"
 
 load_env
 require_var DOMAIN   "your apex domain (DNS on Cloudflare)"
@@ -110,15 +111,7 @@ mkdir -p "${MUSIC_BACKING}" 2>/dev/null \
 # ── Preflight: the userland must exist ───────────────────────────────────────
 in_debian 'true' >/dev/null 2>&1 || die "proot-distro debian not reachable — install the userland first (run scripts/install.sh)"
 
-# ── Has it an owner already? ─────────────────────────────────────────────────
-# Asked in the database, because the server can be busy for minutes after an update.
-# Empty if there is no administrator yet, or if this can't be read.
-owners="$(python3 - "${DATA_BACKING}/navidrome.db" <<'PY' 2>/dev/null || true
-import pathlib, sqlite3, sys
-db = sqlite3.connect(pathlib.Path(sys.argv[1]).as_uri() + "?mode=ro", uri=True)
-print(", ".join(ascii(name) for name, in db.execute("SELECT user_name FROM user WHERE is_admin")))
-PY
-)"
+owners="$(app_owners navidrome "${DATA_BACKING}/navidrome.db")"      # before anything is touched
 
 # ── 1. Download the release tarball, sha256-verified fail-closed ─────────────
 # fetch_verified (from common.sh) reuses a cached copy that already matches the
@@ -210,59 +203,7 @@ else
 fi
 
 # ── 7. The owner's account, before there is an address ───────────────────────
-# Navidrome makes whoever opens it first the administrator. So the account is made here,
-# over loopback, with the request that its first page sends. (ND_DEVAUTOCREATEADMINPASSWORD
-# is no choice: always the name "admin", and Navidrome logs the password.) The password
-# reaches python through the environment, which load_env has filled.
-no_address() {
-  # An older install may have an address already, and the running Caddy still serves it.
-  if in_debian "[ -e /etc/caddy/apps/navidrome.caddy ]"; then
-    in_debian "rm -f /etc/caddy/apps/navidrome.caddy"
-    if _supervisor_alive "${POCKET_STATE_DIR}/caddy.pid" caddy; then
-      bash "${POCKET_ROOT}/scripts/ops/restart.sh" caddy || warn "Caddy still serves ${ND_HOST} — restart it: bash ${POCKET_ROOT}/scripts/ops/restart.sh caddy"
-    fi
-  fi
-  die "Navidrome has no owner yet, so ${ND_HOST} gets no address: the first visitor would become its administrator. $1 Then run this again: bash ${POCKET_ROOT}/scripts/apps/navidrome.sh"
-}
-made=kept
-if [ -z "${owners}" ]; then
-  [ "${healthy}" -eq 1 ] || no_address "It does not answer; see ${POCKET_LOG_DIR}/navidrome.log."
-  made="$(python3 - "${ND_PORT}" <<'PY'
-import http.client, json, os, sys
-
-
-def post(path, **body):
-    c = http.client.HTTPConnection("127.0.0.1", int(sys.argv[1]), timeout=60)
-    c.request("POST", path, json.dumps(body), {"Content-Type": "application/json"})
-    r = c.getresponse()
-    return r.status, r.read()
-
-
-me = {"username": os.environ.get("ADMIN_USER") or "admin", "password": os.environ["ADMIN_PASSWORD"]}
-try:
-    status, _ = post("/auth/createAdmin", **me)
-    if status == 403:
-        sys.exit(print("kept"))                 # it has accounts
-    if status != 200:
-        sys.exit("Navidrome refused the first account (HTTP %d)" % status)
-    status, body = post("/auth/login", **me)
-    if status != 200 or not json.loads(body).get("isAdmin"):
-        sys.exit("Navidrome accepted the first account, but signing in with it fails (HTTP %d)" % status)
-    print("created")
-except (OSError, http.client.HTTPException, ValueError) as e:
-    sys.exit("Navidrome: %s" % type(e).__name__)
-PY
-)" || no_address "See the line above and ${POCKET_LOG_DIR}/navidrome.log."
-fi
-if [ "${made}" = created ]; then
-  ok "Navidrome admin '${ADMIN_USER:-admin}' created"
-  owner_note="SIGN IN as '${ADMIN_USER:-admin}' with ADMIN_PASSWORD from .env, and change the password there."
-else
-  ok "Navidrome has an administrator already — no account was changed"
-  owner_note="ADMINISTRATORS: ${owners:-see Settings > Users}. Their passwords were not changed.
-  Up to v1.1.0 the first visitor became the administrator. If you don't know one of
-  them, or can't sign in, somebody else may have been first."
-fi
+first_account navidrome Navidrome "${ND_HOST}" "${ND_PORT}"
 
 # ── 8. Caddy vhost → /etc/caddy/apps/navidrome.caddy (validate fail-closed) ──
 # A self-contained site block so enabling Navidrome never requires hand-editing the

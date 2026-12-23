@@ -1,90 +1,33 @@
-"""tests/test_app_owner.py — an app has its owner before it has a public address.
+"""tests/test_app_owner.py: an app has its owner before it has a public address.
 
-Navidrome makes whoever opens it first the administrator. The real installer runs
-against a stand-in for its first-account request, written from the source of 0.65.0
-and compared with the real program. Another app is one more class in APPS.
+Some apps make whoever opens them first the administrator. The real installers run
+against the stand-ins in fake_apps.py.
 """
 import hashlib
 import json
-import socket
-import sqlite3
 import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs
 
 import pytest
 
+import fake_apps
 from fake_userland import Userland
 from test_app_installs import tarball
 
 PASSWORD = "it's a \"test\" $HOME \\ `x` ü&=+%"
 
 
-class App(ThreadingHTTPServer):
-    """One account at most. `broken`: says yes and does nothing."""
-    allow_reuse_address = True
-
-    def __init__(self, vhost):
-        super().__init__(("127.0.0.1", 0), Handler)
-        self.vhost, self.owner, self.asked, self.public, self.broken = vhost, None, [], None, False
-
-    def claim(self, name, password):
-        self.public = self.vhost.exists()
-        if not self.broken:
-            self.owner = (name, password)
+def navidrome(u):
+    data = tarball({"navidrome": "#!/bin/sh\necho 9.9.9\n"})
+    (u.data / "binaries/navidrome_9.9.9_linux_arm64.tar.gz").write_bytes(data)
+    u.env.update(NAVIDROME_VER="9.9.9", NAVIDROME_SHA256=hashlib.sha256(data).hexdigest())
 
 
-class Handler(BaseHTTPRequestHandler):
-    def do(self):
-        raw = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
-        self.server.asked.append(f"{self.command} {self.path}")
-        code, body, *where = self.server.answer(f"{self.command} {self.path}", raw)
-        data = body.encode() if isinstance(body, str) else json.dumps(body).encode()
-        self.send_response(code)
-        if where:
-            self.send_header("Location", where[0])
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
-
-    do_GET = do_POST = do
-
-    def log_message(self, *args):
-        pass
+APPS = {fake_apps.Navidrome: navidrome}            # and what its installer would download
 
 
-class Navidrome(App):
-    name, service, port, data = "navidrome", "navidrome", "NAVIDROME_PORT", "navidrome.db"
-    claims = "POST /auth/createAdmin"
-    tables = ("CREATE TABLE user (user_name TEXT, is_admin BOOL)", "INSERT INTO user VALUES ('stranger\x1b[2J', 1), ('guest', 0)")
-
-    def answer(self, call, raw):
-        if call == "GET /ping":
-            return 200, "."
-        body = json.loads(raw or "{}")
-        if call == self.claims:
-            if self.owner:
-                return 403, {"error": "Cannot create another first admin"}
-            self.claim(body["username"], body["password"])
-            return 200, {"isAdmin": True, "token": "t"}
-        if call == "POST /auth/login":
-            good = (body["username"], body["password"]) == self.owner
-            return (200, {"isAdmin": True, "token": "t"}) if good else (401, {"error": "Invalid username or password"})
-        return 404, ""
-
-    @staticmethod
-    def prepare(u):
-        data = tarball({"navidrome": "#!/bin/sh\necho 9.9.9\n"})
-        (u.data / "binaries/navidrome_9.9.9_linux_arm64.tar.gz").write_bytes(data)
-        u.env.update(NAVIDROME_VER="9.9.9", NAVIDROME_SHA256=hashlib.sha256(data).hexdigest())
-
-
-APPS = [Navidrome]
-
-
-def write_env(u, pw=PASSWORD):
+def write_env(u, pw=PASSWORD, user="owner"):
     quoted = pw.replace("'", "'\\''")
-    u.dotenv(f"ADMIN_USER=owner\nADMIN_PASSWORD='{quoted}'\n")
+    u.dotenv(f"ADMIN_USER='{user}'\nADMIN_PASSWORD='{quoted}'\n")
 
 
 @pytest.fixture(params=APPS, ids=lambda a: a.name)
@@ -92,7 +35,7 @@ def box(tmp_path, request):
     u = Userland(tmp_path)
     write_env(u)
     (u.data / "binaries").mkdir()
-    request.param.prepare(u)
+    APPS[request.param](u)
     u.vhost = u.root / f"etc/caddy/apps/{request.param.name}.caddy"
     u.app = request.param(u.vhost)
     port = str(u.app.server_address[1])
@@ -101,21 +44,10 @@ def box(tmp_path, request):
     u.log_argv_of("python3", "curl")
     threading.Thread(target=u.app.serve_forever, daemon=True).start()
     u.install = lambda: u.run(f"apps/{u.app.name}.sh")
-    u.dir = u.home / ".pocket" / u.app.name
     yield u
     u.app.shutdown()
     u.app.server_close()
     u.stop_all()
-
-
-def make_database(u):
-    f = u.dir / u.app.data
-    f.parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(f)
-    for line in u.app.tables:
-        db.execute(line)
-    db.commit()
-    db.close()
 
 
 def no_secret(u, r):
@@ -141,7 +73,7 @@ def test_a_second_run_changes_nothing(box):
 
 
 def test_an_app_with_an_owner_is_left_alone_and_its_administrators_are_named(box):
-    make_database(box)
+    fake_apps.make_database(box, box.app)
     box.app.owner = ("stranger", "their own password")
     r = box.install()
     assert r.returncode == 0, r.stderr
@@ -153,7 +85,7 @@ def test_an_app_with_an_owner_is_left_alone_and_its_administrators_are_named(box
 
 def test_an_app_with_an_owner_keeps_its_address_while_it_starts_slowly(box):
     """An update can convert the database for minutes. update.sh would take a failure for a broken version."""
-    make_database(box)
+    fake_apps.make_database(box, box.app)
     box.app.shutdown()
     box.app.server_close()
     box.stub("seq", "#!/bin/sh\necho 1\n")                # one try instead of minutes

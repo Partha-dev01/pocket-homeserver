@@ -1,0 +1,74 @@
+"""tests/fake_apps.py: stand-ins for apps that give the first visitor an account.
+
+Only the requests around the first account, written from the source of the pinned
+versions and compared with the real programs (plan/batch-2/pins-scripts/apptest/owner.sh).
+"""
+import json
+import sqlite3
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+class App(ThreadingHTTPServer):
+    """One account at most. `broken`: says yes and does nothing."""
+    allow_reuse_address = True
+
+    def __init__(self, vhost):
+        super().__init__(("127.0.0.1", 0), Handler)
+        self.vhost, self.owner, self.asked, self.public, self.broken = vhost, None, [], None, False
+
+    def claim(self, name, password):
+        self.public = self.vhost.exists()
+        if not self.broken:
+            self.owner = (name, password)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do(self):
+        raw = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+        self.server.asked.append(f"{self.command} {self.path}")
+        code, body, *where = self.server.answer(f"{self.command} {self.path}", raw)
+        data = body.encode() if isinstance(body, str) else json.dumps(body).encode()
+        self.send_response(code)
+        if where:
+            self.send_header("Location", where[0])
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    do_GET = do_POST = do
+
+    def log_message(self, *args):
+        pass
+
+
+class Navidrome(App):
+    name, port, database = "navidrome", "NAVIDROME_PORT", "navidrome.db"
+    tables = ("CREATE TABLE user (user_name TEXT, is_admin BOOL)", "INSERT INTO user VALUES ('stranger\x1b[2J', 1), ('guest', 0)")
+    unfit = []
+
+    def answer(self, call, raw):
+        if call == "GET /ping":
+            return 200, "."
+        body = json.loads(raw or "{}")
+        if call == "POST /auth/createAdmin":
+            if self.owner:
+                return 403, {"error": "Cannot create another first admin"}
+            self.claim(body["username"], body["password"])
+            return 200, {"isAdmin": True, "token": "t"}
+        if call == "POST /auth/login":
+            good = (body["username"], body["password"]) == self.owner
+            return (200, {"isAdmin": True, "token": "t"}) if good else (401, {"error": "Invalid username or password"})
+        return 404, ""
+
+
+def make_database(u, app):
+    """The app was set up long ago, by somebody called "stranger"."""
+    f = u.home / ".pocket" / app.name / app.database
+    if f.exists():
+        return
+    f.parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(f)
+    for line in app.tables:
+        db.execute(line)
+    db.commit()
+    db.close()
