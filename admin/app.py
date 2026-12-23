@@ -2528,8 +2528,9 @@ details>summary.small { cursor:pointer; padding:var(--s-1) 0 }
 @media (prefers-reduced-motion:no-preference) {
   @view-transition { navigation:auto }
   .top { view-transition-name:top } .nav .at { view-transition-name:at }
-  /* The new page is there at once and only the tab marker slides: every fade between two pages, filmed, had darker frames. */
-  ::view-transition-old(root),::view-transition-old(top) { display:none } ::view-transition-new(root),::view-transition-new(top) { animation:none }
+  /* What is new is there at once, and parts only slide to their new place. No fade: on a busy computer the old picture is
+     sometimes gone before the new one is there, and that one dark frame is the flicker. */
+  ::view-transition-old(*) { display:none } ::view-transition-new(*) { animation:none }
   ::view-transition-group(at) { animation-duration:320ms; animation-timing-function:var(--ease) }
   /* A change inside the page: only these parts take part, the rest is not touched. */
   .vt { view-transition-name:none } .vt #alerts { view-transition-name:alerts } .vt #path { view-transition-name:path } .vt .tiles { view-transition-name:tiles } .vt .duo { view-transition-name:duo } .vt .foot { view-transition-name:foot } .vt .pop.show { view-transition-name:pop }
@@ -2732,8 +2733,8 @@ var Path = (function () {
       if (el.classList.contains("well")) { forks[el.dataset.k].mend = 1; forks[el.dataset.k].cross = 0; }
       forks[el.dataset.k].lead = line(tall ? start : [[web.r + 1, y], [x, y]], 7);
     });
-    if (sel) aim(sel);
-    kick();
+    if (sel) { aim(sel); [S.l1, S.l2, S.l3].concat(bed, [routes, forks].reduce(function (a, o) { return a.concat(Object.keys(o).map(function (k) { return o[k]; })); }, [])).forEach(function (l) { l.lit = l.want; }); }
+    if (raf) cancelAnimationFrame(raf); frame(performance.now(), 1);          /* a new size empties the canvas: fill it before anybody sees that */
   }
   function colours() {
     var c = getComputedStyle(D.documentElement), v = function (n) { return c.getPropertyValue(n).trim(); };
@@ -2774,9 +2775,9 @@ var Path = (function () {
     g.strokeStyle = pal.dark ? "#1c0609" : "#fff"; g.lineWidth = 2.2; g.beginPath(); g.moveTo(x - 3, y - 3); g.lineTo(x + 3, y + 3); g.moveTo(x + 3, y - 3); g.lineTo(x - 3, y + 3); g.stroke();
   }
   function round(b, d, r) { var x = b.l + d, y = b.t + d, w = b.r - b.l - 2 * d, h = b.b - b.t - 2 * d; g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
-  function frame(now) {
+  function frame(now, fill) {
     raf = 0;
-    var dt = Math.min(50, now - (last || now)), live = false, i; last = now;
+    var dt = fill === 1 ? 0 : Math.min(50, now - (last || now)), live = false, i; last = now;
     jobs = jobs.filter(function (j) {
       j.t += dt; var t = Math.min(1, j.t / j.ms); if (j.fn) j.fn(j.ease ? 1 - Math.pow(1 - t, 3) : t);
       if (t < 1) return true; if (j.end) later_.push(j.end); return false;
@@ -2949,7 +2950,10 @@ var Path = (function () {
   }
 
   /* -- a new version of the card from the server: show the way from the old state to the new one -- */
-  function fresh(part) { root.innerHTML = part.html; root.dataset.sig = part.sig; localTimes(root); $$("form.act", root).forEach(function (f) { paint(f.cmd.value); }); mount(); }
+  function fresh(part) {
+    var had = $$(".pfail", root).map(function (el) { return el.dataset.k; }); root.innerHTML = part.html; root.dataset.sig = part.sig;
+    if (!still()) $$(".pfail", root).forEach(function (el) { if (had.indexOf(el.dataset.k) < 0) el.animate([{opacity: 0, transform: "translateY(-10px)"}, {opacity: 1, transform: "none"}], {duration: 420, easing: "cubic-bezier(.22,1,.36,1)"}); });
+    localTimes(root); $$("form.act", root).forEach(function (f) { paint(f.cmd.value); }); mount(); }
   function busy() { return asking || Object.keys(held).length > 0 || root.classList.contains("rise"); }
   function rest() { if (!later || busy()) return false; var p = later; later = null; if (p.sig === root.dataset.sig) return false; apply(p, []); return true; }
   function settle(part, todo) { part = later || part; later = null; change((todo || []).concat(function () { fresh(part); pop.again(); }), function () { if (!rest()) beat(); }); }
@@ -3039,7 +3043,7 @@ var Path = (function () {
     way = $(".pway", root); root.insertBefore(under, root.firstChild); way.appendChild(cv); root.classList.add("fx"); bar();
     $$(".pfail,.pnode[data-s=down],.pnode[data-s=crash]", root).forEach(function (n) { var t = D.createElement("i"); t.className = "throb"; n.insertBefore(t, n.firstChild); });
     $$(".pico", root).forEach(function (p) { var a = ANS[p.dataset.k]; p.removeAttribute("title"); p.classList.toggle("mute", !!a && !a[0] && p.dataset.s === "up"); });
-    label(); measure(); if (sel) { var k = sel; sel = null; pick(k); }
+    label(); if (sel) { var k = sel; sel = null; pick(k); } measure();
   }
   colours();
   var self = {apply: apply, beat: beat, pick: pick, ask: ask, revive: revive, build: build, mount: mount, app: app, node: node, num: num,
