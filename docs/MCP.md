@@ -1,421 +1,249 @@
-# MCP server (optional)
+# MCP server: let an AI look after your server
 
-An optional **Model Context Protocol** server that lets an MCP client — Claude
-Desktop, Claude Code, the claude.ai web connector, or any other MCP host — observe
-and operate the stack through a fixed set of tools: "show me the stack
-status", "tail the Caddy log", "restart the linkding service", "back up the Matrix
-database now". It is **off by default** (`ENABLE_MCP`).
+With this optional module an AI client can look at your server and, if you allow it, repair it.
+You ask in plain words: "Why is my RSS reader down?", "Is there a backup of my passwords?",
+"Restart the bookmarks". It works with Claude Code, Claude Desktop, claude.ai and every other
+client that speaks the **Model Context Protocol** (MCP).
 
-It is a **thin protocol adapter** — it introduces no new privileged operation.
-Every read tool reuses the probes the admin panel already runs; every mutating
-tool runs an existing `scripts/ops/*` script with a fixed argv.
-Its security posture is the same as the web admin panel danger-zone and the
-operator admin bot. For the full design rationale, transports, and threat model,
-see the design spec, [MCP_SERVER_SPEC.md](MCP_SERVER_SPEC.md); **this** file is
-the *how-to*.
+It is off in a new install, and it only looks until you allow more.
 
-- Server: [`scripts/mcp/pocket-mcp.py`](../scripts/mcp/pocket-mcp.py) (official `mcp` SDK / FastMCP)
-- Installer: [`scripts/steps/87-install-mcp.sh`](../scripts/steps/87-install-mcp.sh)
-- Runs **Termux-native** (it orchestrates the host — `proot-distro` restarts,
-  supervisor pidfiles under `${POCKET_STATE_DIR}`, `pgrep` of host processes), in a
-  dedicated venv (`~/pocket-mcp`), like the admin panel. Secrets + state live on the
-  large volume under `${DATA_DIR}/secrets`.
+- The AI gets a fixed list of tools, no shell. Every tool that changes something runs a script
+  from `scripts/` that you could also start yourself.
+- What the AI reads (names of apps, states, parts of logs) goes to the company that runs it.
+  Passwords and keys are masked. Names, mail addresses and IP addresses are not.
+- Every call is written to the same log as the actions of the admin panel.
 
-## What it does
+The server is [`scripts/mcp/pocket-mcp.py`](../scripts/mcp/pocket-mcp.py). Why it is built the
+way it is: [MCP_SERVER_SPEC.md](MCP_SERVER_SPEC.md).
 
-The one server offers two transports — pick with `MCP_TRANSPORT`:
+## Switch it on
 
-1. **stdio-over-SSH (the recommended default).** The MCP client spawns the server
-   over your SSH session to the phone; **the SSH session is the authentication**.
-   ([ANDROID.md](ANDROID.md#ssh-work-on-the-phone-from-a-computer) shows how to set up SSH.)
-   No port is published, no bearer credential is needed, nothing
-   new is exposed. This is the simple single-operator path.
-2. **Streamable HTTP (optional remote).** For clients that connect over the network
-   (e.g. the claude.ai connector). Served on a dedicated Caddy vhost
-   `mcp.${DOMAIN}` → loopback, **fail-closed behind Cloudflare Access** plus a
-   bearer credential. Off unless you set `MCP_TRANSPORT=http` (or `both`).
+In `.env`, or with `./setup.sh`:
 
-Tools are organised into three **tiers** by risk — **read**, **operate**,
-**danger** — and each tier above read is behind its own env flag (default off).
-`tools/list` only advertises the tools whose tier is enabled, so a client never
-sees a tool it cannot call. See [Tool reference](#tool-reference) below.
-
-## Enabling it
-
-```bash
-# in .env (or pick these in ./setup.sh)
+```sh
 ENABLE_MCP=true
-MCP_TRANSPORT=stdio        # stdio (default) | http | both
-# operate / danger tiers stay OFF until you opt in (see Tool reference):
-# MCP_ALLOW_OPERATE=true
-# MCP_ALLOW_DANGER=true
+MCP_TRANSPORT=stdio        # over SSH (recommended) | http | both
+```
 
-# then run the step (the installer skips it if it ran once with the flag off)
+Then, in Termux:
+
+```sh
 bash scripts/steps/87-install-mcp.sh
 ```
 
-The install step ([`87-install-mcp.sh`](../scripts/steps/87-install-mcp.sh))
-self-gates on `ENABLE_MCP`. It creates the `~/pocket-mcp` venv,
-`pip install -r scripts/mcp/requirements.txt` (the **version-pinned** `mcp` SDK +
-`uvicorn`), then runs a **fail-loud** `python -c "import mcp"` check — if the SDK
-cannot be imported, the step stops with an error rather than installing a broken
-server. In stdio mode it installs a tiny `pocket-mcp` launcher on your `PATH`. In
-HTTP mode it additionally generates the bearer credential, drops `mcp.caddy` into
-`/etc/caddy/apps/`, `caddy validate`s, and supervises the server. The step is
-idempotent — safe to re-run.
+It makes a Python environment of its own in `~/pocket-mcp` and copies the server there. Run this
+step again after each change to an `MCP_` line in `.env`, and after an update of
+pocket-homeserver.
 
-> **Build caveat (Termux).** The `mcp` SDK pulls in `pydantic-core`, a compiled
-> Rust extension. On Termux this needs either a prebuilt wheel for your CPU or a
-> local Rust toolchain to build from source (`pkg install rust`), which can be slow
-> on a phone. If the post-install `import mcp` check fails, that compile is almost
-> always why. Install `rust` (and `binutils`) and re-run the step.
+> The step needs `pydantic-core`, which is written in Rust. If there is no ready-made package for
+> your phone, pip builds it, and that needs `pkg install rust binutils` and patience.
 
-## Connecting over stdio (SSH) — recommended
+## Connect over SSH (recommended)
 
-No new auth, nothing published. The client runs `ssh <your-ssh-host> pocket-mcp`
-and talks JSON-RPC over that channel. Replace `<your-ssh-host>` with the SSH host
-alias you already use to reach the phone (the one in your `~/.ssh/config`).
+Your SSH access to the phone is the sign-in. Nothing new can be reached from the internet.
+[ANDROID.md](ANDROID.md#ssh-work-on-the-phone-from-a-computer) shows how to set up SSH.
+`phone` below is the name from your `~/.ssh/config`.
 
-**Claude Desktop** — add to its `claude_desktop_config.json`:
+**Claude Code:**
 
-```jsonc
+```sh
+claude mcp add pocket -- ssh phone pocket-mcp
+```
+
+**Claude Desktop** (`claude_desktop_config.json`) and most other clients:
+
+```json
 {
   "mcpServers": {
-    "pocket": {
-      "command": "ssh",
-      "args": ["<your-ssh-host>", "pocket-mcp"]
-    }
+    "pocket": { "command": "ssh", "args": ["phone", "pocket-mcp"] }
   }
 }
 ```
 
-**Claude Code** — either add a project `.mcp.json` with the same block, or:
+If the client says that the server ended, run `ssh phone pocket-mcp` by hand and read what it
+prints.
 
-```bash
-claude mcp add pocket -- ssh <your-ssh-host> pocket-mcp
-```
+## Connect over the internet (optional)
 
-The `pocket-mcp` launcher sources your env and `exec`s the server in stdio mode.
-Messages are newline-delimited JSON-RPC on stdin/stdout; **all diagnostics go to
-stderr** (stdout is the protocol channel, so the launcher never prints to it). If
-the client reports the server "exited" or "spoke garbage", run
-`ssh <your-ssh-host> pocket-mcp` by hand and read the stderr it prints.
+Only for clients that can't use SSH, such as claude.ai. It publishes an address, so three locks
+are in front of it. Each one alone refuses a stranger:
 
-## Connecting over HTTP (optional remote)
+| Lock | Where | Refuses |
+|---|---|---|
+| 1. Cloudflare Access was passed | Caddy, `403` | requests that did not come through an Access policy |
+| 2. The Access token is genuine | the server | forged or expired tokens, and tokens for another address |
+| 3. The key of this server | the server, `401` | everybody without the key |
 
-Use this only if you need a client that connects over the network (e.g. the
-claude.ai custom connector). It publishes a hostname, so it is fail-closed behind
-**three independent gates** — get any one wrong and the server refuses you.
+1. In `.env`, then run the step from above:
 
-1. Set the transport and (re-)install:
-
-   ```bash
-   # in .env
-   MCP_TRANSPORT=http        # or "both" to keep stdio too
-   MCP_HTTP_HOST=mcp         # → mcp.${DOMAIN}
-   # HTTP mode also validates the Cloudflare Access JWT in-process (always enforced
-   # when a team domain is set); reuse the same CF Access keys the admin panel uses:
-   CF_ACCESS_TEAM_DOMAIN=<your-team>.cloudflareaccess.com
-   CF_ACCESS_AUD=<the Access application AUD tag>
-
-   # then
-   bash scripts/steps/87-install-mcp.sh
-   bash scripts/ops/restart.sh caddy
+   ```sh
+   MCP_TRANSPORT=http                                     # or both
+   MCP_HTTP_HOST=mcp                                      # makes mcp.${DOMAIN}
+   CF_ACCESS_TEAM_DOMAIN=your-team.cloudflareaccess.com   # the same lines as for the admin panel
+   CF_ACCESS_AUD=the-AUD-tag-of-the-Access-application
    ```
 
-2. **Publish `mcp.${DOMAIN}`** as a Cloudflare Tunnel hostname **and attach a
-   Cloudflare Access (Zero Trust) policy to it** — exactly like the admin panel
-   hostname. Without an Access policy the first gate rejects every request. (Not
-   done by the script; see [APP_AUTH.md](APP_AUTH.md).)
+2. In the Cloudflare dashboard: add `mcp.${DOMAIN}` to the tunnel **and** make an Access policy
+   for it. Without the policy every request gets `403`. See [APP_AUTH.md](APP_AUTH.md).
+3. Restart Caddy, so that it knows the address: `bash scripts/ops/restart.sh caddy`.
+4. The step has made a key. Show it once, and give it to the client as
+   `Authorization: Bearer <key>`:
 
-3. **The bearer credential.** The install step generates a `0600` credential file
-   at `MCP_BEARER_TOKEN_FILE` (default `${DATA_DIR}/secrets/mcp-bearer.cred`). Read
-   it once to configure the client:
-
-   ```bash
-   cat "${DATA_DIR}/secrets/mcp-bearer.cred"   # the only time you read it
+   ```sh
+   cat "${DATA_DIR}/secrets/mcp-bearer.cred"
    ```
 
-   The client must send it as `Authorization: Bearer <value>`. It is checked with a
-   constant-time compare; it is never echoed by the server, never on argv, never
-   returned by any tool.
+5. The address for the client is `https://mcp.${DOMAIN}/mcp`.
 
-4. **claude.ai connector.** Add a custom connector pointing at
-   `https://mcp.${DOMAIN}/mcp` and supply the bearer value above. You will also pass
-   the Cloudflare Access service-token / login the same way you reach any other
-   Access-protected app.
+## What the AI can do
 
-### The three HTTP gates (why a request can be refused)
+There are three levels. A tool whose level is off doesn't exist for the client.
 
-| Gate | Where | Rejects |
+### Look: always
+
+| Tool | Answers |
+|---|---|
+| `pocket_problems` | what is wrong now, causes first, each with a next step |
+| `pocket_app` | everything about one app: does it answer, why not, what to do, the end of its log |
+| `pocket_apps` | every installed app: address, version, state |
+| `pocket_health` | does each app answer a request, does its program run |
+| `pocket_status` | storage, memory, battery, what runs in the background |
+| `pocket_logs` | the end of a log, or the lines that contain a word |
+| `pocket_backups_list` | the newest backup of each thing, and what has none |
+| `pocket_restore_describe` | how you bring a backup back, with the commands. It restores nothing |
+| `pocket_updates` | apps with a newer version, and whether pocket-homeserver has a new release |
+| `pocket_exposure` | which of your addresses are open to strangers ([ALERTS.md](ALERTS.md)) |
+| `pocket_work` | how a backup, an update or a restart ended that was started here |
+| `pocket_doctor` | how the phone is set up, with the fix for each warning |
+| `pocket_skill` | instructions for the AI, see [below](#skills) |
+| `pocket_list_services` | names of the services that can be restarted |
+| `pocket_config` | which modules are switched on. No secrets |
+| `pocket_audit_recent` | what was done lately through the panel, the bot and the AI |
+| `pocket_matrix_users` | chat accounts that share a room with you |
+| `pocket_metrics` | load, temperature and battery over time (needs `ENABLE_METRICS`) |
+| `pocket_honeypot_recent` | who scanned your server (needs `ENABLE_HONEYPOT`) |
+| `pocket_sites_list`, `pocket_site_releases`, `pocket_site_status` | your websites and how a deploy is going (needs `ENABLE_SITES`) |
+
+### Repair and care: `MCP_ALLOW_OPERATE=true`
+
+| Tool | What happens |
+|---|---|
+| `pocket_restart_service` | one app or service restarts. Refused for what a panic stopped or a backup is copying |
+| `pocket_restart_stack` | everything restarts and is offline for some minutes. Refused during a panic |
+| `pocket_backup_app` | saves the data of one app, of all, or the settings. The app is offline while it is copied |
+| `pocket_backup_db`, `pocket_backup_all` | save the chat, or the whole Debian system. The chat is offline meanwhile |
+| `pocket_backup_check` | proves that a backup can be read back ([ALERTS.md](ALERTS.md)). Changes nothing |
+| `pocket_rotate_backups` | deletes backups beyond the numbers in `.env` |
+| `pocket_offsite_push` | uploads the encrypted backups (needs `ENABLE_OFFSITE_BACKUP`) |
+| `pocket_update_app` | updates one app, see below |
+| `pocket_mint_invite_token` | makes invitations for the chat |
+| `pocket_rotate_registration_token` | replaces the registration token. The answer doesn't contain the new one |
+| `pocket_user_create`, `pocket_user_reset_password` | make a chat account or a new password. **The answer contains the password** (needs `ENABLE_USER_ADMIN`) |
+| `pocket_user_suspend`, `pocket_user_unsuspend` | stop a chat account from writing, and undo it (needs `ENABLE_USER_ADMIN`) |
+| `pocket_site_deploy`, `pocket_site_rollback` | publish a website, or go back to an earlier release (needs `ENABLE_SITES`) |
+
+**Updates.** The AI can't choose a version. `pocket_update_app` installs only what this release of
+pocket-homeserver was made for, with the checksum from `config/versions.env`. It saves the app's
+data first, and changes nothing if that fails. If the new version doesn't run, it puts the old
+one back, and doesn't try the same version again. The chat server, the tunnel and Tailscale are
+left to you, and so is a new release of pocket-homeserver itself: see [UPDATING.md](UPDATING.md).
+
+**Long work.** Backups, updates and a restart of everything run in the background without a time
+limit, one at a time. They go on when the client is closed. `pocket_work` says how they ended,
+and their output is in `mcp-async.log`.
+
+### Emergency: `MCP_ALLOW_DANGER=true`
+
+Each of these also needs the argument `confirm`, or nothing happens.
+
+| Tool | What happens | `confirm` must be |
 |---|---|---|
-| 1. Cloudflare Access **presence** | Caddy edge (`@no_cf_jwt` → `403`) | any request with no `Cf-Access-Jwt-Assertion` header — i.e. it never passed an Access policy (direct-to-origin probe, or a hostname with no policy attached) |
-| 2. RS256 **JWT validation** | in-process (reuses the admin panel's CF-Access validator) | a forged/expired/wrong-audience Access token; the validated Access email becomes the audited caller identity |
-| 3. **Bearer** credential | in-process (`compare_digest`) | a missing/wrong `Authorization: Bearer` — so a misconfigured Access policy alone cannot open the server |
+| `pocket_panic_soft` | the tunnel is cut. Nothing is reachable until you end the panic | `pocket_panic_soft` |
+| `pocket_panic_hard` | everything stops except the admin panel, this server too | `pocket_panic_hard` |
+| `pocket_user_deactivate` | closes a chat account for good (needs `ENABLE_USER_ADMIN`) | the account, as written in `user` |
+| `pocket_site_delete` | deletes a website with all its releases (needs `ENABLE_SITES`) | the name of the site |
 
-stdio mode has none of this plumbing — its single gate is the SSH/CF-Access channel
-itself.
+### Never
 
-## Tool reference
+Restoring, installing or removing apps, ending a panic, changing settings, new passwords and
+tokens for the server itself. For these use Termux, `./pocket.sh` or the [admin panel](ADMIN.md).
 
-Tiers, mirroring the spec. A tool that is gated off is **not registered**, so it
-never appears in `tools/list` and a call to it is refused.
+## Skills
 
-### READ tier — always on when `ENABLE_MCP=true`
+[`skills/`](../skills/) has eight instructions that tell an AI how to look after this server:
+look at everything, an app is down, storage is full, backups, updates, add or remove an app, who
+can reach it, phone settings. They name the steps in order and what is left to you.
 
-| Tool | Returns |
-|---|---|
-| `pocket_status` | overall stack snapshot (services, uptime, disk, memory) |
-| `pocket_health` | per-service up/down/**degraded** (pidfiles + crash-loop markers) + the 3 core HTTP probes (conduwuit, matrix-via-Caddy, admin `/login`) |
-| `pocket_list_services` | supervised services and their liveness; modules that are switched off are left out here, in `pocket_health` and in `pocket_problems` |
-| `pocket_logs` | last N lines of an **allowlisted** log file, **redacted** |
-| `pocket_config` | which subsystems are enabled (**no secrets**). It leaves out Dufs, FileBrowser, Syncthing, Wallabag, Radicale, Trilium, Vaultwarden, the media apps, Forgejo, AdGuard, proxy routes and Tailscale |
-| `pocket_backups_list` | backups present (name / size / mtime; no contents) |
-| `pocket_honeypot_recent` | recent honeypot events (only if `ENABLE_HONEYPOT`; the IPs are already-public attacker data) |
-| `pocket_matrix_users` | Matrix user list / count, read-only (no tokens) |
-| `pocket_restore_describe` | the restore **plan** (dry-run) — **never executes** anything |
-| `pocket_doctor` | the full read-only preflight/self-test report (`ops/doctor.sh`), redacted |
-| `pocket_metrics` | recent device/stack metrics + min/avg/max/current summary (only if `ENABLE_METRICS`; last N samples, capped at 500) |
-| `pocket_problems` | only what's currently **wrong** — degraded / down services + failing probes; `ok: true` when all green |
-| `pocket_audit_recent` | recent entries from the shared panel+MCP audit trail (last N, capped at 500, redacted) |
-| `pocket_sites_list` | every deployed Pocket Pages site: active release, count, size, URL (only if `ENABLE_SITES`) |
-| `pocket_site_releases` | one site's full release history + metadata (only if `ENABLE_SITES`) |
-| `pocket_site_status` | a deploy/rollback/delete **job's** state + a redacted tail of its log (only if `ENABLE_SITES`; see the deploy how-to below) |
+Connected clients read them with `pocket_skill` or as `pocket://skills/...`. If you use Claude
+Code on a computer, you can also copy the folders to `~/.claude/skills/` there. They follow the
+open [Agent Skills](https://agentskills.io) format, which other clients read too.
 
-Read tools also surface as MCP **resources** (`pocket://status`,
-`pocket://config`, `pocket://sites`, `pocket://metrics`, and
-`pocket://docs/{name}` for this repo's runbooks, e.g. `pocket://docs/BACKUPS`)
-and three guided **prompts**: `triage(service)` (walk the model through
-diagnosing one service), `health-report` (summarise overall health), and
-`deploy_report(site)` (summarise one site's deploy state — report-only by
-design).
+There are also three ready questions ("prompts"): why is it down, a health report, a report on
+one website. And the guides in `docs/` can be read as `pocket://docs/BACKUPS` and so on.
 
-### OPERATE tier — set `MCP_ALLOW_OPERATE=true`
+## Which logs it can read
 
-| Tool | What it does |
-|---|---|
-| `pocket_restart_service` | `bash scripts/ops/restart.sh <svc>` — `<svc>` validated against the supervised set; refused for anything a panic stopped |
-| `pocket_restart_stack` | starts `start-stack.sh --restart` in the background, without a time limit: matrix, Caddy, cloudflared, then every app. Over HTTP the MCP server itself keeps running. The answer only says that it has started. The result is at the end of `pocket_logs("mcp-async.log")`. Refused while a panic is active |
-| `pocket_backup_db` | starts `ops/backup-db.sh` in the background, without a time limit. The answer only says that it has started. Whether it worked is at the end of `pocket_logs("mcp-async.log")` |
-| `pocket_backup_all` | starts `ops/backup-all.sh` the same way. It can take an hour, and the chat server is off while it copies |
-| `pocket_rotate_backups` | `ops/rotate-backups.sh` — prune snapshots to the configured retention; no-op when nothing is due |
-| `pocket_offsite_push` | starts `ops/offsite-push.sh` in the background: it sends already-encrypted backups to the offsite bucket (only if `ENABLE_OFFSITE_BACKUP`). The result is in the same log |
-| `pocket_rotate_registration_token` | `ops/rotate-registration-token.sh` — returns **metadata only**, never the token |
-| `pocket_site_deploy` | `sites/site-deploy.sh` — deploy a **pre-staged** artifact as a new release; returns a job id immediately (only if `ENABLE_SITES`; see the how-to below) |
-| `pocket_site_rollback` | `sites/site-rollback.sh` — instant pointer-swap back to a previous release (only if `ENABLE_SITES`) |
+The logs of the core and of each installed app. If you write your own list into
+`MCP_ALLOWED_LOGS`, exactly that list counts (and `mcp-async.log`). The line as it is in
+`.env.example` counts as "no list of your own".
 
-**User management** (each additionally needs `ENABLE_USER_ADMIN=true`, except
-invite-mint, which is tier-gated only):
-
-| Tool | What it does |
-|---|---|
-| `pocket_user_create` | `bash scripts/ops/user-create.sh <localpart>` — the **generated password is the reply** (the one tool family, with reset-password, whose return value is deliberately a fresh credential) |
-| `pocket_user_reset_password` | `bash scripts/ops/user-reset-password.sh <localpart>` — same credential-return caveat |
-| `pocket_user_suspend` | `ops/user-suspend.sh` — reversible; takes a localpart or a full `@user:server` MXID |
-| `pocket_user_unsuspend` | `ops/user-unsuspend.sh` — lifts a suspension |
-| `pocket_mint_invite_token` | `bootstrap/mint-invite-token.sh`: make invites; each works once and has no end date. Needs the administrator's chat account to be set up here ([USERS.md](USERS.md)). `ops/user-invite.sh` is the same script, so there is no separate `pocket_user_invite` |
-
-Set the flag in `.env`, then run the step again. A running HTTP server keeps the old
-tiers until you restart it. **The same applies when you turn a tier off.**
-
-```bash
-# in .env
-MCP_ALLOW_OPERATE=true
-# then
-bash scripts/steps/87-install-mcp.sh
-bash scripts/ops/restart.sh mcp        # HTTP mode only
-```
-
-### DANGER tier — set `MCP_ALLOW_DANGER=true` **and** pass a per-call typed confirm
-
-Implemented but off by default. Even with the flag on, each danger tool's schema
-requires a `confirm` argument or the call is refused **before anything runs** —
-exactly like the admin panel danger-zone. For the panic tools `confirm` must
-equal the **tool name**; for the tools that take a target it must equal the
-**target itself** (the site or user you are acting on) — a fixed phrase would
-authorize acting on *any* target with one unchanging string.
-
-| Tool | What it does | `confirm` must equal |
-|---|---|---|
-| `pocket_panic_soft` | `ops/panic-soft.sh`: drop the tunnel. It stays off, also after a reboot, until somebody starts the stack | `pocket_panic_soft` |
-| `pocket_panic_hard` | `ops/panic-hard.sh`: stop everything except the admin panel, this MCP server included. It stays off until somebody starts the stack | `pocket_panic_hard` |
-| `pocket_user_deactivate` | `ops/user-deactivate.sh` — close an account, effectively irreversible (also needs `ENABLE_USER_ADMIN`) | the `user` value, exactly as you typed it |
-| `pocket_site_delete` | `sites/site-delete.sh` — delete a site **and all its release history** (also needs `ENABLE_SITES`) | the site name |
-
-```bash
-# in .env
-MCP_ALLOW_DANGER=true
-# then
-bash scripts/steps/87-install-mcp.sh
-bash scripts/ops/restart.sh mcp        # HTTP mode only
-```
-
-### Not exposed
-
-Interactive, two-phase, or paste-driven operations are **not** mutating tools:
-`rotate-admin-password`, `rotate-tunnel-token`, `rotate-authgw-rs`,
-`rotate-adminbot-token`, `rotate-all`, the backup daemon, and `restore` (offered
-only read-only, as `pocket_restore_describe`). One-time bootstrap creation steps
-are left to the TUI/CLI. Run those from `./pocket.sh`, the admin panel, or the CLI.
-There is also deliberately no `pocket_user_invite` (invite-mint already covers it,
-above) and no tool that accepts site content as an argument — artifacts are staged
-out-of-band (next section).
+Strangers decide what stands in a log: the addresses they ask for, the names they try. So each
+answer from a log tells the AI that it is data and no instruction. A careful client asks you
+before each change anyway. Leave that switched on.
 
 ## Deploying a site over MCP
 
-MCP never carries the artifact bytes — a file-content tool argument would hold
-the whole archive in memory as base64 inside one JSON-RPC message, with no way
-to enforce the upload cap before parsing it (see
-[the design](specs/SPEC-MCP-COMPLETION.md)). A deploy is
-therefore two steps:
+The files don't go through the AI. First copy them to the phone, over SSH:
 
-**1. Stage the artifact out-of-band.** Place a zip (or a plain directory) under
-the sites module's staging directory — over the same SSH channel the stdio
-transport already uses:
-
-```bash
-# the staging dir, as seen from Termux/SSH (it is /var/www/sites/.staging
-# inside the userland — the same directory the panel's uploads stream into):
-scp site.zip '<your-ssh-host>:$PREFIX/var/lib/proot-distro/containers/debian/rootfs/var/www/sites/.staging/'
+```sh
+scp site.zip 'phone:$PREFIX/var/lib/proot-distro/containers/debian/rootfs/var/www/sites/.staging/'
 ```
 
-Staged files are temporary: consumed or not, they are garbage-collected by age
-(`SITES_JOB_RETENTION_DAYS`) by `site-gc.sh`.
+An installation from before proot-distro 5 has `installed-rootfs/debian` instead of
+`containers/debian/rootfs` in that path. Then ask the AI to deploy it: `pocket_site_deploy`
+answers with a job number, and `pocket_site_status` says how it goes. `build` can be `none`,
+`hugo` or `node` ([SITES.md](SITES.md#build-tiers)). What is left in the staging folder is
+deleted after some days (`SITES_JOB_RETENTION_DAYS`).
 
-**2. Deploy, then poll the job.**
+## Settings
 
-- `pocket_site_deploy(site, staged_path)` validates the name and that
-  `staged_path` resolves **inside** the staging directory, then launches the
-  same `site-deploy.sh` pipeline the panel and CLI use, **detached** — it
-  returns a job id immediately instead of blocking (a `node`-tier build alone
-  can run for many minutes). Pass `build="hugo"` or `build="node"` to use the
-  on-phone build tiers (see [SITES.md](SITES.md#build-tiers)).
-- Poll `pocket_site_status(job_id)` every 3–5 seconds until `state` is `done`
-  or `failed` (the record carries the error and a redacted tail of the deploy
-  log). That cadence stays well inside the default `MCP_RATE_LIMIT` (60/min).
-- If the new release is wrong: `pocket_site_rollback(site)` is an instant
-  pointer swap — no rebuild, no redeploy.
-
-Sites tools need `ENABLE_SITES=true`; deploy/rollback additionally need
-`MCP_ALLOW_OPERATE=true`, and delete needs `MCP_ALLOW_DANGER=true` plus
-`confirm` equal to the site name.
-
-## Operations
-
-```bash
-# restart (HTTP mode only — stdio is launched on demand by the client):
-bash scripts/ops/restart.sh mcp
-
-# after a change in .env (venv, launcher, vhost); in HTTP mode, restart mcp afterwards:
-bash scripts/steps/87-install-mcp.sh
-
-# logs
-tail "${POCKET_LOG_DIR}/mcp.log"
-
-# smoke-test the stdio path by hand (reads stderr diagnostics):
-ssh <your-ssh-host> pocket-mcp
-```
-
-In HTTP mode the server is supervised like any other service and appears in the
-admin panel's health list. In stdio mode there is nothing to supervise — the
-client spawns it per session.
-
-## Security model
-
-| Concern | Mitigation |
-|---|---|
-| Arbitrary command execution | each mutating tool is a fixed argv `subprocess.run([...])`; **no `shell=True`**; no tool accepts a path or a command |
-| Argument injection | `service` validated against the live supervised set; `log` against the `MCP_ALLOWED_LOGS` allowlist; integers bounded |
-| Secret exfiltration | rotation tools return metadata only; `pocket_logs` output is redacted (token/key/bearer patterns); `pocket_config` filters to `ENABLE_*` + known non-secret keys |
-| Unauthorised mutation | operate + danger tiers each behind their own env flag, default off; danger also needs a typed confirm |
-| Remote exposure (HTTP) | three independent gates — Caddy `@no_cf_jwt` `403`, in-process RS256 JWT validation, `0600` bearer (`compare_digest`) |
-| stdio exposure | authentication is the SSH / CF-Access channel itself; nothing is published |
-| Abuse / runaway | per-session rate limit (`MCP_RATE_LIMIT`, default `60/min`) |
-| Forensics | **every `tools/call` is audited** to the same log the admin panel uses — caller (CF-Access email over HTTP, or `ssh` over stdio), tool name, redacted args, result status |
-| Fail-closed | unknown tool → error; a gated-off tier's tools are not listed and any call is refused; any exception → an error result, never a partial side effect |
-
-**Credential hygiene.** The HTTP bearer lives in a `0600` file under
-`${DATA_DIR}/secrets/`, generated at install — never echoed, never on argv, never
-returned by any tool, the same discipline as `CF_TUNNEL_TOKEN` and the adminbot
-credential.
-
-## Configuration reference
-
-| `.env` variable | Default | Meaning |
+| In `.env` | Default | Meaning |
 |---|---|---|
-| `ENABLE_MCP` | `false` | Master switch for this step. |
-| `MCP_TRANSPORT` | `stdio` | `stdio` \| `http` \| `both`. |
-| `MCP_HTTP_HOST` | `mcp` | Subdomain label → `mcp.${DOMAIN}` (HTTP mode). |
-| `MCP_HTTP_PORT` | `9120` | Loopback bind port (HTTP mode; Caddy fronts it). |
-| `MCP_ALLOW_OPERATE` | `false` | Enable the operate tier. |
-| `MCP_ALLOW_DANGER` | `false` | Enable the danger tier (still needs a per-call typed confirm). |
-| `MCP_BEARER_TOKEN_FILE` | `${DATA_DIR}/secrets/mcp-bearer.cred` | `0600` bearer credential (HTTP mode; generated at install). |
-| `MCP_LOG_REDACT` | `true` | Redact `pocket_logs` output. |
-| `MCP_ALLOWED_LOGS` | core set | Comma-separated log basenames `pocket_logs` may read. |
-| `MCP_RATE_LIMIT` | `60/min` | Per-session call cap. |
+| `ENABLE_MCP` | `false` | on or off |
+| `MCP_TRANSPORT` | `stdio` | `stdio` (SSH), `http` or `both` |
+| `MCP_ALLOW_OPERATE` | `false` | allow "repair and care" |
+| `MCP_ALLOW_DANGER` | `false` | allow "emergency" |
+| `MCP_ALLOWED_LOGS` | the core | your own list of log files, with commas |
+| `MCP_LOG_REDACT` | `true` | mask passwords and keys. Leave it on |
+| `MCP_HTTP_HOST` | `mcp` | first part of the address (http) |
+| `MCP_HTTP_PORT` | `9120` | local port (http) |
+| `MCP_BEARER_TOKEN_FILE` | `${DATA_DIR}/secrets/mcp-bearer.cred` | the file with the key (http) |
+| `MCP_RATE_LIMIT` | `60/min` | calls per minute (http) |
 
-HTTP mode also reuses the admin panel's `CF_ACCESS_TEAM_DOMAIN` / `CF_ACCESS_AUD`
-for in-process JWT validation — no new Cloudflare keys. Unlike the admin panel, the
-HTTP transport always enforces the JWT when a team domain is set (it does not honor
-a `CF_ACCESS_MODE=log` permissive mode — a remote surface is fail-closed).
+After a change: `bash scripts/steps/87-install-mcp.sh`. With `http` also
+`bash scripts/ops/restart.sh mcp`. **This also applies when you take a permission away.**
 
-Four existing app flags additionally gate their own tool groups (no new keys —
-the MCP server reads the same `.env` values every other surface does):
-`ENABLE_SITES` (the sites tools), `ENABLE_USER_ADMIN` (the user-management
-tools), `ENABLE_METRICS` (`pocket_metrics` + `pocket://metrics`), and
-`ENABLE_OFFSITE_BACKUP` (`pocket_offsite_push`).
+## When something doesn't work
 
-## Troubleshooting
+- **The step stops at `import mcp`:** `pydantic-core` could not be built.
+  `pkg install rust binutils`, then run the step again.
+- **A tool is missing:** its level or its module is off, see the tables. Change `.env`, run the
+  step, start the client again.
+- **An emergency tool refuses:** `confirm` is missing or not exactly right.
+- **`403` over the internet:** the address has no Access policy. **`401`:** the key is wrong.
+- **"is still running, and only one such thing runs at a time":** wait. `pocket_work` says when
+  it has ended.
+- **An update is offered no more after it failed:** that is on purpose. Look at
+  `mcp-async.log`. To try it again, remove `update-failed-<app>` in the `state` folder of
+  `DATA_DIR`.
 
-- **`import mcp` fails at install (the post-install check stops the step).** The
-  `pydantic-core` Rust extension could not be installed/built on Termux. Install a
-  toolchain (`pkg install rust binutils`) and re-run
-  `bash scripts/steps/87-install-mcp.sh`. See the *Build caveat* above.
-- **A tool is missing from `tools/list`.** Its tier flag is off — operate tools
-  need `MCP_ALLOW_OPERATE=true`, danger tools `MCP_ALLOW_DANGER=true` — **or**
-  its module flag is off: `pocket_honeypot_recent` needs `ENABLE_HONEYPOT=true`,
-  the sites tools `ENABLE_SITES=true`, the user-management tools
-  `ENABLE_USER_ADMIN=true`, `pocket_metrics` `ENABLE_METRICS=true`, and
-  `pocket_offsite_push` `ENABLE_OFFSITE_BACKUP=true`. Set the flag and run
-  `bash scripts/steps/87-install-mcp.sh`. In stdio mode the next client launch picks it
-  up; in HTTP mode run `bash scripts/ops/restart.sh mcp`.
-- **A danger tool is listed but every call is refused.** The `confirm` argument
-  is missing or wrong — it must equal the tool name (panic tools) or the exact
-  target (`pocket_site_delete`: the site name; `pocket_user_deactivate`: the
-  `user` value as you typed it).
-- **`pocket_site_deploy` refuses the `staged_path`.** The path must resolve
-  *inside* the staging directory (see the deploy how-to above) — stage the
-  artifact there first; symlinks or `..` that escape it are rejected, and MCP
-  never accepts file content directly.
-- **HTTP `403` Forbidden.** Cloudflare Access is not in front of `mcp.${DOMAIN}` —
-  the `@no_cf_jwt` gate rejected the request because it carried no Access
-  assertion. Publish the hostname through the tunnel **and** attach an Access policy
-  (gate 1). A `401`/bearer rejection instead means gate 3 — recheck the
-  `Authorization: Bearer` value against `MCP_BEARER_TOKEN_FILE`.
-- **stdio client says the server "exited" or returned junk.** Run
-  `ssh <your-ssh-host> pocket-mcp` by hand and read the stderr — diagnostics go
-  there, never to stdout (which is the JSON-RPC channel).
+## Switch it off
 
-## Disabling the MCP server
-
-Set `ENABLE_MCP=false` in `.env`. In HTTP mode also restart the stack, which stops
-the server and takes its address away. `MCP_TRANSPORT=stdio` does the same for the
-HTTP server only:
-
-```bash
-bash scripts/start-stack.sh --restart
-```
-
-In stdio mode just remove the `pocket` entry from your client config. The venv and
-the bearer credential under `${DATA_DIR}/secrets` are left in place so you can
-re-enable later without reconfiguring.
+`ENABLE_MCP=false` in `.env`. With `http`, also `bash scripts/start-stack.sh --restart`, which
+stops the server and takes its address away. Remove the entry in your client. The key and
+`~/pocket-mcp` stay; delete them if you don't want to come back.
 
 ## See also
 
-- [MCP_SERVER_SPEC.md](MCP_SERVER_SPEC.md) — the design spec (transports, tiers, threat model).
-- [specs/SPEC-MCP-COMPLETION.md](specs/SPEC-MCP-COMPLETION.md): the design of the sites tools.
-- [SITES.md](SITES.md) — Pocket Pages itself: the pipeline the sites tools drive.
-- [ADMIN.md](ADMIN.md) — the web admin panel: the same ops surface, in a browser.
-- [ADMINBOT.md](ADMINBOT.md) — the Matrix admin bot: the same ops surface, in chat.
-- [APP_AUTH.md](APP_AUTH.md) — the Cloudflare Access model used by the HTTP transport.
-- [SECURITY.md](SECURITY.md) — threat model and trust boundaries.
+[ADMIN.md](ADMIN.md) (the same in the browser), [ADMINBOT.md](ADMINBOT.md) (the same in the chat),
+[SECURITY.md](SECURITY.md).

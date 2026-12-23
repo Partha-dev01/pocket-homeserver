@@ -1,47 +1,28 @@
 #!/usr/bin/env python3
-"""pocket-homeserver — optional Model Context Protocol (MCP) server.
+"""pocket-homeserver: the optional MCP server.
 
-A thin, well-typed front door that lets an MCP client (Claude Desktop, Claude
-Code, the claude.ai connector, or any other MCP host) observe and operate the
-stack through a small, audited, tiered tool set — "show me the stack status",
-"tail the Caddy log", "restart linkding", "back up the Matrix DB now".
+It lets an AI client (Claude Code, Claude Desktop, claude.ai, the assistant in the panel or
+any other MCP client) look at the server and, if the owner allows it, repair it. How to use
+it: docs/MCP.md. Why it is built like this: docs/MCP_SERVER_SPEC.md. Off by default.
 
-It is a DUMB PROTOCOL ADAPTER. It introduces zero new privileged operations:
-every mutating tool shells out to an already-vetted scripts/ops/* (or
-scripts/bootstrap/*) script with a FIXED argv (never a string, never
-shell=True), and every read tool reuses the same probes the admin panel runs.
-Its security posture mirrors the admin-panel danger-zone and the admin bot.
+It runs in Termux itself, not in Debian, because it restarts services and reads their state.
+The installer copies this file to ~/pocket-mcp, so everything it needs is in here, in
+scripts/ or in the Python standard library, apart from the MCP SDK.
 
-Like every other optional subsystem here it is ENABLE_MCP=false by default,
-fully env-driven, and ships with no operator-specific values. See the design
-RFC in docs/MCP_SERVER_SPEC.md and the operator runbook in docs/MCP.md.
-
-Runs Termux-NATIVE (NOT inside the proot userland), like admin/app.py, because
-operate/danger tools orchestrate the host: proot restarts, supervisor pidfiles
-under POCKET_STATE_DIR, and pgrep of host processes.
-
-SECURITY INVARIANTS (all enforced below):
-  - Tiered + gated: read tools always on; operate behind MCP_ALLOW_OPERATE;
-    danger behind MCP_ALLOW_DANGER *and* a per-call typed confirm. A gated-off
-    tool is simply NOT registered, so tools/list never advertises it.
-  - Closed-world arguments: a `service` arg is validated against the supervised
-    set; a `log` arg against a fixed allowlist; backing scripts are validated
-    against a fixed allowlist + realpath-contained under scripts/; no arg ever
-    names an arbitrary path or command, and no input reaches a shell.
-  - Secrets never cross the boundary: rotation tools return metadata only;
-    pocket_logs output is redacted; pocket_config filters to non-secret keys;
-    pocket_matrix_users returns identities only, never tokens.
-  - Audited: every tools/call is written via the same audit trail the panel uses
-    (admin-audit.log), with the caller identity and redacted args.
-  - HTTP transport is fail-closed behind THREE gates: the Caddy @no_cf_jwt 403
-    presence gate at the edge, then in-process — a 0600 bearer credential
-    (hmac.compare_digest) and RS256 Cloudflare-Access JWT validation (the same
-    logic the admin panel uses). A per-session rate limit caps abuse.
-  - stdio transport: the SSH/CF-Access channel itself is the authentication;
-    nothing is published. ALL diagnostics go to stderr — stdout is the JSON-RPC
-    protocol channel and printing to it corrupts the stream.
-
-Generalized from a working deployment; review before running on a fresh phone.
+What must stay true:
+  - Levels. "Look" is always on, "operate" needs MCP_ALLOW_OPERATE, "danger" needs
+    MCP_ALLOW_DANGER and a typed confirm in each call. A tool that is off isn't registered.
+  - Closed arguments. Services, apps, logs, sites and skills are looked up in what exists.
+    No argument is a path or a command, and none reaches a shell. Scripts come from a fixed
+    list and lie under scripts/.
+  - No secrets in an answer. Logs and output of scripts are masked. Three tools return a
+    password or an invitation on purpose, and say so.
+  - What strangers can write (logs, scans) is marked as data in the answer.
+  - A script that takes long is never killed at a time limit: see _start_work.
+  - Every call is written to admin-audit.log, with who asked.
+  - Over HTTP nothing answers without the key and, if configured, a genuine Cloudflare
+    Access token. Over stdio the SSH session is the sign-in, and stdout belongs to the
+    protocol: everything else goes to stderr.
 """
 import asyncio
 import base64
@@ -1772,9 +1753,8 @@ def pocket_matrix_users() -> str:
     _audit("pocket_matrix_users")
     cred = _load_env_file(ADMIN_CRED_FILE).get("ADMIN_TOKEN", "").strip()
     if not cred:
-        return ("operator credential unavailable — create the operator account "
-                "first (scripts/bootstrap/create-admin.sh, needs ENABLE_BOOTSTRAP), "
-                "then retry. This tool never returns any credential.")
+        return ("The administrator's chat account is not set up on this phone. The owner makes it with "
+                "scripts/bootstrap/create-admin.sh.")
     admin_mxid = _env("ADMIN_MXID") or _load_env_file(ADMIN_CRED_FILE).get("ADMIN_MXID", "")
     try:
         rooms = _matrix_get("/_matrix/client/v3/joined_rooms", cred).get("joined_rooms", [])
@@ -1806,8 +1786,7 @@ def pocket_matrix_users() -> str:
         suffix = f"  [{', '.join(tags)}]" if tags else ""
         out.append(f"  {mxid}  ({nrooms} shared room{'s' if nrooms != 1 else ''}){suffix}")
     out.append("")
-    out.append("Note: shows users sharing ≥1 room with the operator (someone who "
-               "joined no shared room won't appear). Identities only — never tokens.")
+    out.append("Someone who is in no shared room is missing here.")
     return "\n".join(out)
 
 
@@ -2192,7 +2171,7 @@ if MCP_ALLOW_OPERATE:
                 f"rotate-registration-token.sh exited {rc}: {_redact(out)[-300:]}")
         return ("Registration token rotated. The new token was written (0600) to "
                 f"{os.path.join(SECRETS, 'registration-token.txt')} and is "
-                "intentionally NOT returned over MCP — reveal it from the admin "
+                "not shown here. The owner sees it in the admin "
                 "panel or that file. The OLD token stopped working immediately.")
 
     @_changes
@@ -2293,7 +2272,7 @@ if MCP_ALLOW_OPERATE:
             if real_path != staging_root and not real_path.startswith(staging_root + os.sep):
                 raise ValueError(
                     f"staged_path must resolve inside {SITES_STAGING} "
-                    f"(stage the artifact there first — MCP never carries file content, AD-1)")
+                    f"(copy the files there first; this tool takes no file content)")
             if not os.path.exists(real_path):
                 raise ValueError(f"staged_path does not exist: {staged_path!r}")
             job_id = _new_job_id()
@@ -2301,9 +2280,9 @@ if MCP_ALLOW_OPERATE:
             ok = _run_ops_detached("sites/site-deploy.sh", name, real_path,
                                     "--build", build, "--job", job_id)
             if not ok:
-                raise RuntimeError("could not launch the deploy — see " +
+                raise RuntimeError("the deploy could not be started, see " +
                                     os.path.join(LOGS, _MCP_ASYNC_LOG))
-            return (f"deploy started: site={name} build={build} job={job_id} — "
+            return (f"deploy started: site={name} build={build} job={job_id}. Then "
                     f"poll pocket_site_status({job_id!r}) for progress")
 
         @_changes
@@ -2392,7 +2371,7 @@ if MCP_ALLOW_DANGER:
                 raise ValueError(f"invalid site name: {site!r}")
             reg = _sites_registry()
             if name not in reg.get("sites", {}):
-                raise ValueError(f"no such site {name!r} — nothing to delete")
+                raise ValueError(f"no such site {name!r}, nothing to delete")
             _require_confirm(confirm, name)               # raises before any action
             _audit("pocket_site_delete", site=name, confirmed=True)
             rc, out = _run_ops("sites/site-delete.sh", name, "--yes", timeout=60)
@@ -2558,7 +2537,7 @@ def deploy_report(site: str) -> str:
         f"releases of history exist, and is there anything that looks stuck or "
         f"failed.\n"
         f"4. Do not call pocket_site_deploy, pocket_site_rollback, or "
-        f"pocket_site_delete without explicit operator approval — this prompt is "
+        f"pocket_site_delete without explicit approval by the owner: this prompt is "
         f"for reporting, not for acting."
     )
 

@@ -76,3 +76,11 @@ def test_the_headings_named_in_guides():
 def test_the_server_names_only_skills_that_exist():
     assert set(re.findall(r"pocket_skill\('([\w-]+)'\)", MCP)) <= NAMES
     assert set(re.findall(r"pocket://skills/([\w-]+)", MCP)) <= NAMES
+
+
+def test_the_guide_has_every_tool_and_no_other():
+    guide = (ROOT / "docs/MCP.md").read_text(encoding="utf-8")
+    named = set(re.findall(r"`(pocket_\w+)`", guide))
+    assert named == set(TOOLS) and "—" not in guide
+    design = (ROOT / "docs/MCP_SERVER_SPEC.md").read_text(encoding="utf-8")
+    assert set(re.findall(r"`(pocket_\w+)", design)) <= set(TOOLS)
