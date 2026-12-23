@@ -42,7 +42,7 @@ CLIENTS = [
 class FakeAssistant:
     def __init__(self, port=0, key="test-key", pace=0.0, broken=lambda: True, repair=lambda: None, zone=0):
         self.key, self.pace, self.broken, self.repair, self.zone = key, pace, broken, repair, zone      # zone: seconds before UTC, the panel's process runs in UTC
-        self.lock, self.stopped, self.answers = threading.RLock(), set(), {}
+        self.lock, self.stopped, self.answers, self.patience = threading.RLock(), set(), {}, 600
         self.paused, self.mcp = None, {"ok": True, "error": ""}
         self.model = {"where": "network", "name": "qwen3:4b", "address": "http://192.168.1.20:11434/v1", "key_set": False, "reachable": True,
                       "tools": True, "seconds": 6.4, "error": None, "leaves": None, "checked": int(time.time())}
@@ -95,7 +95,7 @@ class FakeAssistant:
 
     def ask(self, c, title, what, why):
         ident = f"q{len(c['events'])}"
-        self.add(c, "ask", id=ident, title=title, what=what, why=why, expires=int(time.time()) + 600)
+        self.add(c, "ask", id=ident, title=title, what=what, why=why, expires=int(time.time()) + self.patience)
         self.answers[ident], c["doing"] = None, "Waits for your answer"
         while self.answers[ident] is None:
             if c["id"] in self.stopped:
