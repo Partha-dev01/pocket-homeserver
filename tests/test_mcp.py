@@ -86,6 +86,11 @@ _SEAMS = {
 }
 mcpmod = _import_pocket_mcp("pocket_mcp_under_test", _SEAMS)
 
+def supervisor(name):
+    """PID of a process that looks like the supervisor of a service. It ends by itself."""
+    return subprocess.Popen(["bash", "-c", "sleep 60; :", "_sv", name], stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, start_new_session=True).pid
+
 
 # ── three-way reserved-list duplication contract (AD-3) ──────────────────────
 
@@ -460,10 +465,10 @@ def test_problems_buckets(monkeypatch, tmp_path):
     monkeypatch.setattr(mcpmod, "_probe", lambda p: {"name": p["name"], "code": 200,
                                                        "latency_ms": 1, "ok": True, "error": ""})
     (tmp_path / "up-svc.cmd").write_text("true\n")
-    (tmp_path / "up-svc.pid").write_text(str(os.getpid()))
+    (tmp_path / "up-svc.pid").write_text(str(supervisor("up-svc")))
     (tmp_path / "down-svc.cmd").write_text("true\n")  # no .pid -> DOWN
     (tmp_path / "degraded-svc.cmd").write_text("true\n")
-    (tmp_path / "degraded-svc.pid").write_text(str(os.getpid()))
+    (tmp_path / "degraded-svc.pid").write_text(str(supervisor("degraded-svc")))
     (tmp_path / "degraded-svc.degraded").write_text("rc=1 fails=5\n")
 
     doc = json.loads(mcpmod.pocket_problems())
@@ -478,7 +483,7 @@ def test_problems_fully_healthy_is_ok(monkeypatch, tmp_path):
     monkeypatch.setattr(mcpmod, "_probe", lambda p: {"name": p["name"], "code": 200,
                                                        "latency_ms": 1, "ok": True, "error": ""})
     (tmp_path / "up-svc.cmd").write_text("true\n")
-    (tmp_path / "up-svc.pid").write_text(str(os.getpid()))
+    (tmp_path / "up-svc.pid").write_text(str(supervisor("up-svc")))
     doc = json.loads(mcpmod.pocket_problems())
     assert doc == {"ok": True, "message": "no problems"}
 
@@ -488,7 +493,7 @@ def test_health_smoke_includes_degraded_and_probe_section(monkeypatch, tmp_path)
     monkeypatch.setattr(mcpmod, "_probe", lambda p: {"name": p["name"], "code": 200,
                                                        "latency_ms": 1, "ok": True, "error": ""})
     (tmp_path / "deg-svc.cmd").write_text("true\n")
-    (tmp_path / "deg-svc.pid").write_text(str(os.getpid()))
+    (tmp_path / "deg-svc.pid").write_text(str(supervisor("deg-svc")))
     (tmp_path / "deg-svc.degraded").write_text("rc=1 fails=5\n")
     out = mcpmod.pocket_health()
     assert "supervised services up" in out

@@ -3,12 +3,11 @@
 The MCP server listed every service that had ever been installed.
 """
 import json
-import os
 
 import pytest
 
 pytest.importorskip("mcp")
-from test_mcp import mcpmod  # noqa: E402
+from test_mcp import mcpmod, supervisor  # noqa: E402
 
 
 @pytest.fixture()
@@ -35,7 +34,7 @@ def test_mcp_does_not_report_a_module_that_is_off(mcp):
 
 def test_mcp_still_shows_a_module_that_is_off_but_running(mcp):
     mod, state = mcp
-    (state / "gatus.pid").write_text(str(os.getpid()))
+    (state / "gatus.pid").write_text(str(supervisor("gatus")))
     assert "gatus" in mod.pocket_list_services()
 
 
