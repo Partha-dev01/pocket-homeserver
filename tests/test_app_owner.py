@@ -22,12 +22,24 @@ def navidrome(u):
     u.env.update(NAVIDROME_VER="9.9.9", NAVIDROME_SHA256=hashlib.sha256(data).hexdigest())
 
 
-APPS = {fake_apps.Navidrome: navidrome}            # and what its installer would download
+def kavita(u):
+    data = tarball({"Kavita/Kavita": "#!/bin/sh\n"})
+    (u.data / "binaries/kavita-linux-arm64.tar.gz").write_bytes(data)
+    u.env["KAVITA_SHA256"] = hashlib.sha256(data).hexdigest()
+    u.stub("dpkg-query", "#!/bin/sh\necho 'ii '\n")
+    script = u.repo / "scripts/apps/kavita.sh"
+    script.write_text(script.read_text().replace("LIBRARY_MOUNT=/library", "LIBRARY_MOUNT=/opt/library"))    # the stub maps /opt
+
+
+APPS = {fake_apps.Navidrome: navidrome, fake_apps.Kavita: kavita}      # and what the installer would download
 
 
 def write_env(u, pw=PASSWORD, user="owner"):
     quoted = pw.replace("'", "'\\''")
     u.dotenv(f"ADMIN_USER='{user}'\nADMIN_PASSWORD='{quoted}'\n")
+
+
+REFUSED = [(app, *unfit) for app in APPS for unfit in app.unfit]
 
 
 @pytest.fixture(params=APPS, ids=lambda a: a.name)
@@ -128,3 +140,13 @@ def test_an_answer_that_repeats_the_password_is_not_shown(box):
     r = box.install()
     assert r.returncode != 0 and "500" in r.stderr and not box.vhost.exists()
     no_secret(box, r)
+
+
+@pytest.mark.parametrize("box, user, pw, setting", REFUSED, indirect=["box"])
+def test_a_name_or_password_that_the_app_refuses_is_explained(box, user, pw, setting):
+    write_env(box, pw, user)
+    r = box.install()
+    assert r.returncode != 0 and not box.vhost.exists() and box.app.owner is None
+    assert setting in r.stderr and pw not in r.stderr
+    write_env(box)
+    assert box.install().returncode == 0 and box.app.owner == ("owner", PASSWORD)

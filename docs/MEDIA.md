@@ -89,8 +89,9 @@ so apps like DSub, Symfonium, play:Sub and Feishin work too. A single static Go 
 
 - **Bind:** Navidrome **defaults to `0.0.0.0`** — the installer forces `ND_ADDRESS=127.0.0.1`
   and asserts it before launch.
-- **Login:** the first visitor creates the admin — do it immediately. Subsonic clients
-  use token auth on `/rest/*` (see the auth table above).
+- **Login:** the installer creates the administrator from `ADMIN_USER` and `ADMIN_PASSWORD` in
+  `.env`, before Navidrome has an address. Change the password there; a second run doesn't touch it.
+  Subsonic clients use token auth on `/rest/*` (see the auth table above).
 - **Data:** SQLite DB + artwork/transcode cache on ext4 (`$HOME/.pocket/navidrome`);
   the music library is read-mostly and may live on the SD.
 
@@ -114,8 +115,11 @@ for native readers (Panels, Tachiyomi, Chunky). A self-contained .NET build
   `config/appsettings.json` with `IpAddresses=127.0.0.1` **before** first start (so it
   never opens a LAN-exposure window) and asserts it fail-closed. The JWT `TokenKey` is
   generated **off-argv** inside the userland (512-bit) into the `0600` file.
-- **Login:** first-run wizard creates the admin; OPDS readers use a per-user api-key in
-  the URL (`/api/opds/*` — exempt it, see the auth table).
+- **Login:** the installer creates the administrator from `ADMIN_USER` and `ADMIN_PASSWORD` in
+  `.env`, before Kavita has an address. Change the password there; a second run doesn't touch it.
+  Kavita takes only letters, digits and `-._@+/` in a name, and 6 to 256 characters in a
+  password. OPDS readers use a per-user api-key in the URL (`/api/opds/*`: exempt it, see the
+  auth table).
 - **Data:** everything (`kavita.db` + WAL, covers, cache, thumbnails, logs,
   `appsettings.json`) on ext4 (`$HOME/.pocket/kavita`); the library is read-mostly on
   the SD.

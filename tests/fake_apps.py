@@ -4,6 +4,7 @@ Only the requests around the first account, written from the source of the pinne
 versions and compared with the real programs (plan/batch-2/pins-scripts/apptest/owner.sh).
 """
 import json
+import re
 import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -58,6 +59,34 @@ class Navidrome(App):
         if call == "POST /auth/login":
             good = (body["username"], body["password"]) == self.owner
             return (200, {"isAdmin": True, "token": "t"}) if good else (401, {"error": "Invalid username or password"})
+        return 404, ""
+
+
+class Kavita(App):
+    name, port, database = "kavita", "KAVITA_PORT", "kavita.db"
+    tables = ("CREATE TABLE AspNetUsers (Id INTEGER, UserName TEXT)", "INSERT INTO AspNetUsers VALUES (1, 'stranger\x1b[2J'), (2, 'guest')",
+              "CREATE TABLE AspNetRoles (Id INTEGER, Name TEXT)", "INSERT INTO AspNetRoles VALUES (1, 'Admin'), (2, 'Pleb')",
+              "CREATE TABLE AspNetUserRoles (UserId INTEGER, RoleId INTEGER)", "INSERT INTO AspNetUserRoles VALUES (1, 1), (1, 2), (2, 2)")
+    unfit = [("my name", "long-enough-pw", "ADMIN_USER"), ("owner", "short", "ADMIN_PASSWORD"), ("owner", "x" * 257, "ADMIN_PASSWORD")]
+
+    def answer(self, call, raw):
+        if call == "GET /api/health":
+            return 200, "Ok"
+        if call == "GET /api/Admin/exists":
+            return 200, self.owner is not None
+        body = json.loads(raw or "{}")
+        if call == "POST /api/Account/register":
+            if self.owner:
+                return 400, "denied"
+            if not re.fullmatch(r"[a-zA-Z0-9\-._@+/]+", body["username"]):
+                return 400, [{"status": 400, "message": "invalid-username"}]
+            if not 6 <= len(body["password"]) <= 256:
+                return 400, {"errors": {"Password": ["length"]}}
+            self.claim(body["username"], body["password"])
+            return 200, {"username": body["username"], "token": "t", "roles": ["Admin", "Login"]}
+        if call == "POST /api/Account/login":
+            good = (body["username"], body["password"]) == self.owner
+            return (200, {"username": body["username"], "token": "t"}) if good else (401, "Your credentials are not correct")
         return 404, ""
 
 

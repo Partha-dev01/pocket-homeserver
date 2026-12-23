@@ -17,8 +17,12 @@ import zipfile
 
 import pytest
 
+import fake_apps
 from fake_userland import Userland
 from test_source_build_updates import upstream
+
+
+OWNED = {"kavita": fake_apps.Kavita}
 
 
 def tarball(files, mode="w:gz"):
@@ -49,6 +53,8 @@ def cached(u, prefix, filename, data):
 
 
 def install(u, app):
+    if app in OWNED:                                      # set up long ago; test_app_owner.py has the first account
+        fake_apps.make_database(u, OWNED[app])
     r = u.run(f"apps/{app}.sh")
     assert r.returncode == 0, (r.stdout + r.stderr)[-1500:]
     return r

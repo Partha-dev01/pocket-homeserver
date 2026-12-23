@@ -13,6 +13,7 @@ import http.client
 import json
 import os
 import pathlib
+import re
 import sqlite3
 import sys
 
@@ -55,6 +56,30 @@ class navidrome:
         status, answer = call("POST", "/auth/login", me)
         expect(status, "to sign in with the new account")
         return bool(answer and answer.get("isAdmin")) or None
+
+
+class kavita:
+    query = """SELECT u.UserName FROM AspNetUsers u JOIN AspNetUserRoles r ON r.UserId = u.Id
+               JOIN AspNetRoles x ON x.Id = r.RoleId WHERE x.Name = 'Admin'"""
+
+    def claim():
+        def exists():
+            status, answer = call("GET", "/api/Admin/exists")
+            expect(status, "to say whether it has an administrator")
+            return answer is True
+        if exists():
+            return False
+        if not re.fullmatch(r"[a-zA-Z0-9\-._@+/]+", NAME):
+            raise Refused("ADMIN_USER in .env may have only letters, digits and - . _ @ + / for this app")
+        if not 6 <= len(PASSWORD) <= 256:
+            raise Refused("ADMIN_PASSWORD in .env must have 6 to 256 characters for this app")
+        status, _ = call("POST", "/api/Account/register", {"username": NAME, "email": "", "password": PASSWORD})
+        expect(status, "the first account")
+        if not exists():
+            return None
+        status, _ = call("POST", "/api/Account/login", {"username": NAME, "password": PASSWORD})
+        expect(status, "to sign in with the new account")
+        return True
 
 
 def owners(app, database):

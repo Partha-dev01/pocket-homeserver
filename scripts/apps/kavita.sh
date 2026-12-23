@@ -19,8 +19,10 @@
 #      bind-mounted to /opt/Kavita/config) — NEVER on the exFAT SD card,
 #   5. bind-mounts the user's read-only BULK library (KAVITA_LIBRARY_DIR, default
 #      ${DATA_DIR}/books — exFAT is fine for read-mostly media) into the userland,
-#   6. writes a self-contained Caddy vhost + validates fail-closed (no Caddy restart),
-#   7. supervises the single binary on loopback via the shared lib.
+#   6. supervises the single binary on loopback via the shared lib,
+#   7. creates the admin from ${ADMIN_USER}/${ADMIN_PASSWORD} over loopback, unless there
+#      is one (without an admin there is no public address),
+#   8. writes a self-contained Caddy vhost + validates fail-closed (no Caddy restart).
 #
 # ┌── STORAGE TIER — READ THIS ─────────────────────────────────────────────────
 # │ Kavita keeps its SQLite DB (kavita.db + -wal/-shm), cover-image cache,
@@ -58,10 +60,12 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/first-account.sh"
 
 load_env
 require_var DOMAIN   "your apex domain (DNS on Cloudflare)"
 require_var DATA_DIR "folder on your large volume / SD card"
+require_var ADMIN_PASSWORD "the initial Kavita admin password (set in .env)"
 require_cmd proot-distro
 require_cmd curl
 
@@ -120,6 +124,8 @@ mkdir -p "${KAVITA_LIBRARY_DIR}" 2>/dev/null || warn "could not create ${KAVITA_
 
 # ── Preflight: the userland must exist ───────────────────────────────────────
 in_debian 'true' >/dev/null 2>&1 || die "proot-distro debian not reachable — install the userland first (run scripts/install.sh)"
+
+owners="$(app_owners kavita "${DATA_BACKING}/kavita.db")"            # before anything is touched
 
 # ── 1. Download the release tarball, sha256-verified fail-closed ─────────────
 # fetch_verified (from common.sh) reuses a cached copy that already matches the
@@ -237,7 +243,49 @@ exec ./Kavita
 LAUNCH
 in_debian "chmod +x '${INSTALL_DIR}/run.sh'" || die "failed to make ${INSTALL_DIR}/run.sh executable"
 
-# ── 7. Caddy vhost → /etc/caddy/apps/kavita.caddy (validate fail-closed) ─────
+# ── 7. Supervise Kavita on loopback ──────────────────────────────────────────
+# The config dir is the ext4 bind so kavita.db + WAL + covers + cache land on a
+# real filesystem; the bulk library is bound READ-ONLY from the SD card. The
+# launcher cds into ${INSTALL_DIR} so config/appsettings.json resolves. The lib's
+# supervisor respawns it on crash with an identity-checked pidfile.
+say "supervising Kavita (.NET build in the userland, bind 127.0.0.1:${KAVITA_PORT})"
+supervise kavita -- \
+  proot-distro login debian \
+  --bind "${DATA_BACKING}:${CONFIG_MOUNT}" \
+  --bind "${KAVITA_LIBRARY_DIR}:${LIBRARY_MOUNT}" \
+  -- bash "${INSTALL_DIR}/run.sh"
+
+# ── 7b. FAIL-CLOSED post-start loopback backstop (ss wildcard check) ─────────
+# Kavita defaults to "0.0.0.0,::"; the appsettings.json IpAddresses assert above
+# is backed by an empirical socket audit — refuse to leave a wildcard listener for
+# :${KAVITA_PORT} running. See assert_loopback_listener in lib/common.sh.
+assert_loopback_listener kavita "${KAVITA_PORT}"
+
+# ── 8. Best-effort health check ──────────────────────────────────────────────
+# /api/health is an unauthenticated ([AllowAnonymous]) liveness endpoint that
+# returns 200 "Ok" (Kavita.Server/Controllers/HealthController.cs). The .NET cold
+# start under proot can take a while, so poll generously. A non-200 here is a
+# WARNING (the supervisor keeps retrying), not fatal, unless the owner's account is
+# still to be made.
+say "waiting for Kavita to answer on 127.0.0.1:${KAVITA_PORT}/api/health"
+healthy=0 tries=60
+[ -n "${owners}" ] || tries=150
+for _ in $(seq 1 "${tries}"); do
+  if curl -fsS -m 3 -o /dev/null "http://127.0.0.1:${KAVITA_PORT}/api/health" 2>/dev/null; then
+    healthy=1; break
+  fi
+  sleep 2
+done
+if [ "${healthy}" -eq 1 ]; then
+  ok "Kavita healthy on 127.0.0.1:${KAVITA_PORT}"
+else
+  warn "Kavita not yet answering on :${KAVITA_PORT} — check ${POCKET_LOG_DIR}/kavita.log (the .NET cold start is slow; the supervisor keeps retrying)"
+fi
+
+# ── 9. The owner's account, before there is an address ───────────────────────
+first_account kavita Kavita "${KAVITA_HOST}" "${KAVITA_PORT}"
+
+# ── 10. Caddy vhost → /etc/caddy/apps/kavita.caddy (validate fail-closed) ─────
 # A self-contained site block so enabling Kavita never requires hand-editing the
 # core Caddyfile (it imports /etc/caddy/apps/*.caddy). The listener style MUST
 # match the other vhosts: explicit `http://<host>:${CADDY_PORT}` + `bind
@@ -325,50 +373,14 @@ ok "Kavita vhost written + Caddyfile validates"
 # afterward (scripts/start-stack.sh). If the stack is ALREADY running, the new
 # vhost is not live until Caddy reloads — see the closing notes.
 
-# ── 8. Supervise Kavita on loopback ──────────────────────────────────────────
-# The config dir is the ext4 bind so kavita.db + WAL + covers + cache land on a
-# real filesystem; the bulk library is bound READ-ONLY from the SD card. The
-# launcher cds into ${INSTALL_DIR} so config/appsettings.json resolves. The lib's
-# supervisor respawns it on crash with an identity-checked pidfile.
-say "supervising Kavita (.NET build in the userland, bind 127.0.0.1:${KAVITA_PORT})"
-supervise kavita -- \
-  proot-distro login debian \
-  --bind "${DATA_BACKING}:${CONFIG_MOUNT}" \
-  --bind "${KAVITA_LIBRARY_DIR}:${LIBRARY_MOUNT}" \
-  -- bash "${INSTALL_DIR}/run.sh"
-
-# ── 8b. FAIL-CLOSED post-start loopback backstop (ss wildcard check) ─────────
-# Kavita defaults to "0.0.0.0,::"; the appsettings.json IpAddresses assert above
-# is backed by an empirical socket audit — refuse to leave a wildcard listener for
-# :${KAVITA_PORT} running. See assert_loopback_listener in lib/common.sh.
-assert_loopback_listener kavita "${KAVITA_PORT}"
-
-# ── 9. Best-effort health check ──────────────────────────────────────────────
-# /api/health is an unauthenticated ([AllowAnonymous]) liveness endpoint that
-# returns 200 "Ok" (Kavita.Server/Controllers/HealthController.cs). The .NET cold
-# start under proot can take a while, so poll generously. A non-200 here is a
-# WARNING (the supervisor keeps retrying), not fatal.
-say "waiting for Kavita to answer on 127.0.0.1:${KAVITA_PORT}/api/health"
-healthy=0
-for _ in $(seq 1 60); do
-  if curl -fsS -m 3 -o /dev/null "http://127.0.0.1:${KAVITA_PORT}/api/health" 2>/dev/null; then
-    healthy=1; break
-  fi
-  sleep 2
-done
-if [ "${healthy}" -eq 1 ]; then
-  ok "Kavita healthy on 127.0.0.1:${KAVITA_PORT}"
-else
-  warn "Kavita not yet answering on :${KAVITA_PORT} — check ${POCKET_LOG_DIR}/kavita.log (the .NET cold start is slow; the supervisor keeps retrying)"
-fi
-
-# ── 10. Closing notes (manual Cloudflare + first-run + hardening) ────────────
+# ── 11. Closing notes (manual Cloudflare + first-run + hardening) ────────────
 cat >&2 <<EOF
 
 $(ok "Kavita installed + supervised on 127.0.0.1:${KAVITA_PORT} (config on ${DATA_BACKING}; library bound read-only from ${KAVITA_LIBRARY_DIR})" 2>&1)
 
-  FIRST RUN: open ${KAVITA_HOST} and create your admin account, then add a Library
-  pointing at  ${LIBRARY_MOUNT}  (that is your ${KAVITA_LIBRARY_DIR} bind, read-only
+  ${owner_note}
+
+  Then add a Library pointing at  ${LIBRARY_MOUNT}  (that is your ${KAVITA_LIBRARY_DIR} bind, read-only
   inside the userland). Put your books/comics/manga there on the SD card.
 
   PERFORMANCE — direct-play by default (opt-in to the heavy paths): leave library

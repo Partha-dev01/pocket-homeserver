@@ -90,7 +90,7 @@ Every app follows the same model, so once you understand one you understand all:
 By default the public hostname is gated at the edge by **Cloudflare Access**, and
 apps that have their own login keep it. Nobody can sign up by themselves.
 
-> ⚠ **Navidrome, Kavita, Audiobookshelf and Trilium make their first visitor the
+> ⚠ **Audiobookshelf and Trilium make their first visitor the
 > administrator.** Add the Cloudflare Access policy *before* the public hostname, then open
 > the app at once and create your account or password.
 
