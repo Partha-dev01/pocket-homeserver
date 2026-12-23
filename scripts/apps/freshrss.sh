@@ -65,9 +65,9 @@ in_debian() { proot-distro login debian -- bash -lc "$1"; }
 # 2023). They have been stable since, but if a future rebuild fails this check on a
 # download you have confirmed is genuine, regenerate the hash and bump it alongside
 # FRESHRSS_VERSION:  curl -fsSL "$FRESHRSS_URL" | sha256sum
-FRESHRSS_VERSION="${FRESHRSS_VERSION:-1.29.1}"
+FRESHRSS_VERSION="${FRESHRSS_VERSION:-1.31.0}"
 FRESHRSS_URL="${FRESHRSS_URL:-https://github.com/FreshRSS/FreshRSS/archive/refs/tags/${FRESHRSS_VERSION}.tar.gz}"
-FRESHRSS_SHA256="${FRESHRSS_SHA256:-b956aa4cd1f4d65eaad626a2648fecfdcbb7cdebf9253f3f4064965aefcd28cc}"
+FRESHRSS_SHA256="${FRESHRSS_SHA256:-028e763d573dcbc3e3f5e6ba7c03a2de5da373ada598aac07f4f43810c8ada84}"
 
 # ── Service-local config ─────────────────────────────────────────────────────
 FR_DIR="/opt/freshrss"                       # app root INSIDE the userland (webroot = $FR_DIR/p)

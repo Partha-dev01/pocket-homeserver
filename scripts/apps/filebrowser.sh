@@ -75,8 +75,8 @@ in_debian() { proot-distro login debian -- bash -lc "$1"; }
 # assets embedded). To upgrade: bump FILEBROWSER_VER + FILEBROWSER_SHA256 together
 # (the hash is in the release's filebrowser_${FILEBROWSER_VER}_checksums.txt for
 # linux-arm64-filebrowser.tar.gz) and re-run. The BoltDB persists across upgrades.
-FILEBROWSER_VER="${FILEBROWSER_VER:-2.63.15}"
-FILEBROWSER_SHA256="${FILEBROWSER_SHA256:-74dd4e2403235987e4dba26b6e34a6f2c56e9fc98e13d9205c079f9e1c8c42f5}"
+FILEBROWSER_VER="${FILEBROWSER_VER:-2.63.23}"
+FILEBROWSER_SHA256="${FILEBROWSER_SHA256:-c55b3450b6ac07ef73b5b49f0b2955a8e755100b71af1df73f9e5d25b12fd27a}"
 FILEBROWSER_TARBALL="linux-arm64-filebrowser.tar.gz"
 FILEBROWSER_URL="${FILEBROWSER_URL:-https://github.com/filebrowser/filebrowser/releases/download/v${FILEBROWSER_VER}/${FILEBROWSER_TARBALL}}"
 

@@ -90,11 +90,8 @@ MAIL_POLL=180                       # drain poll interval (seconds)
 MAIL_ADMIN_LOCALPART=admin          # role/admin mail funnels to <this>@MAIL_DOMAIN
 ```
 
-The Maddy release pin lives in the install step:
-`MADDY_VERSION` / `MADDY_ARCH` / `MADDY_URL` / `MADDY_SHA256`. The reference ran
-**Maddy 0.9.5** in proot. You MUST set `MADDY_SHA256` to the real checksum of the
-archive you download (the step ships a placeholder so `fetch_verified` fails closed
-until you pin it).
+The Maddy version and its checksum are pinned; the step refuses any other file. For
+another version or CPU, set `MADDY_VERSION`, `MADDY_ARCH` and `MADDY_SHA256` in `.env`.
 
 ## How inbound routing works
 

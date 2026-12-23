@@ -91,22 +91,13 @@ ADMIN_ENV="${SECRETS_DIR}/mail-admin.env"      # generated: ADMIN_USER/ADMIN_PAS
 
 # ── Pinned Maddy release ──────────────────────────────────────────────────────
 # Pin an EXACT upstream version (env-overridable) so an upgrade is deliberate. The
-# reference deployment ran Maddy 0.9.5 aarch64 (musl) in proot. The release archive
-# is published at the foxcpp/maddy GitHub releases. NOTE: the reference installed
-# the binary by hand and did NOT record a sha256, so the pin below is a clearly
-# marked placeholder — DO NOT trust it as-is.
-#
-# TODO(human:pin): set MADDY_SHA256 to the real sha256 of the archive you download
-# for your CPU arch (verify against the upstream checksums / release page). For an
-# arm64 phone that is the `aarch64` asset, e.g.:
-#   maddy-${MADDY_VERSION}-aarch64-linux-musl.tar.zst
+# archive is the static (musl) build from the foxcpp/maddy GitHub releases, and
+# fetch_verified refuses any file with another sha256. For another version or CPU arch:
 #   curl -fsSL "$MADDY_URL" | sha256sum
-# fetch_verified is fail-closed: with the placeholder hash the download is rejected
-# and the install aborts rather than running an unverified binary.
-MADDY_VERSION="${MADDY_VERSION:-0.9.5}"
+MADDY_VERSION="${MADDY_VERSION:-0.9.8}"
 MADDY_ARCH="${MADDY_ARCH:-aarch64}"   # upstream uses 'aarch64' for arm64 phones; set 'amd64' on an x86 PC test box
 MADDY_URL="${MADDY_URL:-https://github.com/foxcpp/maddy/releases/download/v${MADDY_VERSION}/maddy-${MADDY_VERSION}-${MADDY_ARCH}-linux-musl.tar.zst}"
-MADDY_SHA256="${MADDY_SHA256:-PLACEHOLDER_SET_REAL_SHA256_SEE_TODO_human_pin}"
+MADDY_SHA256="${MADDY_SHA256:-e0819ef7d2b3d7ee7703a6c3d493f34c89cb613cfdaca5820df868d0842359f1}"
 
 # ── Preflight: the userland + the source files must exist ────────────────────
 [ -f "${CONF_TMPL}" ]  || die "maddy.conf template missing: ${CONF_TMPL}"
@@ -122,7 +113,6 @@ chmod 700 "${SECRETS_DIR}" 2>/dev/null || true
 
 # ── 1. Install the pinned Maddy binary into the userland ─────────────────────
 # Fetch + verify on the HOST (Termux curl/sha256sum), then copy into the userland.
-# fetch_verified is fail-closed; with the placeholder sha it aborts until pinned.
 if in_debian "[ -x '${MADDY_BIN}' ]" && in_debian "'${MADDY_BIN}' version 2>/dev/null | grep -q '${MADDY_VERSION}'"; then
   ok "Maddy ${MADDY_VERSION} already installed at ${MADDY_BIN}"
 else
