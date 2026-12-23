@@ -203,9 +203,10 @@ http://tools.${DOMAIN}:${CADDY_PORT} {
 	# 	copy_headers Remote-User
 	# }
 
-	# Static SPA — every tool is pure client-side JS, so the whole site is a
-	# plain file_server.
+	# Static SPA — every tool is pure client-side JS. A tool's own address
+	# (/token-generator) is not a file: a reload or a bookmark gets the app.
 	root * ${SERVE_ROOT}
+	try_files {path} /index.html
 	file_server
 }
 EOF

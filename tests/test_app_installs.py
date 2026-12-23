@@ -1,4 +1,4 @@
-"""tests/test_app_installs.py — Forgejo, Kavita, AdGuard, Trilium and Audiobookshelf install, and run with the config they were given.
+"""tests/test_app_installs.py — Forgejo, Kavita, AdGuard, Trilium, Audiobookshelf and IT-Tools install, and run with the config they were given.
 
 The real install scripts run with small stand-ins for the apps. A mount exists only
 during the command that asks for it, as on the phone: a config written without the
@@ -6,8 +6,13 @@ mount is not there when the app runs, and the app then listens on every address.
 """
 import hashlib
 import io
+import shutil
+import socket
 import subprocess
 import tarfile
+import time
+import urllib.request
+import zipfile
 
 import pytest
 
@@ -143,3 +148,34 @@ def test_an_old_one_is_stopped_first(request, app, process):
         assert old.wait(timeout=5) != 0
     finally:
         old.kill()
+
+
+@pytest.mark.skipif(not shutil.which("caddy"), reason="caddy not installed")
+def test_ittools_opens_at_the_address_of_a_tool(box):
+    """/token-generator is not a file; a reload of that page was a 404."""
+    dist = io.BytesIO()
+    with zipfile.ZipFile(dist, "w") as z:
+        z.writestr("dist/index.html", "the app")
+        z.writestr("dist/assets/x.js", "a part")
+    cached(box, "ITTOOLS_ZIP", "it-tools-1.zip", dist.getvalue())
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        port = s.getsockname()[1]
+    box.env.update(ITTOOLS_VERSION="1", CADDY_PORT=str(port))
+    install(box, "ittools")
+    site = box.tmp / "Caddyfile"
+    site.write_text("{\n\tadmin off\n}\n" + (box.root / "etc/caddy/apps/ittools.caddy").read_text()
+                    .replace("/var/www", f"{box.root}/var/www"))
+    caddy = subprocess.Popen([shutil.which("caddy"), "run", "--config", str(site), "--adapter", "caddyfile"], stderr=subprocess.DEVNULL)
+
+    def get(path):
+        return urllib.request.urlopen(urllib.request.Request(
+            f"http://127.0.0.1:{port}{path}", headers={"Host": "tools.example.org"}), timeout=5).read()
+    try:
+        for _ in range(100):
+            with socket.socket() as s:
+                if s.connect_ex(("127.0.0.1", port)) == 0:
+                    break
+            time.sleep(0.05)
+        assert [get(p) for p in ("/", "/token-generator", "/assets/x.js")] == [b"the app", b"the app", b"a part"]
+    finally:
+        caddy.kill()

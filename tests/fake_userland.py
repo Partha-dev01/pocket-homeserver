@@ -22,7 +22,7 @@ while [ $# -gt 0 ] && [ "$1" != "--" ]; do
   shift
 done
 shift
-for d in /opt /etc/caddy /etc/conduwuit /etc/searxng /var/lib /usr/local/bin; do hosts+=("$FAKE_ROOT$d"); guests+=("$d"); done
+for d in /opt /etc/caddy /etc/conduwuit /etc/searxng /var/lib /var/www /usr/local/bin; do hosts+=("$FAKE_ROOT$d"); guests+=("$d"); done
 longest_first="$(for i in "${!guests[@]}"; do echo "${#guests[$i]} $i"; done | sort -rn | cut -d' ' -f2)"
 map() {                                   # guest paths -> real ones
   local s="$1" i
