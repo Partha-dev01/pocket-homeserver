@@ -39,6 +39,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -93,16 +94,16 @@ AUDIT_FILE = os.path.join(LOG_DIR, "admin-audit.log") if LOG_DIR else ""
 #      than downgrading to BOT_TOKEN scope.
 # ════════════════════════════════════════════════════════════════════════════
 
-# command -> (argv-after-OPS_DIR, max-seconds). FIXED — no chat input is ever
-# appended to these argv lists. These mirror the repo's ops scripts (NOT the
+# command -> (argv-after-OPS_DIR, max-seconds; None = in the background, without a
+# limit). FIXED — no chat input is ever appended to these argv lists. These mirror the repo's ops scripts (NOT the
 # private source's numbered scripts).
 #
 # Each path resolves under POCKET_ROOT/scripts (run_script asserts this): status
 # is read-only; the rest mutate state, and restart-stack is confirm-gated.
 COMMANDS = {
     "status":         (["status.sh"],                       30),
-    "backup-now":     (["backup-db.sh"],                    300),
-    "full-backup":    (["backup-all.sh"],                   900),
+    "backup-now":     (["backup-db.sh"],                    None),
+    "full-backup":    (["backup-all.sh"],                   None),
     "rotate-backups": (["rotate-backups.sh"],               60),
     "restart-stack":  (["../start-stack.sh", "--restart"],  180),
     "invite-token":   (["user-invite.sh"],                  120),
@@ -163,12 +164,56 @@ def handle(event):
             if not confirmed:
                 reply(msg)
                 return
+        if timeout is None:
+            reply(f"▶ `!{cmd}` started. It can take long, and the chat server is off while it copies. "
+                  f"I post the result here when it is done; the panel shows it too, in the log `{BACKUP_LOG}`.")
+            run_in_background(cmd, spec)
+            return
         reply(f"▶ running `!{cmd}`…")
         rc, out = run_script(spec, timeout)
         icon = "✅" if rc == 0 else "❌"
         send(f"{icon} exit={rc}\n{out}", html=f"{icon} exit={rc}{code_block(out)}")
     else:
         reply(f"❓ unknown: `!{cmd}` (try `!help`)")
+
+
+def _script_cmd(argv):
+    scripts_root = os.path.realpath(os.path.join(POCKET_ROOT, "scripts"))
+    script = os.path.realpath(os.path.join(OPS_DIR, argv[0]))
+    if script != scripts_root and not script.startswith(scripts_root + os.sep):
+        raise ValueError(f"refused: {argv[0]} resolves outside {scripts_root}")
+    return ["bash", script] + argv[1:]
+
+
+BACKUP_LOG = "adminbot-backup"
+RESULT_RETRY_S = 15
+
+
+def run_in_background(name, argv):
+    """Run a backup to its end, however long it takes, also if this bot stops. Killed
+    half-way it would leave no archive and the chat server switched off."""
+    try:
+        os.makedirs(LOG_DIR, exist_ok=True)
+        path = os.path.join(LOG_DIR, BACKUP_LOG + ".log")
+        with open(path, "ab") as log_file:
+            start = log_file.tell()
+            p = subprocess.Popen(_script_cmd(argv), stdin=subprocess.DEVNULL, stdout=log_file,
+                                 stderr=subprocess.STDOUT, start_new_session=True)
+    except Exception as e:
+        reply(f"❌ `!{name}` could not be started: {e}")
+        return
+
+    def report():
+        rc = p.wait()
+        with open(path, "rb") as f:
+            f.seek(start)
+            out = f.read().decode("utf-8", "replace").strip()[-3000:]
+        icon = "✅" if rc == 0 else "❌"
+        for _ in range(20):         # the chat server has only just been started again
+            if send(f"{icon} !{name}: exit={rc}\n{out}", html=f"{icon} !{name}: exit={rc}{code_block(out)}"):
+                return
+            time.sleep(RESULT_RETRY_S)
+    threading.Thread(target=report, daemon=True).start()
 
 
 def run_script(argv, timeout):
@@ -179,12 +224,8 @@ def run_script(argv, timeout):
     resolved path stays under POCKET_ROOT/scripts (this allows scripts/ops/* and
     the one deliberate `../start-stack.sh`, and refuses anything that escapes the
     scripts tree) so a future bad COMMANDS entry can't run an arbitrary path."""
-    scripts_root = os.path.realpath(os.path.join(POCKET_ROOT, "scripts"))
-    script = os.path.realpath(os.path.join(OPS_DIR, argv[0]))
-    if script != scripts_root and not script.startswith(scripts_root + os.sep):
-        return -2, f"refused: {argv[0]} resolves outside {scripts_root}"
-    cmd = ["bash", script] + argv[1:]
     try:
+        cmd = _script_cmd(argv)
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
         return p.returncode, (p.stdout + p.stderr).strip()
     except subprocess.TimeoutExpired:
@@ -244,7 +285,7 @@ def log(msg):
 
 def send(text, html=None):
     """Send a message to ADMIN_ROOM. `text` is the plain body; `html` (if given)
-    is the formatted_body. Clients that ignore HTML still see text."""
+    is the formatted_body. Clients that ignore HTML still see text. True if sent."""
     txn = str(time.time_ns())
     content = {"msgtype": "m.text", "body": text}
     if html:
@@ -253,8 +294,10 @@ def send(text, html=None):
     path = f"/_matrix/client/v3/rooms/{urllib.parse.quote(ADMIN_ROOM)}/send/m.room.message/{txn}"
     try:
         _req("PUT", path, content)
+        return True
     except Exception as e:
         log(f"send error: {e}")
+        return False
 
 
 # ---- markdown-ish → HTML renderer (subset Matrix clients actually render) ----

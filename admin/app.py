@@ -235,7 +235,7 @@ def refresh_switches():
 SCRIPTS_OK = {
     "status":            {"argv": ["ops/status.sh"],                   "kind": "info"},
     "run-doctor":        {"argv": ["ops/doctor.sh"],                   "kind": "info"},
-    "backup-now":        {"argv": ["ops/backup-db.sh"],                "kind": "mutate"},
+    "backup-now":        {"argv": ["ops/backup-db.sh"],                "kind": "async"},
     "full-backup":       {"argv": ["ops/backup-all.sh"],              "kind": "async"},
     "backup-apps":       {"argv": ["ops/backup-apps.sh"],              "kind": "async"},
     "rotate-backups":    {"argv": ["ops/rotate-backups.sh"],          "kind": "mutate"},
@@ -2522,7 +2522,8 @@ def action():
 <div class=box>
 <h2>{icon} {e(cmd)} {verb}</h2>
 <p>This runs detached from the web worker, so this page does not block on it.</p>
-<p class=small>Watch progress in <code>logs/{e(logname)}</code>. New archives appear
+<p class=small>Its output, and whether it worked, is at the end of
+<a href="/logs/adminweb-async">the log</a>. New archives appear
 on the <a href="/backups">backups page</a> as they finish.</p>
 <a href="/backups">← backups</a> &nbsp; <a href="/">dashboard</a>
 </div>"""

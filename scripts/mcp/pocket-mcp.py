@@ -265,10 +265,11 @@ def _parse_allowed_logs():
     """Build the closed-world set of log basenames pocket_logs may read.
 
     Always basenames only — os.path.basename() defends against any '/' or '..'
-    sneaking in via the env. Read-time path containment is enforced separately."""
+    sneaking in via the env. Read-time path containment is enforced separately.
+    mcp-async.log is always in it: a backup started here writes its result there."""
     raw = _env("MCP_ALLOWED_LOGS").strip()
     names = [n.strip() for n in raw.split(",")] if raw else list(_DEFAULT_ALLOWED_LOGS)
-    return {os.path.basename(n) for n in names if n}
+    return {os.path.basename(n) for n in names if n} | {"mcp-async.log"}
 
 
 ALLOWED_LOGS = _parse_allowed_logs()
@@ -422,21 +423,21 @@ def _run_ops(script_name, *args, timeout=OPS_TIMEOUT_DEFAULT):
         return -2, str(ex)
 
 
-# AD-2 — one new detached/async execution primitive, scoped to exactly ONE
-# caller (pocket_site_deploy, §5): a site deploy can legitimately run past a
+# AD-2 — one new detached/async execution primitive: a site deploy can legitimately run past a
 # reasonable tools/call timeout (SITES_BUILD_TIMEOUT defaults to 900s for the
 # node build tier), and the sites job-id + status-poll pattern requires
 # pocket_site_deploy to return almost immediately with a job id. Every other
-# mutating tool in this file stays synchronous via _run_ops (see the spec's
-# AD-2 rationale for NOT extending this to pocket_offsite_push/pocket_backup_all
-# — neither script has a job-state-file contract to poll against).
-_DETACHED_ALLOWLIST = frozenset(("sites/site-deploy.sh",))
+# mutating tool in this file stays synchronous via _run_ops, except the backups. A
+# full one takes longer than any time limit here, and killed half-way it leaves no
+# archive, the chat server switched off and a lock that stops the next backup.
+_DETACHED_ALLOWLIST = frozenset((
+    "sites/site-deploy.sh", "ops/backup-db.sh", "ops/backup-all.sh", "ops/offsite-push.sh"))
 _MCP_ASYNC_LOG = "mcp-async.log"  # shared sink for every detached MCP-launched script
 
 
 def _run_ops_detached(script_name, *args):
     """Launch an ALLOWLISTED backing script DETACHED (subprocess.Popen, not
-    run) — for the one mutating tool whose backing script can outlive a
+    run) — for the tools whose backing script can outlive a
     reasonable tools/call timeout. Output goes to LOGS/mcp-async.log (mirrors
     adminweb's single shared async sink, admin/app.py:2802) — per-JOB progress
     is read back separately from the job's OWN log file (site-deploy-<job>.log),
@@ -460,6 +461,13 @@ def _run_ops_detached(script_name, *args):
         return True
     except Exception:
         return False
+
+
+def _start_backup(script_name, what):
+    if not _run_ops_detached(script_name):
+        raise RuntimeError(f"could not start {script_name}")
+    return (f"{what} was started and runs in the background, without a time limit. Whether it worked is at "
+            f"the end of pocket_logs('{_MCP_ASYNC_LOG}'). pocket_backups_list shows the archives that are complete.")
 
 
 # ---------- small read helpers (plumbing — no privileged logic) ----------
@@ -1194,23 +1202,20 @@ if MCP_ALLOW_OPERATE:
 
     @mcp.tool()
     def pocket_backup_db() -> str:
-        """Back up the Matrix database (stop-matrix → tar → restart). Returns the
-        artifact metadata from scripts/ops/backup-db.sh."""
+        """Start a backup of the Matrix database (scripts/ops/backup-db.sh). It runs
+        in the background and stops the chat server while it copies. This does not
+        say whether it worked: read the end of pocket_logs("mcp-async.log")."""
         _audit("pocket_backup_db")
-        rc, out = _run_ops("ops/backup-db.sh", timeout=OPS_TIMEOUT_DEFAULT)
-        if rc != 0:
-            raise RuntimeError(f"backup-db.sh exited {rc}: {_redact(out)[-400:]}")
-        return _redact(out)
+        return _start_backup("ops/backup-db.sh", "The database backup")
 
     @mcp.tool()
     def pocket_backup_all() -> str:
-        """Full userland-rootfs backup. Returns the artifact metadata from
-        scripts/ops/backup-all.sh. This can take a while."""
+        """Start a full backup of the userland (scripts/ops/backup-all.sh). It runs
+        in the background, can take an hour, and stops the chat server while it
+        copies. This does not say whether it worked: read the end of
+        pocket_logs("mcp-async.log")."""
         _audit("pocket_backup_all")
-        rc, out = _run_ops("ops/backup-all.sh", timeout=OPS_TIMEOUT_DEFAULT)
-        if rc != 0:
-            raise RuntimeError(f"backup-all.sh exited {rc}: {_redact(out)[-400:]}")
-        return _redact(out)
+        return _start_backup("ops/backup-all.sh", "The full backup")
 
     @mcp.tool()
     def pocket_mint_invite_token(count: int = 1) -> str:
@@ -1280,13 +1285,10 @@ if MCP_ALLOW_OPERATE:
             """Push already-ENCRYPTED backups to the configured S3-compatible
             bucket. Self-gated on ENABLE_OFFSITE_BACKUP and refuses (fail-closed)
             if backups aren't age-encrypted (scripts/ops/offsite-push.sh:46-49) —
-            the S3 secret never touches this tool's return value. Synchronous
-            (AD-2), bounded by OPS_TIMEOUT_DEFAULT."""
+            the S3 secret never touches this tool's return value. Runs in the
+            background; the end of pocket_logs("mcp-async.log") says if it worked."""
             _audit("pocket_offsite_push")
-            rc, out = _run_ops("ops/offsite-push.sh", timeout=OPS_TIMEOUT_DEFAULT)
-            if rc != 0:
-                raise RuntimeError(f"offsite-push.sh exited {rc}: {_redact(out)[-400:]}")
-            return _redact(out)
+            return _start_backup("ops/offsite-push.sh", "The upload")
 
     if ENABLE["user-admin"]:
 
