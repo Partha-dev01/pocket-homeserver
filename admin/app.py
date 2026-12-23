@@ -2074,7 +2074,7 @@ def _chart(ident, vals, hist, lo, hi, unit="", digits=0):
            else "<span>since you opened this page</span>")
     return (f'<div class=chart id={ident} role=img aria-label="{label}" data-c="{e(json.dumps(data))}"><div class=clip><div>'
             f'<svg viewBox="0 0 {max(1, len(vals or []) - 1)} 40" preserveAspectRatio=none aria-hidden=true><path class=ar d="{ar}"/><path class=ln d="{ln}"/></svg>'
-            f'</div></div><i class=rule></i><i class=pt></i><i class=now hidden></i></div><p class=cap>{cap}</p>')
+            f'</div></div><i class=rule></i><i class=pt></i><i class=now hidden></i></div><p class="cap{"" if known else " since"}">{cap}</p>')
 
 
 def _tile(i, icon, label, value, chart):
@@ -2513,7 +2513,10 @@ input::placeholder { color:var(--text-muted); opacity:1 } input:hover,select:hov
 /* ===== tables, uploads ===== */
 .tablewrap { overflow-x:auto; border:1px solid var(--border); border-radius:var(--r-md); margin-top:var(--s-3); background:var(--surface) } table { width:100%; border-collapse:collapse } .tablewrap table { min-width:640px }
 th,td { padding:.6rem .85rem; text-align:left; border-bottom:1px solid var(--border); white-space:nowrap } thead th { background:var(--surface-2); color:var(--text-dim); font-size:var(--fs-xs); font-weight:600; letter-spacing:.06em; text-transform:uppercase }
-tbody tr:last-child td { border-bottom:0 } tbody tr:hover { background:color-mix(in srgb,var(--surface-2) 55%,transparent) } td.path { max-width:340px; overflow:hidden; text-overflow:ellipsis }
+tbody tr:last-child td { border-bottom:0 } tbody tr:hover { background:color-mix(in srgb,var(--surface-2) 55%,transparent) } td.path { max-width:340px; overflow:hidden; text-overflow:ellipsis } td.long { min-width:15rem; white-space:normal; overflow-wrap:anywhere }
+/* the honeypot's counts: name, number, bar */
+.facets { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:var(--s-4) var(--s-6) } .frow { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:3px var(--s-3); padding:3px 0; font-size:var(--fs-sm) }
+.fn { overflow-wrap:anywhere } .fc { color:var(--text-dim); font-variant-numeric:tabular-nums } .fb { grid-column:1/-1; height:3px; border-radius:2px; overflow:hidden; background:var(--border) } .fb span { display:block; height:100%; background:var(--accent) }
 tr.health-ok td:first-child::before { content:"\25CF "; color:var(--accent) } tr.health-err td:first-child::before { content:"\25C6 "; color:var(--danger) } tr.health-off td:first-child::before { content:"\25CB "; color:var(--text-muted) }
 .dropzone { border:2px dashed var(--border); border-radius:var(--r-lg); padding:var(--s-6); text-align:center; cursor:pointer; color:var(--text-dim); transition:border-color var(--dur-fast),background-color var(--dur-fast) } .dropzone.drag,.dropzone:hover { border-color:var(--accent-dim); background:color-mix(in srgb,var(--accent) 5%,transparent) }
 .progress { height:6px; border-radius:var(--r-pill); background:var(--surface-2); overflow:hidden; margin-top:var(--s-3) } #upload-bar { height:100%; background:var(--accent); width:0; transition:width .2s }
@@ -2552,13 +2555,14 @@ details>summary.small { cursor:pointer; padding:var(--s-1) 0 }
   .tab.wide { display:none } .menu .slim { display:grid } .more { position:static } .more>summary { width:100% }
   .tab,.more>summary { flex-direction:column; justify-content:center; gap:3px; min-height:50px; padding:4px 0; font-size:.72rem; line-height:1.2 } .tab .ic,.more .dots { display:block; width:21px; height:21px } .more>summary .chev { display:none } .tab .at,.more .at { inset:0 1px }
   .menu { position:fixed; inset:auto var(--s-3) calc(72px + env(safe-area-inset-bottom)); width:auto; max-height:70svh; overflow-y:auto; transform-origin:88% 100%; animation-name:lift } @keyframes lift { from { opacity:0; transform:translateY(12px) scale(.98) } } .menu a { min-height:52px }
-  button,button.small,.btn { min-height:44px } summary.small:not(.btn) { min-height:44px; line-height:44px } input:not([type]) { min-height:44px; font-size:1rem } .acts .bare { width:44px; height:44px } .box { padding:var(--s-4) } .path { padding:var(--s-4) var(--s-3) var(--s-3) } .path>header .told { order:9; flex-basis:100% } .path .told:empty { display:none } .path h2 { flex:1 0 100%; font-size:var(--fs-md) } .path>header form { margin-left:auto } .path>header form button { min-height:40px } .path>header { min-height:0; margin-bottom:var(--s-3) } .pico { width:44px; height:44px } .pico .ic { width:21px; height:21px } .picos { gap:12px 9px }
+  button,button.small,.btn { min-height:44px } summary.small:not(.btn) { min-height:44px; line-height:44px; padding-block:0 } input:not([type]) { min-height:44px; font-size:1rem } .acts .bare { width:44px; height:44px } .box { padding:var(--s-4) } .path { padding:var(--s-4) var(--s-3) var(--s-3) } .path>header .told { order:9; flex-basis:100% } .path .told:empty { display:none } .path h2 { flex:1 0 100%; font-size:var(--fs-md) } .path>header form { margin-left:auto } .path>header form button { min-height:44px } .path>header { min-height:0; margin-bottom:var(--s-3) } .pico { width:44px; height:44px } .pico .ic { width:21px; height:21px } .picos { gap:12px 9px }
   .tiles { gap:var(--s-3) } .tile { padding:var(--s-3) } .tile .val { font-size:1.35rem } .tile .val small { display:block; margin:0; font-size:var(--fs-xs); line-height:1.4 } .tile .cap :nth-child(2) { display:none }
   .svcs { grid-template-columns:minmax(0,1fr) } .svc { min-height:62px; grid-template-columns:34px minmax(0,1fr) auto 44px } .svc .who small { display:none } .svc .act button { width:44px; height:44px; border-color:var(--glass-border) }
   .apps { grid-template-columns:1fr } .app { padding:var(--s-4) } .app .end:empty { display:none } .ask:not([open])>summary { padding-inline:1.7em } .app .end,.ask input { min-height:44px } .ask input,.ask button,.ask[open]>summary { height:44px } .ask[open]>summary { width:44px } .ask form { right:52px } .flash.row .grow { flex:1 1 10rem }
   input[type=password],input[type=text],select { min-height:44px; font-size:1rem } .phead { margin-bottom:var(--s-5) } .foot { padding-inline:var(--s-4) } td.path { max-width:160px } .box>table,.box>form>table { display:block; overflow-x:auto }
 }
 @media (max-width:480px) {
+  .cap.since { white-space:normal; min-height:2.7em }
   .phome { grid-template-columns:minmax(0,1fr) 18px minmax(0,1fr); padding-inline:22px 10px } .phome>.pnode { padding:var(--s-3) 10px } .pnode .hd { gap:8px } .phome>.pnode>.hd>.chip { width:28px; height:28px } .phome>.pnode .hd>span>b { font-size:.9rem; letter-spacing:-.02em } .phome>.pnode .tech { font-size:.68rem; letter-spacing:-.02em }
   .pfail { flex-wrap:wrap; padding-block:var(--s-3) } .pfail form { flex:1 0 100% } .pfail form button { width:100% }
 }
@@ -4722,7 +4726,7 @@ _SITES_UPLOAD_SCRIPT = """<script>
       pwEl.value = '';  // never keep the password in the DOM after the request fires
       var res = {}; try { res = JSON.parse(xhr.responseText); } catch(_) {}
       if (xhr.status === 200 && res.job) { bar.style.width = '100%'; openDeployLog(res.job); }
-      else { logEl.hidden = false; logEl.textContent = 'upload failed: ' + (res.error || xhr.status); }
+      else { logEl.hidden = false; logEl.textContent = 'upload failed: ' + (res.error || (xhr.status === 429 ? 'too many wrong passwords, try again later' : xhr.status)); }
     };
     xhr.onerror = function(){ pwEl.value = ''; logEl.hidden = false; logEl.textContent = 'upload failed: network error'; };
     xhr.send(file);
@@ -5345,7 +5349,7 @@ def sites_forms_inbox(name):
             f"<tr><td><input type=checkbox name=id value=\"{r['id']}\"></td>"
             f"<td class=small>{e(r['ts'])}</td>"
             f"<td class=small>{e(r['form'])}{badges}</td>"
-            f"<td>{field_html}</td>"
+            f"<td class=long>{field_html}</td>"
             f"<td class=small>{e(r['ip_truncated'] or '')}</td></tr>")
     spam_link = (f'<a href="/sites/{e(name)}/forms">hide spam</a>'
                  if include_spam else
@@ -6937,11 +6941,11 @@ password) and is written to the audit log. No traffic is ever sent to this host.
   <input type=hidden name=_csrf value="{e(new_csrf())}">
   <p class=small style="margin-bottom:.2rem"><b>note</b></p>
   <input name=note value="{cur_note}" placeholder="free-text note"
-         style="min-width:22rem;padding:.4rem .6rem" maxlength=500>
+         style="width:22rem;max-width:100%;padding:.4rem .6rem" maxlength=500>
   <p class=small style="margin:.4rem 0 .2rem"><b>escalation</b></p>
   <input name=escalation value="{cur_esc}"
          placeholder="e.g. watch / reported / blocked-upstream"
-         style="min-width:16rem;padding:.4rem .6rem" maxlength=64>
+         style="width:16rem;max-width:100%;padding:.4rem .6rem" maxlength=64>
   <button type=submit style="margin-left:.4rem">save annotation</button>
 </form>
 </div>"""
