@@ -5,8 +5,10 @@
     .zone { fill: #ebf7f3; stroke: #2c8e72; stroke-width: 2 }
     .tile { fill: #ffffff; stroke: #b9c4d0; stroke-width: 1.5 }
     .own { stroke: #2c8e72 }
-    .lit { fill: none; stroke: #1f7a60; stroke-width: 2.5; opacity: 0 }
+    .lit { fill: #1f7a60; fill-opacity: .13; stroke: #1f7a60; stroke-width: 2.5; opacity: 0 }
+    .shut { fill: none; stroke: #505b6d }
     .way { fill: none; stroke: #a3afbf; stroke-width: 2.5 }
+    .track { stroke-dasharray: .1 8; stroke-linecap: round }
     .in { fill: none; stroke: #2c8e72; stroke-width: 2 }
     .tube { fill: #cdebe0; stroke: #2c8e72; stroke-width: 1.5 }
     .call { fill: none; stroke: #1f7a60; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
@@ -16,17 +18,38 @@
     .s { font: 14.5px system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; fill: #505b6d }
     .m { font: 14px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; fill: #1f7a60 }
     .c { text-anchor: middle }
-    .light, .tail { fill: none; stroke: #1f7a60; stroke-linecap: round; opacity: 0 }
-    .light { stroke-width: 6; stroke-dasharray: .1 1516 }
-    .tail { stroke-width: 6; stroke-opacity: .35; stroke-dasharray: 30 1516 }
-    @keyframes light { 0%, 10% { stroke-dashoffset: 0; opacity: 0 } 11.11% { stroke-dashoffset: 0; opacity: 1; animation-timing-function: linear }
-      37.78% { stroke-dashoffset: -758; opacity: 1 } 40%, 46.67% { stroke-dashoffset: -758; opacity: 0 } 48.89% { stroke-dashoffset: -758; opacity: 1; animation-timing-function: linear }
-      73.33% { stroke-dashoffset: 0; opacity: 1 } 75.56%, to { stroke-dashoffset: 0; opacity: 0 } }
-    @keyframes app { 0%, 37.78% { opacity: 0 } 39.44%, 52.22% { opacity: 1 } 60%, to { opacity: 0 } }
-    @keyframes n0{0%,8.62%{opacity:0}9.95%{opacity:1}16.62%,73.06%{opacity:0}74.4%{opacity:1}83.29%,to{opacity:0}}@keyframes n1{0%,14.67%{opacity:0}16%{opacity:1}22.67%,67.52%{opacity:0}68.85%{opacity:1}77.74%,to{opacity:0}}@keyframes n2{0%,20.72%{opacity:0}22.05%{opacity:1}28.72%,61.97%{opacity:0}63.3%{opacity:1}72.19%,to{opacity:0}}@keyframes n3{0%,26.77%{opacity:0}28.1%{opacity:1}34.77%,56.42%{opacity:0}57.76%{opacity:1}66.65%,to{opacity:0}}@keyframes n4{0%,31.48%{opacity:0}32.82%{opacity:1}39.48%,52.1%{opacity:0}53.44%{opacity:1}62.32%,to{opacity:0}}
+    .badge { fill: #f6f8fa; stroke: #505b6d; stroke-width: 1.3 }
+    .light, .halo, .trace { fill: none; stroke: #1f7a60; stroke-linecap: round; opacity: 0 }
+    .light { stroke: #1f7a60; stroke-width: 10; stroke-dasharray: .1 1378 }
+    .halo { stroke-width: 26; stroke-opacity: .3; stroke-dasharray: .1 1378 }
+    .trace { stroke-width: 3; stroke-linecap: butt; stroke-dasharray: 689 1378 }
+    .btrace { stroke-dasharray: 100 200 }
+    @keyframes go{0%,29%{stroke-dashoffset:0;animation-timing-function:cubic-bezier(.45,.05,.55,.95)}34.5%{stroke-dashoffset:-139;animation-timing-function:linear}36%{stroke-dashoffset:-139;animation-timing-function:cubic-bezier(.45,.05,.55,.95)}42%{stroke-dashoffset:-311;animation-timing-function:linear}44%{stroke-dashoffset:-311;animation-timing-function:cubic-bezier(.45,.05,.55,.95)}50%{stroke-dashoffset:-483;animation-timing-function:linear}51.5%{stroke-dashoffset:-483;animation-timing-function:cubic-bezier(.45,.05,.55,.95)}56.5%{stroke-dashoffset:-617;animation-timing-function:linear}58%{stroke-dashoffset:-617;animation-timing-function:cubic-bezier(.45,.05,.55,.95)}60.5%{stroke-dashoffset:-689;animation-timing-function:linear}76.5%{stroke-dashoffset:-689;animation-timing-function:linear}92%,to{stroke-dashoffset:0}}
+    @keyframes trace{0%,29%{stroke-dashoffset:689;animation-timing-function:cubic-bezier(.45,.05,.55,.95)}34.5%{stroke-dashoffset:550;animation-timing-function:linear}36%{stroke-dashoffset:550;animation-timing-function:cubic-bezier(.45,.05,.55,.95)}42%{stroke-dashoffset:378;animation-timing-function:linear}44%{stroke-dashoffset:378;animation-timing-function:cubic-bezier(.45,.05,.55,.95)}50%{stroke-dashoffset:206;animation-timing-function:linear}51.5%{stroke-dashoffset:206;animation-timing-function:cubic-bezier(.45,.05,.55,.95)}56.5%{stroke-dashoffset:72;animation-timing-function:linear}58%{stroke-dashoffset:72;animation-timing-function:cubic-bezier(.45,.05,.55,.95)}60.5%{stroke-dashoffset:0;animation-timing-function:linear}76.5%{stroke-dashoffset:0;animation-timing-function:linear}92%,to{stroke-dashoffset:689}}
+    @keyframes seen{0%,27.5%{opacity:0}29%{opacity:1}60.5%{opacity:1}60.7%{opacity:0}76.3%{opacity:0}76.5%{opacity:1}92%{opacity:1}94%,to{opacity:0}}
+    @keyframes laid{0%,28%{opacity:0}29%{opacity:.8}92%{opacity:.8}93%,to{opacity:0}}
+    @keyframes call1{0%,4%{stroke-dashoffset:100;animation-timing-function:ease-in}11%,to{stroke-dashoffset:0}}
+    @keyframes call2{0%,12%{stroke-dashoffset:100;animation-timing-function:ease-out}16%,to{stroke-dashoffset:0}}
+    @keyframes tip{0%,15%{opacity:0}17%,to{opacity:1}}
+    @keyframes note{0%,4%{opacity:.35}11%{opacity:1}95%{opacity:1}99.5%,to{opacity:.35}}
+    @keyframes stay{0%,95%{opacity:1}99.5%,to{opacity:0}}
+    @keyframes tube{0%,10%{transform:scaleX(0);animation-timing-function:cubic-bezier(.5,0,.3,1)}22%,to{transform:scaleX(1)}}
+    @keyframes n0{0%,23.5%{opacity:0}26.5%{opacity:1}29%{opacity:1}33.5%{opacity:0}90.5%{opacity:0}92%{opacity:1}93.5%{opacity:1}97.5%,to{opacity:0}}
+    @keyframes n1{0%,14%{opacity:0}16%{opacity:1}18%{opacity:1}22.5%{opacity:0}33%{opacity:0}34.5%{opacity:1}36%{opacity:1}40.5%{opacity:0}87.37%{opacity:0}88.87%{opacity:0.6}89.07%{opacity:0.6}93.07%,to{opacity:0}}
+    @keyframes n2{0%,40.5%{opacity:0}42%{opacity:1}44%{opacity:1}48.5%{opacity:0}83.5%{opacity:0}85%{opacity:0.6}85.2%{opacity:0.6}89.2%,to{opacity:0}}
+    @keyframes n3{0%,1%{opacity:0}4%{opacity:1}6%{opacity:1}10.5%{opacity:0}48.5%{opacity:0}50%{opacity:1}51.5%{opacity:1}56%{opacity:0}79.63%{opacity:0}81.13%{opacity:0.6}81.33%{opacity:0.6}85.33%,to{opacity:0}}
+    @keyframes n4{0%,55%{opacity:0}56.5%{opacity:1}58%{opacity:1}62.5%{opacity:0}76.62%{opacity:0}78.12%{opacity:0.6}78.32%{opacity:0.6}82.32%,to{opacity:0}}
+    @keyframes lock{0%,40%{opacity:0}43%{opacity:1}88%{opacity:1}93%,to{opacity:0}}
+    @keyframes app{0%,10.42%{opacity:0}10.67%{opacity:1}12.17%{opacity:1}13%,to{opacity:0}}
+    @keyframes branch{0%,10.08%{stroke-dashoffset:0;opacity:0}10.1%{stroke-dashoffset:0;opacity:1}10.67%{stroke-dashoffset:-100;opacity:1}10.83%{stroke-dashoffset:-100;opacity:0}12%{stroke-dashoffset:-100;opacity:0}12.17%{stroke-dashoffset:-100;opacity:1}12.75%{stroke-dashoffset:0;opacity:1}12.78%,to{stroke-dashoffset:0;opacity:0}}@keyframes btrace{0%,10.08%{stroke-dashoffset:100;opacity:0}10.1%{stroke-dashoffset:100;opacity:.8}10.67%{stroke-dashoffset:0;opacity:.8}12.17%{stroke-dashoffset:0;opacity:.8}12.75%{stroke-dashoffset:100;opacity:.8}12.78%,to{stroke-dashoffset:100;opacity:0}}
     @media (prefers-reduced-motion: no-preference) {
-      .light, .tail { animation: light 9s infinite }
-      .n0{animation:n0 9s infinite} .n1{animation:n1 9s infinite} .n2{animation:n2 9s infinite} .n3{animation:n3 9s infinite} .n4{animation:n4 9s infinite} .app { animation: app 9s infinite }
+      .light, .halo { animation: go 10s infinite, seen 10s infinite } .trace { animation: trace 10s infinite, laid 10s infinite }
+      .call1, .call2 { stroke-dasharray: 100 200 } .call1 { animation: call1 10s infinite } .call2 { animation: call2 10s infinite } .tip { animation: tip 10s infinite }
+      .note { animation: note 10s infinite } .stay { animation: stay 10s infinite } .lock { animation: lock 10s infinite }
+      .tube { transform-box: fill-box; transform-origin: 100% 100%; animation: tube 10s infinite }
+      .n0{animation:n0 10s infinite} .n1{animation:n1 10s infinite} .n2{animation:n2 10s infinite} .n3{animation:n3 10s infinite} .n4{animation:n4 10s infinite}
+      .app { animation: app 60s infinite } .branch { animation: branch 60s linear infinite } .btrace { animation: btrace 60s linear infinite }
+      .a1{animation-delay:0s!important} .a4{animation-delay:10s!important} .a0{animation-delay:20s!important} .a3{animation-delay:30s!important} .a2{animation-delay:40s!important} .a5{animation-delay:50s!important}
     }
   </style>
   <rect class="panel" x="1" y="1" width="998" height="336" rx="16"/>
@@ -35,24 +58,33 @@
 
   <!-- the line: a wire to Cloudflare, from there the tunnel, on the phone a wire again, to each app -->
   <path class="way" d="M119 160H225"/>
-  <rect class="tube" x="258" y="152" width="344" height="16"/>
+  <path class="way track" d="M299 160H569"/>
+  <g class="stay"><rect class="tube" x="258" y="152" width="344" height="16"/></g>
   <path class="in" d="M635 160H808M832 65h-15a9 9 0 0 0-9 9V266a9 9 0 0 0 9 9h15M808 107h24M808 149h24M808 191h24M808 233h24"/>
-  <path class="tail" d="M104 160H799a9 9 0 0 0 9-9V116a9 9 0 0 1 9-9h15"/><path class="light" d="M119 160H799a9 9 0 0 0 9-9V116a9 9 0 0 1 9-9h15"/>
+  <path class="trace" d="M119 160H808"/><path class="halo" d="M119 160H808"/><path class="light" d="M119 160H808"/>
+  <path class="trace btrace a0" pathLength="100" d="M808 160V74a9 9 0 0 1 9-9h15"/><path class="halo branch a0" pathLength="100" d="M808 160V74a9 9 0 0 1 9-9h15"/><path class="light branch a0" pathLength="100" d="M808 160V74a9 9 0 0 1 9-9h15"/>
+  <path class="trace btrace a1" pathLength="100" d="M808 160V107h24"/><path class="halo branch a1" pathLength="100" d="M808 160V107h24"/><path class="light branch a1" pathLength="100" d="M808 160V107h24"/>
+  <path class="trace btrace a2" pathLength="100" d="M808 160V149h24"/><path class="halo branch a2" pathLength="100" d="M808 160V149h24"/><path class="light branch a2" pathLength="100" d="M808 160V149h24"/>
+  <path class="trace btrace a3" pathLength="100" d="M808 160V191h24"/><path class="halo branch a3" pathLength="100" d="M808 160V191h24"/><path class="light branch a3" pathLength="100" d="M808 160V191h24"/>
+  <path class="trace btrace a4" pathLength="100" d="M808 160V233h24"/><path class="halo branch a4" pathLength="100" d="M808 160V233h24"/><path class="light branch a4" pathLength="100" d="M808 160V233h24"/>
+  <path class="trace btrace a5" pathLength="100" d="M808 160V266a9 9 0 0 0 9 9h15"/><path class="halo branch a5" pathLength="100" d="M808 160V266a9 9 0 0 0 9 9h15"/><path class="light branch a5" pathLength="100" d="M808 160V266a9 9 0 0 0 9 9h15"/>
 
   <!-- who opens the tunnel -->
-  <path class="call" d="M602 116V100a12 12 0 0 0-12-12H512M280 88H270a12 12 0 0 0-12 12v16M252 109l6 7 6-7"/>
-  <circle cx="602" cy="116" r="3.5" fill="#1f7a60"/>
-  <text class="m c" x="396" y="92">the phone opens this tunnel</text>
+  <g class="stay"><circle cx="602" cy="116" r="3.5" fill="#1f7a60"/>
+  <path class="call call1" pathLength="100" d="M602 116V100a12 12 0 0 0-12-12H512"/>
+  <path class="call call2" pathLength="100" d="M280 88H270a12 12 0 0 0-12 12v16"/><path class="call tip" d="M252 109l6 7 6-7"/></g>
+  <text class="m c note" x="396" y="92">the phone opens this tunnel</text>
 
   <rect class="tile" x="53" y="127" width="66" height="66" rx="13.86"/><rect class="lit n0" x="53" y="127" width="66" height="66" rx="13.86"/><g class="ico" transform="translate(65.54 139.54) scale(2.27)"><rect x="4" y="4" width="10" height="7" rx="1"/><path d="M2.2 13.6h13.6"/></g><text class="h c" x="86" y="222">You</text><text class="s c" x="86" y="243">anywhere</text>
   <rect class="tile" x="225" y="127" width="66" height="66" rx="13.86"/><rect class="lit n1" x="225" y="127" width="66" height="66" rx="13.86"/><g class="ico" transform="translate(237.54 139.54) scale(2.27)"><path d="M5.7 13.6a3 3 0 0 1-.4-5.97 3.9 3.9 0 0 1 7.5-.4A3.2 3.2 0 0 1 12.6 13.6Z"/></g><text class="h c" x="258" y="222">Cloudflare</text><text class="s c" x="258" y="243">HTTPS ends here</text>
-  <rect class="tile" x="397" y="127" width="66" height="66" rx="13.86"/><rect class="lit n2" x="397" y="127" width="66" height="66" rx="13.86"/><g class="ico" transform="translate(409.54 139.54) scale(2.27)"><rect x="2.6" y="9.4" width="12.8" height="4.6" rx="1.2"/><path d="M5.2 11.7h.01M7.6 11.7h.01M12.6 9.4V6.8M10.4 5a3.2 3.2 0 0 1 4.4 0M9 3a5.3 5.3 0 0 1 7.2 0"/></g><text class="h c" x="430" y="222">Your router</text><text class="s c" x="430" y="243">no port open</text>
+  <rect class="tile" x="397" y="127" width="66" height="66" rx="13.86"/><rect class="lit n2 shut" x="397" y="127" width="66" height="66" rx="13.86"/><g class="ico" transform="translate(409.54 139.54) scale(2.27)"><rect x="2.6" y="9.4" width="12.8" height="4.6" rx="1.2"/><path d="M5.2 11.7h.01M7.6 11.7h.01M12.6 9.4V6.8M10.4 5a3.2 3.2 0 0 1 4.4 0M9 3a5.3 5.3 0 0 1 7.2 0"/></g><text class="h c" x="430" y="222">Your router</text><text class="s c" x="430" y="243">no port open</text>
+  <g class="lock"><circle class="badge" cx="460" cy="130" r="11.5"/><g class="ico" transform="translate(451.9 120.6) scale(.9)"><rect x="4.5" y="8" width="9" height="6.2" rx="1.2"/><path d="M6.6 8V6.3a2.4 2.4 0 0 1 4.8 0V8"/><path d="M9 10.4v1.8"/></g></g>
   <rect class="tile own" x="569" y="127" width="66" height="66" rx="13.86"/><rect class="lit n3" x="569" y="127" width="66" height="66" rx="13.86"/><g class="ico own-ico" transform="translate(581.54 139.54) scale(2.27)"><path d="M3 14V9a6 6 0 0 1 12 0v5"/><path d="M6.6 14V9.2a2.4 2.4 0 0 1 4.8 0V14M2.2 14h13.6"/></g><text class="h c" x="602" y="222">cloudflared</text><text class="s c" x="602" y="243">tunnel client</text>
   <rect class="tile own" x="703" y="127" width="66" height="66" rx="13.86"/><rect class="lit n4" x="703" y="127" width="66" height="66" rx="13.86"/><g class="ico own-ico" transform="translate(715.54 139.54) scale(2.27)"><rect x="3.2" y="3.8" width="11.6" height="4.6" rx="1.1"/><rect x="3.2" y="9.8" width="11.6" height="4.6" rx="1.1"/><path d="M5.7 6.1h.01M5.7 12.1h.01M8.4 6.1h4M8.4 12.1h4"/></g><text class="h c" x="736" y="222">Caddy</text><text class="s c" x="736" y="243">web server</text>
-  <rect class="tile own" x="832" y="49" width="32" height="32" rx="6.72"/><rect class="lit n9" x="832" y="49" width="32" height="32" rx="6.72"/><g class="ico own-ico" transform="translate(838.08 55.08) scale(1.1)"><path d="M4 4h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H8.5L5.5 14.6V12H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z"/><path d="M6 7h6M6 9.4h3.5"/></g><text class="s" x="875" y="70">chat</text>
-  <rect class="tile own" x="832" y="91" width="32" height="32" rx="6.72"/><rect class="lit n9 app" x="832" y="91" width="32" height="32" rx="6.72"/><g class="ico own-ico" transform="translate(838.08 97.08) scale(1.1)"><path d="M3 5.4a1 1 0 0 1 1-1h3.1l1.4 1.6H14a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5.4Z"/></g><text class="s" x="875" y="112">files</text>
-  <rect class="tile own" x="832" y="133" width="32" height="32" rx="6.72"/><rect class="lit n9" x="832" y="133" width="32" height="32" rx="6.72"/><g class="ico own-ico" transform="translate(838.08 139.08) scale(1.1)"><path d="M5 3.5h8.5a1 1 0 0 1 1 1V14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"/><path d="M6.5 7h6M6.5 9.5h6M6.5 12h3.5"/></g><text class="s" x="875" y="154">notes</text>
-  <rect class="tile own" x="832" y="175" width="32" height="32" rx="6.72"/><rect class="lit n9" x="832" y="175" width="32" height="32" rx="6.72"/><g class="ico own-ico" transform="translate(838.08 181.08) scale(1.1)"><rect x="4.5" y="8" width="9" height="6.2" rx="1.2"/><path d="M6.6 8V6.3a2.4 2.4 0 0 1 4.8 0V8"/><path d="M9 10.4v1.8"/></g><text class="s" x="875" y="196">passwords</text>
-  <rect class="tile own" x="832" y="217" width="32" height="32" rx="6.72"/><rect class="lit n9" x="832" y="217" width="32" height="32" rx="6.72"/><g class="ico own-ico" transform="translate(838.08 223.08) scale(1.1)"><circle cx="9" cy="9" r="5.6"/><path d="M7.6 6.6 11.4 9l-3.8 2.4Z" fill="currentColor"/></g><text class="s" x="875" y="238">music</text>
-  <rect class="tile own" x="832" y="259" width="32" height="32" rx="6.72"/><rect class="lit n9" x="832" y="259" width="32" height="32" rx="6.72"/><g class="ico own-ico" transform="translate(838.08 265.08) scale(1.1)"><path d="M9 5.2C7.5 4.2 5.6 3.8 3.5 4v9.2c2.1-.2 4 .2 5.5 1.2 1.5-1 3.4-1.4 5.5-1.2V4c-2.1-.2-4 .2-5.5 1.2Z"/><path d="M9 5.2v9.2"/></g><text class="s" x="875" y="280">books</text>
+  <rect class="tile own" x="832" y="49" width="32" height="32" rx="6.72"/><rect class="lit app a0" x="832" y="49" width="32" height="32" rx="6.72"/><g class="ico own-ico" transform="translate(838.08 55.08) scale(1.1)"><path d="M4 4h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H8.5L5.5 14.6V12H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z"/><path d="M6 7h6M6 9.4h3.5"/></g><text class="s" x="875" y="70">chat</text>
+  <rect class="tile own" x="832" y="91" width="32" height="32" rx="6.72"/><rect class="lit app a1" x="832" y="91" width="32" height="32" rx="6.72"/><g class="ico own-ico" transform="translate(838.08 97.08) scale(1.1)"><path d="M3 5.4a1 1 0 0 1 1-1h3.1l1.4 1.6H14a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5.4Z"/></g><text class="s" x="875" y="112">files</text>
+  <rect class="tile own" x="832" y="133" width="32" height="32" rx="6.72"/><rect class="lit app a2" x="832" y="133" width="32" height="32" rx="6.72"/><g class="ico own-ico" transform="translate(838.08 139.08) scale(1.1)"><path d="M5 3.5h8.5a1 1 0 0 1 1 1V14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"/><path d="M6.5 7h6M6.5 9.5h6M6.5 12h3.5"/></g><text class="s" x="875" y="154">notes</text>
+  <rect class="tile own" x="832" y="175" width="32" height="32" rx="6.72"/><rect class="lit app a3" x="832" y="175" width="32" height="32" rx="6.72"/><g class="ico own-ico" transform="translate(838.08 181.08) scale(1.1)"><rect x="4.5" y="8" width="9" height="6.2" rx="1.2"/><path d="M6.6 8V6.3a2.4 2.4 0 0 1 4.8 0V8"/><path d="M9 10.4v1.8"/></g><text class="s" x="875" y="196">passwords</text>
+  <rect class="tile own" x="832" y="217" width="32" height="32" rx="6.72"/><rect class="lit app a4" x="832" y="217" width="32" height="32" rx="6.72"/><g class="ico own-ico" transform="translate(838.08 223.08) scale(1.1)"><circle cx="9" cy="9" r="5.6"/><path d="M7.6 6.6 11.4 9l-3.8 2.4Z" fill="currentColor"/></g><text class="s" x="875" y="238">music</text>
+  <rect class="tile own" x="832" y="259" width="32" height="32" rx="6.72"/><rect class="lit app a5" x="832" y="259" width="32" height="32" rx="6.72"/><g class="ico own-ico" transform="translate(838.08 265.08) scale(1.1)"><path d="M9 5.2C7.5 4.2 5.6 3.8 3.5 4v9.2c2.1-.2 4 .2 5.5 1.2 1.5-1 3.4-1.4 5.5-1.2V4c-2.1-.2-4 .2-5.5 1.2Z"/><path d="M9 5.2v9.2"/></g><text class="s" x="875" y="280">books</text>
 </svg>
