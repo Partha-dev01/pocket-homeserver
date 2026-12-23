@@ -42,7 +42,6 @@ ADMIN_TOKEN="$(set -a; . "${CREDS_FILE}"; printf '%s' "${ADMIN_TOKEN:-}")"
 ADMIN_MXID="$(set -a; . "${CREDS_FILE}"; printf '%s' "${ADMIN_MXID:-}")"
 [ -n "${ADMIN_TOKEN}" ] || die "ADMIN_TOKEN empty in ${CREDS_FILE}"
 [ -n "${ADMIN_MXID}" ]  || ADMIN_MXID="@${ADMIN_MATRIX_USER:-admin}:${SERVER_NAME}"
-AUTH="Authorization: Bearer ${ADMIN_TOKEN}"
 
 # ── Structure template (override via env; neutral defaults) ──────────────────
 # The hub Space.
@@ -71,14 +70,14 @@ resolve_alias() {
   local localpart="$1" alias enc resp
   alias="#${localpart}:${SERVER_NAME}"
   enc="$(jq -rn --arg a "${alias}" '$a|@uri')"
-  resp="$(curl -sS "${API}/directory/room/${enc}" -H "${AUTH}")"
+  resp="$(curl -sS "${API}/directory/room/${enc}" -K <(bearer "${ADMIN_TOKEN}"))"
   echo "${resp}" | jq -r '.room_id // empty'
 }
 
 # create_room BODY_JSON LABEL -> prints room_id; idempotent via the alias.
 create_room() {
   local body="$1" label="$2" resp rid
-  resp="$(curl -sS -X POST "${API}/createRoom" -H "${AUTH}" \
+  resp="$(curl -sS -X POST "${API}/createRoom" -K <(bearer "${ADMIN_TOKEN}") \
             -H 'Content-Type: application/json' --data-binary "${body}")"
   rid="$(echo "${resp}" | jq -r '.room_id // empty')"
   if [ -z "${rid}" ]; then
@@ -101,11 +100,11 @@ link_space_child() {
   sp="$(jq -rn --arg r "${space}" '$r|@uri')"
   ch="$(jq -rn --arg r "${child}" '$r|@uri')"
   curl --globoff -sS -o /dev/null -X PUT \
-      "${API}/rooms/${sp}/state/m.space.child/${ch}" -H "${AUTH}" \
+      "${API}/rooms/${sp}/state/m.space.child/${ch}" -K <(bearer "${ADMIN_TOKEN}") \
       -H 'Content-Type: application/json' \
       --data-binary "$(jq -n --arg v "${via}" --argjson sug "${suggested}" '{via:[$v], suggested:$sug}')"
   curl --globoff -sS -o /dev/null -X PUT \
-      "${API}/rooms/${ch}/state/m.space.parent/${sp}" -H "${AUTH}" \
+      "${API}/rooms/${ch}/state/m.space.parent/${sp}" -K <(bearer "${ADMIN_TOKEN}") \
       -H 'Content-Type: application/json' \
       --data-binary "$(jq -n --arg v "${via}" '{via:[$v], canonical:true}')"
 }

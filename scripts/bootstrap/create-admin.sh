@@ -41,7 +41,7 @@ chmod 700 "${CREDS_FILE%/*}" 2>/dev/null || true
 # saved NAME — a value from the credentials file. .env can have the same names.
 saved() { [ ! -s "${CREDS_FILE}" ] || ( unset "$1"; . "${CREDS_FILE}"; printf '%s' "${!1:-}" ) 2>/dev/null || true; }
 matrix_get() {   # matrix_get PATH — as the holder of $TOKEN, which stays off the command line
-  curl -s -m 10 -K <(printf 'header = "Authorization: Bearer %s"\n' "${TOKEN}") "$@"
+  curl -s -m 10 -K <(bearer "${TOKEN}") "$@"
 }
 
 if [ -s "${CREDS_FILE}" ]; then

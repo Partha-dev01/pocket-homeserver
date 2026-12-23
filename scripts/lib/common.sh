@@ -97,6 +97,10 @@ require_var() {
 }
 require_cmd() { command -v "$1" >/dev/null 2>&1 || die "missing required command: $1"; }
 
+# bearer TOKEN — the header with an access token, for curl:  curl -K <(bearer "$TOKEN") …
+# With -H the token would be on curl's command line, which other programs can read in /proc.
+bearer() { printf 'header = "Authorization: Bearer %s"\n' "$1"; }
+
 # userland_version CMD — run a program's version command in the userland and print the
 # first line. Fails, with the program's own words on stderr, unless it ends with 0: a
 # program that can't start prints a line too ("error while loading shared libraries").

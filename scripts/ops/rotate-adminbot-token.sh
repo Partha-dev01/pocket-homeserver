@@ -69,7 +69,7 @@ rotate_token() {
   #    we mint a fresh token regardless).
   if [ -n "${BOT_TOKEN:-}" ]; then
     curl -sS -o /dev/null -X POST "${API}/logout" \
-      -H "Authorization: Bearer ${BOT_TOKEN}" 2>/dev/null \
+      -K <(bearer "${BOT_TOKEN}") 2>/dev/null \
       || warn "logout call failed (non-fatal) — minting a fresh token anyway"
   fi
 

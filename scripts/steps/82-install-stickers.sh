@@ -346,7 +346,7 @@ if [ -n "${STICKER_ADMIN_TOKEN:-}" ] && [ -n "${STICKER_ADMIN_MXID:-}" ]; then
                          creatorUserId: $sender, data: {} } } }')"
     say "registering the m.widgets account_data on ${STICKER_ADMIN_MXID}"
     HTTP="$(curl -sS -o /dev/null -w '%{http_code}' \
-        -H "Authorization: Bearer ${STICKER_ADMIN_TOKEN}" \
+        -K <(bearer "${STICKER_ADMIN_TOKEN}") \
         -H "Content-Type: application/json" \
         -X PUT "${API}/user/${ENC_MXID}/account_data/m.widgets" \
         -d "${BODY}" 2>/dev/null || echo 000)"

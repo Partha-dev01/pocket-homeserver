@@ -47,13 +47,12 @@ ADMIN_TOKEN="$(set -a; . "${CREDS_FILE}"; printf '%s' "${ADMIN_TOKEN:-}")"
 ADMIN_MXID="$(set -a; . "${CREDS_FILE}"; printf '%s' "${ADMIN_MXID:-}")"
 [ -n "${ADMIN_TOKEN}" ] || die "ADMIN_TOKEN empty in ${CREDS_FILE}"
 [ -n "${ADMIN_MXID}" ]  || ADMIN_MXID="@${ADMIN_MATRIX_USER:-admin}:${SERVER_NAME}"
-AUTH="Authorization: Bearer ${ADMIN_TOKEN}"
 
 resolve_alias() {
   local localpart="$1" alias enc resp
   alias="#${localpart}:${SERVER_NAME}"
   enc="$(jq -rn --arg a "${alias}" '$a|@uri')"
-  resp="$(curl -sS "${API}/directory/room/${enc}" -H "${AUTH}")"
+  resp="$(curl -sS "${API}/directory/room/${enc}" -K <(bearer "${ADMIN_TOKEN}"))"
   echo "${resp}" | jq -r '.room_id // empty'
 }
 
@@ -79,7 +78,7 @@ else
       }
     }
   }')"
-  RESP="$(curl -sS -X POST "${API}/createRoom" -H "${AUTH}" \
+  RESP="$(curl -sS -X POST "${API}/createRoom" -K <(bearer "${ADMIN_TOKEN}") \
             -H 'Content-Type: application/json' --data-binary "${BODY}")"
   ANN_ID="$(echo "${RESP}" | jq -r '.room_id // empty')"
   [ -n "${ANN_ID}" ] || { echo "${RESP}" >&2; die "createRoom for #${ANN_ALIAS} failed"; }
@@ -95,11 +94,11 @@ if [ -s "${STATE_FILE}" ]; then
     sp="$(jq -rn --arg r "${SPACE_ID}" '$r|@uri')"
     ch="$(jq -rn --arg r "${ANN_ID}" '$r|@uri')"
     curl --globoff -sS -o /dev/null -w '  m.space.child:  HTTP %{http_code}\n' -X PUT \
-        "${API}/rooms/${sp}/state/m.space.child/${ch}" -H "${AUTH}" \
+        "${API}/rooms/${sp}/state/m.space.child/${ch}" -K <(bearer "${ADMIN_TOKEN}") \
         -H 'Content-Type: application/json' \
         --data-binary "$(jq -n --arg v "${VIA}" '{via:[$v], suggested:true}')"
     curl --globoff -sS -o /dev/null -w '  m.space.parent: HTTP %{http_code}\n' -X PUT \
-        "${API}/rooms/${ch}/state/m.space.parent/${sp}" -H "${AUTH}" \
+        "${API}/rooms/${ch}/state/m.space.parent/${sp}" -K <(bearer "${ADMIN_TOKEN}") \
         -H 'Content-Type: application/json' \
         --data-binary "$(jq -n --arg v "${VIA}" '{via:[$v], canonical:true}')"
     # Record the announcements room in the audit trail (idempotent: drop any prior
@@ -120,7 +119,7 @@ if [ "${EXISTED}" -eq 0 ]; then
   TXN="$(date +%s%N)"
   ch="$(jq -rn --arg r "${ANN_ID}" '$r|@uri')"
   curl -sS -o /dev/null -X PUT "${API}/rooms/${ch}/send/m.room.message/${TXN}" \
-      -H "${AUTH}" -H 'Content-Type: application/json' \
+      -K <(bearer "${ADMIN_TOKEN}") -H 'Content-Type: application/json' \
       --data-binary "$(jq -n --arg b "${ANN_WELCOME}" '{msgtype:"m.text", body:$b}')"
 fi
 
