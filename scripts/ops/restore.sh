@@ -28,8 +28,8 @@
 #   * Each archive is scanned for zip-slip (any member with a `..` component or an
 #     absolute path is REJECTED) and extracted --no-same-owner.
 #   * Encrypted archives (.age) are decrypted to a temp plaintext first — you must
-#     supply the age PRIVATE key via BACKUP_AGE_IDENTITY in .env (kept OFF the
-#     backup volume); the temp plaintext is shredded after extraction.
+#     supply the age PRIVATE key with --key=<file> or BACKUP_AGE_IDENTITY in .env (kept
+#     OFF the backup volume); the temp plaintext is deleted after extraction.
 #
 # Generalized from a working deployment; review before running on a fresh phone.
 
@@ -57,6 +57,7 @@ for arg in "$@"; do
     --rootfs=*) ROOTFS_BAK="${arg#--rootfs=}" ;;
     --db=*)     DB_BAK="${arg#--db=}" ;;
     --db-only)  DB_ONLY=1 ;;
+    --key=*)    BACKUP_AGE_IDENTITY="${arg#--key=}" ;;
     --help|-h)  sed -n '2,38p' "$0"; exit 0 ;;
     *)          die "unknown arg: $arg" ;;
   esac

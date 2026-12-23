@@ -10,8 +10,11 @@ _POCKET_BACKUP_LIB_LOADED=1
 # internal storage: not in the rootfs (backup-all.sh) and not under DATA_DIR.
 # tests/test_backup_apps.py fails if an install script adds a directory there
 # that is missing from this list.
+# Two are in DATA_DIR: the webmail's settings and address books (snappymail), and the
+# messages sent through forms on the sites (sites-forms), which is one SQLite file.
 POCKET_DATA_APPS=(adguard audiobookshelf filebrowser forgejo freshrss kavita
-  linkding maddy memos navidrome radicale syncthing trilium vaultwarden vikunja wallabag)
+  linkding maddy memos navidrome radicale sites-forms snappymail syncthing trilium
+  vaultwarden vikunja wallabag)
 
 is_data_app() {
   local a
@@ -22,12 +25,15 @@ is_data_app() {
 app_data_dir() {
   case "$1" in
     syncthing) printf '%s\n' "${POCKET_SYNCTHING_HOME:-$HOME/.pocket/syncthing}" ;;
+    snappymail)  printf '%s\n' "${DATA_DIR}/snappymail" ;;
+    sites-forms) printf '%s\n' "${POCKET_STATE_DIR}/sites-forms.db" ;;
     *)         printf '%s\n' "$HOME/.pocket/$1" ;;
   esac
 }
 
 app_has_data() {
   local dir; dir="$(app_data_dir "$1")"
+  if [ "$1" = sites-forms ]; then [ -s "$dir" ]; return; fi
   [ -d "$dir" ] && [ -n "$(ls -A "$dir" 2>/dev/null)" ]
 }
 
@@ -37,6 +43,8 @@ app_services() {
     freshrss) printf '%s\n' freshrss freshrss-refresh ;;
     linkding) printf '%s\n' linkding linkding-tasks ;;
     maddy)    printf '%s\n' maddy mail-drain ;;
+    snappymail)  printf '%s\n' snappymail-fpm ;;
+    sites-forms) ;;                   # the panel writes it, see copy_sqlite
     *)        printf '%s\n' "$1" ;;
   esac
 }
@@ -65,6 +73,23 @@ start_stopped_apps() {
   done
   _BACKUP_STOPPED=()
   return "$rc"
+}
+
+# copy_sqlite FROM TO — copy a database while programs use it, into a new file or over
+# one that is in use. The panel can be what started the backup, so it isn't stopped.
+copy_sqlite() {
+  python3 - "$1" "$2" <<'PY'
+import sqlite3, sys
+try:
+    src, dst = (sqlite3.connect(name, timeout=30) for name in sys.argv[1:3])
+    src.backup(dst)
+    result = dst.execute("PRAGMA integrity_check").fetchone()[0]
+    dst.close()
+    src.close()
+except sqlite3.Error as e:
+    result = str(e)
+sys.exit(None if result == "ok" else f"{sys.argv[1]}: {result}")
+PY
 }
 
 # ── Archives ─────────────────────────────────────────────────────────────────
@@ -137,11 +162,11 @@ maybe_decrypt() {
   esac
   command -v age >/dev/null 2>&1 || die "archive $in is age-encrypted but 'age' is not installed"
   [ -n "$idf" ] && [ -s "$idf" ] \
-    || die "archive $in is encrypted — set BACKUP_AGE_IDENTITY in .env to your age PRIVATE key file (kept OFF the backup volume), then re-run"
+    || die "archive $in is encrypted — pass --key=<your age PRIVATE key file>, or set BACKUP_AGE_IDENTITY in .env to it (kept OFF the backup volume), then re-run"
   out="${POCKET_STATE_DIR}/.restore-decrypt-$(basename "$in" | tr -dc 'A-Za-z0-9._-').plain"
   mkdir -p "${POCKET_STATE_DIR}"
   say "decrypting $(basename "$in") (age, identity off-volume)"
   ( umask 077; age -d -i "$idf" -o "$out" "$in" 2>/dev/null ) \
-    || { rm -f "$out"; die "age decrypt failed for $in — check BACKUP_AGE_IDENTITY"; }
+    || { rm -f "$out"; die "age decrypt failed for $in — is it the right key (--key or BACKUP_AGE_IDENTITY)?"; }
   printf '%s\n' "$out"
 }

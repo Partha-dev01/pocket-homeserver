@@ -117,7 +117,7 @@ upload_dir rootfs
 upload_dir apps
 prune_remote db     "${BACKUP_KEEP_DB:-3}"
 prune_remote rootfs "${BACKUP_KEEP_ROOTFS:-4}"
-for app in "${POCKET_DATA_APPS[@]}"; do
+for app in "${POCKET_DATA_APPS[@]}" settings; do
   prune_remote apps "${BACKUP_KEEP_APPS:-7}" "${app}-"
 done
 

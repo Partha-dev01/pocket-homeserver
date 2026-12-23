@@ -6,10 +6,13 @@
 #   bash scripts/ops/backup-apps.sh vaultwarden     # just the named app(s)
 #
 # Vaultwarden, Forgejo, Linkding and the other apps in lib/backup.sh keep their
-# databases, keys and config in $HOME/.pocket/<app> on internal storage. That is
-# outside the Debian rootfs and outside DATA_DIR, so neither backup-db.sh nor
-# backup-all.sh contains it. Bulk content (music, books, shared files) stays on
-# the large volume and is not included here.
+# databases, keys and config in $HOME/.pocket/<app> on internal storage; the webmail
+# (snappymail) and the messages from site forms (sites-forms) are in DATA_DIR. Neither
+# backup-db.sh nor backup-all.sh contains any of that. Bulk content (music, books,
+# shared files) stays on the large volume and is not included here.
+#
+# A run for every app ends with ops/backup-settings.sh: .env and the keys, encrypted. Without
+# a key for that they are not saved, and a warning says so.
 #
 # Each app is stopped while its files are copied, then started again, one app at a
 # time. An app that was not running stays stopped. One app failing does not stop
@@ -41,8 +44,23 @@ else
     if app_has_data "$app"; then apps+=("$app"); fi
   done
 fi
+every=1; [ "$#" -eq 0 ] || every=0
+
+# The settings and keys. Not having made a key is no failure, but it must not go unnoticed.
+settings() {
+  [ "$every" -eq 1 ] || return 0
+  case " ${BACKUP_APPS_SKIP:-} " in *" settings "*) say "skipping settings (BACKUP_APPS_SKIP)"; return 0 ;; esac
+  if [ -z "${BACKUP_AGE_RECIPIENT:-}" ]; then
+    warn "NOT in any backup: your settings and keys (.env, secrets, sign-in keys). They are only saved encrypted."
+    warn "How to switch that on: bash ${POCKET_ROOT}/scripts/ops/backup-settings.sh"
+    return 0
+  fi
+  bash "${POCKET_ROOT}/scripts/ops/backup-settings.sh"
+}
 if [ "${#apps[@]}" -eq 0 ]; then
   ok "no app data to back up"
+  settings || die "the settings and keys were not saved"
+  bash "${POCKET_ROOT}/scripts/ops/rotate-backups.sh" >/dev/null 2>&1 || true
   exit 0
 fi
 
@@ -75,14 +93,19 @@ TS="$(date -u +%FT%H-%MZ)"
 failed=()
 
 backup_one() {
-  local app="$1" dir dest rc=0
-  dir="$(app_data_dir "$app")"
+  local app="$1" dir dest stage rc=0
+  dir="$(app_data_dir "$app")" stage=""
   dest="${DEST_DIR}/${app}-${TS}.tar.zst"
   TMP="${dest}.tmp"
 
   say "backing up ${app} (${dir})"
-  stop_app "$app" && tar --zstd -cf "${TMP}" -C "${dir}" . || rc=1
-  start_stopped_apps || true          # it already warned; the copy is still good
+  if [ "$app" = sites-forms ]; then
+    stage="$(mktemp -d)" && copy_sqlite "${dir}" "${stage}/sites-forms.db" && tar --zstd -cf "${TMP}" -C "${stage}" . || rc=1
+    [ -z "${stage}" ] || rm -rf "${stage}"
+  else
+    stop_app "$app" && tar --zstd -cf "${TMP}" -C "${dir}" . || rc=1
+    start_stopped_apps || true        # it already warned; the copy is still good
+  fi
   if [ "$rc" -ne 0 ] || [ ! -s "${TMP}" ]; then
     rm -f "${TMP}"; TMP=""
     return 1
@@ -109,6 +132,7 @@ for app in "${apps[@]}"; do
   backup_one "$app" || { warn "backup of ${app} FAILED"; failed+=("$app"); }
 done
 
+settings || failed+=(settings)
 bash "${POCKET_ROOT}/scripts/ops/rotate-backups.sh" >/dev/null 2>&1 || true
 
 [ "${#failed[@]}" -eq 0 ] || die "app backup finished with failures: ${failed[*]}"

@@ -8,7 +8,7 @@
 #
 # The dry run already verifies the checksum, decrypts the archive and lists it, so
 # it also answers "could I restore this?" without changing anything. For an .age
-# archive set BACKUP_AGE_IDENTITY to your age private key file.
+# archive pass --key=<your age private key file>, or set BACKUP_AGE_IDENTITY to it.
 #
 # The current data is renamed to <dir>.before-restore-<UTC>, never deleted.
 # Install the app first on a new phone (scripts/apps/<app>.sh), then restore.
@@ -26,12 +26,13 @@ for arg in "$@"; do
   case "$arg" in
     --confirm=RESTORE-APP) dry=0 ;;
     --from=*)  from="${arg#--from=}" ;;
+    --key=*)   BACKUP_AGE_IDENTITY="${arg#--key=}" ;;
     -h|--help) sed -n '3,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*)        die "unknown option: $arg" ;;
     *)         [ -z "$app" ] || die "one app at a time (got '$app' and '$arg')"; app="$arg" ;;
   esac
 done
-[ -n "$app" ] || die "usage: ops/restore-app.sh <app> [--from=<archive>] [--confirm=RESTORE-APP]"
+[ -n "$app" ] || die "usage: ops/restore-app.sh <app> [--from=<archive>] [--key=<file>] [--confirm=RESTORE-APP]"
 is_data_app "$app" || die "unknown app '$app' — known: ${POCKET_DATA_APPS[*]}"
 
 [ -n "$from" ] || from="$(latest_archive "${BACKUP_DIR}/apps" "${app}-")"
@@ -44,10 +45,11 @@ esac
 # ── Check everything before touching the live data ───────────────────────────
 verify_sidecar "$from"
 plain="$(maybe_decrypt "$from")" || exit 1
-new=""
+new="" inner=""
 cleanup() {
   [ "$plain" = "$from" ] || rm -f "$plain"
   [ -z "$new" ] || rm -rf "$new"
+  [ -z "$inner" ] || rm -rf "$inner"
   start_stopped_apps || true
 }
 trap cleanup EXIT
@@ -64,11 +66,32 @@ if [ "$dry" -eq 1 ]; then
   exit 0
 fi
 
+# These two are in DATA_DIR. A card has no permissions, and tar would fail when it sets
+# them, so unpack on internal storage first.
+case "$app" in snappymail|sites-forms)
+  inner="$(mktemp -d)"
+  tar --zstd --no-same-owner -xf "$plain" -C "$inner" || die "extract failed — the live data was not touched" ;;
+esac
+if [ "$app" = sites-forms ]; then
+  [ -s "$inner/sites-forms.db" ] || die "there is no sites-forms.db in the archive — nothing was changed"
+  mkdir -p "$(dirname "$dir")"
+  if [ -s "$dir" ] && ! copy_sqlite "$dir" "$aside"; then
+    warn "the present database is damaged — setting it aside as it is"
+    for part in "" -wal -shm; do [ ! -e "$dir$part" ] || mv -f "$dir$part" "$aside$part"; done
+  fi
+  copy_sqlite "$inner/sites-forms.db" "$dir" || die "could not write $dir — what was there before is in $aside"
+  ok "restored $app"
+  if [ -e "$aside" ]; then say "previous data kept at $aside — delete it once you have checked it"; fi
+  exit 0
+fi
+
 # ── Extract beside the live data, then swap ──────────────────────────────────
 mkdir -p "$(dirname "$dir")"
 new="${dir}.restoring-$$"
 ( umask 077; mkdir "$new" )
-tar --zstd --no-same-owner -xf "$plain" -C "$new" || die "extract failed — the live data was not touched"
+if [ -n "$inner" ]; then cp -R "$inner/." "$new/"
+else tar --zstd --no-same-owner -xf "$plain" -C "$new"
+fi || die "extract failed — the live data was not touched"
 stop_app "$app"
 if [ -e "$dir" ]; then mv "$dir" "$aside"; fi
 if ! mv "$new" "$dir"; then

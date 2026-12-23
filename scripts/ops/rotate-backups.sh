@@ -49,7 +49,7 @@ rotate() {
 
 rotate "${BACKUP_DIR}/db"     "${BACKUP_KEEP_DB:-3}"     "db"
 rotate "${BACKUP_DIR}/rootfs" "${BACKUP_KEEP_ROOTFS:-4}" "rootfs"
-for app in "${POCKET_DATA_APPS[@]}"; do    # each app has its own history
+for app in "${POCKET_DATA_APPS[@]}" settings; do    # each has its own history
   rotate "${BACKUP_DIR}/apps" "${BACKUP_KEEP_APPS:-7}" "${app}" "${app}-"
 done
 
