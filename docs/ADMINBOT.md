@@ -44,7 +44,8 @@ This is the whole trust boundary, so it is worth stating plainly:
 | `!users` | users sharing a room with you | needs `ADMIN_TOKEN` |
 | `!invite-token` | make an invite for one person; it works once | audited; shown only in the ops room |
 | `!private-list` / `!private-add <mxid>` / `!private-remove <mxid>` | manage the user-filter private list | see [FILTERS.md](FILTERS.md) |
-| `!backup-now` / `!full-backup` / `!rotate-backups` | run the backup ops scripts | audited |
+| `!backup-now` / `!full-backup` | start a backup in the background; the bot posts the result when it is done | audited; output in `adminbot-backup.log` |
+| `!rotate-backups` | delete backups beyond the number to keep | audited |
 | `!restart-stack` | restart the core stack and every app; refused while a panic is active | **confirm-gated** (re-send within 60 s) |
 
 ## Setup

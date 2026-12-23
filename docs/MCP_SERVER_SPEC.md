@@ -237,13 +237,13 @@ enabled, so a client never sees a tool it cannot call.
 | Tool | Wraps | Notes |
 | --- | --- | --- |
 | `pocket_restart_service` | `ops/restart.sh <svc>` | `<svc>` validated against the supervised set |
-| `pocket_backup_db` | `ops/backup-db.sh` | stop-matrix → tar → restart; returns artifact metadata |
-| `pocket_backup_all` | `ops/backup-all.sh` | full rootfs tar; returns artifact metadata; **synchronous** (SPEC-MCP-COMPLETION AD-2/OQ-1) |
+| `pocket_backup_db` | `ops/backup-db.sh` | **detached**, no time limit; the result is at the end of `mcp-async.log`, see §8.5 |
+| `pocket_backup_all` | `ops/backup-all.sh` | **detached**, no time limit; the result is at the end of `mcp-async.log`, see §8.5 |
 | `pocket_mint_invite_token` | `bootstrap/mint-invite-token.sh` | returns invites, each for one person (their purpose is to be shared); also the "invite" user-mgmt op; no separate `pocket_user_invite` exists (AD-6) |
 | `pocket_rotate_registration_token` | `ops/rotate-registration-token.sh` | returns **metadata only**, never the token |
 | `pocket_restart_stack` (v1.1.0) | `start-stack.sh --restart` | matrix, Caddy, cloudflared, then every app; refused during a panic; ends with everything running, hence OPERATE not DANGER |
 | `pocket_rotate_backups` (v1.1.0) | `ops/rotate-backups.sh` | prune to retention; no-op when nothing is due |
-| `pocket_offsite_push` (v1.1.0) | `ops/offsite-push.sh` (only if `ENABLE_OFFSITE_BACKUP`) | **synchronous**, bounded by the ops timeout (AD-2/OQ-1); fail-closed if backups aren't age-encrypted |
+| `pocket_offsite_push` (v1.1.0) | `ops/offsite-push.sh` (only if `ENABLE_OFFSITE_BACKUP`) | **detached**, no time limit; the result is at the end of `mcp-async.log`; fail-closed if backups aren't age-encrypted |
 | `pocket_user_create` (v1.1.0) | `ops/user-create.sh` (only if `ENABLE_USER_ADMIN`) | the generated password **is** the return payload (same accepted trade-off as invite-mint) |
 | `pocket_user_reset_password` (v1.1.0) | `ops/user-reset-password.sh` (only if `ENABLE_USER_ADMIN`) | same credential-return caveat as create |
 | `pocket_user_suspend` (v1.1.0) | `ops/user-suspend.sh` (only if `ENABLE_USER_ADMIN`) | reversible; takes a localpart or full MXID |
@@ -283,7 +283,7 @@ accepting site content as an argument (AD-1 — artifacts are staged out-of-band
 
 ### 8.5 The job-id + status-poll pattern (v1.1.0)
 
-Exactly one tool family is asynchronous: `pocket_site_deploy` → `pocket_site_status`. A
+One tool family has a job id: `pocket_site_deploy` → `pocket_site_status`. A
 deploy can legitimately outrun any reasonable `tools/call` timeout (the node build tier
 alone defaults to a 900 s budget), so:
 
@@ -299,10 +299,15 @@ alone defaults to a 900 s budget), so:
 4. There is no push channel; the client polls (3–5 s recommended — well under the default
    `MCP_RATE_LIMIT` of 60/min for one in-flight deploy).
 
-Every other mutating tool — including `pocket_backup_all` and `pocket_offsite_push` — stays
-synchronous: the `scripts/ops/*` tree has no job-state-file convention, and inventing one is
-left for later (AD-2/OQ-1, see §14). The detached
-primitive is allowlisted to `sites/site-deploy.sh` and nothing else.
+`pocket_backup_db`, `pocket_backup_all` and `pocket_offsite_push` are detached too, but have
+no job id: the `scripts/ops/*` tree has no job-state files (see §14). Their answer only says
+that they have started. The output goes to `mcp-async.log`, which `pocket_logs` can always
+read. Up to v1.1.0 they had a time limit. A full backup that took longer was killed half-way:
+no archive, the chat server left off, and a lock that stopped every later backup.
+
+Every other mutating tool waits for its script to end. The detached primitive has an
+allowlist: `sites/site-deploy.sh`, `ops/backup-db.sh`, `ops/backup-all.sh` and
+`ops/offsite-push.sh`.
 
 ## 9. Resources and prompts
 
@@ -415,8 +420,8 @@ The parts, all off by default:
 
 5. **Sites tool group + operator-parity tools** ship as designed there: six sites tools, the
    doctor/metrics/problems/audit reads, restart-stack/rotate-backups/offsite-push, and the
-   user-lifecycle group. Key resolutions: `pocket_backup_all`/`pocket_offsite_push` stay
-   **synchronous** (OQ-1 — a `scripts/ops/` job-file convention is a named follow-up);
+   user-lifecycle group. Key resolutions: `pocket_backup_all`/`pocket_offsite_push` were
+   synchronous at first (OQ-1) and are detached since v1.1.1, see §8.5;
    `pocket_health`'s probe set is **bounded** to the 3 unconditional core probes + degraded
    markers (OQ-2 — full per-app parity waits for a shared probe-module refactor);
    parameterized DANGER tools use **target-bound** confirm strings (AD-4); no
@@ -432,8 +437,8 @@ The parts, all off by default:
   delegate auth to it per the MCP authorization spec, replacing the CF-Access + bearer combo
   for operators who run the gateway. v1 stays on CF Access (simpler, already in the stack).
 - A `resources/subscribe` channel for live status push.
-- A job-state-file convention for `scripts/ops/*.sh` (the OQ-1 named follow-up), so the
-  §8.5 job-id + status-poll pattern can extend to `pocket_backup_all`/`pocket_offsite_push`.
+- A job-state-file convention for `scripts/ops/*.sh` (the OQ-1 named follow-up), so that
+  `pocket_backup_all` and `pocket_offsite_push` get a job id and a status instead of a log.
 - Factoring the admin panel's `_build_http_probes()`/`_build_health_procs()` into a shared
   module both `admin/app.py` and `pocket-mcp.py` import (the OQ-2 named follow-up), instead
   of a third hand-maintained per-app conditional list.

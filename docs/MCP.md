@@ -196,10 +196,10 @@ design).
 |---|---|
 | `pocket_restart_service` | `ops/restart.sh <svc>` — `<svc>` validated against the supervised set; refused for anything a panic stopped |
 | `pocket_restart_stack` | `start-stack.sh --restart` — matrix, Caddy, cloudflared, then every app; refused while a panic is active |
-| `pocket_backup_db` | `ops/backup-db.sh` — stop-matrix → tar → restart; returns artifact metadata |
-| `pocket_backup_all` | `ops/backup-all.sh` — full rootfs tar; returns artifact metadata (synchronous, bounded) |
+| `pocket_backup_db` | starts `ops/backup-db.sh` in the background, without a time limit. The answer only says that it has started. Whether it worked is at the end of `pocket_logs("mcp-async.log")` |
+| `pocket_backup_all` | starts `ops/backup-all.sh` the same way. It can take an hour, and the chat server is off while it copies |
 | `pocket_rotate_backups` | `ops/rotate-backups.sh` — prune snapshots to the configured retention; no-op when nothing is due |
-| `pocket_offsite_push` | `ops/offsite-push.sh` — push already-encrypted backups to the offsite bucket (only if `ENABLE_OFFSITE_BACKUP`; synchronous, bounded) |
+| `pocket_offsite_push` | starts `ops/offsite-push.sh` in the background: it sends already-encrypted backups to the offsite bucket (only if `ENABLE_OFFSITE_BACKUP`). The result is in the same log |
 | `pocket_rotate_registration_token` | `ops/rotate-registration-token.sh` — returns **metadata only**, never the token |
 | `pocket_site_deploy` | `sites/site-deploy.sh` — deploy a **pre-staged** artifact as a new release; returns a job id immediately (only if `ENABLE_SITES`; see the how-to below) |
 | `pocket_site_rollback` | `sites/site-rollback.sh` — instant pointer-swap back to a previous release (only if `ENABLE_SITES`) |
