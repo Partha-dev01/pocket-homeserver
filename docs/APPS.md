@@ -88,11 +88,9 @@ Every app follows the same model, so once you understand one you understand all:
 ## How they're protected
 
 By default the public hostname is gated at the edge by **Cloudflare Access**, and
-apps that have their own login keep it. Nobody can sign up by themselves.
-
-> ⚠ **Trilium makes its first visitor the
-> administrator.** Add the Cloudflare Access policy *before* the public hostname, then open
-> the app at once and create your account or password.
+apps that have their own login keep it. Nobody can sign up by themselves. Navidrome, Kavita,
+Audiobookshelf and Trilium would make their first visitor the administrator, so the installer
+sets them up with `ADMIN_USER` and `ADMIN_PASSWORD` before they get an address.
 
 Optionally you can put the **Matrix-SSO gateway**
 in front instead, for one login across all your apps. Both are explained in

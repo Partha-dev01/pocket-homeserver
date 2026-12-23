@@ -12,7 +12,7 @@ import pytest
 import fake_apps
 import test_audiobookshelf_update
 from fake_userland import Userland
-from test_app_installs import tarball
+from test_app_installs import tarball, trilium_download
 
 PASSWORD = "it's a \"test\" $HOME \\ `x` ü&=+%"
 
@@ -38,7 +38,8 @@ def audiobookshelf(u):
 
 
 # And what their installers would download.
-APPS = {fake_apps.Navidrome: navidrome, fake_apps.Kavita: kavita, fake_apps.Audiobookshelf: audiobookshelf}
+APPS = {fake_apps.Navidrome: navidrome, fake_apps.Kavita: kavita, fake_apps.Audiobookshelf: audiobookshelf,
+        fake_apps.Trilium: trilium_download}
 
 
 def write_env(u, pw=PASSWORD, user="owner"):
@@ -99,7 +100,8 @@ def test_an_app_with_an_owner_is_left_alone_and_its_administrators_are_named(box
     assert box.app.owner == ("stranger", "their own password") and box.vhost.exists()
     assert not [c for c in box.app.asked if c.startswith("POST")]
     assert "first visitor" in r.stderr and "\x1b" not in r.stderr
-    assert "'stranger\\x1b[2J'" in r.stderr and "guest" not in r.stderr
+    if box.app.name != "trilium":                          # that has no names
+        assert "'stranger\\x1b[2J'" in r.stderr and "guest" not in r.stderr
 
 
 def test_an_app_with_an_owner_keeps_its_address_while_it_starts_slowly(box):
@@ -167,3 +169,27 @@ def test_the_check_leaves_no_session_and_a_root_without_a_password_is_named(box)
     fake_apps.make_database(box, box.app)
     r = box.install()
     assert r.returncode == 0 and "'stranger\\x1b[2J' (HAS NO PASSWORD)" in r.stderr
+
+
+@pytest.mark.parametrize("box", [fake_apps.Trilium], indirect=True)
+def test_trilium_without_a_sign_in_is_left_as_its_owner_wants_it(box):
+    """TRILIUM_NOAUTH=true: another gate stands in front of it, and it asks nobody for a password."""
+    r = box.run("apps/trilium.sh", TRILIUM_NOAUTH="true")
+    assert r.returncode == 0 and box.vhost.exists() and box.app.owner is None
+    assert "asks nobody for a password" in r.stderr
+
+
+@pytest.mark.parametrize("box", [fake_apps.Trilium], indirect=True)
+def test_a_trilium_with_notes_and_no_password_gets_one_and_keeps_them(box):
+    box.app.document = True
+    assert box.install().returncode == 0 and box.app.owner == ("owner", PASSWORD)
+    assert "POST /api/setup/new-document" not in box.app.asked
+
+
+@pytest.mark.parametrize("box", [fake_apps.Trilium], indirect=True)
+def test_notes_behind_a_start_over_are_not_erased(box):
+    """Then Trilium reports itself as new, and a new document would replace the notes."""
+    box.app.document = box.app.starting_over = True
+    r = box.install()
+    assert r.returncode != 0 and "Start over" in r.stderr and not box.vhost.exists()
+    assert box.app.starting_over and "POST /api/setup/new-document" not in box.app.asked

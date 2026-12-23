@@ -32,8 +32,9 @@ crashing.
 
 Trilium's **browser UI** is cookie/session based, so it works behind:
 
-- its **own password login** (the default — `TRILIUM_NOAUTH=false`, you set the
-  password on first visit), and/or
+- its **own password login** (the default, `TRILIUM_NOAUTH=false`). The installer sets the
+  password to `ADMIN_PASSWORD` from `.env` before Trilium has an address. Change it in Trilium;
+  a second run doesn't touch it. And/or
 - the **Cloudflare Access** edge policy, and/or
 - the optional **Matrix sign-in** (`GATED_APPS` in `.env`). If — and only if — you front it with the gateway and have confirmed the
   loopback bind holds, you may set `TRILIUM_NOAUTH=true` so the gate is the sole
@@ -96,9 +97,23 @@ TRILIUM_NOAUTH=false
 
 Then `./pocket.sh` → Install, restart Caddy if the stack was
 already running (`bash scripts/ops/restart.sh caddy`), add the `wiki.${DOMAIN}` public hostname (and an
-Access policy) in the Cloudflare dashboard, and visit it to set your password. To
+Access policy) in the Cloudflare dashboard, and sign in. To
 disable: set `ENABLE_TRILIUM=false`, then run
 `scripts/start-stack.sh --restart` ([details](APPS.md#enabling-disabling-and-upgrading)).
+
+## You already have notes in the desktop app
+
+A new Trilium on the phone starts with a document of its own, and Trilium can't sync two
+different documents. Bring yours to the phone first:
+
+1. In the desktop app, set a password if you have none, and make a backup
+   (*Options*, *Backup*). Both need the same Trilium version.
+2. On the phone's Trilium, sign in and choose *Options*, *Database*, *Start over*. Then run
+   `bash scripts/ops/restart.sh trilium`.
+3. Open it again, give the password, and choose to restore a backup. Pick the file from step 1.
+   It replaces what was on the phone, and from now on the password is the one of your desktop app.
+4. In the desktop app, enter the address of the phone's Trilium under *Options*, *Sync*.
+   Through Cloudflare Access this needs the exemption for the sync client described above.
 
 ## See also
 

@@ -16,6 +16,7 @@ import pathlib
 import re
 import sqlite3
 import sys
+from urllib.parse import urlencode as form
 
 NAME = os.environ.get("ADMIN_USER") or "admin"
 PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
@@ -25,11 +26,14 @@ class Refused(Exception):
     pass
 
 
-def call(method, path, body=None, headers=()):
-    """The status and the JSON of the answer, None if it isn't JSON."""
-    c = http.client.HTTPConnection("127.0.0.1", int(sys.argv[3]), timeout=120)
-    c.request(method, path, None if body is None else json.dumps(body), {"Content-Type": "application/json", **dict(headers)})
+def call(method, path, body=None, headers=(), timeout=120):
+    """The status and the JSON of the answer (None if it isn't JSON), or where a redirect goes."""
+    c = http.client.HTTPConnection("127.0.0.1", int(sys.argv[3]), timeout=timeout)
+    kind = "application/x-www-form-urlencoded" if isinstance(body, str) else "application/json"
+    c.request(method, path, json.dumps(body) if isinstance(body, dict) else body, {"Content-Type": kind, **dict(headers)})
     r = c.getresponse()
+    if r.status in (301, 302, 303):
+        return r.status, r.getheader("Location")
     try:
         return r.status, json.loads(r.read())
     except ValueError:
@@ -37,7 +41,7 @@ def call(method, path, body=None, headers=()):
 
 
 def expect(status, what):
-    if status != 200:
+    if status not in (200, 204, 302):
         raise Refused("it refused %s (HTTP %d)" % (what, status))
 
 
@@ -104,6 +108,37 @@ class audiobookshelf:
         user = (answer or {}).get("user") or {}
         call("POST", "/logout", {}, {"x-refresh-token": user.get("refreshToken") or ""})
         return True if user.get("type") == "root" else None
+
+
+class trilium:
+    # It has a password and no names.
+    query = "SELECT 'whoever knows the password' FROM options WHERE name = 'passwordVerificationHash' AND value <> ''"
+
+    def claim():
+        def has_document():
+            status, answer = call("GET", "/api/setup/status")
+            expect(status, "to say whether it is set up")
+            answer = answer or {}
+            if answer.get("hasExistingData") and not answer.get("isInitialized"):
+                raise Refused("it holds notes and waits for your choice after \"Start over\". A new document would erase them")
+            return answer.get("isInitialized")
+
+        def has_password():
+            return call("GET", "/set-password")[1] == "login"       # where it sends the visitor
+        if has_document() and has_password():
+            return False
+        if len(PASSWORD) < 4 or PASSWORD != PASSWORD.strip():
+            raise Refused("ADMIN_PASSWORD in .env needs 4 characters or more and no blank at its start or end for this app")
+        if not has_document():
+            status, _ = call("POST", "/api/setup/new-document", {}, timeout=900)       # with its example notes
+            expect(status, "a new document")
+        status, _ = call("POST", "/set-password", form({"password1": PASSWORD, "password2": PASSWORD}))
+        expect(status, "the password")
+        if not has_password():
+            return None
+        status, _ = call("POST", "/login", form({"password": PASSWORD}))
+        expect(status, "to sign in with the new password")
+        return True
 
 
 def owners(app, database):

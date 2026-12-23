@@ -14,21 +14,23 @@
 app_owners() { python3 "${POCKET_ROOT}/scripts/lib/first_account.py" owners "$1" "$2" 2>/dev/null || true; }
 
 # first_account APP TITLE HOST PORT: make the first account unless there is one, and set
-# owner_note for the closing notes. Uses the installer's `owners` (from app_owners) and
-# `healthy` (1 = the app answers). Without an owner there is no address, and it ends here.
+# owner_made (created or kept) and owner_note for the closing notes. Uses the installer's
+# `owners` (from app_owners) and `healthy` (1 = the app answers). Without an owner there is
+# no address, and it ends here.
 # The password reaches python through the environment, which load_env has filled.
 first_account() {
-  local app="$1" title="$2" host="$3" port="$4" made=kept
+  local app="$1" title="$2" host="$3" port="$4"
+  owner_made=kept
   if [ -z "${owners}" ]; then
     [ "${healthy}" -eq 1 ] || no_address "$app" "$title" "$host" "It does not answer, see ${POCKET_LOG_DIR}/${app}.log."
-    made="$(python3 "${POCKET_ROOT}/scripts/lib/first_account.py" claim "$app" "$port")" \
+    owner_made="$(python3 "${POCKET_ROOT}/scripts/lib/first_account.py" claim "$app" "$port")" \
       || no_address "$app" "$title" "$host" "The line above says why."
   fi
-  if [ "$made" = created ]; then
-    ok "${title}: administrator '${ADMIN_USER:-admin}' created"
+  if [ "$owner_made" = created ]; then
+    ok "${title}: the owner's account is made"
     owner_note="SIGN IN as '${ADMIN_USER:-admin}' with ADMIN_PASSWORD from .env, and change the password there."
   else
-    ok "${title} has an administrator already, no account was changed"
+    ok "${title} has an owner already, no account was changed"
     owner_note="ADMINISTRATORS: ${owners:-look into the settings of ${title}}. Their passwords were not changed.
   Up to v1.1.0 the first visitor became the administrator. If you don't know one of
   them, or can't sign in, somebody else may have been first."

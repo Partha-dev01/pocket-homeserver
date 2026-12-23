@@ -7,6 +7,7 @@ import json
 import re
 import sqlite3
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs
 
 
 class App(ThreadingHTTPServer):
@@ -116,6 +117,38 @@ class Audiobookshelf(App):
                 return 401, "Unauthorized"
             self.signed_in += 1
             return 200, {"user": {"username": body["username"], "type": "root", "refreshToken": "r"}}
+        return 404, ""
+
+
+class Trilium(App):
+    """No names, only a password. Before that it wants a document."""
+    name, port, database = "trilium", "TRILIUM_PORT", "document.db"
+    tables = ("CREATE TABLE options (name TEXT, value TEXT)", "INSERT INTO options VALUES ('initialized', 'true'), ('passwordVerificationHash', 'x')")
+    unfit = [("owner", "abc", "ADMIN_PASSWORD"), ("owner", "ends-with-a-blank ", "ADMIN_PASSWORD")]
+    document = starting_over = False
+
+    def answer(self, call, raw):
+        form = {k: v[0] for k, v in parse_qs(raw).items()}
+        if call == "GET /":
+            return 200, "<html>"
+        if call == "GET /api/setup/status":
+            return 200, {"isInitialized": not self.starting_over and (self.document or self.owner is not None), "hasExistingData": self.starting_over}
+        if call == "POST /api/setup/new-document":
+            if (self.document or self.owner) and not self.starting_over:
+                return 401, "App already initialized."
+            self.starting_over = False                      # and the notes from before are gone
+            self.document = True
+            return 204, ""
+        if call == "GET /set-password":
+            return 302, "", "login" if self.owner else "."
+        if call == "POST /set-password" and self.document:
+            if not self.owner:
+                if form["password1"] != form["password2"] or len(form["password1"].strip()) < 4:
+                    return 400, {"message": "no"}
+                self.claim("owner", form["password1"].strip())
+            return 302, "", "login"
+        if call == "POST /login":
+            return (302, "", ".") if self.owner and form.get("password") == self.owner[1] else (401, {"success": False})
         return 404, ""
 
 

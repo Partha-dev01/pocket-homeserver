@@ -20,11 +20,13 @@
 #      ($HOME/.pocket/trilium, bind-mounted to /opt/trilium/data) — NEVER on exFAT,
 #   4. FORCES the loopback bind via TRILIUM_NETWORK_HOST=127.0.0.1 (Trilium DEFAULTS
 #      to 0.0.0.0 — a LAN-exposure default) and asserts it fail-closed,
-#   5. writes a self-contained Caddy vhost + validates fail-closed (no Caddy restart),
-#   6. supervises the bundled node on loopback via the shared lib.
+#   5. supervises the bundled node on loopback via the shared lib,
+#   6. makes a new document and sets ${ADMIN_PASSWORD} over loopback, unless there is a
+#      password (without one there is no public address),
+#   7. writes a self-contained Caddy vhost + validates fail-closed (no Caddy restart).
 #
-# AUTH MODEL (default): Trilium's browser UI keeps its OWN password login (you set
-# it on first visit) and the hostname is gated at the Cloudflare edge. Because the
+# AUTH MODEL (default): Trilium's browser UI keeps its OWN password login (this
+# script sets ${ADMIN_PASSWORD}) and the hostname is gated at the Cloudflare edge. Because the
 # UI is cookie/session based it CAN also sit behind the optional Matrix-SSO
 # forward_auth gateway (a COMMENTED block in the vhost) — in which case you may set
 # TRILIUM_NOAUTH=true so the gate is the sole auth. We DEFAULT TRILIUM_NOAUTH=false
@@ -37,10 +39,12 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/first-account.sh"
 
 load_env
 require_var DOMAIN   "your public domain, e.g. example.com"
 require_var DATA_DIR "folder on your large volume / SD card"
+require_var ADMIN_PASSWORD "the initial Trilium password (set in .env)"
 require_cmd proot-distro
 require_cmd curl
 
@@ -88,6 +92,8 @@ chmod 700 "${DATA_BACKING}" 2>/dev/null || true
 
 # ── Preflight: the userland must exist ───────────────────────────────────────
 in_debian 'true' >/dev/null 2>&1 || die "proot-distro debian not reachable — install the userland first (run scripts/install.sh)"
+
+owners="$(app_owners trilium "${DATA_BACKING}/document.db")"      # before anything is touched
 
 # ── 1. xz-utils in the userland (idempotent) ─────────────────────────────────
 run_once trilium-apt -- in_debian '
@@ -167,7 +173,54 @@ in_debian "grep -Eq '^export TRILIUM_NETWORK_HOST=127\.0\.0\.1\$' '${INSTALL_DIR
   || die "Trilium launcher does NOT force TRILIUM_NETWORK_HOST=127.0.0.1 — refusing to start a LAN-exposed instance"
 ok "Trilium bind confirmed loopback (127.0.0.1:${TR_PORT})"
 
-# ── 8. Caddy vhost (self-contained; imported by the core Caddyfile) ──────────
+# ── 8. Supervise the bundled node on loopback ────────────────────────────────
+say "supervising Trilium (bundled Node, bind 127.0.0.1:${TR_PORT}; data on ${DATA_BACKING})"
+supervise trilium -- \
+  proot-distro login debian \
+  --bind "${DATA_BACKING}:${DATA_MOUNT}" \
+  -- bash "${INSTALL_DIR}/run.sh"
+
+# ── 8b. FAIL-CLOSED post-start loopback backstop (ss wildcard check) ─────────
+# Trilium (Node) defaults to 0.0.0.0; the TRILIUM_HOST assert above is backed by
+# an empirical socket audit — refuse to leave a wildcard listener for :${TR_PORT}
+# running. See assert_loopback_listener in lib/common.sh.
+assert_loopback_listener trilium "${TR_PORT}"
+
+# ── 9. Best-effort health check ──────────────────────────────────────────────
+say "waiting for Trilium to answer on 127.0.0.1:${TR_PORT} (first boot builds document.db)"
+healthy=0 tries=60
+[ -n "${owners}" ] || tries=300
+for _ in $(seq 1 "${tries}"); do
+  if curl -fsS -o /dev/null -m 3 "http://127.0.0.1:${TR_PORT}/" 2>/dev/null \
+     || curl -s -o /dev/null -m 3 "http://127.0.0.1:${TR_PORT}/" 2>/dev/null; then
+    healthy=1; break
+  fi
+  sleep 1
+done
+if [ "${healthy}" -eq 1 ]; then
+  ok "Trilium answering on 127.0.0.1:${TR_PORT}"
+else
+  warn "Trilium not yet answering on :${TR_PORT} — first boot can be slow on a phone; check ${POCKET_LOG_DIR}/trilium.log (the supervisor keeps retrying)"
+fi
+
+# ── 10. The owner's password, before there is an address ─────────────────────
+# Trilium has no names. A new one first wants a document, and until then anybody could
+# also connect it to a server of their own.
+if [ "${TR_NOAUTH,,}" = "true" ]; then
+  warn "TRILIUM_NOAUTH=true: Trilium asks nobody for a password. Whoever reaches ${TR_HOST} can read and change all notes"
+  owner_note="NO SIGN-IN (TRILIUM_NOAUTH=true): whoever reaches ${TR_HOST} can read and change all notes.
+  Something in front of it has to ask who they are."
+else
+  first_account trilium Trilium "${TR_HOST}" "${TR_PORT}"
+  if [ "${owner_made}" = created ]; then
+    owner_note="SIGN IN with ADMIN_PASSWORD from .env, and change the password there (Trilium has no user names)."
+  else
+    owner_note="Trilium has a password already, and it was not changed. Up to v1.1.0 the
+  first visitor chose it. If you can't sign in, somebody else may have been first."
+  fi
+fi
+
+# ── 11. Caddy vhost (self-contained; imported by the core Caddyfile) ──────────
 say "writing the Trilium vhost → /etc/caddy/apps/trilium.caddy"
 in_debian "mkdir -p /etc/caddy/apps"
 if ! proot-distro login debian -- bash -lc 'cat > /etc/caddy/apps/trilium.caddy' <<EOF
@@ -216,43 +269,14 @@ in_debian 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile' \
   || die "caddy validate FAILED — refusing to leave a broken vhost in /etc/caddy/apps/trilium.caddy"
 ok "Trilium vhost written + Caddyfile validates"
 
-# ── 9. Supervise the bundled node on loopback ────────────────────────────────
-say "supervising Trilium (bundled Node, bind 127.0.0.1:${TR_PORT}; data on ${DATA_BACKING})"
-supervise trilium -- \
-  proot-distro login debian \
-  --bind "${DATA_BACKING}:${DATA_MOUNT}" \
-  -- bash "${INSTALL_DIR}/run.sh"
-
-# ── 9b. FAIL-CLOSED post-start loopback backstop (ss wildcard check) ─────────
-# Trilium (Node) defaults to 0.0.0.0; the TRILIUM_HOST assert above is backed by
-# an empirical socket audit — refuse to leave a wildcard listener for :${TR_PORT}
-# running. See assert_loopback_listener in lib/common.sh.
-assert_loopback_listener trilium "${TR_PORT}"
-
-# ── 10. Best-effort health check ──────────────────────────────────────────────
-say "waiting for Trilium to answer on 127.0.0.1:${TR_PORT} (first boot builds document.db)"
-healthy=0
-for _ in $(seq 1 60); do
-  if curl -fsS -o /dev/null -m 3 "http://127.0.0.1:${TR_PORT}/" 2>/dev/null \
-     || curl -s -o /dev/null -m 3 "http://127.0.0.1:${TR_PORT}/" 2>/dev/null; then
-    healthy=1; break
-  fi
-  sleep 1
-done
-if [ "${healthy}" -eq 1 ]; then
-  ok "Trilium answering on 127.0.0.1:${TR_PORT}"
-else
-  warn "Trilium not yet answering on :${TR_PORT} — first boot can be slow on a phone; check ${POCKET_LOG_DIR}/trilium.log (the supervisor keeps retrying)"
-fi
-
-# ── 11. Closing notes ─────────────────────────────────────────────────────────
+# ── 12. Closing notes ─────────────────────────────────────────────────────────
 cat >&2 <<EOF
 
 $(ok "Trilium installed + supervised on 127.0.0.1:${TR_PORT} (data on ${DATA_BACKING})" 2>&1)
 
-  FIRST VISIT: with the default native login (TRILIUM_NOAUTH=false), open
-  https://${TR_HOST} and complete the one-time setup (set your password). If you
-  front it with the optional Matrix-SSO gateway instead, set TRILIUM_NOAUTH=true
+  ${owner_note}
+
+  If you front it with the optional Matrix-SSO gateway instead, set TRILIUM_NOAUTH=true
   in .env (only when the gate + loopback are confirmed).
 
   Manual steps to finish (in the Cloudflare dashboard — NOT done by this script):

@@ -22,7 +22,7 @@ from fake_userland import Userland
 from test_source_build_updates import upstream
 
 
-OWNED = {"kavita": fake_apps.Kavita}
+OWNED = {"kavita": fake_apps.Kavita, "trilium": fake_apps.Trilium}
 
 
 def tarball(files, mode="w:gz"):
@@ -96,12 +96,16 @@ def test_adguard_installs_and_can_be_run_again(box):
     assert (box.home / ".pocket/adguard/work").is_dir()
 
 
-def test_trilium_installs_when_the_unpacking_says_nothing(box):
+def trilium_download(u):
     top = "TriliumNotes-Server-9.9.9-linux-arm64/"
-    box.env["TRILIUM_VERSION"] = "9.9.9"
-    cached(box, "TRILIUM", "TriliumNotes-Server-v9.9.9-linux-arm64.tar.xz", tarball({
+    u.env["TRILIUM_VERSION"] = "9.9.9"
+    cached(u, "TRILIUM", "TriliumNotes-Server-v9.9.9-linux-arm64.tar.xz", tarball({
         top + "node/bin/node": "#!/bin/sh\n", top + "main.mjs": "", top + "trilium.sh": "",
         top + "node_modules/better-sqlite3/package.json": "{}"}, "w:xz"))
+
+
+def test_trilium_installs_when_the_unpacking_says_nothing(box):
+    trilium_download(box)
     install(box, "trilium")
     launcher = (box.root / "opt/trilium/run.sh").read_text()
     assert "main.mjs" in launcher and "TRUSTEDREVERSEPROXY=loopback" in launcher    # `true` is not an address: it crashed
