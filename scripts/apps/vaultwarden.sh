@@ -33,7 +33,7 @@
 #   3. writes a hardened 0600 .env (ROCKET_ADDRESS=127.0.0.1, SIGNUPS_ALLOWED=false,
 #      ENABLE_DB_WAL=true, DOMAIN set; no ADMIN_TOKEN, so /admin is disabled), keeps
 #      the settings you added to it, and ASSERTS the loopback bind fail-closed,
-#   4. writes a self-contained Caddy vhost + validates fail-closed (no Caddy restart),
+#   4. writes a self-contained Caddy vhost + validates fail-closed,
 #   5. (re)starts the single binary on loopback via the shared lib.
 #
 # AUTH MODEL — sharp edge: Vaultwarden's clients (browser extension, desktop,
@@ -257,9 +257,7 @@ in_debian "chmod +x '${INSTALL_DIR}/run.sh'" || die "failed to make ${INSTALL_DI
 # single plain reverse_proxy (which auto-upgrades Connection/Upgrade) handles both
 # the API and /notifications/hub — NO separate :3012 rule. Listener style matches
 # the other vhosts. NO forward_auth here: native Bitwarden clients can't do a 302.
-say "writing the Vaultwarden vhost → /etc/caddy/apps/vaultwarden.caddy"
-in_debian "mkdir -p /etc/caddy/apps"
-if ! proot-distro login debian -- bash -lc 'cat > /etc/caddy/apps/vaultwarden.caddy' <<EOF
+install_vhost vaultwarden <<EOF
 # vault.${DOMAIN} — Vaultwarden (Bitwarden-compatible password manager).
 # Written by scripts/apps/vaultwarden.sh. Loopback-only; the Cloudflare Tunnel
 # forwards public traffic here. Auth = Vaultwarden's OWN master-password + 2FA.
@@ -285,14 +283,6 @@ http://vault.${DOMAIN}:${CADDY_PORT} {
 	}
 }
 EOF
-then
-  die "failed to write /etc/caddy/apps/vaultwarden.caddy into the userland"
-fi
-
-say "validating the Caddyfile inside the userland"
-in_debian 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile' \
-  || die "caddy validate FAILED — refusing to leave a broken vhost in /etc/caddy/apps/vaultwarden.caddy"
-ok "Vaultwarden vhost written + Caddyfile validates"
 
 # ── 6. Supervise the single binary on loopback ───────────────────────────────
 # The DATA_FOLDER is the ext4 bind so the SQLite DB + WAL + JWT keys land on a real
@@ -327,7 +317,6 @@ else
   warn "Vaultwarden not yet answering on :${VW_PORT} — check ${POCKET_LOG_DIR}/vaultwarden.log (the supervisor keeps retrying)"
 fi
 
-restart_caddy_if_running
 
 # ── 8. Closing notes ─────────────────────────────────────────────────────────
 cat >&2 <<EOF

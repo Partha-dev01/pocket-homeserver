@@ -19,7 +19,7 @@
 #      db WITHOUT USERS deterministically seeds the admin from ${ADMIN_USER}/${ADMIN_PASSWORD}
 #      (off-argv via a bcrypt hash imported through a 0600 file; see step 4),
 #   3. writes a self-contained Caddy vhost to /etc/caddy/apps/filebrowser.caddy and
-#      validates the full Caddyfile fail-closed (it does NOT restart Caddy),
+#      validates the full Caddyfile fail-closed and lets a running Caddy load it,
 #   4. supervises the binary on loopback 127.0.0.1:${FB_PORT}, serving the content
 #      tree ${DATA_DIR}/files (the exFAT SD bind) at -r /data.
 #
@@ -47,6 +47,7 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/edge.sh"
 
 load_env
 require_var DOMAIN         "your apex domain (DNS on Cloudflare)"
@@ -253,9 +254,7 @@ chmod 600 "${DB_BACKING}/filebrowser.db" 2>/dev/null || true
 #
 # This heredoc is UNQUOTED so the shell expands ${DOMAIN}, ${CADDY_BIND},
 # ${CADDY_PORT}, and ${FB_PORT}.
-say "writing the File Browser vhost to /etc/caddy/apps/filebrowser.caddy in the userland"
-in_debian "mkdir -p /etc/caddy/apps"
-if ! proot-distro login debian -- bash -lc 'cat > /etc/caddy/apps/filebrowser.caddy' <<EOF
+install_vhost filebrowser <<EOF
 # files.${DOMAIN} — File Browser (classic v2 web file manager).
 # Written by scripts/apps/filebrowser.sh. Loopback-only; the Cloudflare Tunnel
 # forwards public traffic here and (by default) Cloudflare Access gates the
@@ -271,52 +270,12 @@ http://files.${DOMAIN}:${CADDY_PORT} {
 		-Server
 	}
 
-	# OPTIONAL Matrix-SSO gateway add-on (advanced; see docs/APP_AUTH.md).
-	# By default this stays COMMENTED OUT: the hostname is gated by Cloudflare
-	# Access at the edge and File Browser keeps its own native login
-	# (auth.method=json). To front File Browser with the Matrix-SSO gateway
-	# instead, you must ALSO switch File Browser to proxy auth so it trusts an
-	# upstream username header:
-	#     filebrowser -d <db> config set --auth.method=proxy --auth.header=Remote-User
-	# === SECURITY (proxy auth): with auth.method=proxy + auth.header=Remote-User,
-	# WHOEVER sets the Remote-User header IS that user — so the
-	# `request_header -Remote-User` strip below is MANDATORY and MUST run BEFORE
-	# forward_auth. Without it, a client can forge `Remote-User: admin` and walk
-	# straight in as admin. The three parts below MUST precede the catch-all
-	# reverse_proxy: the /authgw/* handler keeps the login form reachable (else
-	# the 302-to-login loops), the request_header strips any client-forged
-	# Remote-User before the gate, and forward_auth then gates everything else and
-	# re-injects the verified Remote-User. ===
-	#
-	# handle /authgw/* {
-	# 	reverse_proxy 127.0.0.1:9095 {
-	# 		header_up X-Real-IP {client_ip}
-	# 	}
-	# }
-	# request_header -Remote-User
-	# forward_auth 127.0.0.1:9095 {
-	# 	uri /authgw/verify
-	# 	copy_headers Remote-User
-	# }
+	# @gate
 
 	# Everything → the File Browser backend on loopback.
 	reverse_proxy 127.0.0.1:${FB_PORT}
 }
 EOF
-then
-  die "failed to write /etc/caddy/apps/filebrowser.caddy into the userland"
-fi
-
-# Validate the WHOLE Caddyfile (which imports our new app block) fail-closed, so we
-# never leave a broken edge config in place.
-say "validating the Caddyfile inside the userland"
-in_debian 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile' \
-  || die "caddy validate FAILED — refusing to leave a broken vhost in /etc/caddy/apps/filebrowser.caddy"
-ok "File Browser vhost written + Caddyfile validates"
-
-# NOTE: we do NOT restart Caddy here. During a full install the stack is started
-# afterward (scripts/start-stack.sh). If the stack is ALREADY running, the new
-# vhost is not live until Caddy reloads — see the closing notes.
 
 # ── 6. Supervise File Browser on loopback ────────────────────────────────────
 # Two bind mounts: the ext4 db dir (so the BoltDB never lands on exFAT) and the
@@ -370,13 +329,7 @@ $(ok "File Browser installed + supervised on 127.0.0.1:${FB_PORT}" 2>&1)
   browser upload larger than ~100MB will fail at the edge. For large/bulk
   transfers use Syncthing or Dufs instead (see docs/FILES.md).
 
-  If the stack is ALREADY running, reload Caddy so the new vhost goes live:
-         scripts/start-stack.sh --restart
-    (a full install starts the stack afterward, so no reload is needed then).
-
-  Optional Matrix-SSO front door: see the commented proxy-auth block in
-  /etc/caddy/apps/filebrowser.caddy (NOTE the mandatory request_header strip) and
-  docs/APP_AUTH.md.
+  Optional Matrix sign-in in front of it: GATED_APPS in .env, see docs/APP_AUTH.md.
 EOF
 
 ok "apps/filebrowser.sh done (files.${DOMAIN} once the Cloudflare hostname + Access policy are added)"

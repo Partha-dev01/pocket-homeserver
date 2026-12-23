@@ -18,7 +18,7 @@
 #      on the large volume, loopback bind, registration OFF, local login ON),
 #   4. writes a tiny migrate-then-exec launcher (/opt/vikunja/run.sh),
 #   5. writes a self-contained Caddy vhost to /etc/caddy/apps/vikunja.caddy and
-#      validates the full Caddyfile fail-closed (it does NOT restart Caddy),
+#      validates the full Caddyfile fail-closed and lets a running Caddy load it,
 #   6. supervises the service via the shared lib (respawn + identity-checked pid).
 #
 # AUTH MODEL (default): Vikunja keeps its OWN native login, and the public hostname
@@ -26,7 +26,7 @@
 # Cloudflare dashboard — NOT configured by this script). Self-signup is OFF, so
 # accounts are created by an admin from inside Vikunja. An optional Matrix-SSO
 # gateway add-on (single sign-on across apps) is documented in docs/APP_AUTH.md;
-# the hooks are present here only as a COMMENTED-OUT block in the Caddy vhost.
+# GATED_APPS in .env puts it in front of this app.
 #
 # Data (the SQLite DB + uploaded attachments) lives on the large volume under
 # ${DATA_DIR}/vikunja so the userland rootfs stays lean. The userland can't see
@@ -36,6 +36,7 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/edge.sh"
 
 load_env
 require_var DOMAIN   "your public domain, e.g. example.com"
@@ -245,8 +246,7 @@ ok "wrote ${VK_DIR}/run.sh"
 # http://<host>:${CADDY_PORT} + bind ${CADDY_BIND} (plain HTTP on the shared high
 # loopback port; the Cloudflare Tunnel terminates public TLS). The core Caddyfile
 # imports /etc/caddy/apps/*.caddy, so dropping this file in is all it takes.
-say "writing the Caddy vhost → /etc/caddy/apps/vikunja.caddy"
-proot-distro login debian -- bash -lc 'mkdir -p /etc/caddy/apps && cat > /etc/caddy/apps/vikunja.caddy' <<EOF
+install_vhost vikunja <<EOF
 # Vikunja (tasks / kanban) — optional app vhost for pocket-homeserver.
 # Public hostname tasks.${DOMAIN}; bound to loopback (the Cloudflare Tunnel
 # forwards public traffic here). By default this hostname is gated at the
@@ -262,36 +262,11 @@ http://${VK_HOST}:${CADDY_PORT} {
 		-Server
 	}
 
-	# OPTIONAL Matrix-SSO gateway add-on (single sign-on across apps). Disabled by
-	# default — the default front door is Cloudflare Access at the edge. To enable,
-	# run the optional Matrix-auth gateway and uncomment this block (see
-	# docs/APP_AUTH.md). The three parts MUST precede the reverse_proxy below: the
-	# /authgw/* handler keeps the login form reachable (else the 302-to-login
-	# loops), the request_header strips any client-forged Remote-User before the
-	# gate, and forward_auth then gates everything else.
-	# handle /authgw/* {
-	# 	reverse_proxy 127.0.0.1:9095 {
-	# 		header_up X-Real-IP {client_ip}
-	# 	}
-	# }
-	# request_header -Remote-User
-	# forward_auth 127.0.0.1:9095 {
-	# 	uri /authgw/verify
-	# 	copy_headers Remote-User
-	# }
+	# @gate
 
 	reverse_proxy 127.0.0.1:${VK_PORT}
 }
 EOF
-ok "wrote /etc/caddy/apps/vikunja.caddy"
-
-# Validate the FULL Caddyfile inside the userland (fail closed). We do NOT restart
-# Caddy here — print the restart hint instead so an already-running stack picks up
-# the new vhost on the operator's schedule.
-say "validating the Caddyfile inside the userland"
-in_debian 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile' \
-  || die "caddy validate FAILED — refusing to leave a broken vhost in place (removed nothing; fix /etc/caddy/apps/vikunja.caddy)"
-ok "Caddyfile still valid with the vikunja vhost added"
 
 # ── 8. Supervise the service ─────────────────────────────────────────────────
 # The shared supervisor (respawn loop + identity-checked pidfile) runs the
@@ -318,8 +293,5 @@ say "  1. In the Tunnel config, add a Public Hostname:"
 say "       ${VK_HOST}  ->  http://localhost:${CADDY_PORT}  (the local Caddy edge)"
 say "  2. Add a Cloudflare Access policy (Zero Trust) protecting ${VK_HOST} so only"
 say "     your chosen identities can reach it (this is the default front door)."
-say "  If the core stack is already running, pick up the new vhost with:"
-say "       bash ${POCKET_ROOT}/scripts/start-stack.sh --restart"
-say "  (brief ingress outage while cloudflared cycles)."
 
 # Generalized from a working deployment; review before running.

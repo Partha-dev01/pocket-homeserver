@@ -46,6 +46,7 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/edge.sh"
 . "${POCKET_ROOT}/scripts/lib/first-account.sh"
 
 load_env
@@ -216,15 +217,13 @@ first_account navidrome Navidrome "${ND_HOST}" "${ND_PORT}"
 # GATE-THE-UI / EXEMPT-THE-API: /rest/* (Subsonic clients, token auth) and /share/*
 # (anonymous public share links) are reverse_proxied DIRECTLY, BEFORE the gateable
 # catch-all, so they are never subject to the interactive forward_auth 302 (which
-# those non-browser callers cannot follow). The optional Matrix-SSO gate, when
-# uncommented, covers ONLY the catch-all (the web UI). Mirror this in Cloudflare
+# those non-browser callers cannot follow). The optional Matrix
+# sign-in (GATED_APPS in .env) covers ONLY the catch-all (the web UI). Mirror this in Cloudflare
 # Access too (exempt /rest/* and /share/*) — see the closing notes.
 #
 # This heredoc is UNQUOTED so the shell expands ${DOMAIN}, ${CADDY_BIND},
 # ${CADDY_PORT}, and ${ND_PORT}.
-say "writing the Navidrome vhost to /etc/caddy/apps/navidrome.caddy in the userland"
-in_debian "mkdir -p /etc/caddy/apps"
-if ! proot-distro login debian -- bash -lc 'cat > /etc/caddy/apps/navidrome.caddy' <<EOF
+install_vhost navidrome <<EOF
 # music.${DOMAIN} — Navidrome (music streaming, Subsonic-compatible).
 # Written by scripts/apps/navidrome.sh. Loopback-only; the Cloudflare Tunnel
 # forwards public traffic here and (by default) Cloudflare Access gates the web UI
@@ -257,47 +256,13 @@ http://music.${DOMAIN}:${CADDY_PORT} {
 
 	# ── Browser web UI (gateable) ───────────────────────────────────────────────
 	handle {
-		# OPTIONAL Matrix-SSO gateway add-on (advanced; see docs/APP_AUTH.md).
-		# By default this stays COMMENTED OUT: the hostname is gated by Cloudflare
-		# Access at the edge and Navidrome keeps its own native login. To front the
-		# WEB UI with the Matrix-SSO gateway instead, run that add-on and uncomment
-		# the three parts below — they MUST precede the catch-all reverse_proxy and
-		# they ONLY cover this web-UI handle (NOT /rest/* or /share/* above, which
-		# must stay ungated for Subsonic clients + share links). The /authgw/*
-		# handler keeps the login form reachable (else the 302-to-login loops), the
-		# request_header strips any client-forged Remote-User before the gate, and
-		# forward_auth then gates everything else:
-		#
-		# handle /authgw/* {
-		# 	reverse_proxy 127.0.0.1:9095 {
-		# 		header_up X-Real-IP {client_ip}
-		# 	}
-		# }
-		# request_header -Remote-User
-		# forward_auth 127.0.0.1:9095 {
-		# 	uri /authgw/verify
-		# 	copy_headers Remote-User
-		# }
+		# @gate /ping
 
 		# Web UI + native API → the Navidrome backend on loopback.
 		reverse_proxy 127.0.0.1:${ND_PORT}
 	}
 }
 EOF
-then
-  die "failed to write /etc/caddy/apps/navidrome.caddy into the userland"
-fi
-
-# Validate the WHOLE Caddyfile (which imports our new app block) fail-closed, so
-# we never leave a broken edge config in place.
-say "validating the Caddyfile inside the userland"
-in_debian 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile' \
-  || die "caddy validate FAILED — refusing to leave a broken vhost in /etc/caddy/apps/navidrome.caddy"
-ok "Navidrome vhost written + Caddyfile validates"
-
-# NOTE: we do NOT restart Caddy here. During a full install the stack is started
-# afterward (scripts/start-stack.sh). If the stack is ALREADY running, the new
-# vhost is not live until Caddy reloads — see the closing notes.
 
 # ── 9. Closing notes (manual Cloudflare + scope) ─────────────────────────────
 cat >&2 <<EOF
@@ -329,13 +294,8 @@ $(ok "Navidrome installed + supervised on 127.0.0.1:${ND_PORT} (data on ${DATA_B
   install -y ffmpeg) and configure a transcoding profile in Navidrome's settings.
   This is CPU-intensive on a phone — leave it off unless you need it.
 
-  If the stack is ALREADY running, reload Caddy so the new vhost goes live:
-         bash ${POCKET_ROOT}/scripts/start-stack.sh --restart
-    (a full install starts the stack afterward, so no reload is needed then).
-
-  Optional Matrix-SSO gateway add-on: see the commented forward_auth block in
-  /etc/caddy/apps/navidrome.caddy (it gates ONLY the web-UI handle, never /rest or
-  /share) and docs/APP_AUTH.md.
+  Optional Matrix sign-in in front of the web UI (never /rest or /share):
+  GATED_APPS in .env, see docs/APP_AUTH.md.
 EOF
 
 ok "apps/navidrome.sh done (music.${DOMAIN} once the Cloudflare hostname + Access policy + /rest,/share exemption are added)"

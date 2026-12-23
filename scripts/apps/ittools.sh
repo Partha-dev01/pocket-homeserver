@@ -27,13 +27,14 @@
 # Auth model: IT-Tools ships NO auth of its own. In pocket-homeserver the DEFAULT
 # is to gate tools.${DOMAIN} at the edge with a Cloudflare Access policy (set in
 # the Cloudflare dashboard, NOT by this script). The vhost below therefore just
-# serves the static bundle; an OPTIONAL Matrix-SSO gateway forward_auth block is
-# included COMMENTED OUT for those who run that add-on (see docs/APP_AUTH.md).
+# serves the static bundle; those who run the optional Matrix-SSO gateway can put it
+# in front with GATED_APPS in .env (see docs/APP_AUTH.md).
 #
 # Generalized from a working deployment; review before running on a fresh phone.
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/edge.sh"
 
 load_env
 require_var DOMAIN   "your apex domain (DNS on Cloudflare)"
@@ -154,13 +155,8 @@ ok "IT-Tools dist installed at ${SERVE_ROOT} (index.html present)"
 # Listener style matches the chat.${DOMAIN} block: explicit
 # http://<host>:${CADDY_PORT} + bind ${CADDY_BIND} (plain HTTP on the shared high
 # loopback port; the Cloudflare Tunnel terminates public TLS), security headers,
-# then a static file_server rooted at the dist. The forward_auth block is
-# COMMENTED OUT: the DEFAULT auth is a
-# Cloudflare Access policy at the edge; uncomment it only if you run the optional
-# Matrix-SSO gateway add-on (see docs/APP_AUTH.md).
-say "writing the IT-Tools vhost to /etc/caddy/apps/ittools.caddy (host: tools.${DOMAIN})"
-in_debian 'mkdir -p /etc/caddy/apps'
-proot-distro login debian -- bash -lc 'cat > /etc/caddy/apps/ittools.caddy' <<EOF
+# then a static file_server rooted at the dist.
+install_vhost ittools <<EOF
 # ============================================================================
 # IT-Tools (developer toolbox) — tools.${DOMAIN}   (static, no backend)
 # A Vue/Vite SPA where every tool runs client-side: no API, no database, no
@@ -168,9 +164,8 @@ proot-distro login debian -- bash -lc 'cat > /etc/caddy/apps/ittools.caddy' <<EO
 # Installed by scripts/apps/ittools.sh.
 #
 # AUTH: IT-Tools has NO auth of its own. By default protect this host with a
-# Cloudflare Access policy at the edge (Cloudflare dashboard). To gate it with
-# the OPTIONAL Matrix-SSO gateway instead, uncomment the forward_auth block
-# below (the /authgw/* reverse_proxy must precede it). See docs/APP_AUTH.md.
+# Cloudflare Access policy at the edge (Cloudflare dashboard), or with a
+# Matrix sign-in (GATED_APPS in .env). See docs/APP_AUTH.md.
 # ============================================================================
 http://tools.${DOMAIN}:${CADDY_PORT} {
 	bind ${CADDY_BIND}
@@ -185,43 +180,23 @@ http://tools.${DOMAIN}:${CADDY_PORT} {
 		-Server
 	}
 
-	# ── OPTIONAL: Matrix-SSO gateway add-on (default is Cloudflare Access) ──
-	# Uncomment to require a Matrix-SSO session cookie for the whole site. The
-	# three parts MUST precede the file_server below: the /authgw/* handler keeps
-	# the login form reachable (else the 302-to-login loops), the request_header
-	# strips any client-forged Remote-User before the gate, and forward_auth then
-	# gates everything else. See docs/APP_AUTH.md.
-	#
-	# handle /authgw/* {
-	# 	reverse_proxy 127.0.0.1:9095 {
-	# 		header_up X-Real-IP {client_ip}
-	# 	}
-	# }
-	# request_header -Remote-User
-	# forward_auth 127.0.0.1:9095 {
-	# 	uri /authgw/verify
-	# 	copy_headers Remote-User
-	# }
+	# @gate
 
 	# Static SPA — every tool is pure client-side JS. A tool's own address
-	# (/token-generator) is not a file: a reload or a bookmark gets the app.
-	root * ${SERVE_ROOT}
-	try_files {path} /index.html
-	file_server
+	# (/token-generator) is not a file: a reload or a bookmark gets the app. In a
+	# handle of its own, or try_files would also answer for /authgw/*.
+	handle {
+		root * ${SERVE_ROOT}
+		try_files {path} /index.html
+		file_server
+	}
 }
 EOF
 
-# ── 5. Validate inside the userland (fail closed) ────────────────────────────
-say "validating the Caddyfile inside the userland"
-in_debian 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile' \
-  || die "caddy validate FAILED — refusing to leave a broken vhost in place"
-
 # ── Done ─────────────────────────────────────────────────────────────────────
 ok "IT-Tools installed (${ITTOOLS_TAG}). Static dist at ${SERVE_ROOT} (in userland); no process to supervise — Caddy serves it."
-say "If the stack is already running, reload Caddy to pick up the new vhost:"
-say "    scripts/start-stack.sh --restart"
 warn "IT-Tools has NO auth of its own — protect tools.${DOMAIN} with a Cloudflare Access policy"
-warn "    (Cloudflare Zero Trust dashboard), or enable the optional gateway block in the vhost (see docs/APP_AUTH.md)."
+warn "    (Cloudflare Zero Trust dashboard), or with a Matrix sign-in: GATED_APPS in .env (see docs/APP_AUTH.md)."
 say  "MANUAL Cloudflare step: add a public hostname  tools.${DOMAIN}  →  http://localhost:${CADDY_PORT}"
 say  "    in the Cloudflare Tunnel config (Zero Trust → Tunnels → your tunnel → Public Hostnames → Add)."
 say  "    (plain HTTP — the tunnel terminates public TLS at the Cloudflare edge.)"

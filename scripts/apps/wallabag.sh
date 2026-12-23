@@ -32,7 +32,7 @@
 # AUTH MODEL (default): Wallabag keeps its OWN native login; open self-
 # registration is OFF (an admin creates accounts). The browser UI is a classic
 # server-rendered Symfony app, so it tolerates the interactive Cloudflare Access
-# edge gate AND the optional Matrix-SSO gateway (a COMMENTED block in the vhost).
+# edge gate AND the optional Matrix sign-in (GATED_APPS in .env).
 # BUT the Wallabag REST API + the official mobile app / browser extension use
 # OAuth2 BEARER tokens and CANNOT follow a 302-to-login — to use those, add a
 # Cloudflare Access SERVICE-TOKEN exemption for read.${DOMAIN} (operator-side, in
@@ -345,9 +345,7 @@ in_debian "chmod +x '${WB_DIR}/run-fpm.sh'" || die "failed to make ${WB_DIR}/run
 # Symfony front controller is web/app.php (not index.php), so php_fastcgi gets it as
 # its index: requests that are no real file go there. Listener style
 # matches the other vhosts exactly (explicit http://<host>:${CADDY_PORT} + bind).
-say "writing the Caddy vhost → /etc/caddy/apps/wallabag.caddy"
-in_debian "mkdir -p /etc/caddy/apps"
-if ! proot-distro login debian -- bash -lc 'cat > /etc/caddy/apps/wallabag.caddy' <<EOF
+install_vhost wallabag <<EOF
 # read.${DOMAIN} — Wallabag (read-later / article saver).
 # Written by scripts/apps/wallabag.sh. Loopback-only; the Cloudflare Tunnel
 # forwards public traffic here and (by default) Cloudflare Access gates the
@@ -368,21 +366,7 @@ http://read.${DOMAIN}:${CADDY_PORT} {
 
 	root * ${WB_WEBROOT}
 
-	# OPTIONAL Matrix-SSO gateway add-on (advanced; see docs/APP_AUTH.md). Disabled
-	# by default — the default front door is Wallabag's native login + Cloudflare
-	# Access at the edge. If enabled, the three parts MUST precede php_fastcgi: the
-	# /authgw/* handler keeps the login form reachable, the request_header strips any
-	# client-forged Remote-User before the gate, and forward_auth gates the rest.
-	# handle /authgw/* {
-	# 	reverse_proxy 127.0.0.1:9095 {
-	# 		header_up X-Real-IP {client_ip}
-	# 	}
-	# }
-	# request_header -Remote-User
-	# forward_auth 127.0.0.1:9095 {
-	# 	uri /authgw/verify
-	# 	copy_headers Remote-User
-	# }
+	# @gate
 
 	# Symfony single front controller: rewrite anything that is not a real file to
 	# web/app.php (Wallabag has no index.php), then hand .php to the php-fpm pool.
@@ -392,14 +376,6 @@ http://read.${DOMAIN}:${CADDY_PORT} {
 	file_server
 }
 EOF
-then
-  die "failed to write /etc/caddy/apps/wallabag.caddy into the userland"
-fi
-
-say "validating the Caddyfile inside the userland"
-in_debian 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile' \
-  || die "caddy validate FAILED — refusing to leave a broken vhost in /etc/caddy/apps/wallabag.caddy"
-ok "Wallabag vhost written + Caddyfile validates"
 
 # ── 10. Supervise php-fpm ────────────────────────────────────────────────────
 say "supervising Wallabag php-fpm (${WB_SOCK}; data on ${DB_BACKING})"
@@ -412,7 +388,6 @@ supervise wallabag -- \
 # ── 11. Best-effort health check ──────────────────────────────────────────────
 if wait_for_fpm wallabag; then ok "Wallabag php-fpm answers on ${WB_SOCK}"
 else warn "Wallabag php-fpm does not answer on ${WB_SOCK} yet — check ${POCKET_LOG_DIR}/wallabag.log (the supervisor keeps retrying)"; fi
-restart_caddy_if_running
 
 # ── 12. Closing notes ─────────────────────────────────────────────────────────
 cat >&2 <<EOF

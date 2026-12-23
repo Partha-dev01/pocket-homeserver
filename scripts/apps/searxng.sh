@@ -21,7 +21,7 @@
 #      it at runtime via the uWSGI env (so it never lands in settings.yml at rest),
 #   4. writes a hardened settings.yml + a uwsgi.ini into the userland,
 #   5. writes a self-contained Caddy vhost to /etc/caddy/apps/searxng.caddy and
-#      validates the full Caddyfile fail-closed (it does NOT restart Caddy),
+#      validates the full Caddyfile fail-closed and lets a running Caddy load it,
 #   6. supervises the uWSGI service via the shared lib (respawn + identity pid).
 #
 # AUTH MODEL (critical): SearXNG has NO authentication of its own. Left open it is
@@ -31,7 +31,7 @@
 # configured by this script). UNLIKE the apps that carry their own login, here
 # the edge gate is REQUIRED, not just defence-in-depth. An optional Matrix-SSO
 # gateway add-on (single sign-on across apps) is documented in docs/APP_AUTH.md;
-# its hooks are present here only as a COMMENTED-OUT block in the Caddy vhost.
+# GATED_APPS in .env puts it in front of this app.
 #
 # State: SearXNG is essentially stateless (just settings + the secret). The
 # secret lives on the large volume under ${DATA_DIR}/secrets and is injected at
@@ -42,6 +42,7 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/edge.sh"
 . "${POCKET_ROOT}/scripts/lib/source-build.sh"
 
 load_env
@@ -299,11 +300,8 @@ ok "wrote ${UWSGI_INI} (chmod 600)"
 #
 # AUTH: SearXNG has NO native login. The DEFAULT is a plain reverse_proxy + a
 # REQUIRED Cloudflare Access policy at the edge (configured in the Cloudflare
-# dashboard). The OPTIONAL Matrix-SSO gateway block is COMMENTED OUT (uncomment
-# only if you run that add-on — see docs/APP_AUTH.md); its /authgw/* handler must
-# precede the gated catch-all so the login page itself stays reachable.
-say "writing the Caddy vhost → /etc/caddy/apps/searxng.caddy"
-proot-distro login debian -- bash -lc 'mkdir -p /etc/caddy/apps && cat > /etc/caddy/apps/searxng.caddy' <<EOF
+# dashboard), or a Matrix sign-in (GATED_APPS in .env, see docs/APP_AUTH.md).
+install_vhost searxng <<EOF
 # ============================================================================
 # SearXNG (private metasearch) — search.${DOMAIN}   (NO native auth)
 # Public hostname search.${DOMAIN}; bound to loopback (the Cloudflare Tunnel
@@ -312,9 +310,7 @@ proot-distro login debian -- bash -lc 'mkdir -p /etc/caddy/apps && cat > /etc/ca
 # AUTH (REQUIRED): SearXNG has NO login of its own — left open it is an
 # unauthenticated metasearch PROXY anyone could drive. You MUST protect this host
 # with a Cloudflare Access policy at the edge (Cloudflare Zero Trust dashboard).
-# To gate it with the OPTIONAL Matrix-SSO gateway instead, uncomment the block
-# below (the /authgw/* handler MUST precede the gated catch-all). See
-# docs/APP_AUTH.md.
+# Or with a Matrix sign-in: GATED_APPS in .env. See docs/APP_AUTH.md.
 # Installed by scripts/apps/searxng.sh.
 # ============================================================================
 http://${SX_HOST}:${CADDY_PORT} {
@@ -329,24 +325,7 @@ http://${SX_HOST}:${CADDY_PORT} {
 		-Server
 	}
 
-	# ── OPTIONAL: Matrix-SSO gateway add-on (default is Cloudflare Access) ──
-	# Uncomment to require a Matrix-SSO session cookie for the whole site. The
-	# three parts MUST precede the catch-all reverse_proxy below: the /authgw/*
-	# handler keeps the login form reachable (else the 302-to-login loops), the
-	# request_header strips any client-forged Remote-User before the gate, and
-	# forward_auth then gates everything else (non-2xx → the gateway's 302 to the
-	# login form). See docs/APP_AUTH.md.
-	#
-	# handle /authgw/* {
-	# 	reverse_proxy 127.0.0.1:9095 {
-	# 		header_up X-Real-IP {client_ip}
-	# 	}
-	# }
-	# request_header -Remote-User
-	# forward_auth 127.0.0.1:9095 {
-	# 	uri /authgw/verify
-	# 	copy_headers Remote-User
-	# }
+	# @gate
 
 	# Default: plain proxy to uWSGI. The Cloudflare Access policy at the edge is
 	# the front door.
@@ -356,15 +335,6 @@ http://${SX_HOST}:${CADDY_PORT} {
 	}
 }
 EOF
-ok "wrote /etc/caddy/apps/searxng.caddy"
-
-# Validate the FULL Caddyfile inside the userland (fail closed). We do NOT restart
-# Caddy here — print the restart hint instead so an already-running stack picks up
-# the new vhost on the operator's schedule.
-say "validating the Caddyfile inside the userland"
-in_debian 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile' \
-  || die "caddy validate FAILED — refusing to leave a broken vhost in place (fix /etc/caddy/apps/searxng.caddy)"
-ok "Caddyfile still valid with the searxng vhost added"
 
 # ── 6. Supervise the uWSGI service ────────────────────────────────────────────
 # The shared supervisor (respawn loop + identity-checked pidfile) runs uwsgi in
@@ -382,7 +352,7 @@ echo
 warn "SearXNG has NO authentication of its own. Left unprotected, search.${DOMAIN} is an"
 warn "OPEN metasearch proxy that anyone on the internet can drive. You MUST gate it —"
 warn "either with a Cloudflare Access policy at the edge (the default, below) or with the"
-warn "optional Matrix-SSO gateway block in the vhost (see docs/APP_AUTH.md). Do NOT expose"
+warn "optional Matrix sign-in (GATED_APPS in .env, see docs/APP_AUTH.md). Do NOT expose"
 warn "this host without one of those gates in place."
 echo
 say "Manual Cloudflare steps (in the Cloudflare dashboard — NOT done by this script):"
@@ -391,9 +361,6 @@ say "       ${SX_HOST}  ->  http://localhost:${CADDY_PORT}  (the local Caddy edg
 say "  2. Add a Cloudflare Access policy (Zero Trust) protecting ${SX_HOST} so only your"
 say "     chosen identities can reach it. This step is REQUIRED here — SearXNG has no"
 say "     login of its own, so the edge gate IS the only front door (unless you enable the"
-say "     optional Matrix-SSO gateway block in the vhost)."
-say "  If the core stack is already running, pick up the new vhost with:"
-say "       bash ${POCKET_ROOT}/scripts/start-stack.sh --restart"
-say "  (brief ingress outage while cloudflared cycles)."
+say "     optional Matrix sign-in: GATED_APPS in .env)."
 
 # Generalized from a working deployment; review before running.

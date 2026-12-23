@@ -96,8 +96,7 @@ apps that have their own login keep it. Nobody can sign up by themselves.
 
 Optionally you can put the **Matrix-SSO gateway**
 in front instead, for one login across all your apps. Both are explained in
-**[APP_AUTH.md](APP_AUTH.md)** — each app's vhost ships a commented `forward_auth`
-block showing exactly where the gateway hooks in.
+**[APP_AUTH.md](APP_AUTH.md)**; `GATED_APPS` in `.env` names the apps that ask for it.
 
 ---
 
@@ -182,9 +181,8 @@ A large collection of client-side utilities (encoders, converters, generators,
 formatters, crypto helpers, …). The prebuilt release is served as a **static
 site** by Caddy — there is no backend.
 
-- **Login:** none (it's static). To require a login, gate the whole site with the
-  optional Matrix-SSO `forward_auth` block (commented in its vhost) or Cloudflare
-  Access.
+- **Login:** none (it's static). To require a login, put the optional Matrix sign-in
+  in front (`GATED_APPS` in `.env`) or Cloudflare Access.
 - The installer self-hosts the figlet fonts so the ASCII-art tool works without a
   third-party CDN (a same-origin correctness fix).
 

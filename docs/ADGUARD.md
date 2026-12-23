@@ -83,8 +83,7 @@ UI), because DoH clients send a raw DNS wire-format body and **cannot follow a
 
 **You MUST add a path-based BYPASS (or service token) for `/dns-query` in your
 Cloudflare Access policy** — otherwise DoH clients silently fail while the UI still
-works. The optional Matrix-SSO gateway, if uncommented, covers only the admin-UI
-handle. This repo wires nothing for the exemption (operator-side — see
+works. The optional Matrix sign-in (`GATED_APPS`) covers only the admin UI. This repo wires nothing for the exemption (operator-side — see
 [APP_AUTH.md](APP_AUTH.md)).
 
 ## Storage (everything on ext4 — load-bearing)

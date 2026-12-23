@@ -97,6 +97,7 @@ still_used() {
   for f in "${CADDY_DIR}"/apps/*.caddy; do
     [ ! -f "$f" ] || [ "$f" = "${CADDY_DIR}/apps/admin.caddy" ] || files+=("$f")
   done
+  target="${target/#forward_auth /forward_auth (@[a-z]+ )?}"
   grep -Eqs "^[^#]*${target//./\\.}([^0-9]|\$)" "${files[@]}"
 }
 

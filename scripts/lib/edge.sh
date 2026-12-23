@@ -14,6 +14,197 @@ restart_caddy_if_running() {
     || warn "Caddy was not restarted — the new vhost goes live with: bash ${POCKET_ROOT}/scripts/ops/restart.sh caddy"
 }
 
+# ── An app's address: /etc/caddy/apps/NAME.caddy ─────────────────────────────
+# Installers pipe their site block to `install_vhost NAME`. The line
+#     # @gate [/public/path ...]
+# in it is where a sign-in with Matrix goes, if the owner wants one in front of the app
+# (GATED_APPS in .env). An app without that line can't have one, because its clients
+# can't sign in there.
+#
+# Owners edit these files. What we wrote ends with a checksum, so a change shows. The
+# only changes that are understood are the ones the files of v1.1.0 and before told
+# owners to make. With any other change the file stays as it is: a login may be in it.
+
+GATEABLE_APPS="adguard audiobookshelf dufs exobot-ui filebrowser forgejo freshrss gatus ittools kavita linkding memos navidrome pingvin searxng trilium vikunja wallabag"
+
+# gated_apps — GATED_APPS, one name per line. Fails for a name that is no such app:
+# the one that was meant would be open.
+gated_apps() {
+  local a list="${GATED_APPS:-}"
+  for a in ${list//,/ }; do
+    case " ${GATEABLE_APPS} ${PROXY_ROUTES:-}" in
+      *" ${a,,} "*) printf '%s\n' "${a,,}" ;;
+      *[[:space:]]"${a#byo-}="*) printf '%s\n' "byo-${a#byo-}" ;;         # an address from PROXY_ROUTES
+      *) die "GATED_APPS in .env names '$a'. It can hold: ${GATEABLE_APPS}, and names from PROXY_ROUTES" ;;
+    esac
+  done
+}
+
+# _vhost_gate on|off — fill the @gate line, or replace what is there, on stdin.
+# The gateway's own pages are not behind the gate, or signing in would ask for a
+# sign-in; its /oidc/ pages for programs on the phone are not for the outside.
+# forward_auth sets Remote-User itself, whatever the visitor sent.
+_vhost_gate() {
+  awk -v on="$1" -v port="${AUTHGW_PORT:-9095}" '
+    { all[++n] = $0; if ($0 ~ /^[ \t]*# @end$/) filled = 1 }
+    END {
+      for (i = 1; i <= n; i++) {
+        print all[i]
+        if (all[i] !~ /^[ \t]*# @gate( |$)/) continue
+        t = all[i]; sub(/#.*/, "", t); open = all[i]; sub(/^[ \t]*# @gate */, "", open)
+        if (on == "on") {
+          print t "# Matrix sign-in: GATED_APPS in .env, docs/APP_AUTH.md"
+          print t "@gated not path /authgw/*" (open == "" ? "" : " " open)
+          print t "forward_auth @gated 127.0.0.1:" port " {"
+          print t "\turi /authgw/verify"
+          print t "\tcopy_headers Remote-User"
+          print t "}"
+          print t "handle /authgw/* {"
+          print t "\t@authgw_private path /authgw/oidc/token /authgw/oidc/userinfo /authgw/oidc/jwks /authgw/oidc-rs/jwks"
+          print t "\trespond @authgw_private 404"
+          print t "\treverse_proxy 127.0.0.1:" port " {"
+          print t "\t\theader_up X-Real-IP {client_ip}"
+          print t "\t}"
+          print t "}"
+        } else print t "# No Matrix sign-in here. To ask for one: GATED_APPS in .env, docs/APP_AUTH.md"
+        print t "# @end"
+        if (filled) while (i < n && all[i] !~ /^[ \t]*# @end$/) i++
+      }
+    }'
+}
+
+# _vhost_core — what a file does, without the gate, for comparing two of them. Left out
+# is also what the installers have changed since v1.1.0; a new entry belongs here when an
+# installer changes its site block and must still know the files from before.
+_vhost_core() {
+  awk -v gw="${AUTHGW_PORT:-9095}" '
+    function known(l) {
+      return l == "}" || l == "header_up X-Real-IP {client_ip}" || l == "reverse_proxy 127.0.0.1:9095 {" ||
+        l == "reverse_proxy 127.0.0.1:" gw " {" || l == "uri /authgw/verify" || l == "copy_headers Remote-User" ||
+        l ~ /^@authgw_private path [\/a-z -]+$/ || l == "respond @authgw_private 404"
+    }
+    # The last line of the block that starts at i, or 0 if a line in it is not ours.
+    function ours(i,   d) {
+      for (d = 1; d > 0 && ++i <= n; ) { if (!known(line[i])) return 0; if (line[i] ~ /\{$/) d++; else if (line[i] == "}") d-- }
+      return d ? 0 : i
+    }
+    { gsub(/[ \t\r]+/, " "); sub(/^ /, ""); sub(/ $/, "") }
+    $0 != "" && !/^#/ { line[++n] = $0 }
+    END {
+      for (i = 1; i <= n; i++) {
+        l = line[i]
+        # `handle {` around everything else changes nothing by itself
+        if (l == "handle {") { d = 1; for (j = i; d > 0 && ++j <= n; ) { if (line[j] ~ /\{$/) d++; else if (line[j] == "}") d-- } if (!d) line[j] = "}#"; continue }
+        if (l == "}#") continue
+        if (l ~ /^http:\/\/[^ ]+ \{$/ || l == "request_header -Remote-User" || l ~ /^@gated not path \/authgw\/\*/) continue
+        if (l == "handle /authgw/* {" || l == "forward_auth 127.0.0.1:9095 {" || l == "forward_auth 127.0.0.1:" gw " {" ||
+            l == "forward_auth @gated 127.0.0.1:" gw " {") { j = ours(i); if (j) { i = j; continue } }
+        # since v1.1.0: PHP on a socket, Wallabag and IT-Tools addresses, the visitor in front of the vault
+        if (l == "try_files {path} /app.php?{query}" || l == "index app.php" || l == "try_files {path} /index.html") continue
+        if (l ~ /^php_fastcgi (unix\/\/run\/pocket\/[a-z]+\.sock|127\.0\.0\.1:[0-9]+)( \{)?$/) sub(/ (unix|127)[^ ]*/, "", l)
+        if (l ~ /^reverse_proxy 127\.0\.0\.1:[0-9]+ \{$/ && line[i+1] == "header_up X-Real-IP {client_ip}" && line[i+2] == "}") { sub(/ \{$/, "", l); i += 2 }
+        print l
+      }
+    }'
+}
+
+_vhost_sum() { sha256sum | cut -c1-16; }
+
+# _vhost_state OLD NEW — off, or on by "setting" or by "hand"; "edited" if we can't tell.
+_vhost_state() {
+  local a b re='^# pocket-homeserver: gate=(off|setting|hand) sum=([0-9a-f]+)$'
+  if [[ "${1##*$'\n'}" =~ $re ]] && [ "$(_vhost_sum <<<"${1%$'\n'*}")" = "${BASH_REMATCH[2]}" ]; then
+    echo "${BASH_REMATCH[1]}"
+  elif ! a="$(_vhost_core <<<"$1")" || ! b="$(_vhost_core <<<"$2")" || [ -z "$a" ] || [ "$a" != "$b" ]; then echo edited
+  elif grep -Eq '^[[:space:]]*forward_auth[[:space:]]' <<<"$1"; then echo hand
+  else echo off
+  fi
+}
+
+# install_vhost NAME < SITE-BLOCK — write the file, check the whole Caddy configuration,
+# and let a running Caddy load it. The app is reachable from here on.
+install_vhost() {
+  local name="$1" new text old kind="" list was="" gate=off f="/etc/caddy/apps/$1.caddy"
+  new="$(cat)"
+  list="$(gated_apps)" || exit 1
+  # The file in use, or the one put aside: by unpublish_vhost, or with the module off.
+  old="$(proot-distro login debian -- bash -lc '
+    for kind in "" .held .off; do [ ! -f "$1$kind" ] || { echo "file$kind"; cat "$1$kind"; exit; }; done' _ "$f" </dev/null)" \
+    || die "could not read ${f} in the userland"
+  if [ -n "$old" ]; then kind="${old%%$'\n'*}"; old="${old#*$'\n'}"; was="$(_vhost_state "$old" "$new")"; fi
+
+  if grep -qx "$name" <<<"$list"; then gate=setting; elif [ "$was" = hand ]; then gate=hand; fi
+  if [ "$gate" != off ] && ! grep -q '^[[:space:]]*# @gate' <<<"$new"; then
+    [ "$gate" = hand ] || die "${name} can't have a Matrix sign-in in front of it — take it out of GATED_APPS in .env"
+    was=edited
+  fi
+  text="$(_vhost_gate "$([ "$gate" = off ] && echo off || echo on)" <<<"$new")"
+  text+=$'\n'"# pocket-homeserver: gate=${gate} sum=$(_vhost_sum <<<"$text")"
+
+  if [ "$was" = edited ]; then
+    if [ "$gate" = setting ] && ! grep -Eq '^[[:space:]]*forward_auth[[:space:]]' <<<"$old"; then
+      die "GATED_APPS in .env names ${name}, but ${f} was changed by hand and has no sign-in in it. Move that file away and run this again"
+    fi
+    proot-distro login debian -- bash -lc 'cat > "$1.new" && { [ -f "$1" ] || mv "$1$2" "$1"; }' _ "$f" "${kind#file}" <<<"$text" \
+      || die "could not write ${f}.new"
+    warn "${f} was changed by hand, so it stays as it is: a login may be part of it."
+    warn "What this version would have written is in ${f##*/}.new. If ${name} does not answer, compare the two."
+    [ "$kind" = file ] || restart_caddy_if_running
+    return 0
+  fi
+
+  case "$gate" in
+    setting) ok "${name} asks for a Matrix sign-in first (GATED_APPS in .env)" ;;
+    hand)    ok "${name} still asks for a Matrix sign-in first, as you set it up"
+             say "Put ${name} into GATED_APPS in .env: then it stays that way on a new phone too, and taking it out there switches it off." ;;
+    *)       [ "$was" != setting ] || warn "${name} no longer asks for a Matrix sign-in: it is not in GATED_APPS any more" ;;
+  esac
+  if [ "$gate" != off ] && [ "${ENABLE_AUTH_GATEWAY:-false}" != true ]; then
+    warn "The sign-in gateway is off (ENABLE_AUTH_GATEWAY in .env), so nobody can open ${name}."
+  fi
+  if [ "$kind" = file ] && [ "$old" = "$text" ]; then ok "${f} is up to date"; return 0; fi
+  proot-distro login debian -- bash -lc '
+    set -e
+    mkdir -p "${1%/*}"; cat > "$1.tmp"
+    [ ! -f "$1" ] || cp -p "$1" "$1.before"
+    had="$(ls "$1" 2>/dev/null || true)"; mv -f "$1.tmp" "$1"
+    if said="$(caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1)"; then rm -f "$1.held"; exit 0; fi
+    printf "%s\n" "$said" >&2
+    if [ -n "$had" ]; then mv -f "$1.before" "$1"; else rm -f "$1"; fi
+    exit 1' _ "$f" <<<"$text" \
+    || die "Caddy rejects its configuration with the new address of ${name} — ${f} is as it was before"
+  ok "wrote ${f}"
+  restart_caddy_if_running
+}
+
+# unpublish_vhost NAME — take an app's address away until install_vhost gives it back. A
+# sign-in in front of it is not forgotten.
+unpublish_vhost() {
+  local moved
+  moved="$(proot-distro login debian -- bash -lc '[ ! -f "$1" ] || { mv -f "$1" "$1.held" && echo moved; }' _ "/etc/caddy/apps/$1.caddy" </dev/null)" \
+    || die "could not take the address of $1 away"
+  [ "$moved" != moved ] || restart_caddy_if_running
+}
+
+# apply_gates — after a change of GATED_APPS: every installed app gets the gate it should
+# have, without its installer.
+apply_gates() {
+  local list name text missing="" routes="" route
+  list="$(gated_apps)" || exit 1
+  for route in ${PROXY_ROUTES:-}; do route="${route%%=*}"; routes+=" byo-${route,,}"; done
+  for name in ${GATEABLE_APPS}${routes}; do
+    text="$(proot-distro login debian -- bash -lc '[ ! -f "$1" ] || cat "$1"' _ "/etc/caddy/apps/${name}.caddy" </dev/null)" \
+      || die "could not read the address file of ${name}"
+    [ -n "$text" ] || continue
+    if [[ "${text##*$'\n'}" = "# pocket-homeserver: gate="* ]]; then
+      install_vhost "$name" <<<"${text%$'\n'*}"
+    elif grep -qx "$name" <<<"$list"; then
+      case "$name" in byo-*) missing+=" scripts/apps/proxy-routes.sh" ;; *) missing+=" scripts/apps/${name}.sh" ;; esac
+    fi
+  done
+  [ -z "$missing" ] || die "these have files from an older version, run their installers:${missing}"
+}
+
 # ── php-fpm pools ────────────────────────────────────────────────────────────
 # FastCGI has no login, and any Android app can connect to a loopback port, so each
 # pool listens on a Unix socket that only the Termux user can open. Caddy and php-fpm

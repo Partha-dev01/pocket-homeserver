@@ -19,7 +19,7 @@
 #      read-only, the served path = the bind-mounted SD content dir, the Basic
 #      auth rule), chmod 600, and ASSERTS the loopback bind fail-closed,
 #   4. writes a self-contained Caddy vhost to /etc/caddy/apps/dufs.caddy and
-#      validates the full Caddyfile fail-closed (it does NOT restart Caddy),
+#      validates the full Caddyfile fail-closed and lets a running Caddy load it,
 #   5. supervises the binary via the shared lib (respawn + identity-checked pid),
 #      with the large-volume content dir bind-mounted in.
 #
@@ -58,6 +58,7 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/edge.sh"
 . "${POCKET_ROOT}/scripts/lib/env-file.sh"
 
 load_env
@@ -281,8 +282,7 @@ ok "dufs bind confirmed loopback (127.0.0.1)"
 #
 # This heredoc is UNQUOTED so the shell expands ${DOMAIN}, ${CADDY_BIND},
 # ${CADDY_PORT}, and ${DUFS_PORT}.
-say "writing the dufs vhost → /etc/caddy/apps/dufs.caddy"
-proot-distro login debian -- bash -lc 'mkdir -p /etc/caddy/apps && cat > /etc/caddy/apps/dufs.caddy' <<EOF
+install_vhost dufs <<EOF
 # files.${DOMAIN} — DUFS (file server: browser UI + WebDAV).
 # Written by scripts/apps/dufs.sh. Loopback-only; the Cloudflare Tunnel forwards
 # public traffic here and (by default) Cloudflare Access gates the hostname at the
@@ -300,24 +300,7 @@ http://files.${DOMAIN}:${CADDY_PORT} {
 		-Server
 	}
 
-	# OPTIONAL Matrix-SSO gateway add-on (advanced; see docs/APP_AUTH.md).
-	# Disabled by default — the default front door is Cloudflare Access at the
-	# edge plus dufs' own Basic auth. NOTE: the Matrix-SSO gateway has NO
-	# service-token path, so fronting dufs with it BREAKS WebDAV entirely (only
-	# the browser UI would work). If you enable it, the three parts MUST precede
-	# the reverse_proxy below: the /authgw/* handler keeps the login form
-	# reachable (else the 302-to-login loops), the request_header strips any
-	# client-forged Remote-User before the gate, and forward_auth gates the rest.
-	# handle /authgw/* {
-	# 	reverse_proxy 127.0.0.1:9095 {
-	# 		header_up X-Real-IP {client_ip}
-	# 	}
-	# }
-	# request_header -Remote-User
-	# forward_auth 127.0.0.1:9095 {
-	# 	uri /authgw/verify
-	# 	copy_headers Remote-User
-	# }
+	# @gate
 
 	# Everything → the dufs backend on loopback. flush_interval -1 streams large
 	# downloads without buffering; the generous transport timeouts keep big
@@ -333,18 +316,6 @@ http://files.${DOMAIN}:${CADDY_PORT} {
 	}
 }
 EOF
-ok "wrote /etc/caddy/apps/dufs.caddy"
-
-# Validate the WHOLE Caddyfile (which imports our new app block) fail-closed, so
-# we never leave a broken edge config in place. We do NOT restart Caddy here.
-say "validating the Caddyfile inside the userland"
-in_debian 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile' \
-  || die "caddy validate FAILED — refusing to leave a broken vhost in /etc/caddy/apps/dufs.caddy"
-ok "dufs vhost written + Caddyfile validates"
-
-# NOTE: we do NOT restart Caddy here. During a full install the stack is started
-# afterward (scripts/start-stack.sh). If the stack is ALREADY running, the new
-# vhost is not live until Caddy reloads — see the closing notes.
 
 # ── 8. Supervise dufs on loopback ────────────────────────────────────────────
 # The shared supervisor (respawn loop + identity-checked pidfile) runs the static
@@ -413,11 +384,6 @@ $(ok "DUFS installed + supervised on 127.0.0.1:${DUFS_PORT} (read-only; content 
   Your generated dufs Basic credential lives at:
          ${SECRETS_FILE}   (chmod 600; user '${DUFS_USER}')
     Read DUFS_USER / DUFS_PASSWORD from there to log in (browser or WebDAV).
-
-  If the stack is ALREADY running, reload Caddy so the new vhost goes live:
-         bash ${POCKET_ROOT}/scripts/start-stack.sh --restart
-    (a full install starts the stack afterward, so no reload is needed then;
-     brief ingress outage while cloudflared cycles).
 
   More detail: docs/FILES.md (incl. "why not Nextcloud/SMB") + docs/APP_AUTH.md.
 EOF

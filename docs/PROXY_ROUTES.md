@@ -73,8 +73,8 @@ never touched.
 
 By default each generated vhost is gated only at the Cloudflare edge (a Cloudflare
 Access application/policy you add in the dashboard — not wired by this script), and
-the proxied backend keeps its own auth. The standard 3-part Matrix-SSO `forward_auth`
-block is written **commented out** in each file for opt-in. A backend that speaks a
+the proxied backend keeps its own auth. To ask for a Matrix sign-in
+first, add the subdomain to `GATED_APPS` in `.env` (see [APP_AUTH.md](APP_AUTH.md)). A backend that speaks a
 token / non-browser API (and so cannot follow a 302-to-login) must **not** be put
 behind `forward_auth`; give that hostname a Cloudflare Access **service-token**
 exemption instead — the same caveat documented for Vaultwarden/Radicale/Forgejo (see

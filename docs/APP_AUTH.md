@@ -15,8 +15,8 @@ There are two independent layers, and most apps use both:
    inner gate — defense in depth behind Cloudflare Access.
 
 An **optional Matrix-SSO gateway** (advanced) can replace per-app logins with a
-single sign-on tied to your Matrix account. It is off by default; every app's
-generated vhost contains a commented-out hook for it.
+single sign-on tied to your Matrix account. It is off by default;
+`GATED_APPS` in `.env` names the apps that ask for it.
 
 ## Why an edge gate at all?
 
@@ -139,47 +139,37 @@ that app to the gateway through OIDC (step 3). It is **not installed by default*
 1. **Enable + install it**: set `ENABLE_AUTH_GATEWAY=true` in `.env` (optionally
    `AUTHGW_ADMINS=<localpart>`), then run `scripts/steps/60-install-auth-gw.sh`.
    It runs on loopback `127.0.0.1:${AUTHGW_PORT}` (default `9095`).
-2. **Gate each app** in its `/etc/caddy/apps/<app>.caddy` vhost. Every app's
-   generated vhost already contains the `forward_auth` hook commented out; turning
-   it on needs **two** blocks, both **before** the app's catch-all
-   `reverse_proxy`/`handle`:
+2. **Name the apps** that should ask for the sign-in, in `.env`:
 
-   ```caddy
-   # (a) keep the gateway's own endpoints reachable (login form / verify / logout)
-   handle /authgw/* {
-       reverse_proxy 127.0.0.1:9095 {
-           header_up X-Real-IP {client_ip}
-       }
-   }
-   # (b) strip any client-supplied identity header before the gate, then gate:
-   request_header -Remote-User
-   forward_auth 127.0.0.1:9095 {
-       uri /authgw/verify
-       copy_headers Remote-User
-   }
+   ```ini
+   GATED_APPS="searxng gatus ittools"
    ```
 
-   Then `bash scripts/start-stack.sh --restart`. See the header-ordering gotcha
-   in [MATRIX_AUTH_GW.md](MATRIX_AUTH_GW.md) before editing a gated vhost.
+   The names are those of the `ENABLE_...` switches in lower case; a route from
+   `PROXY_ROUTES` goes by its subdomain. Then run
+   `scripts/steps/60-install-auth-gw.sh` again. Installers and updates keep it that way,
+   and taking a name out and running the step again switches it off.
 3. **Or use native OIDC** for apps that speak it (Linkding, Vikunja, Memos,
    Pingvin, Gatus): register the client and point the app at the gateway's OIDC
    endpoints instead of `forward_auth` — see *Native OIDC* in the runbook.
 
-### Header-ordering gotcha (read before editing a gated vhost)
+Radicale and Vaultwarden can't be in the list: their clients can't sign in there. Paths
+that programs need stay open in the other apps: `/health`, the DNS address of AdGuard, the
+Subsonic, OPDS and audiobook addresses.
 
-`forward_auth` works by asking the gateway to authenticate the request and then
-copying trusted identity headers (e.g. `Remote-User`) from the gateway's response
-onto the upstream request. Two rules keep this safe and correct:
+### If you edited an app's Caddy file
 
-- **Strip client-supplied `Remote-*` headers before the gate**, so a visitor can
-  never forge an identity by sending their own `Remote-User`. Do this with a
-  top-level/`handle`-level header strip that runs *before* `forward_auth`.
-- **Rewrite upstream headers with `header_up` *inside* `reverse_proxy`** — i.e.
-  *after* the gate — not with a top-level `request_header`, which runs before the
-  gate and would strip the very cookie the gate needs.
+- Up to v1.1.0 the way to do this was to uncomment a block in
+  `/etc/caddy/apps/<app>.caddy`. That block sent visitors round in circles, because the
+  sign-in page was behind the sign-in too. If you did uncomment it, the installer sees
+  that, keeps the sign-in and writes a block that works. Add the app to `GATED_APPS`:
+  then it stays that way on a new phone as well.
+- Any other change of yours stays. The installer leaves your file alone, says so, and
+  puts its own version beside it as `<app>.caddy.new`. To go back to that one, move your
+  file away and run the installer again.
 
-Always verify a gate change two ways: an authenticated request (with a valid
-session) still reaches the app, and an unauthenticated one is bounced to login.
+Check a change both ways: in a private window the app must send you to the sign-in, and
+after signing in it must open.
 
 ## See also
 

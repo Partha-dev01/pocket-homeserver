@@ -38,7 +38,7 @@
 #      wildcard and that NOTHING is on :53 — unsupervise + die if so,
 #   5. writes a self-contained Caddy vhost for dns.${DOMAIN} (the DoH path
 #      /dns-query reverse_proxied DIRECTLY/EXEMPT, the admin UI behind the optional
-#      commented forward_auth) and validates the whole Caddyfile fail-closed,
+#      Matrix sign-in) and validates the whole Caddyfile fail-closed,
 #   6. supervises AdGuardHome with --no-check-update and its config + work dir on
 #      ext4.
 #
@@ -65,6 +65,7 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/edge.sh"
 
 load_env
 require_var DOMAIN         "your apex domain (DNS on Cloudflare)"
@@ -332,16 +333,14 @@ ok "AdGuard config binds confirmed loopback; resolver on high port ${AGH_DNS_POR
 # GATE-THE-UI / EXEMPT-THE-DoH: /dns-query (DoH clients send a raw DNS wire body
 # and CANNOT follow a 302-to-login) is reverse_proxied DIRECTLY, BEFORE the
 # gateable catch-all, so it is never subject to the interactive forward_auth. The
-# optional Matrix-SSO gate, when uncommented, covers ONLY the catch-all (the admin
+# optional Matrix sign-in (GATED_APPS in .env) covers ONLY the catch-all (the admin
 # UI). Mirror this in Cloudflare Access too (path-BYPASS /dns-query) — see the
 # closing notes. NOTE: both the UI and /dns-query proxy to the SAME backend port
 # (${AGH_UI_PORT}); on v0.107.74+ DoH rides the web-UI port.
 #
 # This heredoc is UNQUOTED so the shell expands ${DOMAIN}, ${CADDY_BIND},
 # ${CADDY_PORT}, and ${AGH_UI_PORT}.
-say "writing the AdGuard vhost to /etc/caddy/apps/adguard.caddy in the userland"
-in_debian "mkdir -p /etc/caddy/apps"
-if ! proot-distro login debian -- bash -lc 'cat > /etc/caddy/apps/adguard.caddy' <<EOF
+install_vhost adguard <<EOF
 # dns.${DOMAIN} — AdGuard Home (DoH-over-tunnel RESOLVER; NOT a :53 sinkhole).
 # Written by scripts/apps/adguard.sh. Loopback-only; the Cloudflare Tunnel forwards
 # public traffic here and (by default) Cloudflare Access gates the admin UI at the
@@ -371,47 +370,13 @@ http://dns.${DOMAIN}:${CADDY_PORT} {
 
 	# ── Admin web UI (gateable) ─────────────────────────────────────────────────
 	handle {
-		# OPTIONAL Matrix-SSO gateway add-on (advanced; see docs/APP_AUTH.md).
-		# By default this stays COMMENTED OUT: the hostname is gated by Cloudflare
-		# Access at the edge and AdGuard keeps its own admin login. To front the
-		# ADMIN UI with the Matrix-SSO gateway instead, run that add-on and
-		# uncomment the three parts below — they MUST precede the catch-all
-		# reverse_proxy and they ONLY cover this UI handle (NOT /dns-query above,
-		# which must stay ungated for DoH clients). The /authgw/* handler keeps the
-		# login form reachable (else the 302-to-login loops), the request_header
-		# strips any client-forged Remote-User before the gate, and forward_auth
-		# then gates everything else:
-		#
-		# handle /authgw/* {
-		# 	reverse_proxy 127.0.0.1:9095 {
-		# 		header_up X-Real-IP {client_ip}
-		# 	}
-		# }
-		# request_header -Remote-User
-		# forward_auth 127.0.0.1:9095 {
-		# 	uri /authgw/verify
-		# 	copy_headers Remote-User
-		# }
+		# @gate
 
 		# Admin UI → the AdGuard backend on loopback.
 		reverse_proxy 127.0.0.1:${AGH_UI_PORT}
 	}
 }
 EOF
-then
-  die "failed to write /etc/caddy/apps/adguard.caddy into the userland"
-fi
-
-# Validate the WHOLE Caddyfile (which imports our new app block) fail-closed, so
-# we never leave a broken edge config in place.
-say "validating the Caddyfile inside the userland"
-in_debian 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile' \
-  || die "caddy validate FAILED — refusing to leave a broken vhost in /etc/caddy/apps/adguard.caddy"
-ok "AdGuard vhost written + Caddyfile validates"
-
-# NOTE: we do NOT restart Caddy here. During a full install the stack is started
-# afterward (scripts/start-stack.sh). If the stack is ALREADY running, the new
-# vhost is not live until Caddy reloads — see the closing notes.
 
 # ── 7. Supervise AdGuard Home on loopback ────────────────────────────────────
 # Run the Go binary with --no-check-update (no phone-home), an explicit config
@@ -522,10 +487,6 @@ $(ok "AdGuard Home installed + supervised on 127.0.0.1:${AGH_UI_PORT} (DoH endpo
   Admin UI: log in at ${AGH_HOST} as '${ADMIN_USER}' — use the ADMIN_PASSWORD value
     from your .env. The first-run setup wizard is already skipped (the user is
     pre-seeded), so the UI lands on the dashboard.
-
-  If the stack is ALREADY running, reload Caddy so the new vhost goes live:
-         bash ${POCKET_ROOT}/scripts/start-stack.sh --restart
-    (a full install starts the stack afterward, so no reload is needed then).
 EOF
 
 ok "apps/adguard.sh done (dns.${DOMAIN} once the Cloudflare hostname + Access policy + /dns-query exemption are added)"

@@ -20,7 +20,7 @@
 #   4. runs DB migrations (idempotent) and creates the initial superuser from
 #      ${ADMIN_USER}/${ADMIN_PASSWORD} (idempotent — a no-op if it already exists),
 #   5. writes a self-contained Caddy vhost to /etc/caddy/apps/linkding.caddy and
-#      validates the full Caddyfile fail-closed (it does NOT restart Caddy),
+#      validates the full Caddyfile fail-closed and lets a running Caddy load it,
 #   6. supervises the gunicorn web service AND a background-task worker (favicons +
 #      link preview images) via the shared lib (respawn + identity-checked pid).
 #
@@ -30,8 +30,8 @@
 # ${ADMIN_USER}/${ADMIN_PASSWORD}. The public hostname is additionally gated at
 # the Cloudflare edge with Cloudflare Access (a policy you add in the Cloudflare
 # dashboard — NOT configured by this script). An optional Matrix-SSO gateway
-# add-on (single sign-on across apps) is documented in docs/APP_AUTH.md; its
-# hooks are present here only as a COMMENTED-OUT block in the Caddy vhost.
+# add-on (single sign-on across apps) is documented in docs/APP_AUTH.md;
+# GATED_APPS in .env puts it in front of this app.
 #
 # Data (the SQLite DB, the persisted SECRET_KEY, favicons + preview images) lives
 # on the large volume under ${DATA_DIR}/linkding so the userland rootfs stays
@@ -42,6 +42,7 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/edge.sh"
 . "${POCKET_ROOT}/scripts/lib/env-file.sh"
 
 load_env
@@ -283,8 +284,7 @@ ok "wrote the gunicorn + huey launchers"
 # NOTE: Referrer-Policy is strict-origin-when-cross-origin (NOT no-referrer):
 # no-referrer makes Chromium send `Origin: null` on form POSTs, which Django's
 # strict CSRF rejects.
-say "writing the Caddy vhost → /etc/caddy/apps/linkding.caddy"
-proot-distro login debian -- bash -lc 'mkdir -p /etc/caddy/apps && cat > /etc/caddy/apps/linkding.caddy' <<EOF
+install_vhost linkding <<EOF
 # Linkding (bookmark manager) — optional app vhost for pocket-homeserver.
 # Public hostname links.${DOMAIN}; bound to loopback (the Cloudflare Tunnel
 # forwards public traffic here). Linkding self-authenticates with its own Django
@@ -339,24 +339,7 @@ http://${LD_HOST}:${CADDY_PORT} {
 		}
 	}
 
-	# OPTIONAL Matrix-SSO gateway add-on (single sign-on across apps). Disabled by
-	# default — the default front door is Linkding's native login + Cloudflare
-	# Access at the edge. To enable, run the optional Matrix-auth gateway and
-	# uncomment this block (see docs/APP_AUTH.md). The three parts MUST sit before
-	# the catch-all handle (after the public /health block above): the /authgw/*
-	# handler keeps the login form reachable (else the 302-to-login loops), the
-	# request_header strips any client-forged Remote-User before the gate, and
-	# forward_auth then gates everything else.
-	# handle /authgw/* {
-	# 	reverse_proxy 127.0.0.1:9095 {
-	# 		header_up X-Real-IP {client_ip}
-	# 	}
-	# }
-	# request_header -Remote-User
-	# forward_auth 127.0.0.1:9095 {
-	# 	uri /authgw/verify
-	# 	copy_headers Remote-User
-	# }
+	# @gate /health
 
 	# Everything else → gunicorn (Django). Host + proto forwarded so Django builds
 	# correct absolute URLs and CSRF accepts the origin.
@@ -368,15 +351,6 @@ http://${LD_HOST}:${CADDY_PORT} {
 	}
 }
 EOF
-ok "wrote /etc/caddy/apps/linkding.caddy"
-
-# Validate the FULL Caddyfile inside the userland (fail closed). We do NOT restart
-# Caddy here — print the restart hint instead so an already-running stack picks up
-# the new vhost on the operator's schedule.
-say "validating the Caddyfile inside the userland"
-in_debian 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile' \
-  || die "caddy validate FAILED — refusing to leave a broken vhost in place (fix /etc/caddy/apps/linkding.caddy)"
-ok "Caddyfile still valid with the linkding vhost added"
 
 # ── 8. Supervise the web service + the background-task worker ─────────────────
 # The shared supervisor (respawn loop + identity-checked pidfile) runs each
@@ -403,8 +377,5 @@ say "  1. In the Tunnel config, add a Public Hostname:"
 say "       ${LD_HOST}  ->  http://localhost:${CADDY_PORT}  (the local Caddy edge, plain HTTP)"
 say "  2. Add a Cloudflare Access policy (Zero Trust) protecting ${LD_HOST} so only"
 say "     your chosen identities can reach it (Linkding's own login is the inner gate)."
-say "  If the core stack is already running, pick up the new vhost with:"
-say "       bash ${POCKET_ROOT}/scripts/start-stack.sh --restart"
-say "  (brief ingress outage while cloudflared cycles)."
 
 # Generalized from a working deployment; review before running.

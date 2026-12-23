@@ -59,88 +59,42 @@ The installer ensures `python3` in the userland, copies the gateway in,
 generates the signing secret + an RS256 key (chmod 600, on the large volume),
 writes a launcher, and supervises the service. It is idempotent — safe to re-run.
 
-Enabling the gateway **does not gate anything by itself**. You then turn it on
-per app, in that app's Caddy vhost (next section).
+Enabling the gateway **does not gate anything by itself**: name the apps (next section).
 
 ## Gating an app with forward_auth
 
-Each app install script drops a vhost at `/etc/caddy/apps/<app>.caddy` with a
-**commented** `forward_auth` block. To gate that app with the gateway, edit the
-vhost so it contains all of the following, in this order, **before** the app's
-catch-all `reverse_proxy`/`handle`:
+Name the apps in `GATED_APPS` in `.env` and run `scripts/steps/60-install-auth-gw.sh`
+again; [APP_AUTH.md](APP_AUTH.md) has the details. Each of them then gets this in its
+`/etc/caddy/apps/<app>.caddy`:
 
 ```caddy
-http://links.example.com:8443 {
-	bind 127.0.0.1
-
-	header {
-		Strict-Transport-Security "max-age=31536000; includeSubDomains"
-		X-Content-Type-Options nosniff
-		X-Frame-Options DENY
-		Referrer-Policy strict-origin-when-cross-origin
-		-Server
+	@gated not path /authgw/* /health
+	forward_auth @gated 127.0.0.1:9095 {
+		uri /authgw/verify
+		copy_headers Remote-User
 	}
-
-	# 1) The gateway's own endpoints must stay reachable (login form, verify,
-	#    logout, OIDC). This MUST precede the gate, or the 302-to-login would
-	#    itself be gated into a redirect loop. `X-Real-IP {client_ip}` lets the
-	#    gateway rate-limit by the real visitor IP.
 	handle /authgw/* {
+		@authgw_private path /authgw/oidc/token /authgw/oidc/userinfo /authgw/oidc/jwks /authgw/oidc-rs/jwks
+		respond @authgw_private 404
 		reverse_proxy 127.0.0.1:9095 {
 			header_up X-Real-IP {client_ip}
 		}
 	}
-
-	# 2) Strip any client-supplied identity header BEFORE the gate, so a visitor
-	#    can never forge `Remote-User`. (A top-level `request_header` runs before
-	#    `forward_auth`.)
-	request_header -Remote-User
-
-	# 3) The gate. A valid session → 200 + Remote-User → request proceeds; no
-	#    session → the gateway's 302 to /authgw/login?next=… is returned.
-	forward_auth 127.0.0.1:9095 {
-		uri /authgw/verify
-		copy_headers Remote-User
-	}
-
-	# 4) Everything else → the app backend.
-	handle {
-		reverse_proxy 127.0.0.1:9090 {
-			header_up Host {http.request.host}
-			header_up X-Forwarded-Proto https
-		}
-	}
-}
 ```
 
-Then restart the stack:
+If you put the gateway in front of a site block of your own, three things matter:
 
-```bash
-bash scripts/start-stack.sh --restart   # brief ingress outage while cloudflared cycles
-```
+- **The sign-in page must not be behind the sign-in.** Caddy runs `forward_auth` before
+  every `handle`, wherever it stands in the file, so `/authgw/*` has to be left out with a
+  matcher as above.
+- **Don't remove `Remote-User` with `request_header`.** That runs after `forward_auth` and
+  takes away the name the app should get. A name sent by the visitor never arrives:
+  `copy_headers` replaces it.
+- **Leave the session cookie alone before the gate.** To hide it from the app, use
+  `header_up -Cookie` inside the app's `reverse_proxy`.
 
-> **Health endpoints stay public.** If an app vhost exposes an unauthenticated
-> `/health` (Linkding does), keep its `handle /health { … }` block **before**
-> the `forward_auth` so probes are not bounced to login.
-
-### Header-ordering gotcha (read before editing a gated vhost)
-
-`forward_auth` authenticates the request and then copies trusted identity headers
-from the gateway's response onto the upstream request. Two rules keep this safe:
-
-- **Strip client-supplied `Remote-*` before the gate** (step 2 above). Do it with
-  a top-level `request_header`, which runs *before* `forward_auth`. `copy_headers`
-  also overwrites `Remote-User` on a successful verify, but stripping first is
-  belt-and-braces.
-- **Never strip the session cookie with a top-level `request_header`.** A
-  top-level header edit runs *before* the gate, so removing `Cookie` there would
-  strip the very `authgw_session` the gate needs and bounce every authenticated
-  user to login. If you want to hide the gateway cookie from the app backend
-  (optional defense-in-depth), do it with `header_up -Cookie` *inside* the
-  step-4 `reverse_proxy` — i.e. *after* the gate.
-
-Always verify a gate change two ways: an authenticated request (valid session)
-still reaches the app, and an unauthenticated one is bounced to login.
+A valid session gets the page with `Remote-User` set. Without one, the gateway answers
+with a redirect to `/authgw/login?next=…`.
 
 ## Native OIDC (advanced, optional)
 

@@ -149,6 +149,7 @@ def test_parts_of_a_module_can_be_off(stack):
 @pytest.mark.parametrize("name,switch,line", [
     ("media-filter", "ENABLE_MEDIA_FILTER", "handle /_matrix/media/v3/download/* { reverse_proxy 127.0.0.1:8450 }"),
     ("auth-gw", "ENABLE_AUTH_GATEWAY", "forward_auth 127.0.0.1:9095 {"),
+    ("auth-gw", "ENABLE_AUTH_GATEWAY", "forward_auth @gated 127.0.0.1:9095 {"),
 ])
 def test_what_another_page_needs_keeps_running(stack, name, switch, line):
     """Without the filter nobody could load a picture; without the gateway nobody could open the app."""

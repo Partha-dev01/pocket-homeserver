@@ -1,0 +1,266 @@
+"""tests/test_vhosts.py — an app's address file survives its installer.
+
+A Matrix sign-in in front of an app was switched on by editing its Caddy file, and every
+run of the installer wrote that file anew: the app was open again. The files that v1.1.0
+wrote are in OLD, with the lines its texts told owners to uncomment.
+"""
+import http.client
+import http.server
+import re
+import shutil
+import socket
+import subprocess
+import threading
+import time
+
+import pytest
+
+from fake_userland import REPO_ROOT, Userland
+
+BLOCK = """	# handle /authgw/* {
+	# 	reverse_proxy 127.0.0.1:9095 {
+	# 		header_up X-Real-IP {client_ip}
+	# 	}
+	# }
+	# request_header -Remote-User
+	# forward_auth 127.0.0.1:9095 {
+	# 	uri /authgw/verify
+	# 	copy_headers Remote-User
+	# }
+"""
+ON = BLOCK.replace("\t# ", "\t")
+OLD = """# search.example.org — written by scripts/apps/searxng.sh
+http://search.example.org:8443 {
+	bind 127.0.0.1
+
+	header {
+		-Server
+	}
+
+""" + BLOCK + """
+	reverse_proxy 127.0.0.1:9113 {
+		header_up X-Forwarded-Proto https
+	}
+}
+"""
+NEW = OLD.replace(BLOCK, "	# @gate /health\n").replace("written by", "written again by")
+
+
+@pytest.fixture()
+def box(tmp_path):
+    u = Userland(tmp_path, "", "ENABLE_AUTH_GATEWAY=true\n")
+    u.apps = u.root / "etc/caddy/apps"
+    u.apps.mkdir(parents=True)
+    u.file = u.apps / "searxng.caddy"
+
+    def write(new=NEW, name="searxng", **env):
+        (u.tmp / "new").write_text(new)
+        return u.lib(f'. "$POCKET_ROOT/scripts/lib/edge.sh"; install_vhost {name} < "{u.tmp}/new"', **env)
+    u.write = write
+    yield u
+    u.stop_all()
+
+
+def gated(text):
+    return bool(re.search(r"^\s*forward_auth @gated 127\.0\.0\.1:9095 \{$", text, re.M))
+
+
+def test_without_a_setting_there_is_no_gate(box):
+    r = box.write()
+    assert r.returncode == 0, r.stderr
+    assert not re.search(r"^\s*(forward_auth|handle /authgw)", box.file.read_text(), re.M)
+
+
+def test_the_setting_switches_it_on_and_off(box):
+    assert box.write(GATED_APPS="gatus, SearXNG").returncode == 0 and gated(box.file.read_text())
+    first = box.file.read_text()
+    assert box.write(GATED_APPS="gatus searxng").returncode == 0 and box.file.read_text() == first
+    r = box.write(GATED_APPS="gatus")
+    assert r.returncode == 0 and not gated(box.file.read_text()) and "no longer asks" in r.stderr
+
+
+@pytest.mark.parametrize("ending", ["", ".off", ".held"])
+def test_a_gate_switched_on_by_hand_stays(box, ending):
+    """Also after the module was off (.off) or its address was taken back (.held)."""
+    (box.apps / f"searxng.caddy{ending}").write_text(OLD.replace(BLOCK, ON))
+    for _ in range(3):
+        r = box.write()
+        assert r.returncode == 0 and gated(box.file.read_text()), r.stderr
+    assert "written again by" in box.file.read_text() and "GATED_APPS" in r.stderr
+    assert box.write(GATED_APPS="searxng").returncode == 0 and gated(box.file.read_text())
+    assert box.write().returncode == 0 and not gated(box.file.read_text())      # the setting has it now
+
+
+def test_a_file_from_before_without_a_gate_is_replaced(box):
+    box.file.write_text(OLD)
+    assert box.write().returncode == 0
+    assert "written again by" in box.file.read_text() and not gated(box.file.read_text())
+
+
+@pytest.mark.parametrize("change", [
+    ("	reverse_proxy 127.0.0.1:9113", "	basic_auth {\n		alice $2a$14$x\n	}\n	reverse_proxy 127.0.0.1:9113"),
+    ("127.0.0.1:9113", "127.0.0.1:4180"),                                       # another program that asks for a login
+    ("	reverse_proxy 127.0.0.1:9113", "	@home remote_ip 192.0.2.0/24\n	handle {\n		abort\n	}\n	reverse_proxy @home 127.0.0.1:9113"),
+    (BLOCK, "	forward_auth 127.0.0.1:9091 {\n		uri /api/authz/forward-auth\n	}\n"),
+    (BLOCK, ON.replace("	uri /authgw/verify\n", "	uri /authgw/verify\n		header_up X-Team home\n")),
+    ("	bind 127.0.0.1\n", ""),
+])
+@pytest.mark.parametrize("from_before", [True, False])
+def test_other_changes_of_the_owner_are_kept(box, change, from_before):
+    if from_before:
+        mine = OLD.replace(*change)
+    else:
+        assert box.write().returncode == 0
+        ours = box.file.read_text()
+        gate = re.search(r"	# @gate.*?# @end\n", ours, re.S)[0]
+        mine = ours.replace(gate if change[0] == BLOCK else change[0], change[1])
+    assert mine != OLD
+    box.file.write_text(mine)
+    r = box.write()
+    assert r.returncode == 0 and box.file.read_text() == mine
+    assert "searxng.caddy.new" in r.stderr and "written again by" in (box.apps / "searxng.caddy.new").read_text()
+
+
+def test_a_comparison_that_fails_changes_nothing(box):
+    box.file.write_text(OLD)
+    box.stub("awk", f'#!/bin/sh\ncase "$*" in *known*) exit 2 ;; esac\nexec {shutil.which("awk")} "$@"\n')
+    assert box.write().returncode == 0 and box.file.read_text() == OLD
+
+
+def test_a_changed_file_that_lacks_the_wanted_gate_is_an_error(box):
+    box.file.write_text(OLD.replace("127.0.0.1:9113", "127.0.0.1:4180"))
+    r = box.write(GATED_APPS="searxng")
+    assert r.returncode != 0 and "searxng" in r.stderr
+
+
+def test_a_misspelt_name_is_an_error(box):
+    r = box.write(GATED_APPS="gatus serxng")
+    assert r.returncode != 0 and "serxng" in r.stderr and not box.file.exists()
+
+
+def test_an_app_that_cannot_be_gated_says_so(box):
+    r = box.write(NEW.replace("	# @gate /health\n", ""), GATED_APPS="searxng")
+    assert r.returncode != 0 and not box.file.exists()
+
+
+def test_a_config_that_caddy_rejects_is_taken_back(box):
+    assert box.write().returncode == 0
+    before = box.file.read_text()
+    box.stub("caddy", "#!/bin/sh\necho 'line 7: nonsense' >&2; exit 1\n")
+    r = box.write(NEW + "# more\n")
+    assert r.returncode != 0 and "nonsense" in r.stderr and box.file.read_text() == before
+    box.file.unlink()
+    assert box.write().returncode != 0 and not box.file.exists()
+
+
+def test_a_running_caddy_loads_only_what_changed(box):
+    box.lib('supervise caddy -- proot-distro login debian -- caddy run; sleep 1')
+    pid = (box.state / "caddy.pid").read_text()
+    assert box.write().returncode == 0
+    second = (box.state / "caddy.pid").read_text()
+    assert second != pid
+    assert box.write().returncode == 0 and (box.state / "caddy.pid").read_text() == second
+
+
+def test_step_60_applies_the_setting_to_what_is_installed(box):
+    for name in ("searxng", "gatus"):
+        assert box.write(NEW.replace("search.", name + "."), name=name).returncode == 0
+    run = '. "$POCKET_ROOT/scripts/lib/edge.sh"; apply_gates'
+    assert box.lib(run, GATED_APPS="gatus").returncode == 0
+    assert gated((box.apps / "gatus.caddy").read_text()) and not gated(box.file.read_text())
+    assert box.lib(run).returncode == 0 and not gated((box.apps / "gatus.caddy").read_text())
+    box.file.write_text(OLD)                                                    # from v1.1.0
+    r = box.lib(run, GATED_APPS="searxng")
+    assert r.returncode != 0 and "scripts/apps/searxng.sh" in r.stderr
+
+
+def test_routes_of_the_owner_can_be_gated_too(box):
+    box.dotenv("ENABLE_AUTH_GATEWAY=true\nPROXY_ROUTES='grafana=127.0.0.1:3000 kavita=127.0.0.1:3001'\nGATED_APPS='grafana byo-kavita'\n")
+    (box.root / "etc/caddy/Caddyfile").touch()
+    files = [box.apps / f"byo-{n}.caddy" for n in ("grafana", "kavita")]
+    r = box.run("apps/proxy-routes.sh")
+    assert r.returncode == 0 and all(gated(f.read_text()) for f in files), r.stderr[-900:]
+    box.dotenv("ENABLE_AUTH_GATEWAY=true\nPROXY_ROUTES='grafana=127.0.0.1:3000 kavita=127.0.0.1:3001'\n")
+    assert box.lib('. "$POCKET_ROOT/scripts/lib/edge.sh"; apply_gates').returncode == 0
+    assert not any(gated(f.read_text()) for f in files)
+
+
+# ── with the real Caddy ──────────────────────────────────────────────────────
+
+def serve(answer):
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            code, headers, body = answer(self)
+            self.send_response(code)
+            for k, v in headers.items():
+                self.send_header(k, v)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body.encode())
+
+        def log_message(self, *a):
+            pass
+    s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=s.serve_forever, args=(0.02,), daemon=True).start()
+    return s
+
+
+def gateway(req):
+    if req.path.startswith("/authgw/verify"):
+        if "session=good" in req.headers.get("Cookie", ""):
+            return 200, {"Remote-User": "alice"}, ""
+        return 302, {"Location": "/authgw/login"}, ""
+    return 200, {}, "sign in here"
+
+
+INSTALLERS = sorted(p for p in (REPO_ROOT / "scripts/apps").glob("*.sh") if re.search("^install_vhost ", p.read_text(encoding="utf-8"), re.M))
+
+
+@pytest.mark.skipif(not shutil.which("caddy"), reason="caddy not installed")
+@pytest.mark.parametrize("installer", INSTALLERS, ids=lambda p: p.stem)
+def test_the_gate_of_every_app_works(box, installer):
+    """Uncommented, the old block was an endless redirect: the sign-in page asked for a sign-in."""
+    text = installer.read_text(encoding="utf-8")
+    body = re.search(r"install_vhost (\S+) <<EOF[^\n]*\n(.*?)\nEOF\n", text, re.S)[2]
+    if "# @gate" not in body:
+        assert installer.stem in ("radicale", "vaultwarden")
+        return
+    app, gw = serve(lambda q: (200, {}, f"app {q.headers.get_all('Remote-User')}")), serve(gateway)
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        port = s.getsockname()[1]
+    site = box.tmp / "site"
+    site.mkdir()
+    (site / "index.html").write_text("app static")
+    names = set(re.findall(r"\$\{(\w+)\}", body))
+    env = {n: str(app.server_port) if n.endswith("PORT") else "x.example.org" if n.endswith("HOST") else str(site) for n in names}
+    env.update(DOMAIN="example.org", CADDY_BIND="127.0.0.1", CADDY_PORT=str(port))
+    body = subprocess.run(["bash", "-c", f"cat <<EOF\n{body}\nEOF"], env={**box.env, **env}, capture_output=True, text=True).stdout
+    body = re.sub(r"php_fastcgi [^\n{]*(\{.*?\})?", f"reverse_proxy 127.0.0.1:{app.server_port}", body, flags=re.S)
+    r = box.write(body, name=installer.stem, GATED_APPS=installer.stem, AUTHGW_PORT=str(gw.server_port))
+    assert r.returncode == 0, r.stderr
+    conf = box.tmp / "Caddyfile"
+    conf.write_text("{\n\tadmin off\n\tauto_https off\n}\n" + (box.apps / f"{installer.stem}.caddy").read_text())
+    caddy = subprocess.Popen([shutil.which("caddy"), "run", "--config", str(conf), "--adapter", "caddyfile"], stderr=subprocess.PIPE, text=True)
+
+    def get(path="/", **headers):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        c.request("GET", path, headers={"Host": re.search(r"http://([\w.-]+):", body)[1], **{k.replace("_", "-"): v for k, v in headers.items()}})
+        a = c.getresponse()
+        return a.status, a.getheader("Location") or a.read().decode()
+    try:
+        for _ in range(100):
+            with socket.socket() as s:
+                if s.connect_ex(("127.0.0.1", port)) == 0:
+                    break
+            assert caddy.poll() is None, caddy.stderr.read()[-600:]
+            time.sleep(0.05)
+        assert get() == (302, "/authgw/login") == get(Remote_User="root")
+        assert get("/authgw/login") == (200, "sign in here")
+        assert get("/authgw/oidc/token")[0] == 404                              # for programs on the phone only
+        static = installer.stem == "ittools"
+        for forged in ({}, {"Remote_User": "root"}):
+            assert get(Cookie="session=good", **forged) == (200, "app static" if static else "app ['alice']")
+    finally:
+        caddy.kill()
+        app.shutdown()
+        gw.shutdown()

@@ -21,7 +21,7 @@
 #   3. writes a MINIMAL, generic config.yaml into the userland (memory storage,
 #      loopback bind, a couple of clearly-commented EXAMPLE endpoints to copy),
 #   4. writes a self-contained Caddy vhost to /etc/caddy/apps/gatus.caddy and
-#      validates the full Caddyfile fail-closed (it does NOT restart Caddy),
+#      validates the full Caddyfile fail-closed and lets a running Caddy load it,
 #   5. supervises the binary via the shared lib (respawn + identity-checked pid),
 #      running it inside the userland.
 #
@@ -36,13 +36,13 @@
 # hostname status.${DOMAIN} is gated at the Cloudflare edge with Cloudflare Access
 # (a policy you add in the Cloudflare dashboard — NOT configured by this script).
 # An optional Matrix-SSO gateway add-on (single sign-on across apps) is documented
-# in docs/APP_AUTH.md; its hooks are present here only as a COMMENTED-OUT block in
-# the Caddy vhost.
+# in docs/APP_AUTH.md; GATED_APPS in .env puts it in front of this app.
 #
 # Generalized from a working deployment; review before running on a fresh phone.
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/edge.sh"
 
 load_env
 require_var DOMAIN   "your apex domain (DNS on Cloudflare)"
@@ -253,8 +253,7 @@ ok "wrote ${CONF_USERLAND} (chmod 600; memory storage; ${GATUS_HOST})"
 # http://<host>:${CADDY_PORT} + bind ${CADDY_BIND} (plain HTTP on the shared high
 # loopback port; the Cloudflare Tunnel terminates public TLS). The core Caddyfile
 # imports /etc/caddy/apps/*.caddy, so dropping this file in is all it takes.
-say "writing the Caddy vhost -> /etc/caddy/apps/gatus.caddy"
-proot-distro login debian -- bash -lc 'mkdir -p /etc/caddy/apps && cat > /etc/caddy/apps/gatus.caddy' <<EOF
+install_vhost gatus <<EOF
 # Gatus (status / uptime monitor) — optional app vhost for pocket-homeserver.
 # Public hostname status.${DOMAIN}; bound to loopback (the Cloudflare Tunnel
 # forwards public traffic here). By default this hostname is gated at the
@@ -270,36 +269,11 @@ http://${GATUS_HOST}:${CADDY_PORT} {
 		-Server
 	}
 
-	# OPTIONAL Matrix-SSO gateway add-on (single sign-on across apps). Disabled by
-	# default — the default front door is Cloudflare Access at the edge. To enable,
-	# run the optional Matrix-auth gateway and uncomment this block (see
-	# docs/APP_AUTH.md). The three parts MUST precede the reverse_proxy below: the
-	# /authgw/* handler keeps the login form reachable (else the 302-to-login
-	# loops), the request_header strips any client-forged Remote-User before the
-	# gate, and forward_auth then gates everything else.
-	# handle /authgw/* {
-	# 	reverse_proxy 127.0.0.1:9095 {
-	# 		header_up X-Real-IP {client_ip}
-	# 	}
-	# }
-	# request_header -Remote-User
-	# forward_auth 127.0.0.1:9095 {
-	# 	uri /authgw/verify
-	# 	copy_headers Remote-User
-	# }
+	# @gate
 
 	reverse_proxy 127.0.0.1:${GATUS_PORT}
 }
 EOF
-ok "wrote /etc/caddy/apps/gatus.caddy"
-
-# Validate the FULL Caddyfile inside the userland (fail closed). We do NOT restart
-# Caddy here — print the restart hint instead so an already-running stack picks up
-# the new vhost on the operator's schedule.
-say "validating the Caddyfile inside the userland"
-in_debian 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile' \
-  || die "caddy validate FAILED — refusing to leave a broken vhost in place (fix /etc/caddy/apps/gatus.caddy)"
-ok "Caddyfile still valid with the gatus vhost added"
 
 # ── 5. Supervise the service (run the binary inside the userland) ────────────
 # The shared supervisor (respawn loop + identity-checked pidfile) runs the static
@@ -325,9 +299,6 @@ say "  1. In the Tunnel config, add a Public Hostname:"
 say "       ${GATUS_HOST}  ->  http://localhost:${CADDY_PORT}  (plain HTTP — the tunnel does TLS)"
 say "  2. Add a Cloudflare Access policy (Zero Trust) protecting ${GATUS_HOST} so only"
 say "     your chosen identities can reach the status page (this is the default front door)."
-say "  If the core stack is already running, pick up the new vhost with:"
-say "       bash ${POCKET_ROOT}/scripts/start-stack.sh --restart"
-say "  (brief ingress outage while cloudflared cycles)."
 echo
 warn "First run builds Go + Gatus on the phone — expect several minutes (10+ is normal)."
 

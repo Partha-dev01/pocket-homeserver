@@ -31,8 +31,7 @@
 # additionally gated at the Cloudflare edge with Cloudflare Access (a policy you
 # add in the Cloudflare dashboard — NOT configured by this script). An optional
 # Matrix-SSO gateway add-on (single sign-on across apps) is documented in
-# docs/APP_AUTH.md; its hooks are present here only as a COMMENTED-OUT block in
-# the Caddy vhost.
+# docs/APP_AUTH.md; GATED_APPS in .env puts it in front of this app.
 #
 # Data (the SQLite DB, user config, feed cache, favicons) lives on the large
 # volume under ${DATA_DIR}/freshrss so the userland rootfs stays lean. The
@@ -305,8 +304,7 @@ ok "wrote the php-fpm + feed-refresh launchers"
 # controller) and hand non-static requests to php-fpm via `php_fastcgi`, with
 # `file_server` serving the static assets under that webroot. (i/ and api/ resolve
 # from inside p/, so rooting at p/ is correct.)
-say "writing the Caddy vhost → /etc/caddy/apps/freshrss.caddy"
-proot-distro login debian -- bash -lc 'mkdir -p /etc/caddy/apps && cat > /etc/caddy/apps/freshrss.caddy' <<EOF
+install_vhost freshrss <<EOF
 # FreshRSS (RSS reader) — optional app vhost for pocket-homeserver.
 # Public hostname rss.${DOMAIN}; bound to loopback (the Cloudflare Tunnel forwards
 # public traffic here). FreshRSS self-authenticates with its OWN login; by default
@@ -329,38 +327,12 @@ http://${FR_HOST}:${CADDY_PORT} {
 	# the CSS/JS/image assets that live under the same webroot.
 	root * ${FR_WEBROOT}
 
-	# OPTIONAL Matrix-SSO gateway add-on (single sign-on across apps). Disabled by
-	# default — the default front door is FreshRSS's native login + Cloudflare
-	# Access at the edge. To enable, run the optional Matrix-auth gateway and
-	# uncomment this block (see docs/APP_AUTH.md); the three parts MUST precede
-	# php_fastcgi below. The /authgw/* handler keeps the login form reachable (else
-	# the 302-to-login loops), the request_header strips any client-forged
-	# Remote-User before the gate, and forward_auth then gates everything else.
-	# (With this enabled you would also switch FreshRSS to auth_type=http_auth +
-	# trusted_sources loopback and pass Remote-User into the FastCGI env — see
-	# docs/APP_AUTH.md.)
-	# handle /authgw/* {
-	# 	reverse_proxy 127.0.0.1:9095 {
-	# 		header_up X-Real-IP {client_ip}
-	# 	}
-	# }
-	# request_header -Remote-User
-	# forward_auth 127.0.0.1:9095 {
-	# 	uri /authgw/verify
-	# 	copy_headers Remote-User
-	# }
+	# @gate
 
 	php_fastcgi unix/${FR_SOCK}
 	file_server
 }
 EOF
-ok "wrote /etc/caddy/apps/freshrss.caddy"
-
-# Validate the FULL Caddyfile inside the userland (fail closed).
-say "validating the Caddyfile inside the userland"
-in_debian 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile' \
-  || die "caddy validate FAILED — refusing to leave a broken vhost in place (fix /etc/caddy/apps/freshrss.caddy)"
-ok "Caddyfile still valid with the freshrss vhost added"
 
 # ── 9. Supervise php-fpm (web) + the feed-refresh loop ───────────────────────
 # The shared supervisor (respawn loop + identity-checked pidfile) runs each
@@ -380,7 +352,6 @@ supervise freshrss-refresh -- \
 
 if wait_for_fpm freshrss; then ok "php-fpm answers on ${FR_SOCK}"
 else warn "php-fpm does not answer on ${FR_SOCK} yet — check ${POCKET_LOG_DIR}/freshrss.log"; fi
-restart_caddy_if_running
 
 # ── Closing notes ─────────────────────────────────────────────────────────────
 echo

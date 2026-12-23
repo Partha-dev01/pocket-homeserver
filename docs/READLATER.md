@@ -26,8 +26,8 @@ bump the pin.
 ## Auth model
 
 Wallabag's **browser UI** is a classic server-rendered Symfony app, so it tolerates
-the interactive **Cloudflare Access** edge gate **and** the optional Matrix-SSO
-`forward_auth` gateway (a commented block in the vhost). Open self-registration is
+the interactive **Cloudflare Access** edge gate **and** the optional Matrix
+sign-in (`GATED_APPS` in `.env`). Open self-registration is
 **disabled** (`fosuser_registration: false`) — an admin creates accounts.
 
 > **The REST API + the official mobile app / browser extension** authenticate with

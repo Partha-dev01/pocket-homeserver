@@ -44,8 +44,8 @@
 # file (${DATA_DIR}/secrets/forgejo.env) — the password is NEVER passed on argv.
 #
 # AUTH MODEL — sharp edge: by DEFAULT git.${DOMAIN} is gated at the Cloudflare edge
-# (Cloudflare Access) and Forgejo keeps its OWN native login. The optional Matrix-SSO
-# forward_auth gate (commented block) would cover ONLY the browser UI. BUT git-over-
+# (Cloudflare Access) and Forgejo keeps its OWN native login. The optional Matrix
+# sign-in (GATED_APPS in .env) would cover ONLY the browser UI. BUT git-over-
 # HTTP clients (`git clone/push https://…`) and API/token clients (/api/v1, the LFS
 # batch API) send Basic/token auth and CANNOT follow a 302-to-login — so you MUST give
 # git.${DOMAIN} a Cloudflare Access SERVICE-TOKEN exemption (or a path bypass for the
@@ -56,6 +56,7 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/edge.sh"
 
 load_env
 require_var DOMAIN   "your apex domain (DNS on Cloudflare)"
@@ -417,9 +418,7 @@ in_debian "chmod +x '${INSTALL_DIR}/run.sh'" || die "failed to make ${INSTALL_DI
 #
 # This heredoc is UNQUOTED so the shell expands ${DOMAIN}, ${CADDY_BIND},
 # ${CADDY_PORT}, and ${FORGEJO_PORT}.
-say "writing the Forgejo vhost to /etc/caddy/apps/forgejo.caddy in the userland"
-in_debian "mkdir -p /etc/caddy/apps"
-if ! proot-distro login debian -- bash -lc 'cat > /etc/caddy/apps/forgejo.caddy' <<EOF
+install_vhost forgejo <<EOF
 # git.${DOMAIN} — Forgejo (self-hosted git forge).
 # Written by scripts/apps/forgejo.sh. Loopback-only; the Cloudflare Tunnel forwards
 # public traffic here and (by default) Cloudflare Access gates the hostname at the
@@ -438,27 +437,7 @@ http://git.${DOMAIN}:${CADDY_PORT} {
 		-Server
 	}
 
-	# OPTIONAL Matrix-SSO gateway add-on (advanced; see docs/APP_AUTH.md).
-	# By default this stays COMMENTED OUT: the hostname is gated by Cloudflare Access
-	# at the edge and Forgejo keeps its own native login. NOTE: fronting Forgejo with
-	# the interactive Matrix-SSO gate BREAKS git-over-HTTP + /api/v1 + LFS clients
-	# (they cannot follow a 302); it would only work for the browser UI. If you enable
-	# it anyway, the three parts MUST precede the reverse_proxy below — the /authgw/*
-	# handler keeps the login form reachable (else the 302-to-login loops), the
-	# request_header strips any client-forged Remote-User before the gate (defense in
-	# depth: REVERSE_PROXY_AUTHENTICATION_USER is also unset in app.ini), and
-	# forward_auth then gates everything else:
-	#
-	# handle /authgw/* {
-	# 	reverse_proxy 127.0.0.1:9095 {
-	# 		header_up X-Real-IP {client_ip}
-	# 	}
-	# }
-	# request_header -Remote-User
-	# forward_auth 127.0.0.1:9095 {
-	# 	uri /authgw/verify
-	# 	copy_headers Remote-User
-	# }
+	# @gate /api/healthz
 
 	# Everything → the Forgejo backend on loopback. flush_interval -1 streams large
 	# git packs + LFS uploads without buffering; generous timeouts keep them alive.
@@ -473,20 +452,6 @@ http://git.${DOMAIN}:${CADDY_PORT} {
 	}
 }
 EOF
-then
-  die "failed to write /etc/caddy/apps/forgejo.caddy into the userland"
-fi
-
-# Validate the WHOLE Caddyfile (which imports our new app block) fail-closed, so we
-# never leave a broken edge config in place.
-say "validating the Caddyfile inside the userland"
-in_debian 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile' \
-  || die "caddy validate FAILED — refusing to leave a broken vhost in /etc/caddy/apps/forgejo.caddy"
-ok "Forgejo vhost written + Caddyfile validates"
-
-# NOTE: we do NOT restart Caddy here. During a full install the stack is started
-# afterward (scripts/start-stack.sh). If the stack is ALREADY running, the new vhost
-# is not live until Caddy reloads — see the closing notes.
 
 # ── 9. Supervise Forgejo on loopback ─────────────────────────────────────────
 # The ext4 data dir is bind-mounted so forgejo.db + WAL + the git repos land on a
@@ -640,10 +605,6 @@ $(ok "Forgejo installed + supervised on 127.0.0.1:${FORGEJO_PORT} (data on ${DAT
   $HOME/.pocket tree), then bump FORGEJO_VER + FORGEJO_SHA256 together (verify the
   per-asset .sha256 alongside the release) and re-run. The DB migrates on first start
   of a new version and is NOT auto-reversible.
-
-  If the stack is ALREADY running, reload Caddy so the new vhost goes live:
-         bash ${POCKET_ROOT}/scripts/start-stack.sh --restart
-    (a full install starts the stack afterward, so no reload is needed then).
 EOF
 
 ok "apps/forgejo.sh done (git.${DOMAIN} once the Cloudflare hostname + Access policy + git/API exemption are added)"

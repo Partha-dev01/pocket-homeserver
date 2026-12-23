@@ -35,8 +35,7 @@ Trilium's **browser UI** is cookie/session based, so it works behind:
 - its **own password login** (the default — `TRILIUM_NOAUTH=false`, you set the
   password on first visit), and/or
 - the **Cloudflare Access** edge policy, and/or
-- the optional **Matrix-SSO `forward_auth` gateway** (a commented block in the
-  vhost). If — and only if — you front it with the gateway and have confirmed the
+- the optional **Matrix sign-in** (`GATED_APPS` in `.env`). If — and only if — you front it with the gateway and have confirmed the
   loopback bind holds, you may set `TRILIUM_NOAUTH=true` so the gate is the sole
   auth.
 

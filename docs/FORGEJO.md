@@ -54,8 +54,8 @@ surface.
 
 The default front door is **Cloudflare Access** on `git.${DOMAIN}` plus Forgejo's
 own native login; open registration is OFF (`DISABLE_REGISTRATION=true` —
-invite/admin-only). The optional Matrix-SSO `forward_auth` gate (a commented block
-in the vhost) would cover only the browser UI.
+invite/admin-only). The optional Matrix sign-in (`GATED_APPS` in `.env`)
+would cover only the browser UI.
 
 **Sharp edge:** `git clone/push https://…`, the REST API (`/api/v1`), and the LFS
 batch API send Basic/token auth and **cannot follow a 302-to-login**. So you MUST

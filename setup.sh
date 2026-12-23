@@ -166,8 +166,9 @@ say "run scripts/bootstrap/create-admin.sh AFTER the stack is up. See docs/SETUP
 printf '\n'; say "── Optional single sign-on (advanced) ─────────────"
 say "The Matrix-SSO gateway lets users sign into the apps with their Matrix login."
 ask_yn ENABLE_AUTH_GATEWAY "Enable the Matrix-SSO auth gateway?" n
-AUTHGW_ADMINS=""
+AUTHGW_ADMINS=""; GATED_APPS=""
 if [ "$ENABLE_AUTH_GATEWAY" = "true" ]; then
+  ask GATED_APPS "Apps that ask for this sign-in before they open, e.g. searxng gatus ittools (blank = none)"
   ask AUTHGW_ADMINS "Admin usernames for SSO (comma-separated localparts; blank = none)"
 fi
 
@@ -450,7 +451,7 @@ esac
 # values (${DOMAIN}, ${DATA_DIR}, $HOME) as references, exactly like the template.
 Q_DOMAIN=$(envq "$DOMAIN");        Q_TZ=$(envq "$TZ");            Q_DATA=$(envq "$DATA_DIR")
 Q_TUN=$(envq "$CF_TUNNEL_TOKEN");  Q_AUSER=$(envq "$ADMIN_USER"); Q_APASS=$(envq "$ADMIN_PASSWORD")
-Q_GWADM=$(envq "$AUTHGW_ADMINS"); Q_MXADM=$(envq "$ADMIN_MATRIX_USER")
+Q_GWADM=$(envq "$AUTHGW_ADMINS"); Q_GATED=$(envq "$GATED_APPS"); Q_MXADM=$(envq "$ADMIN_MATRIX_USER")
 Q_XLOCAL=$(envq "$EXOBOT_LOCALPART"); Q_XBIN=$(envq "$LLAMA_SERVER_BIN"); Q_XMODEL=$(envq "$MODEL_PATH")
 Q_XROOMS=$(envq "$EXOBOT_ALLOWED_ROOMS"); Q_XUIHOST=$(envq "$EXOBOT_UI_HOST_PUBLIC")
 Q_LANDBRAND=$(envq "$LANDING_BRAND")
@@ -509,6 +510,7 @@ ENABLE_BOOT=${ENABLE_BOOT}
 
 # ─── Optional Matrix-SSO auth gateway (advanced) ────────────────────────────
 ENABLE_AUTH_GATEWAY=${ENABLE_AUTH_GATEWAY}
+GATED_APPS=${Q_GATED}
 AUTHGW_PORT=9095
 AUTHGW_ADMINS=${Q_GWADM}
 AUTHGW_COOKIE_DOMAIN=\${DOMAIN}

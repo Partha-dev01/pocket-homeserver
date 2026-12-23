@@ -25,8 +25,8 @@
 # Self-registration is OFF, and the public hostname is additionally gated at the
 # Cloudflare edge with Cloudflare Access (a policy you add in the Cloudflare
 # dashboard — NOT configured by this script). An optional Matrix-SSO gateway add-on
-# (single sign-on across apps) is documented in docs/APP_AUTH.md; its hooks are
-# present here only as a COMMENTED-OUT block in the Caddy vhost.
+# (single sign-on across apps) is documented in docs/APP_AUTH.md;
+# GATED_APPS in .env puts it in front of this app.
 #
 # DATA: uploaded files live on the large volume under ${DATA_DIR}/pingvin/uploads
 # (bind-mounted into the userland at /opt/pingvin/data/uploads — uploads can be
@@ -37,6 +37,7 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/edge.sh"
 . "${POCKET_ROOT}/scripts/lib/source-build.sh"
 . "${POCKET_ROOT}/scripts/lib/env-file.sh"
 
@@ -303,8 +304,7 @@ ok "wrote ${PV}/run.sh"
 # buffering); everything else goes to the Next.js frontend. The frontend builds
 # absolute redirects from its listen address, so we rewrite localhost:${PV_FRONTEND_PORT}
 # in Location headers back to the public origin on the way out.
-say "writing the Caddy vhost -> /etc/caddy/apps/pingvin.caddy"
-proot-distro login debian -- bash -lc 'mkdir -p /etc/caddy/apps && cat > /etc/caddy/apps/pingvin.caddy' <<EOF
+install_vhost pingvin <<EOF
 # Pingvin Share (file sharing) — optional app vhost for pocket-homeserver.
 # Public hostname share.${DOMAIN}; bound to loopback (the Cloudflare Tunnel
 # forwards public traffic here). Pingvin self-authenticates with its own account
@@ -322,24 +322,7 @@ http://${PV_HOST}:${CADDY_PORT} {
 		-Server
 	}
 
-	# OPTIONAL Matrix-SSO gateway add-on (single sign-on across apps). Disabled by
-	# default — the default front door is Pingvin's own login + Cloudflare Access at
-	# the edge. To enable, run the optional Matrix-auth gateway, flip the oidc-* keys
-	# in config.yaml, and uncomment this block (see docs/APP_AUTH.md). The three
-	# parts MUST sit before the /api/* and catch-all handles below: the /authgw/*
-	# handler keeps the login form reachable (else the 302-to-login loops), the
-	# request_header strips any client-forged Remote-User before the gate, and
-	# forward_auth then gates everything else.
-	# handle /authgw/* {
-	# 	reverse_proxy 127.0.0.1:9095 {
-	# 		header_up X-Real-IP {client_ip}
-	# 	}
-	# }
-	# request_header -Remote-User
-	# forward_auth 127.0.0.1:9095 {
-	# 	uri /authgw/verify
-	# 	copy_headers Remote-User
-	# }
+	# @gate /api/health
 
 	# API -> NestJS backend. flush_interval -1 streams large file/zip downloads
 	# without buffering; long timeouts allow big uploads.
@@ -367,15 +350,6 @@ http://${PV_HOST}:${CADDY_PORT} {
 	}
 }
 EOF
-ok "wrote /etc/caddy/apps/pingvin.caddy"
-
-# Validate the FULL Caddyfile inside the userland (fail closed). We do NOT restart
-# Caddy here — print the restart hint instead so an already-running stack picks up
-# the new vhost on the operator's schedule.
-say "validating the Caddyfile inside the userland"
-in_debian 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile' \
-  || die "caddy validate FAILED — refusing to leave a broken vhost in place (fix /etc/caddy/apps/pingvin.caddy)"
-ok "Caddyfile still valid with the pingvin vhost added"
 
 # ── 9. Supervise the service ─────────────────────────────────────────────────
 # The shared supervisor (respawn loop + identity-checked pidfile) runs run.sh
@@ -402,8 +376,6 @@ say "Manual Cloudflare steps (in the Cloudflare dashboard — NOT done by this s
 say "  1. In the Tunnel config, add a Public Hostname:"
 say "       ${PV_HOST}  ->  http://localhost:${CADDY_PORT}  (the local Caddy edge, plain HTTP)"
 say "  2. Add a Cloudflare Access policy (Zero Trust) protecting ${PV_HOST}."
-say "  If the core stack is already running, pick up the new vhost with:"
-say "       bash ${POCKET_ROOT}/scripts/start-stack.sh --restart"
 echo
 warn "Uploads live on ${PV_UPLOADS_HOST}; the SQLite DB stays on the userland rootfs"
 warn "    at ${PV_DBFILE} (back it up separately — it is NOT on \${DATA_DIR})."

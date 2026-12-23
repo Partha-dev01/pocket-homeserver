@@ -75,13 +75,10 @@ panel**.
 - Binds loopback only and serves plain HTTP there; TLS ends at the Cloudflare edge.
 - Security headers: HSTS, `X-Content-Type-Options: nosniff`, `X-Frame-Options`,
   a strict `Referrer-Policy`, and the `Server` header removed.
-- By default no app is gated here: the `forward_auth` block in each vhost is commented
-  out, and Cloudflare Access plus the app's own login protect it. If you turn on the
-  **forward-auth gate**, one detail is critical: **client-supplied auth headers must be stripped before the
-  gate**, and upstream header rewrites must happen *after* it — otherwise a
-  client could forge identity headers, or a header strip could break authed
-  requests. Always verify a gate change with both an authenticated and an
-  unauthenticated probe.
+- By default no app asks for a Matrix sign-in: Cloudflare Access plus the app's own login
+  protect it. `GATED_APPS` in `.env` turns it on, and installers keep it on. A gate of your own:
+  [MATRIX_AUTH_GW.md](MATRIX_AUTH_GW.md) has the three rules. Always check a gate signed in
+  and signed out.
 
 ### Host / Termux
 - Every listener binds `127.0.0.1`, except **Syncthing**: when enabled, its sync port

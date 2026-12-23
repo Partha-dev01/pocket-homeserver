@@ -37,6 +37,7 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/edge.sh"
 
 load_env
 require_var DOMAIN         "your public domain, e.g. example.com"
@@ -206,9 +207,7 @@ in_debian "chmod +x '${INSTALL_DIR}/run.sh'" || die "failed to make ${INSTALL_DI
 # /.well-known/carddav itself (302 → /USER/caldav/ etc.), which is what DAVx5/
 # Thunderbird/iOS expect. flush_interval -1 streams the chunked REPORT bodies.
 # NO forward_auth here — CalDAV/CardDAV clients send Basic auth and can't do a 302.
-say "writing the Radicale vhost → /etc/caddy/apps/radicale.caddy"
-in_debian "mkdir -p /etc/caddy/apps"
-if ! proot-distro login debian -- bash -lc 'cat > /etc/caddy/apps/radicale.caddy' <<EOF
+install_vhost radicale <<EOF
 # dav.${DOMAIN} — Radicale (CalDAV / CardDAV / tasks).
 # Written by scripts/apps/radicale.sh. Loopback-only; the Cloudflare Tunnel
 # forwards public traffic here. Auth = Radicale's OWN bcrypt htpasswd (Basic).
@@ -234,14 +233,6 @@ http://dav.${DOMAIN}:${CADDY_PORT} {
 	}
 }
 EOF
-then
-  die "failed to write /etc/caddy/apps/radicale.caddy into the userland"
-fi
-
-say "validating the Caddyfile inside the userland"
-in_debian 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile' \
-  || die "caddy validate FAILED — refusing to leave a broken vhost in /etc/caddy/apps/radicale.caddy"
-ok "Radicale vhost written + Caddyfile validates"
 
 # ── 8. Supervise radicale on loopback ────────────────────────────────────────
 say "supervising Radicale (venv, bind 127.0.0.1:${RADICALE_PORT}; collections on ${VAR_BACKING})"

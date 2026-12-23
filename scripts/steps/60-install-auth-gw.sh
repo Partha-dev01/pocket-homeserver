@@ -29,6 +29,7 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/edge.sh"
 
 load_env
 
@@ -235,13 +236,13 @@ echo
 ok "Matrix-SSO auth gateway installed + supervised (loopback 127.0.0.1:${GW_PORT})"
 say "Cookie scope: ${GW_COOKIE_DOMAIN:-host-only}  |  admins: ${GW_ADMINS:-none}"
 echo
-say "To actually GATE an app with it, edit that app's vhost in /etc/caddy/apps/<app>.caddy:"
-say "  1. add a  handle /authgw/* { reverse_proxy 127.0.0.1:${GW_PORT} { header_up X-Real-IP {client_ip} } }"
-say "     block BEFORE the catch-all, so the login page + verify endpoint stay reachable;"
-say "  2. uncomment the  forward_auth 127.0.0.1:${GW_PORT} { uri /authgw/verify; copy_headers Remote-User }"
-say "     block (it must precede the app's reverse_proxy/handle);"
-say "  3. validate + reload:  bash ${POCKET_ROOT}/scripts/start-stack.sh --restart"
-say "The full per-app recipe (incl. the header-ordering gotcha) is in docs/MATRIX_AUTH_GW.md + docs/APP_AUTH.md."
+apply_gates
+if [ -n "${GATED_APPS:-}" ]; then
+  ok "in front of: ${GATED_APPS}"
+else
+  say "It is in front of no app yet. Name the apps in .env, for example GATED_APPS=\"searxng gatus\","
+  say "and run this step again. More: docs/APP_AUTH.md"
+fi
 echo
 say "Advanced (native OIDC for apps that speak it): see docs/MATRIX_AUTH_GW.md for the"
 say "  ${GW_DATA_HOST}/oidc-clients.env client-registration format."
