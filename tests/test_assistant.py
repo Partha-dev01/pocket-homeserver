@@ -160,15 +160,23 @@ def root(tmp_path_factory):
     return root
 
 
+OFFERED = []
+
+
 @pytest.fixture
 def a(tmp_path, model, root):
     fake_model.Handler.seen.clear()
     a = Assistant(tmp_path, model, root)
     a.service("freshrss")
+    if OFFERED:           # asking the server for its tools takes a second, and is the same each time
+        a.folder.mkdir(parents=True, mode=0o700)
+        (a.folder / "offered.json").write_text(OFFERED[0])
     a.start()
     a.use_model()
     yield a
     a.kill()
+    if not OFFERED and (a.folder / "offered.json").exists():
+        OFFERED.append((a.folder / "offered.json").read_text())
     for f in a.state.glob("*.pid"):
         try:
             os.killpg(int(f.read_text()), signal.SIGKILL)
