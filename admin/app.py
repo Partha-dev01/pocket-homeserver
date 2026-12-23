@@ -11036,7 +11036,7 @@ function Talk(log, change, live) {
   function write(more) {
     var t = it();
     if (!t.words) { flush(); t.words = {box: put(el("div", "words")), src: ""}; }
-    var w = t.words; w.src += more;
+    var w = t.words; w.src += more; t.said = (t.said || "") + more;
     if (self.quiet || calm.matches || D.hidden) { flush(); format(w.box, w.src); return; }
     if (typing) return;
     w.shown = w.shown || 0; typing = w;
@@ -11119,7 +11119,7 @@ function Talk(log, change, live) {
     if (!t.doing) t.doing = t.body.appendChild(el("p", "mean"));
     t.doing.hidden = wait || !words; if (t.doing.textContent !== words) t.doing.textContent = words;
   };
-  self.words = function () { return turn ? $$(".words", turn.box).map(function (w) { return w.textContent; }).join(" ") : ""; };
+  self.words = function () { return (turn && turn.said) || ""; };           /* all of it, also what is still being laid out */
   self.atEnd = self.follow = function () {};
   return self;
 }
