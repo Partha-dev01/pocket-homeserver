@@ -165,6 +165,58 @@ def test_confirmed_danger_action_runs(fresh, key):
     assert fresh == [key]
 
 
+QUESTIONS = {
+    "/confirm/panic-soft": {"phrase": "soft panic", "yes": "yes"},
+    "/backups/delete": {"bucket": "db", "file": "x.tar.zst", "phrase": "delete backup", "yes": "yes"},
+    "/catalog/install": {"module": "dufs"},
+    "/sites/upload?name=blog": {},
+    "/sites/blog/delete": {"phrase": "delete site", "yes": "yes"},
+    "/users/op": {"op": "suspend", "value": "bob"},
+    "/honeypot/act/safelist/192.0.2.9": {"phrase": "safelist", "yes": "yes"},
+}
+
+
+@pytest.mark.parametrize("url", QUESTIONS)
+def test_a_stolen_session_cannot_guess_the_password(monkeypatch, tmp_path, url):
+    for feature in ("app-catalog", "sites", "user-admin", "honeypot"):
+        monkeypatch.setitem(A.ENABLE, feature, True)
+    monkeypatch.setattr(A, "refresh_switches", lambda: None)
+    monkeypatch.setattr(A, "BACKUP_DIR", str(tmp_path))
+    monkeypatch.setattr(A, "_read_sites_registry", lambda: {"sites": {"blog": {"releases": []}}})
+    (tmp_path / "db").mkdir()
+    (tmp_path / "db/x.tar.zst").write_text("the only copy")
+    done = []
+    monkeypatch.setattr(A, "env_set", lambda *a: done.append(a) or True)
+    monkeypatch.setattr(A, "run_script_detached", lambda *a: (done.append(a) or True, "log"))
+    monkeypatch.setattr(A, "run_script_argv", lambda *a, **k: (done.append(a) or 0, ""))
+    monkeypatch.setattr(A, "run_script_detached_argv", lambda *a: (done.append(a) or True, "log"))
+    monkeypatch.setattr(A, "run_script", lambda *a, **k: (done.append(a) or 0, ""))
+    monkeypatch.setattr(A, "SITES_STAGING", str(tmp_path / "staging"))
+    monkeypatch.setattr(A, "run_user_op", lambda *a, **k: (done.append(a) or 0, ""))
+    monkeypatch.setattr(A, "_hp_execute", lambda *a: (done.append(a) or True, "ok", {}))
+    c, csrf = signed_in()
+
+    def ask(pw):
+        return c.post(url, data={**QUESTIONS[url], "_csrf": csrf, "password": pw},
+                      headers={"X-CSRF-Token": csrf, "X-Admin-Password": pw}).status_code
+    assert [ask(f"guess {i}") for i in range(5)].count(429) == 0
+    assert ask(PW) == 429, "the right password must not tell the guesser that it is right"
+    assert not done and (tmp_path / "db/x.tar.zst").exists()
+    A._FAILS.clear()
+    A._FAILS_LIFETIME.clear()
+    assert ask(PW) in (200, 302) and (done or "/backups/" in url)       # and it works again after the wait
+
+
+def test_a_typo_in_a_password_question_is_forgiven(fresh):
+    c, csrf = signed_in()
+    form = {"_csrf": csrf, "phrase": "soft panic", "yes": "yes"}
+    for _ in range(3):
+        for _ in range(4):
+            c.post("/confirm/panic-soft", data={**form, "password": "typo"})
+        assert c.post("/confirm/panic-soft", data={**form, "password": PW}).status_code == 200
+    assert fresh == ["panic-soft"] * 3
+
+
 # ── /action ──────────────────────────────────────────────────────────────────
 
 def test_action_never_starts_an_installer(fresh):

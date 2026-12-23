@@ -667,6 +667,21 @@ def clear_fail(ip):
         _save_fails_unlocked()
 
 
+def confirm_password(pw):
+    """For the password questions of a signed-in page, with the lockout of /login:
+    whoever got hold of a session could otherwise guess without a limit."""
+    ip = _lockout_ip()
+    if not rate_limit_login(ip):
+        log_audit("password-question", ok=False, reason="ratelimit")
+        abort(make_response(_err_page(429, "too many wrong passwords", "Nothing was done. Try again later: "
+                                      "the wait is 15 minutes and doubles with each further wrong password.")))
+    if verify_password(pw):
+        clear_fail(ip)
+        return True
+    record_fail(ip)
+    return False
+
+
 def _password_id():
     """Changes whenever the admin password does. Kept in each session, so rotating
     the password signs out every other session."""
@@ -2568,7 +2583,7 @@ def confirm_action(action_key):
             log_audit("confirm", target=action_key, ok=False, reason="yes-not-typed")
             flash_msg("you must literally type 'yes' to confirm", "err")
             return redirect(url_for("confirm_action", action_key=action_key, stage=2))
-        if not pw or not verify_password(pw):
+        if not pw or not confirm_password(pw):
             log_audit("confirm", target=action_key, ok=False, reason="bad-password")
             flash_msg("password incorrect — re-auth required", "err")
             return redirect(url_for("confirm_action", action_key=action_key, stage=2))
@@ -2719,7 +2734,7 @@ def backups_delete():
         if typed_yes != "yes":
             flash_msg("you must literally type 'yes' to confirm", "err")
             return redirect(url_for("backups_delete", bucket=bucket, file=fn, stage=2))
-        if not pw or not verify_password(pw):
+        if not pw or not confirm_password(pw):
             log_audit("backup-delete", bucket=bucket, file=fn, ok=False, reason="bad-password")
             flash_msg("password incorrect — re-auth required", "err")
             return redirect(url_for("backups_delete", bucket=bucket, file=fn, stage=2))
@@ -2985,7 +3000,7 @@ def catalog_install():
     # Password re-auth (danger-confirm): a catalog install runs a script + edits .env,
     # so require the admin password again even within an authenticated session.
     pw = request.form.get("password", "")
-    if not pw or not verify_password(pw):
+    if not pw or not confirm_password(pw):
         log_audit("catalog-install", module=module, ok=False, reason="bad-password")
         flash_msg("admin password incorrect — install not started", "err")
         return redirect(url_for("catalog"))
@@ -3416,7 +3431,7 @@ def sites_upload():
     if not csrf_ok_header():
         return json_response({"ok": False, "error": "bad csrf"}, 403)
     pw = request.headers.get("X-Admin-Password", "")
-    if not pw or not verify_password(pw):
+    if not pw or not confirm_password(pw):
         log_audit("sites-upload", ok=False, reason="bad-password")
         return json_response({"ok": False, "error": "bad password"}, 401)
 
@@ -4216,7 +4231,7 @@ def sites_delete(name):
         if typed_yes != "yes":
             flash_msg("you must literally type 'yes' to confirm", "err")
             return redirect(url_for("sites_delete", name=name, stage=2))
-        if not pw or not verify_password(pw):
+        if not pw or not confirm_password(pw):
             log_audit("sites-delete", name=name, ok=False, reason="bad-password")
             flash_msg("password incorrect — re-auth required", "err")
             return redirect(url_for("sites_delete", name=name, stage=2))
@@ -4714,7 +4729,7 @@ def users_op():
     pw = request.form.get("password", "")
 
     # Re-auth on every write op (second factor beyond the session).
-    if not pw or not verify_password(pw):
+    if not pw or not confirm_password(pw):
         log_audit("user-op", op=op, ok=False, reason="bad-password")
         flash_msg("password incorrect — re-auth required", "err")
         return redirect(url_for("users_page"))
@@ -5776,7 +5791,7 @@ def honeypot_act(action, ip):
             log_audit("hp-confirm", act=action, ip=ipn, ok=False, reason="yes-not-typed")
             flash_msg("you must literally type 'yes' to confirm", "err")
             return redirect(url_for("honeypot_act", action=action, ip=ipn, stage=2))
-        if not pw or not verify_password(pw):
+        if not pw or not confirm_password(pw):
             log_audit("hp-confirm", act=action, ip=ipn, ok=False, reason="bad-password")
             flash_msg("password incorrect — re-auth required", "err")
             return redirect(url_for("honeypot_act", action=action, ip=ipn, stage=2))
