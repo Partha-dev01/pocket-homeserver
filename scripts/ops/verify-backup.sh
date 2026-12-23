@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+#
+# ops/verify-backup.sh — prove that the newest backups can be read back.
+#
+#   bash scripts/ops/verify-backup.sh                 # chat, and every app that has data
+#   bash scripts/ops/verify-backup.sh vaultwarden     # only the named ones ("chat" is the Matrix server)
+#
+# For each: compare the checksum, decrypt, unpack into a scratch folder on internal
+# storage, check the databases in it, delete it again. The live data is not touched and
+# nothing is stopped. It needs free space for one unpacked backup at a time.
+#
+# "proven" means: the files are there and the databases are without damage. An encrypted
+# backup whose key is not on this phone can't be proven here; only its checksum is compared.
+# Exit code 0: nothing failed. The result is kept for ops/alerts.sh, which reports a backup
+# that failed and shows when each one was last proven. See docs/ALERTS.md.
+
+set -uo pipefail
+_scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "${_scripts}/lib/common.sh"
+. "${_scripts}/lib/backup.sh"
+
+load_env
+require_var DATA_DIR "folder on your large volume / SD card"
+require_cmd python3
+export POCKET_HEALTH_FILE="${POCKET_HEALTH_FILE:-$HOME/.pocket/health/health.json}"
+CHECK="${POCKET_ROOT}/scripts/ops/verify-backup.py"
+KEEP_FREE_KB=$((300 * 1024))          # what the running server keeps while we unpack
+
+names=() all=""
+for arg in "$@"; do
+  case "$arg" in
+    -h|--help) sed -n '3,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    chat) names+=(chat) ;;
+    *) is_data_app "$arg" || die "unknown name '$arg' — known: chat ${POCKET_DATA_APPS[*]}"; names+=("$arg") ;;
+  esac
+done
+if [ "${#names[@]}" -eq 0 ]; then
+  all=all names=(chat)
+  for app in "${POCKET_DATA_APPS[@]}"; do
+    case " ${BACKUP_APPS_SKIP:-} " in *" $app "*) continue ;; esac
+    if app_has_data "$app"; then names+=("$app"); fi
+  done
+fi
+
+# Reading everything back is heavy, and nobody waits for it.
+renice 19 "$$" >/dev/null 2>&1 || true
+ionice -c3 -p "$$" >/dev/null 2>&1 || true
+
+# ── Scratch folder ───────────────────────────────────────────────────────────
+# It holds private data in clear, so it is on internal storage, and one that a killed run
+# left behind is deleted here.
+empty() { [ ! -e "$1" ] || { chmod -R u+rwX "$1" 2>/dev/null; rm -rf "$1"; }; }
+mkdir -p "$HOME/.pocket"
+shopt -s nullglob
+for old in "$HOME"/.pocket/.verify-*; do kill -0 "${old##*-}" 2>/dev/null || empty "$old"; done
+shopt -u nullglob
+SCRATCH="$HOME/.pocket/.verify-$$"
+trap 'empty "$SCRATCH"' EXIT
+trap 'exit 130' INT TERM HUP
+
+free_kb() { df -Pk "$HOME/.pocket" | awk 'NR==2 {print $4}'; }
+mb() { printf '%s MB' "$(( ($1 + 1023) / 1024 ))"; }
+# room_for KB — rc 1, with DETAIL, if that much doesn't fit.
+room_for() {
+  local free; free="$(free_kb)"
+  [ "${free:-0}" -lt $(( $1 + KEEP_FREE_KB )) ] || return 0
+  DETAIL="unpacking needs $(mb $(( $1 + KEEP_FREE_KB ))) free on internal storage, there are $(mb "${free:-0}")"
+  return 1
+}
+
+# prove NAME ARCHIVE — sets RESULT and DETAIL.
+prove() {
+  local name="$1" arc="$2" plain need err kind=app
+  RESULT=failed DETAIL=""
+  if [ -z "$arc" ]; then RESULT=missing DETAIL="there is no backup"; return; fi
+  if [ -f "$arc.sha256" ]; then
+    ( verify_sidecar "$arc" ) || { DETAIL="the checksum is wrong: the file changed after the backup"; return; }
+  fi
+  mkdir -m 700 "$SCRATCH" || { DETAIL="can't create $SCRATCH"; return; }
+
+  plain="$arc"
+  if [[ "$arc" = *.age ]]; then
+    if [ ! -s "${BACKUP_AGE_IDENTITY:-}" ] || ! command -v age >/dev/null 2>&1; then
+      RESULT="checksum only" DETAIL="it is encrypted and the key is not on this phone, so nobody can look inside here"
+      [ -f "$arc.sha256" ] || { RESULT="not checked"; DETAIL="$DETAIL; there is no checksum either"; }
+      return
+    fi
+    room_for "$(du -k "$arc" | cut -f1)" || { RESULT="no space"; return; }
+    plain="$(POCKET_STATE_DIR="$SCRATCH"; maybe_decrypt "$arc")" || { DETAIL="can't be decrypted with the key in BACKUP_AGE_IDENTITY"; return; }
+  fi
+
+  assert_tar_safe "$plain" || { DETAIL="the archive can't be read to its end, or is not one of ours"; return; }
+  need="$(tar --zstd --numeric-owner -tvf "$plain" 2>/dev/null | awk '{s += $3 + 2048} END {printf "%.0f", s / 1024}')"
+  room_for "$need" || { RESULT="no space"; return; }
+  mkdir "$SCRATCH/files"
+  if ! err="$(tar --zstd --no-same-owner -xf "$plain" -C "$SCRATCH/files" 2>&1)"; then
+    DETAIL="unpacking failed: $(tail -n 1 <<<"$err" | tr '\t' ' ')"; return
+  fi
+  [ "$plain" = "$arc" ] || rm -f "$plain"
+  chmod -R u+rwX "$SCRATCH/files"
+  [ "$name" != chat ] || kind=chat
+  if DETAIL="$(python3 "$CHECK" "$kind" "$SCRATCH/files" 2>&1)"; then RESULT=proven; fi
+  DETAIL="$(tail -n 1 <<<"$DETAIL" | tr '\t' ' ')"
+  [ -f "$arc.sha256" ] || DETAIL="$DETAIL (there is no checksum file)"
+}
+
+results="" bad=0
+for name in "${names[@]}"; do
+  if [ "$name" = chat ]; then arc="$(latest_archive "${BACKUP_DIR}/db" db-)"; else arc="$(latest_archive "${BACKUP_DIR}/apps" "$name-")"; fi
+  say "$name: ${arc:-no backup}"
+  prove "$name" "$arc"
+  empty "$SCRATCH"
+  case "$RESULT" in
+    proven) ok "$name: proven — $DETAIL" ;;
+    "checksum only") warn "$name: checksum is right, but NOT proven — $DETAIL" ;;
+    *) warn "$name: NOT proven ($RESULT) — $DETAIL"; bad=1 ;;
+  esac
+  results+="$name"$'\t'"$RESULT"$'\t'"$DETAIL"$'\t'"$(basename "$arc")"$'\n'
+done
+
+printf '%s' "$results" | python3 "$CHECK" json | python3 "${POCKET_ROOT}/scripts/ops/alerts.py" record restore_test $all \
+  || warn "the result could not be saved for ops/alerts.sh"
+[ "$bad" -eq 0 ] || die "not every backup could be proven, see above"
+ok "nothing failed"
