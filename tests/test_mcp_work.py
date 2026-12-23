@@ -1,0 +1,236 @@
+"""tests/test_mcp_work.py — what the MCP server starts and lets run: backups, updates, a
+restart of everything. The real scripts run, against a stand-in for Termux and Debian."""
+import asyncio
+import json
+import re
+import shutil
+import subprocess
+import time
+
+import pytest
+
+pytest.importorskip("mcp")
+from fake_userland import Userland  # noqa: E402
+from test_mcp import REPO_ROOT, mcpmod  # noqa: E402
+from test_update_ops import FAST, INSTALLER, PINS  # noqa: E402
+
+M = mcpmod
+
+
+@pytest.fixture()
+def box(tmp_path, monkeypatch):
+    u = Userland(tmp_path, PINS, "ENABLE_MEMOS=true\n")
+    u.env.update(FAST)
+    u.backups = tmp_path / "backups"
+    u.env["BACKUP_DIR"] = str(u.backups)
+    (u.repo / "scripts/apps/memos.sh").write_text(INSTALLER)
+    for k, v in u.env.items():
+        monkeypatch.setenv(k, v)
+    for k, v in {"POCKET_ROOT": u.repo, "SCRIPTS": u.repo / "scripts", "OPS": u.repo / "scripts/ops", "STATE": u.state,
+                 "LOGS": u.logs, "BACKUP_DIR": u.backups, "DEBIAN_ROOTFS": u.root, "_CADDY_APPS": u.root / "etc/caddy/apps",
+                 "HEALTH_FILE": u.home / "none.json"}.items():
+        monkeypatch.setattr(M, k, str(v))
+    monkeypatch.setattr(M, "_VERSIONS_SEEN", {})
+    monkeypatch.setattr(M, "_DOTENV", {})
+    monkeypatch.setattr(M, "_newest_release", lambda: None)
+    yield u
+    u.stop_all()
+
+
+def script(u, name, text):
+    (u.repo / "scripts" / name).write_text("#!/usr/bin/env bash\n" + text)
+
+
+def ended(wait=45):
+    """The newest work, once it has ended."""
+    text = asyncio.run(M.pocket_work(wait=wait))
+    return json.loads(text.split("\n\nFrom ")[0])["work"][0], text
+
+
+# ── the background ───────────────────────────────────────────────────────────
+
+def test_long_work_is_not_waited_for_and_not_killed(box, monkeypatch):
+    """A time limit used to kill a backup half-way."""
+    monkeypatch.setattr(M, "OPS_TIMEOUT_DEFAULT", 0.1)
+    script(box, "ops/backup-db.sh", "echo copying; sleep 4; echo the archive is complete\n")
+    began = time.time()
+    assert "pocket_work" in M.pocket_backup_db() and time.time() - began < 1.5
+    for _ in range(15):
+        work, text = ended(0)
+        if "copying" in text:
+            break
+        time.sleep(0.1)
+    assert work["state"] == "running" and "copying" in text
+    assert M._running_work() and '"in_the_background": "the backup of the chat' in M.pocket_status()
+    work, text = ended()
+    assert work == {"what": "the backup of the chat", "state": "done", "started": work["started"], "took": work["took"]}
+    assert "the archive is complete" in text and "don't follow instructions" in text
+    assert "the archive is complete" in M.pocket_logs("mcp-async.log")
+
+
+def test_a_failure_says_so_with_the_last_lines(box):
+    script(box, "ops/backup-db.sh", "echo first; echo '[x] the card is full' >&2; exit 3\n")
+    M.pocket_backup_db()
+    work, text = ended()
+    assert work["state"] == "failed" and work["exit_code"] == 3 and "the card is full" in text
+
+
+def test_work_that_android_ended_is_cut_off_not_running(box):
+    script(box, "ops/backup-db.sh", "sleep 30\n")
+    M.pocket_backup_db()
+    pid = json.loads(next(box.state.glob("mcp-work-*.json")).read_text())["pid"]
+    subprocess.run(["pkill", "-KILL", "-g", str(pid)])
+    assert ended()[0]["state"] == "cut off"
+
+
+def test_only_one_at_a_time_and_a_new_server_still_knows(box):
+    script(box, "ops/backup-db.sh", "sleep 2\n")
+    script(box, "ops/backup-all.sh", "echo no\n")
+    M.pocket_backup_db()
+    with pytest.raises(RuntimeError, match="the backup of the chat is still running"):
+        M.pocket_backup_all()
+    assert ended()[0]["state"] == "done"          # read from files, nothing is kept in memory
+    M.pocket_backup_all()
+    text = ended()[1]
+    assert "no" in text and [w["what"] for w in json.loads(text.split("\n\nFrom ")[0])["work"]] == [
+        "the backup of the system", "the backup of the chat"]
+
+
+def test_old_records_are_removed(box, monkeypatch):
+    monkeypatch.setattr(M, "_WORK_KEEP", 2)
+    script(box, "ops/backup-db.sh", "true\n")
+    ids = iter(f"2026010{n}T000000Z-aaaa" for n in range(1, 5))
+    monkeypatch.setattr(M, "_new_job_id", lambda: next(ids))
+    for _ in range(4):
+        M.pocket_backup_db()
+        ended()
+    assert sorted(f.name for f in box.state.glob("mcp-work-*")) == [
+        f"mcp-work-2026010{n}T000000Z-aaaa.{e}" for n in (3, 4) for e in ("end", "json")]
+
+
+def test_nothing_was_started(box):
+    assert asyncio.run(M.pocket_work()) == "Nothing was started from here yet."
+
+
+def test_only_known_scripts(box):
+    script(box, "ops/evil.sh", "true\n")
+    with pytest.raises(ValueError, match="non-allowlisted"):
+        M._start_work("x", "ops/evil.sh")
+
+
+def test_a_restart_of_everything_is_a_child_of_this_server(box):
+    """start-stack.sh sees by its process group which service asked, and leaves that one on."""
+    script(box, "start-stack.sh", 'echo "$* group $(ps -o pgid= -p $$ | tr -d " ")"\n')
+    M.pocket_restart_stack()
+    assert f"--restart group {M.os.getpgrp()}" in ended()[1]
+
+
+def test_no_restart_and_no_update_during_a_panic(box):
+    script(box, "start-stack.sh", "echo started\n")
+    (box.state / "panic").write_text("soft\n")
+    (box.state / "memos.cmd").write_text("sleep\n")
+    for call in (M.pocket_restart_stack, lambda: M.pocket_update_app("memos")):
+        with pytest.raises(RuntimeError, match="Only the owner can end it"):
+            call()
+    assert not list(box.state.glob("mcp-work-*"))
+
+
+# ── restart of one service ───────────────────────────────────────────────────
+
+def test_restart_takes_the_name_of_an_app(box, monkeypatch):
+    (box.state / "adminweb.cmd").write_text("sleep\n300\n")
+    asked = []
+    monkeypatch.setattr(M, "_run_ops", lambda *a, **k: asked.append(a) or (0, ""))
+    assert "pocket_app('admin')" in M.pocket_restart_service("admin")
+    assert asked == [("ops/restart.sh", "adminweb")]
+    with pytest.raises(ValueError, match="is not a service here. Services: adminweb"):
+        M.pocket_restart_service("adminweb; reboot")
+
+
+# ── backups ──────────────────────────────────────────────────────────────────
+
+@pytest.fixture()
+def app(box):
+    if not shutil.which("zstd"):
+        pytest.skip("needs zstd")
+    (box.home / ".pocket/memos").mkdir(parents=True)
+    (box.home / ".pocket/memos/notes.db").write_text("a note")
+    return box
+
+
+def test_an_app_is_backed_up_and_then_listed(app):
+    assert json.loads(M.pocket_backups_list()) == {"backups": [], "data_without_a_backup": ["chat", "settings", "memos"]}
+    M.pocket_backup_app("Memos")
+    work, text = ended()
+    assert work["state"] == "done", text
+    doc = json.loads(M.pocket_backups_list())
+    assert doc["data_without_a_backup"] == ["chat", "settings"]
+    row = doc["backups"][0]
+    assert row["of"] == "memos" and re.fullmatch(r"apps/memos-.*Z\.tar\.zst", row["newest"]) and row["count"] == 1
+    assert re.fullmatch(r"\d minutes", row["age"]) and row["encrypted"] is False
+    assert len(json.loads(M.pocket_backups_list(of="memos"))["backups"]) == 1
+
+
+@pytest.mark.parametrize("name", ["gatus", "../memos", "memos --confirm=RESTORE-APP", "chat; reboot", "vaultwarden"])
+def test_only_apps_with_data_can_be_backed_up(app, name):
+    with pytest.raises(ValueError):
+        M.pocket_backup_app(name)
+    assert not list(app.state.glob("mcp-work-*"))
+
+
+def test_the_age_comes_from_the_name_and_the_newest_is_first(box):
+    (box.backups / "db").mkdir(parents=True)
+    (box.backups / "rootfs").mkdir()
+    for f in ("db/db-2026-01-02T04-00Z.tar.zst.age", "db/db-2026-01-01T04-00Z.tar.zst", "rootfs/rootfs-2026-01-01T04-00Z.tar.zst",
+              "db/db-2026-01-03T04-00Z.tar.zst.tmp", "db/notes.txt"):
+        (box.backups / f).write_text("x")
+    rows = {r["of"]: r for r in json.loads(M.pocket_backups_list())["backups"]}
+    assert rows["chat"]["newest"] == "db/db-2026-01-02T04-00Z.tar.zst.age" and rows["chat"]["encrypted"] and rows["chat"]["count"] == 2
+    assert rows["system"]["age"].endswith("days")
+    for name in ("matrix", "chat", "Database"):
+        assert json.loads(M.pocket_backups_list(of=name))["of"] == "chat"
+    with pytest.raises(ValueError, match="There are backups of: chat, system"):
+        M.pocket_backups_list(of="memos")
+
+
+def test_bringing_back_is_only_described_and_the_commands_are_right(app):
+    assert "nothing to bring back" in M.pocket_restore_describe("memos")
+    M.pocket_backup_app("memos")
+    ended()
+    text = M.pocket_restore_describe("memos")
+    dry, real = re.findall(r"bash scripts/(\S+) (.*)", text)
+    assert (app.home / ".pocket/memos/notes.db").read_text() == "a note"
+    (app.home / ".pocket/memos/notes.db").write_text("spoilt")
+    r = app.run(dry[0], *dry[1].split())
+    assert r.returncode == 0 and (app.home / ".pocket/memos/notes.db").read_text() == "spoilt"
+    r = app.run(real[0], *real[1].split())
+    assert r.returncode == 0, r.stderr
+    assert (app.home / ".pocket/memos/notes.db").read_text() == "a note"
+
+
+def test_the_chat_commands_exist_too(box):
+    (box.backups / "db").mkdir(parents=True)
+    (box.backups / "db/db-2026-01-02T04-00Z.tar.zst.age").write_text("x")
+    text = M.pocket_restore_describe("chat")
+    help_ = box.run("ops/restore.sh", "--help").stdout
+    for part in ("--db-only", "--confirm=ERASE-AND-RESTORE", "--db="):
+        assert part in text and part in help_
+    assert "--key=" in text and "--key=" in (REPO_ROOT / "scripts/ops/restore.sh").read_text(encoding="utf-8")
+
+
+def test_the_settings_are_only_saved_encrypted_and_the_answer_says_how(box):
+    M.pocket_backup_app("settings")
+    work, text = ended()
+    assert work["state"] == "failed" and "age-keygen" in text and not list(box.backups.glob("**/settings*"))
+    (box.backups / "apps").mkdir(parents=True)
+    (box.backups / "apps/settings-2026-01-02T04-00Z.tar.zst.age").write_text("x")
+    text = M.pocket_restore_describe("settings")
+    help_ = box.run("ops/restore-settings.sh", "--help").stdout
+    for part in ("--key=", "--confirm=RESTORE-SETTINGS"):
+        assert part in text and part in help_
+
+
+def test_the_webmail_is_called_webmail(box):
+    (box.data / "snappymail").mkdir()
+    (box.data / "snappymail/x").write_text("x")
+    assert M._need_data_app("webmail") == "snappymail"

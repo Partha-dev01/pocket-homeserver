@@ -74,7 +74,7 @@ def test_mcp_starts_it_and_says_where_the_result_is(phone, monkeypatch):
                                                    "ENABLE_MCP": "true", "MCP_ALLOW_OPERATE": "true", "MCP_ALLOWED_LOGS": "caddy.log"})
     monkeypatch.setattr(mod, "OPS_TIMEOUT_DEFAULT", 1)
     answer = mod.pocket_backup_all()
-    assert "mcp-async.log" in answer and "pocket_backups_list" in answer
+    assert "mcp-async.log" in answer and "pocket_work" in answer
     assert finished(phone)
     assert "rootfs backup:" in mod.pocket_logs("mcp-async.log")        # readable although the owner's list is short
     assert "rootfs-" in mod.pocket_backups_list()

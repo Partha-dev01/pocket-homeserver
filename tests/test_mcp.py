@@ -413,7 +413,7 @@ def test_run_ops_passes_stdin_devnull(monkeypatch):
         return _FakeCompleted()
 
     monkeypatch.setattr(mcpmod.subprocess, "run", fake_run)
-    mcpmod._run_ops("ops/status.sh")
+    mcpmod._run_ops("ops/doctor.sh")
     assert captured.get("stdin") is mcpmod.subprocess.DEVNULL
 
 
@@ -532,18 +532,18 @@ def test_backups_list_looks_inside_the_kind_folders(tmp_path, monkeypatch):
     """It used to list only the top of BACKUP_DIR, so it always said
     "no backups present" however many there were."""
     monkeypatch.setattr(mcpmod, "BACKUP_DIR", str(tmp_path))
-    assert mcpmod.pocket_backups_list() == "no backups present"
+    assert json.loads(mcpmod.pocket_backups_list())["backups"] == []
     for kind, name in (("db", "db-2026-01-01T04-00Z.tar.zst"),
                        ("apps", "vaultwarden-2026-01-01T04-00Z.tar.zst.age"),
                        ("rootfs", "rootfs-2026-01-01T04-00Z.tar.zst")):
         (tmp_path / kind).mkdir()
         (tmp_path / kind / name).write_text("x")
         (tmp_path / kind / f"{name}.sha256").write_text("x")
-    rows = mcpmod.pocket_backups_list().splitlines()
-    assert [r.split("\t")[0] for r in rows] == [
-        "db/db-2026-01-01T04-00Z.tar.zst",
-        "apps/vaultwarden-2026-01-01T04-00Z.tar.zst.age",
-        "rootfs/rootfs-2026-01-01T04-00Z.tar.zst"]
+    rows = json.loads(mcpmod.pocket_backups_list())["backups"]
+    assert {r["of"]: r["newest"] for r in rows} == {
+        "chat": "db/db-2026-01-01T04-00Z.tar.zst",
+        "vaultwarden": "apps/vaultwarden-2026-01-01T04-00Z.tar.zst.age",
+        "system": "rootfs/rootfs-2026-01-01T04-00Z.tar.zst"}
 
 
 # The first and the last line of a private key, in pieces: tools/leak-scan.sh looks for whole ones.

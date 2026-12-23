@@ -71,6 +71,7 @@ def phone(tmp_path, monkeypatch):
     monkeypatch.setattr(mcpmod, "_VERSIONS_SEEN", {})
     monkeypatch.setattr(mcpmod, "_tunnel_connections", lambda: 4)
     monkeypatch.setattr(mcpmod, "_disk_full", lambda: [])
+    monkeypatch.setattr(mcpmod, "HEALTH_FILE", str(ph.home / "health.json"))
     monkeypatch.setattr(mcpmod, "ALLOWED_LOGS", set(mcpmod._DEFAULT_ALLOWED_LOGS))
     for k, v in {"POCKET_ENV": ph.env, "POCKET_STATE_DIR": ph.state, "POCKET_LOG_DIR": ph.logs, "HOME": ph.home,
                  "BACKUP_DIR": ph.backups, "FAKE_ROOT": ph.root, "PATH": f"{ph.bin}:{os.environ['PATH']}"}.items():
@@ -497,3 +498,54 @@ def test_doctor_that_breaks_says_so(phone, monkeypatch):
     monkeypatch.setattr(mcpmod, "_run_ops", lambda *a, **k: (127, "bash: no such thing"))
     with pytest.raises(RuntimeError, match="no such thing"):
         mcpmod.pocket_doctor()
+
+
+# ── what the alerts have measured (docs/ALERTS.md) ───────────────────────────
+
+def health_file(ph, minutes_ago, *problems, **more):
+    when = mcpmod.time.strftime("%Y-%m-%dT%H:%M:%SZ", mcpmod.time.gmtime(mcpmod.time.time() - 60 * minutes_ago))
+    rows = [{"id": k, "kind": k, "name": n, "value": "1", "since": when, "text": t} for k, n, t in problems]
+    (ph.home / "health.json").write_text(json.dumps({"version": 1, "checked": when, "problems": rows, **more}))
+
+
+SEEN = (("backup", "chat", "No new backup of the chat for 9 days."), ("service", "memos", "Doesn't run: memos."),
+        ("exposed", "search.example.org", "Open to everybody: search.example.org."), ("disk", "phone", "Internal storage is 96 % full."),
+        ("something-new", "", "A kind that this version doesn't know."))
+
+
+def test_battery_old_backups_and_open_addresses_come_from_the_alerts(phone, caddy, monkeypatch):
+    monkeypatch.setattr(mcpmod, "_disk_full", lambda: ["/data has 3 MB left"])
+    health_file(phone, 10, *SEEN)
+    found = problems()
+    assert list(found) == ["disk", "chat", "search.example.org"], "services are asked by this server itself, storage counts once"
+    assert "pocket_backup_db" in found["chat"]["next"] and "9 days" in found["chat"]["problem"]
+
+
+@pytest.mark.parametrize("content", [None, "", "[]", "{\"checked\": 5}", "{\"checked\": \"soon\"}", "old"])
+def test_without_a_fresh_file_the_own_checks_count(phone, caddy, monkeypatch, content):
+    monkeypatch.setattr(mcpmod, "_disk_full", lambda: ["/data has 3 MB left"])
+    if content == "old":
+        health_file(phone, 61, *SEEN, phone={"battery": 5})
+    elif content is not None:
+        (phone.home / "health.json").write_text(content)
+    assert list(problems()) == ["storage"]
+    assert "battery" not in json.loads(mcpmod.pocket_status())
+
+
+def test_one_app_shows_only_its_own_and_the_phone(phone, caddy):
+    phone.service("memos")
+    phone.vhost("memos", "notes")
+    caddy.answers["notes.example.org"] = 200
+    health_file(phone, 1, ("backup", "chat", "old"), ("backup", "memos", "No backup of memos."), ("battery_low", "", "Battery at 9 %."))
+    where = [p["where"] for p in json.loads(mcpmod.pocket_app("memos").split("\n\nFrom ")[0])["problems"]]
+    assert where == ["battery_low", "memos"]
+
+
+def test_status_has_the_numbers_it_promises(phone):
+    phone.service("memos", "matrix")
+    phone.service("caddy", up=False)
+    health_file(phone, 1, phone={"battery": 81, "plugged": True, "temperature": 33.5, "disks": {}})
+    doc = json.loads(mcpmod.pocket_status())
+    assert doc["services"] == "2 of 3 run" and doc["battery"] == "81 %" and doc["temperature"] == "33.5 °C" and doc["charging"] is True
+    assert re.fullmatch(r"[\d.]+ [MG]B of [\d.]+ [MG]B free", doc["memory"]) and "free" in doc["internal_storage"]
+    assert re.fullmatch(r"\d+ (minutes|hours|days) ago", doc["running_since"])
