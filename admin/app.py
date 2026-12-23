@@ -2317,7 +2317,7 @@ main { padding-block:var(--s-5) var(--s-8) }
 .path>* { position:relative }
 .path>header { display:flex; align-items:center; gap:var(--s-2) var(--s-3); flex-wrap:wrap; margin-bottom:var(--s-4); min-height:36px }
 .path h2 { margin-right:auto; font-size:var(--fs-md) }
-.path .told { color:var(--text-dim); font-size:var(--fs-xs); font-variant-numeric:tabular-nums; transition:opacity var(--dur) }
+.path>header .told { color:var(--text-dim); font-size:var(--fs-xs); font-variant-numeric:tabular-nums; transition:opacity var(--dur) }
 .path a.pill:hover { text-decoration:none; border-color:var(--danger) }
 .pway { position:relative; display:grid; grid-template-columns:160px 60px minmax(0,1fr) }
 .phome { position:relative; display:grid; grid-template-columns:minmax(0,1.05fr) 52px minmax(0,1.05fr) 52px minmax(0,2.3fr); grid-template-rows:auto;
@@ -2352,7 +2352,7 @@ main { padding-block:var(--s-5) var(--s-8) }
 .picos { display:flex; flex-wrap:wrap; gap:12px 10px; padding-top:var(--s-2) } .pico { position:relative; z-index:1; display:grid; place-items:center; width:36px; height:36px; border-radius:var(--r-md); color:var(--accent-bright);
   background:color-mix(in srgb,var(--accent) 10%,var(--surface)); border:1px solid color-mix(in srgb,var(--accent) 26%,transparent); transition:transform var(--dur) var(--ease),background-color var(--dur-slow) var(--ease),border-color var(--dur-slow) var(--ease),color var(--dur-slow) var(--ease),opacity var(--dur) var(--ease),box-shadow var(--dur) var(--ease) }
 .pico:hover,.pico.lit { transform:translateY(-2px); text-decoration:none; background:color-mix(in srgb,var(--accent) 22%,var(--surface)); border-color:var(--accent-bright); box-shadow:0 4px 18px color-mix(in srgb,var(--accent) 30%,transparent) }
-.pico .ic { width:19px; height:19px; transition:opacity var(--dur-fast) } .pico>i { position:absolute; inset:-1px; border-radius:inherit; background:var(--accent-bright); opacity:0; pointer-events:none }
+.pico,.pnode .hd { -webkit-tap-highlight-color:transparent } .pico .ic { width:19px; height:19px; transition:opacity var(--dur-fast) } .pico>i { position:absolute; inset:-1px; border-radius:inherit; background:var(--accent-bright); opacity:0; pointer-events:none }
 .pico .t { position:absolute; inset:0; display:grid; place-content:center; font:600 10px/1.05 var(--font-mono); font-style:normal; text-align:center; opacity:0; transition:opacity var(--dur-fast) } .pico.told .ic { opacity:0 } .pico.told .t { opacity:1 }
 .pico.asked { opacity:.55 }
 .pico:is([data-s=down],[data-s=crash],[data-s=bad],.mute) { color:var(--danger); background:color-mix(in srgb,var(--danger) 13%,var(--surface)); border-color:color-mix(in srgb,var(--danger) 50%,transparent) }
@@ -2372,11 +2372,13 @@ main { padding-block:var(--s-5) var(--s-8) }
 .pfail { grid-column:5; position:relative; display:flex; align-items:center; gap:var(--s-3); min-height:68px; margin-top:var(--s-3); padding:var(--s-2) var(--s-3) var(--s-2) var(--s-4); border:1px solid color-mix(in srgb,var(--danger) 55%,transparent); border-radius:var(--r-lg); transition:background-color .7s var(--ease),border-color .7s var(--ease),opacity .3s,transform .3s }
 .pfail .txt { flex:1; min-width:0; line-height:1.35 } .pfail b { font-weight:600; letter-spacing:var(--tracking-tight) } .pfail .txt span { display:block; color:var(--text-dim); font-size:var(--fs-xs) } .pfail form { flex:none } .pmore { grid-column:5; margin:var(--s-2) 0 0 }
 .pfail i.throb,.pnode i.throb { position:absolute; inset:-1px; border-radius:inherit; pointer-events:none; box-shadow:0 0 26px color-mix(in srgb,var(--danger) 38%,transparent); animation:throb 2.6s var(--ease-in-out) infinite } @keyframes throb { 0%,100% { opacity:.15 } 50% { opacity:1 } }
-.pfail.well { border-color:var(--accent); background:color-mix(in srgb,var(--accent) 9%,var(--surface)) } .pfail.well .chip { color:var(--accent-bright); background:color-mix(in srgb,var(--accent) 12%,transparent); border-color:color-mix(in srgb,var(--accent) 35%,transparent) } .pfail.well :is(.throb,form) { display:none }
+.pfail.well { border-color:var(--accent); background:color-mix(in srgb,var(--accent) 9%,var(--surface)) } .pfail.well .chip { color:var(--accent-bright); background:color-mix(in srgb,var(--accent) 12%,transparent); border-color:color-mix(in srgb,var(--accent) 35%,transparent) } .pfail.well :is(.throb,form) { visibility:hidden }
 /* with the script */
 .fx .plink::before,.fx .stop { opacity:0 } .fx .fork { border-color:transparent }
 .path.pick .pnode:not(.lit),.path.pick .pico:not(.lit),.path.pick .pfail:not(.lit) { opacity:.38 } .path.pick .p-apps:not(.lit) { opacity:1 } .path.pick .pnode.lit { border-color:var(--accent-bright); box-shadow:0 0 26px color-mix(in srgb,var(--accent) 20%,transparent) }
-.path.rise .pnode,.path.rise .pico,.path.rise .pfail,.path.rise .where { opacity:0; transform:translateY(6px) } .path.rise .up { opacity:1!important; transform:none!important; transition:opacity .4s var(--ease),transform .5s var(--ease) }
+/* first load: hidden from the first picture on, so that the script doesn't have to take them away again; without the script they come after a moment */
+.intro .path:not(.fx) :is(.pnode,.pfail,.where,.plink,.fork) { animation:hold 2.6s } @keyframes hold { from,to { opacity:0 } }
+.path.rise .pnode,.path.rise .pico,.path.rise .pfail,.path.rise .where { opacity:0; transform:translateY(6px); transition:none } .path.rise .up { opacity:1!important; transform:none!important; transition:opacity .4s var(--ease),transform .5s var(--ease) }
 /* what is it, how is it, what can I do */
 .pop { position:absolute; z-index:90; width:min(312px,calc(100vw - 24px)); padding:var(--s-4); border:1px solid color-mix(in srgb,var(--accent-dim) 80%,transparent); border-radius:var(--r-lg); background:color-mix(in srgb,var(--bg-elev) 94%,transparent); -webkit-backdrop-filter:var(--glass-blur); backdrop-filter:var(--glass-blur); box-shadow:0 18px 44px -10px rgba(0,0,0,.55),0 0 0 1px color-mix(in srgb,var(--accent) 8%,transparent);
   opacity:0; transform:translateY(6px) scale(.985); visibility:hidden; pointer-events:none; transition:opacity var(--dur-fast) var(--ease),transform var(--dur) var(--ease),visibility 0s .15s }
@@ -2531,7 +2533,7 @@ details>summary.small { cursor:pointer; padding:var(--s-1) 0 }
   ::view-transition-old(root),::view-transition-old(top) { display:none } ::view-transition-new(root),::view-transition-new(top) { animation:none }
   ::view-transition-group(at) { animation-duration:320ms; animation-timing-function:var(--ease) }
   /* A change inside the page: only these parts take part, the rest is not touched. */
-  .vt { view-transition-name:none } .vt #alerts { view-transition-name:alerts } .vt #path { view-transition-name:path } .vt .tiles { view-transition-name:tiles } .vt .duo { view-transition-name:duo } .vt .foot { view-transition-name:foot }
+  .vt { view-transition-name:none } .vt #alerts { view-transition-name:alerts } .vt #path { view-transition-name:path } .vt .tiles { view-transition-name:tiles } .vt .duo { view-transition-name:duo } .vt .foot { view-transition-name:foot } .vt .pop.show { view-transition-name:pop }
 }
 
 /* ===== narrower ===== */
@@ -2548,12 +2550,17 @@ details>summary.small { cursor:pointer; padding:var(--s-1) 0 }
   .tab.wide { display:none } .menu .slim { display:grid } .more { position:static } .more>summary { width:100% }
   .tab,.more>summary { flex-direction:column; justify-content:center; gap:3px; min-height:50px; padding:4px 0; font-size:.72rem; line-height:1.2 } .tab .ic,.more .dots { display:block; width:21px; height:21px } .more>summary .chev { display:none } .tab .at,.more .at { inset:0 1px }
   .menu { position:fixed; inset:auto var(--s-3) calc(72px + env(safe-area-inset-bottom)); width:auto; max-height:70svh; overflow-y:auto; transform-origin:88% 100%; animation-name:lift } @keyframes lift { from { opacity:0; transform:translateY(12px) scale(.98) } } .menu a { min-height:52px }
-  button,.btn { min-height:44px } .acts .bare { width:44px; height:44px } .box { padding:var(--s-4) } .path { padding:var(--s-4) var(--s-3) var(--s-3) } .path .told { order:9; flex-basis:100% } .path .told:empty { display:none } .path h2 { flex:1 0 100%; font-size:var(--fs-md) } .path>header form { margin-left:auto } .path>header form button { min-height:40px } .path>header { min-height:0; margin-bottom:var(--s-3) } .pico { width:44px; height:44px } .pico .ic { width:21px; height:21px } .picos { gap:12px 9px }
+  button,.btn { min-height:44px } .acts .bare { width:44px; height:44px } .box { padding:var(--s-4) } .path { padding:var(--s-4) var(--s-3) var(--s-3) } .path>header .told { order:9; flex-basis:100% } .path .told:empty { display:none } .path h2 { flex:1 0 100%; font-size:var(--fs-md) } .path>header form { margin-left:auto } .path>header form button { min-height:40px } .path>header { min-height:0; margin-bottom:var(--s-3) } .pico { width:44px; height:44px } .pico .ic { width:21px; height:21px } .picos { gap:12px 9px }
   .tiles { gap:var(--s-3) } .tile { padding:var(--s-3) } .tile .val { font-size:1.35rem } .tile .val small { display:block; margin:0; font-size:var(--fs-xs); line-height:1.4 } .tile .cap :nth-child(2) { display:none }
   .svcs { grid-template-columns:minmax(0,1fr) } .svc { min-height:62px; grid-template-columns:34px minmax(0,1fr) auto 44px } .svc .who small { display:none } .svc .act button { width:44px; height:44px; border-color:var(--glass-border) }
   .apps { grid-template-columns:1fr } .app { padding:var(--s-4) } .app .end:empty { display:none } .ask:not([open])>summary { padding-inline:1.7em } .app .end,.ask input { min-height:44px } .ask input,.ask button,.ask[open]>summary { height:44px } .ask[open]>summary { width:44px } .ask form { right:52px } .flash.row .grow { flex:1 1 10rem }
   input[type=password],input[type=text],select { min-height:44px; font-size:1rem } .phead { margin-bottom:var(--s-5) } .foot { padding-inline:var(--s-4) } td.path { max-width:160px } .box>table,.box>form>table { display:block; overflow-x:auto }
 }
+@media (max-width:480px) {
+  .phome { grid-template-columns:minmax(0,1fr) 18px minmax(0,1fr); padding-inline:22px 10px } .phome>.pnode { padding:var(--s-3) 10px } .pnode .hd { gap:8px } .phome>.pnode>.hd>.chip { width:28px; height:28px } .phome>.pnode .hd>span>b { font-size:.9rem; letter-spacing:-.02em } .phome>.pnode .tech { font-size:.68rem; letter-spacing:-.02em }
+  .pfail { flex-wrap:wrap; padding-block:var(--s-3) } .pfail form { flex:1 0 100% } .pfail form button { width:100% }
+}
+@media (max-width:380px) { .phome>.pnode .hd { gap:6px } .phome>.pnode>.hd>.chip { width:24px; height:24px } .phome>.pnode .hd>span>b { font-size:.84rem } .phome>.pnode .tech { font-size:.64rem } }
 @media (prefers-reduced-motion:reduce) { *,*::before,*::after { animation-duration:.001ms!important; animation-delay:0s!important; animation-iteration-count:1!important; transition-duration:.001ms!important } }
 """
 
@@ -2714,7 +2721,7 @@ var Path = (function () {
       var p = R(el), ry = Math.round(p.t - 6) + .5, bad = /^(down|crash|bad)$/.test(el.dataset.s);
       (rows[ry] = rows[ry] || []).push(p.x);
       routes[el.dataset.k] = line(start.concat([[tx, ry], [p.x, ry], [p.x, p.t]]), 7, state.l3);
-      var up = line([[p.x, ry], [p.x, p.t]], 0, bad ? "bad" : state.l3); up.soft = 1; bed.push(up);
+      var up = line([[p.x, ry], [p.x, p.t]], 0, bad ? "bad" : state.l3); up.soft = 1; up.k = el.dataset.k; bed.push(up);
     });
     var ys = Object.keys(rows).map(Number).sort(function (a, b) { return a - b; });
     S.l3 = line(start.concat([[tx, ys[ys.length - 1] || y]]), 7, state.l3);
@@ -2722,6 +2729,7 @@ var Path = (function () {
     $$(".pfail", root).forEach(function (el, i) {
       var f = R(el), x = tall ? all.l - 12.5 - i * 6 : web.r + 19.5 - i * 7, fy = Math.round(f.y) + .5;
       forks[el.dataset.k] = line(tall ? [[tx, mid], [x, mid], [x, fy], [f.l, fy]] : [[x, y], [x, fy], [f.l, fy]], 12, state.l3 === "ok" || state.l3 === "cut" ? "bad" : "idle");
+      if (el.classList.contains("well")) { forks[el.dataset.k].mend = 1; forks[el.dataset.k].cross = 0; }
       forks[el.dataset.k].lead = line(tall ? start : [[web.r + 1, y], [x, y]], 7);
     });
     if (sel) aim(sel);
@@ -2837,7 +2845,7 @@ var Path = (function () {
       glow("tunnel"); wait(210, function () { send(S.l2, o, function () {
         if (S.l2.s !== "ok") return snuff(S.l2);
         glow("web"); wait(170, function () {
-          Object.keys(forks).forEach(function (k) { var f = forks[k]; send(f.lead, {v: .62, tail: 40}, function () { send(f, {v: .5, tail: 60, c: pal.warn}, function () { snuff(f); }); }); });
+          Object.keys(forks).forEach(function (k) { var f = forks[k]; if (!resting(k)) send(f.lead, {v: .62, tail: 40}, function () { send(f, {v: .5, tail: 60, c: pal.warn}, function () { snuff(f); }); }); });
           if (S.l3.s !== "ok") return snuff(S.l3);
           send(S.l3, {v: .62, tail: 80}); 
           Object.keys(routes).forEach(function (k) { var el = app(k); if (el.dataset.s === "up") wait(routes[k].n * 3 / .62, function () { flash(el, .32); }); });
@@ -2856,9 +2864,10 @@ var Path = (function () {
 
   /* -- check now: the light waits at each station until the real answer is there -- */
   function ask(form) {
-    var told = $(".told", root), got = {}, open = {}, over = false, dead = false, left = 0, good = 0, total = 0, slow = null;
+    var got = {}, open = {}, over = false, dead = false, left = 0, good = 0, total = 0, slow = null;
     if (asking) return;
-    asking = true; pop.close(); words = ""; told.textContent = ""; label();
+    if (!busy()) { lights = []; jobs = []; }                 /* the light of the last look would arrive in between */
+    asking = true; pop.close(); words = "asking every app"; label();
     function need(k, fn) { if (got[k] || over) fn(got[k] || {k: k, ok: false, say: "no answer"}); else open[k] = fn; }
     function finish(text, pause) {
       if (dead) return;
@@ -2903,14 +2912,17 @@ var Path = (function () {
   function heal(k, ms, end) {
     var f = forks[k], card = $('.pfail[data-k="' + k + '"]', root), el = app(k), n = $("#n-up");
     function well() {
+      if (forks[k]) { forks[k].mend = 1; forks[k].cross = 0; }
       if (card) { card.classList.add("well"); $("b", card).textContent = nameOf(k) + " is back"; $(".txt span", card).textContent = ms == null ? "it runs again" : "answered in " + num(ms); ringAt($(".chip", card), 74, pal.bright, 1100); }
-      if (el) { el.dataset.s = "up"; el.classList.remove("mute"); bed.forEach(function (b) { if (b.s === "bad") b.s = "ok"; }); flash(el, .9); ringAt(el, 70, pal.bright, 1200); ringAt(el, 110, pal.accent, 1700); }
+      if (el) { el.dataset.s = "up"; el.classList.remove("mute"); bed.forEach(function (b) { if (b.k === k) b.s = "ok"; }); flash(el, .9); ringAt(el, 70, pal.bright, 1200); ringAt(el, 110, pal.accent, 1700); }
       if (n) roll(n, Number(n._to || n.textContent) + 1);
+      var pill = $("header .pill.down", root), left = pill ? parseInt(pill.textContent, 10) - 1 : 0; words = ""; label();        /* "16 of 17 answered" is old news now */
+      if (pill) { pill.textContent = left > 1 ? left + " problems" : left ? "1 problem" : "all running"; if (!left) { pill.className = "pill ok"; pill.removeAttribute("href"); } }
       wait(2100, end);
     }
     if (still()) { well(); return; }
     glow("web"); if (!f) { send(routes[k] || S.l3, {v: .6}, well); return; }
-    send(f.lead, {v: .4, tail: 40}, function () { f.cross = 1; send(f, {v: .3, tail: 50}); job(f.n * 3 / .3, function (t) { f.mend = t; f.cross = Math.max(0, 1 - Math.max(0, t - .7) * 3.4); }, function () { send(routes[k], {v: .6, tail: 90}); well(); }); });
+    send(f.lead, {v: .6, tail: 40}, function () { f.cross = 1; send(f, {v: .42, tail: 50}); job(f.n * 3 / .42, function (t) { f.mend = t; f.cross = Math.max(0, 1 - Math.max(0, t - .7) * 3.4); }, function () { send(routes[k], {v: .6, tail: 90}); well(); }); });
   }
   function states(r) { var o = {}; $$(".pnode[data-k],.pico[data-k]", r).forEach(function (n) { o[n.dataset.k] = n.dataset.s; }); return o; }
   var ORDER = ["l1", "tunnel", "l2", "web", "l3", "apps"];
@@ -2940,14 +2952,15 @@ var Path = (function () {
     $$(".plink", t).forEach(function (l, i) { lines["l" + (i + 1)] = l.dataset.l; });
     Object.keys(will).forEach(function (k) {
       if (will[k] === "off" && was[k] !== "off") off[k] = "off"; if (was[k] === "off" && will[k] !== "off") on[k] = will[k];
-      if (/^(down|crash|bad)$/.test(was[k]) && will[k] === "up" && routes[k]) back.push(k);
+      if (/^(down|crash|bad)$/.test(was[k]) && will[k] === "up" && routes[k]) { back.push(k); if (ANS[k] && !ANS[k][0]) delete ANS[k]; }
     });
+    if (JSON.stringify(was) !== JSON.stringify(will)) words = "";                /* what the last check said is no longer so */
     if (still()) return settle(part, todo);
-    if (off.tunnel) { held.relay = 1; pop.close(); change(todo); return relay(off, "off", {l1: 1, l2: 1, l3: 1}, function () { delete held.relay; settle(part); }); }
+    if (off.tunnel) { held.relay = 1; pop.close(); change(todo.concat(function () { root.replaceChild($("header", t), $("header", root)); words = ""; label(); })); return relay(off, "off", {l1: 1, l2: 1, l3: 1}, function () { delete held.relay; settle(part); }); }
     if (on.tunnel) { held.relay = 1; pop.close(); return change(todo.concat(function () {
       fresh(part); Object.keys(on).forEach(function (k) { var n = app(k) || node(k); if (n) n.dataset.s = "off"; }); Object.keys(S).forEach(function (k) { S[k].s = "idle"; }); bed.forEach(function (b) { b.s = "idle"; });
     }), function () { relay(on, "up", lines, function () { delete held.relay; measure(); if (!rest()) beat(); }); }); }
-    if (back.length) { held.heal = 1; change(todo); var i = 0; return (function next() { if (i < back.length) { var k = back[i++]; heal(k, (ANS[k] || [])[1], next); } else { delete held.heal; settle(part); } })(); }
+    if (back.length) { held.heal = 1; change(todo); var i = 0; return (function next() { if (i < back.length) { var k = back[i++]; heal(k, ANS[k] ? ANS[k][1] : null, next); } else { delete held.heal; settle(part); } })(); }
     settle(part, todo);
   }
   /* after a restart: ask the app itself until it answers, then mend the line */
@@ -2995,7 +3008,9 @@ var Path = (function () {
     if (S.l1) aim(k); kick();
   }
   function pace(k) { var a = ANS[k === "tunnel" ? "cloudflared" : k === "web" ? "caddy" : k]; return 950 + Math.min(2200, ((a && a[1]) || 20) * 5); }       /* a slow app sends its light less often */
+  function resting(k) { var el = app(k); return !!held[k] || held.heal || (el && el.classList.contains("busy")); }
   function stream(k) {
+    if (resting(k)) return;
     var o = {v: .6, tail: 75, al: .9}, list = k === "net" ? [] : k === "tunnel" ? [S.l1] : k === "web" ? [S.l1, S.l2] : [S.l1, S.l2, k === "apps" ? S.l3 : forks[k] || routes[k]];
     (function next() { var l = list.shift(); if (!l || sel !== k) return; send(l.lead || l, o, function () { if (l.s !== "ok") { if (l.lead) send(l, {v: .5, tail: 50, c: pal.warn}, function () { snuff(l); }); else snuff(l); return; } wait(90, next); }); })();
   }
@@ -3047,7 +3062,7 @@ var ABOUT = {net: ["Internet", "visitors", "Visitors reach your addresses throug
   tunnel: ["Tunnel", "cloudflared", "This phone calls Cloudflare and keeps the line open. Every visit comes back down that line."],
   web: ["Web server", "caddy", "Takes every visit and hands it to the right app, by its address."]};
 var pop = (function () {
-  var el = D.createElement("div"), at = null, pinned = false, timer = 0, by = null;
+  var el = D.createElement("div"), at = null, pinned = false, timer = 0, by = null, leaving = false;
   el.className = "pop"; el.setAttribute("role", "dialog"); el.setAttribute("aria-label", "Details"); el.id = "pop";
   function row(k) { return D.getElementById("s-" + ({tunnel: "cloudflared", web: "caddy"}[k] || k)); }
   function add(tag, cls, text, to) { var n = (to || el).appendChild(D.createElement(tag)); if (cls) n.className = cls; if (text) n.textContent = text; return n; }
@@ -3060,12 +3075,12 @@ var pop = (function () {
     if (link && !a) { var p = add("p", "adr"); p.appendChild(link.cloneNode(true)); } add("p", "", a ? a[2] : r ? r.dataset.about : "");
     if (bad && $(".why span", r).textContent) add("p", "ans", $(".why span", r).textContent);
     if (k === "tunnel" && s === "up") { var n = $$(".strands .on", D).length, pl = svcBox.dataset.places; add("p", "ans", n + (n === 1 ? " live connection" : " live connections") + (pl ? " to " + pl : "")); }
-    if (k === "web" && s === "up") add("p", "ans", "Looks after " + $(".p-web .fact").dataset.n);
-    if (k !== "net") add("p", "ans", !ans ? "Not asked yet. \u201cCheck now\u201d asks." : ans[0] ? (ans[1] == null ? "Runs, seen at " : "Answered in " + Path.num(ans[1]) + " at ") + stamp(ans[3]) : (ans[2] || "No answer") + ", at " + stamp(ans[3]));
+    if (k === "web" && s === "up") { var f = $(".p-web .fact"); add("p", "ans", f.dataset.n + (f.textContent ? ", " + f.textContent : "")); }
+    if (!a || (ans && !ans[0])) add("p", "ans", !ans ? "Not asked yet. \u201cCheck now\u201d asks." : ans[0] ? (ans[1] == null ? "Runs, seen at " : "Answered in " + Path.num(ans[1]) + " at ") + stamp(ans[3]) : "No answer at " + stamp(ans[3]) + (ans[2] ? ": " + ans[2] : ""));
     var does = add("div", "does"), x;
     if (k === "net") { x = add("a", "btn small", "All checks", does); x.href = "/health"; }
-    if (link && !a) { x = add("a", "btn small primary", "Open", does); x.href = link.href; if (link.target) { x.target = "_blank"; x.rel = "noopener"; } }
-    if (r) { x = add("a", "btn small", "Log", does); x.href = "/logs/" + encodeURIComponent(r.id.slice(2)); var f = $("form.act", r); if (f) { f = does.appendChild(f.cloneNode(true)); $("button", f).className = "small"; paint(f.cmd.value); } }
+    if (link && !a && !bad) { x = add("a", "btn small primary", "Open", does); x.href = link.href; if (link.target) { x.target = "_blank"; x.rel = "noopener"; } }
+    if (r) { x = add("a", "btn small", "Log", does); x.href = "/logs/" + encodeURIComponent(r.id.slice(2)); var f = $("form.act", r); if (f) { f = does.appendChild(f.cloneNode(true)); $("button", f).className = bad ? "small primary" : "small"; paint(f.cmd.value); } }
     add("p", "tap", matchMedia("(hover: hover)").matches ? "Click to keep it open" : "");
   }
   /* Under the part. If its red box is there: above the part, or under that box. */
@@ -3082,16 +3097,16 @@ var pop = (function () {
   function close() { clearTimeout(timer); if (!at) return; at = null; pinned = false; el.classList.remove("show", "pinned"); if (by) by.removeAttribute("aria-expanded"); if (Path) Path.pick(null); }
   function part(t) { t = t.closest && t.closest("#path .pico,#path .pnode"); return t && t.dataset.k !== "apps" && !(t.closest(".rise")) ? t : null; }
   if (Path) {
-    D.addEventListener("pointerover", function (e) { if (e.pointerType === "touch" || pinned) return; var t = part(e.target); clearTimeout(timer); if (t && t.dataset.k !== at) timer = setTimeout(function () { open(t.dataset.k, $(".chip", t) || t); }, at ? 40 : 90); else if (!t && at) timer = setTimeout(close, 180);
+    D.addEventListener("pointerover", function (e) { if (e.pointerType === "touch" || pinned) return; var t = part(e.target); clearTimeout(timer); if (t && t.dataset.k !== at) timer = setTimeout(function () { open(t.dataset.k, $(".chip", t) || t); }, at ? 40 : 160); else if (!t && at) timer = setTimeout(close, 180);
       if (!t && !at) { var red = !Path.busy() && e.target.closest && e.target.closest("#path .pfail"); Path.pick(red ? red.dataset.k : null); } });      /* the red box lights up its way too */
-    D.addEventListener("focusin", function (e) { var t = part(e.target); if (t && e.target.matches(":focus-visible") && !pinned) open(t.dataset.k, $(".chip", t) || t); else if (at && !el.contains(e.target) && !t) close(); });
+    D.addEventListener("focusin", function (e) { if (leaving) return; var t = part(e.target); if (t && e.target.matches(":focus-visible") && !pinned) open(t.dataset.k, $(".chip", t) || t); else if (at && !el.contains(e.target) && !t) close(); });
     D.addEventListener("click", function (e) {
       var t = part(e.target); if (e.ctrlKey || e.metaKey || e.target.closest("#path .btn,#path form")) return;
       if (t) { e.preventDefault(); if (pinned && at === t.dataset.k) return close(); open(t.dataset.k, $(".chip", t) || t, true); if (!e.detail) { var f = $(".does a,.does button", el); if (f) f.focus(); } }
       else if (at && !el.contains(e.target)) close();
     });
     D.addEventListener("keydown", function (e) {
-      if (e.key === "Escape" && at) { var b = by; close(); if (b) (b.closest("a") || b).focus(); return; }
+      if (e.key === "Escape" && at) { var b = by.closest("a") || by; close(); leaving = true; b.focus(); leaving = false; return; }
       var i = {ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1}[e.key], p = i && D.activeElement && D.activeElement.classList.contains("pico") && D.activeElement;
       if (p) { var all = $$("#path .pico"), n = all[(all.indexOf(p) + i + all.length) % all.length]; e.preventDefault(); pinned = false; n.focus(); }
     });
@@ -3641,7 +3656,7 @@ def dashboard():
 {_tiles_html(s)}
 <div class=duo>
 <div class=side>
-<section class="box settle" id=svc data-sig={_states(rows)["sig"]} data-ans="{e(json.dumps(_ANSWERS))}" data-web="{e(json.dumps(list(_WEB_MS)))}" data-places="{e(", ".join(_tunnel_places()))}" style="--i:4"><h2><span class=chip>{_ico("pulse")}</span>Services</h2>
+<section class="box settle" id=svc data-sig={_states(rows)["sig"]} data-ans="{e(json.dumps(_answers()))}" data-web="{e(json.dumps(list(_WEB_MS)))}" data-places="{e(", ".join(_tunnel_places()))}" style="--i:4"><h2><span class=chip>{_ico("pulse")}</span>Services</h2>
 {_services_html(rows, csrf)}
 </section>
 {tools if short else ""}
@@ -6185,6 +6200,11 @@ _ASK_TIMEOUT_S = 8           # for one request
 def _remember(service, ok, ms, problem=""):
     _ANSWERS[service] = [bool(ok), ms, problem, int(time.time())]
     return {"k": service, "ok": bool(ok), "ms": ms, "say": problem}
+
+
+def _answers():
+    """For the page. "It didn't answer" is no news any more after ten minutes."""
+    return {k: a for k, a in list(_ANSWERS.items()) if a[0] or a[3] > time.time() - 600}
 
 
 def _ask(row, pattern):
