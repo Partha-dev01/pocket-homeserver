@@ -39,8 +39,11 @@ def phone(tmp_path):
         installed = deb / "opt/conduwuit/conduwuit"
         backups = data / "backups/db"
 
-        def has(self, version):
+        def has_server(self, version):
             script(self.installed, f'echo "continuwuity {version} (abc)"\n')
+
+        def has(self, version):
+            self.has_server(version)
             (deb / "var/lib/conduwuit/db").mkdir(parents=True)
             (deb / "var/lib/conduwuit/db/CURRENT").write_text("x")
 
@@ -69,9 +72,14 @@ def test_server_stays_when_the_copy_fails(phone):
     assert "0.5.9" in phone.installed.read_text()
 
 
-def test_a_copy_from_the_last_hour_is_enough(phone):
+def test_only_the_copy_that_update_sh_has_just_made_is_enough(phone):
+    """Any other recent file may be one that v1.1.0 cut off."""
     phone.has("0.5.9")
     phone.backups.mkdir(parents=True)
-    (phone.backups / "db-2026-01-01T00-00Z.tar.zst").write_text("x")
-    r, made = phone.step()
+    copy = phone.backups / "db-2026-01-01T00-00Z.tar.zst"
+    copy.write_text("x")
+    r, made = phone.step(POCKET_DB_COPY=str(copy))
     assert r.returncode == 0 and made == 0
+    phone.has_server("0.5.9")
+    r, made = phone.step()
+    assert r.returncode == 0 and made == 1

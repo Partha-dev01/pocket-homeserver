@@ -1,0 +1,111 @@
+"""tests/test_backup_db.py — a copy of the chat database counts only if it is complete.
+
+Up to v1.1.0 a copy that a full card had cut off was reported as good, and the rotation
+then deleted an older, good one. The one-way Matrix update relies on this copy.
+"""
+import hashlib
+import os
+import shutil
+
+import pytest
+
+from fake_userland import Userland
+
+pytestmark = pytest.mark.skipif(not shutil.which("zstd"), reason="zstd not installed")
+OLD = [f"db-2026-01-0{i}T04-00Z.tar.zst" for i in (1, 2, 3)]
+CUT_OFF = """#!/bin/bash
+{tar} "$@" || exit
+for a in "$@"; do case "$a" in *inflight*) [ "$1 $2" = "--zstd -cf" ] || exit 0
+  head -c 5000 "$a" > "$a.x"; mv "$a.x" "$a"; {end} ;; esac; done
+"""
+
+
+@pytest.fixture()
+def box(tmp_path):
+    u = Userland(tmp_path)
+    db = u.root / "var/lib/conduwuit/db"
+    db.mkdir(parents=True)
+    (db / "CURRENT").write_text("MANIFEST-1\n")
+    (db / "000001.sst").write_bytes(os.urandom(500_000))
+    u.copies = u.data / "backups/db"
+    u.copies.mkdir(parents=True)
+    for name in OLD:
+        (u.copies / name).write_text("good")
+    assert u.run("start-stack.sh").returncode == 0
+    yield u
+    u.stop_all()
+
+
+def names(u):
+    return sorted(p.name for p in u.copies.iterdir())
+
+
+@pytest.mark.parametrize("end", ['echo "tar: No space left on device" >&2; exit 2', "exit 0"], ids=["full-card", "damaged-card"])
+def test_an_incomplete_copy_is_a_failure_and_deletes_nothing(box, end):
+    box.stub("tar", CUT_OFF.format(tar=shutil.which("tar"), end=end))
+    r = box.run("ops/backup-db.sh")
+    assert r.returncode != 0 and "DB backup:" not in r.stderr
+    assert names(box) == OLD
+    assert box.running("matrix")
+
+
+def test_a_good_copy_replaces_the_oldest(box):
+    r = box.run("ops/backup-db.sh")
+    assert r.returncode == 0, r.stderr
+    assert OLD[0] not in names(box) and OLD[1:] == [n for n in names(box) if n in OLD]
+
+
+def test_the_new_copy_is_never_deleted(box):
+    """0 may have been meant as "no limit"."""
+    box.dotenv("BACKUP_KEEP_DB=0\n")
+    assert box.run("ops/backup-db.sh").returncode == 0
+    assert [n for n in names(box) if n.endswith(".zst")] and not set(OLD) & set(names(box))
+
+
+def test_a_failed_encryption_leaves_no_half_file(box):
+    """restore.sh and the offsite push prefer the .age file."""
+    box.stub("age", '#!/bin/bash\nwhile [ "$1" != -o ]; do shift; done\necho half > "$2"\nexit 1\n')
+    box.dotenv("BACKUP_AGE_RECIPIENT=age1example\n")
+    r = box.run("ops/backup-db.sh")
+    assert r.returncode == 0 and "encryption failed" in r.stderr
+    assert not [n for n in names(box) if ".age" in n]
+
+
+def server(version):
+    return f"#!/bin/sh\necho 'continuwuity {version} (abc)'\n"
+
+
+def install(u, version, **env):
+    sha = hashlib.sha256(server(version).encode()).hexdigest()
+    u.pins(f'CW_VER="${{CW_VER:-{version}}}"\nCW_SHA256="${{CW_SHA256:-{sha}}}"\n')
+    u.stub("curl", '#!/bin/bash\nwhile [ "$1" != -o ]; do shift; done\n' f'cat > "$2" <<"X"\n{server(version)}X\n')
+    return u.run("steps/40-install-matrix.sh", **env)
+
+
+@pytest.mark.parametrize("have", ["1.0.0", None], ids=["old-server", "server-that-does-not-start"])
+def test_the_server_is_not_changed_without_a_complete_copy(box, have):
+    exe = box.root / "opt/conduwuit/conduwuit"
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    before = server(have) if have else "#!/bin/sh\nexit 127\n"
+    exe.write_text(before)
+    exe.chmod(0o755)
+    # A copy from the last hour, cut off, as v1.1.0 left them.
+    (box.copies / "db-2026-12-01T04-00Z.tar.zst").write_text("half")
+    box.stub("tar", CUT_OFF.format(tar=shutil.which("tar"), end="exit 2"))
+    r = install(box, "2.0.0")
+    assert r.returncode != 0 and "without a way back" in r.stderr
+    assert exe.read_text() == before
+
+    box.stub("tar", f'#!/bin/bash\nexec {shutil.which("tar")} "$@"\n')
+    old = (box.state / "matrix.pid").read_text()
+    r = install(box, "2.0.0")
+    assert r.returncode == 0, r.stderr
+    assert exe.read_text() == server("2.0.0")
+    assert box.running("matrix") and (box.state / "matrix.pid").read_text() != old      # it runs the new one
+
+
+def test_a_second_run_does_not_restart_the_chat(box):
+    assert install(box, "2.0.0").returncode == 0
+    pid = (box.state / "matrix.pid").read_text()
+    assert install(box, "2.0.0").returncode == 0
+    assert (box.state / "matrix.pid").read_text() == pid

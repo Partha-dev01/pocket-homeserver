@@ -281,7 +281,9 @@ copy=""     # the command that puts the data from before the update back
 if [ "$tier" = "schema" ]; then
   say "copying the Matrix database first: this update is one-way"
   bash "${POCKET_ROOT}/scripts/ops/backup-db.sh" || die "DB snapshot failed — refusing to update without a restore point"
-  copy="bash scripts/ops/restore.sh --db-only --db=$(printf '%q' "$(latest_archive "${BACKUP_DIR}/db")") --confirm=ERASE-AND-RESTORE"
+  POCKET_DB_COPY="$(latest_archive "${BACKUP_DIR}/db")"
+  export POCKET_DB_COPY
+  copy="bash scripts/ops/restore.sh --db-only --db=$(printf '%q' "${POCKET_DB_COPY}") --confirm=ERASE-AND-RESTORE"
 fi
 
 # Same for an app with its own database: its migrations are one-way.

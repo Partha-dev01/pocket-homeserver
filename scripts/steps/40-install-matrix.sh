@@ -62,12 +62,13 @@ ok "continuwuity v${CW_VER} ready at ${CW_LOCAL} ($(wc -c < "${CW_LOCAL}") bytes
 # ── 2. Copy an existing database before its server changes ───────────────────
 # A newer server migrates the database on its first start, and the older one then
 # refuses to open it. ops/update.sh has already made a copy when it runs this step.
+# backup-db.sh fails unless the copy is complete and can be read back.
 have="$(in_debian '/opt/conduwuit/conduwuit --version 2>/dev/null | head -1' || true)"
 case "${have}" in
-  ""|*" ${CW_VER} "*) ;;
-  *) if in_debian '[ -e /var/lib/conduwuit/db/CURRENT ]' \
-        && [ -z "$(find "${BACKUP_DIR}/db" -name 'db-*.tar.zst*' -mmin -60 2>/dev/null | head -1)" ]; then
-       say "the server changes from '${have}' to ${CW_VER} — copying the Matrix database first"
+  *" ${CW_VER} "*) ;;
+  *) if in_debian '[ -e /opt/conduwuit/conduwuit ] && [ -e /var/lib/conduwuit/db/CURRENT ]' \
+        && [ ! -s "${POCKET_DB_COPY:-}" ]; then
+       say "the server changes from '${have:-a version that does not start}' to ${CW_VER} — copying the Matrix database first"
        bash "${POCKET_ROOT}/scripts/ops/backup-db.sh" \
          || die "could not copy the Matrix database — not changing the server without a way back"
      fi ;;
@@ -110,8 +111,21 @@ if [ "${registration}" = "open" ]; then
   REG_LINE="$(matrix_config | grep -E '^[[:space:]]*registration_token[[:space:]]*=' | head -1 || true)"
 fi
 export REG_LINE
+before="$(matrix_config || true)"
 with_registration "${registration:-closed}" < "${RENDERED}" | deploy_matrix_config \
   || die "failed to copy conduwuit.toml into the userland"
 unset REG_LINE
+
+# A running server goes on with the old file and settings. Switch now, right after the copy:
+# the new server converts the database at its first start, and that would otherwise be
+# the next reboot or crash, with a copy that is weeks old.
+if _service_group matrix >/dev/null; then
+  case "${have}" in *" ${CW_VER} "*) changed=0 ;; *) changed=1 ;; esac
+  [ "${before}" = "$(matrix_config || true)" ] || changed=1
+  if [ "${changed}" -eq 1 ]; then
+    say "restarting the homeserver with the new version and settings"
+    bash "${POCKET_ROOT}/scripts/ops/restart.sh" matrix || warn "the homeserver was not restarted — it still runs the old version"
+  fi
+fi
 
 ok "Matrix homeserver installed (registration: ${registration:-closed})"

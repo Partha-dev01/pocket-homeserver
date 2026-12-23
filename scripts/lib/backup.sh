@@ -85,6 +85,13 @@ latest_archive() {
   if [ -f "${newest}.age" ]; then printf '%s\n' "${newest}.age"; else printf '%s\n' "${newest}"; fi
 }
 
+# archive_complete FILE MEMBER — can the whole archive be read, and does it have MEMBER?
+# Also finds a card that lost what was written to it.
+archive_complete() {
+  local members
+  members="$(tar --zstd -tf "$1" 2>/dev/null)" && grep -qxF "$2" <<<"${members}"
+}
+
 # Verify <archive>.sha256. A mismatch is fatal; a missing sidecar is a warning,
 # because older snapshots may predate sidecars.
 verify_sidecar() {

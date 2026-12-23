@@ -27,6 +27,7 @@ load_env
 rotate() {
   local dir="$1" keep="$2" label="$3" prefix="${4:-}"
   [ -d "$dir" ] || return 0
+  if [ "$keep" -lt 1 ]; then warn "keeping 1 ${label} backup, not ${keep}"; keep=1; fi
   shopt -s nullglob
   local f bases=()
   for f in "$dir/$prefix"*.tar.zst "$dir/$prefix"*.tar.zst.age; do
