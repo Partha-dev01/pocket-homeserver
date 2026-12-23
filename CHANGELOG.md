@@ -189,17 +189,16 @@ again, and the chat is offline for a while. Keep the phone on its charger.
      new versions.
    - With mail: you need free internal storage for all your mail plus 200 MB.
 
-4. **Install, then restart.** Keep this order: the first command writes the new settings
-   that the second one installs.
+4. **Install.** This takes a while, and restarts everything at its end.
 
    ```sh
-   bash scripts/render-config.sh
    bash scripts/install.sh --force
-   bash scripts/start-stack.sh --restart
    ```
 
-   If one app stops the installer, set that app to `false` in `.env` and run the last two
-   commands again. You can look at that app later.
+   If it is interrupted, run the same line again, with `--force`: without it, every step
+   counts as done from the old version and is skipped. If it stops because an app is in use
+   but switched off in `.env`, change that line to `true` to keep the app. If one app stops
+   the installer, set that app to `false` and run the line again. You can look at it later.
 
    **The chat server can't go back** to the old version after this. The installer copies its
    database first; [docs/UPDATING.md](docs/UPDATING.md#matrix-is-one-way) says how to use it.

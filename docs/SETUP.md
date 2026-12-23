@@ -197,13 +197,10 @@ that brings the whole stack back up after a reboot. `./scripts/install.sh
 `--reset` forgets the markers.
 
 **After you change `.env`:** a plain re-run installs newly enabled *apps*, but skips every
-other step that is done, and running services keep their old settings. To apply any change,
-run these three:
+other step that is done, and running services keep their old settings. This applies any change:
 
 ```bash
-bash scripts/render-config.sh
-bash scripts/install.sh --force
-bash scripts/start-stack.sh --restart     # everything is unreachable for a moment
+bash scripts/install.sh --force     # restarts everything at its end
 ```
 
 ## 8. Create the first chat account

@@ -12,10 +12,11 @@ do. Then, in Termux, in the `pocket-homeserver` folder:
 git pull                               # fetches the new files; installs nothing yet
 bash scripts/ops/backup-db.sh          # the chat
 bash scripts/ops/backup-apps.sh        # the apps
-bash scripts/render-config.sh
-bash scripts/install.sh --force        # redoes every step; can take a while
-bash scripts/start-stack.sh --restart  # everything is unreachable for a moment
+bash scripts/install.sh --force        # redoes every step, then restarts everything
 ```
+
+The last command can take a while. If it is interrupted, run the same line again, with
+`--force`: without it, every step counts as done from the old version and is skipped.
 
 Run this in Termux or over SSH, not from the admin panel: the panel would keep running in
 its old version.
