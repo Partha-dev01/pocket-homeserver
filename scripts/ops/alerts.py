@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""alerts.py — the part of ops/alerts.sh that compares, sends and remembers.
+"""alerts.py: the part of ops/alerts.sh that compares, sends and remembers.
 
     check              read the facts from stdin, send at most one message, send the heartbeat
     test               send a test message
+    send               send the text on stdin
     status [--json]    print the state
     record NAME [all]  put JSON from stdin into the state (verify-backup.sh, exposure-check.py)
 
@@ -27,7 +28,7 @@ ENV = os.environ
 FILE = ENV.get("POCKET_HEALTH_FILE") or os.path.expanduser("~/.pocket/health/health.json")
 SEND_SECS = 30
 DAY = 86400
-KINDS = ("power", "battery_low", "battery_hot", "card", "disk", "service", "tunnel", "backup", "restore", "exposed")
+KINDS = ("power", "battery_low", "battery_hot", "card", "disk", "interrupted", "service", "tunnel", "backup", "restore", "exposed")
 LABELS = {"matrix": "chat (Matrix)", "caddy": "the web server (Caddy)", "adminweb": "the admin panel",
           "phone": "the internal storage", "card": "the storage for your data", "system": "the whole system"}
 
@@ -120,7 +121,7 @@ def check_phone(facts, was, phone):
                 yield "disk:card", None, None
             continue
         if name == "card":
-            yield "card", False, None
+            yield "card", "unwritable" in facts, "unwritable"
         if dev in seen or not st.f_blocks:
             continue
         seen.add(dev)
@@ -132,7 +133,7 @@ def check_phone(facts, was, phone):
 def check_services(facts, services):
     answer = {"running": False, "stopped": None, "silent": "maybe"}
     for name, state in facts.get("service", []):
-        services[name] = state.replace("-told", "")
+        services[name] = state.removesuffix("-told")
         yield f"service:{name}", answer.get(state, True), state
 
 
@@ -181,14 +182,17 @@ def start_text(kind, problems):
     if kind == "battery_hot":
         return f"The battery is hot: {value:.0f} °C. Give the phone air and shade, and unplug it for a while."
     if kind == "card":
+        if value == "unwritable":
+            return "The storage for your data (DATA_DIR) can't be written: it is full, read-only or broken. A service that stops can't be started again."
         return "The storage for your data (DATA_DIR) is gone. Is the memory card loose or broken? Backups and logs are there too."
+    if kind == "interrupted":
+        return "A restore was cut off in the middle, so nothing starts. Run it again: bash scripts/ops/restore.sh"
     if kind == "disk":
         return "Storage is nearly full: " + "; ".join(f"{names_of([p])}, {p['value']}" for p in problems) + "."
     if kind == "service":
         texts = []
-        for states, text in ((("crashing", "crashing-told"), "Starts and crashes again and again"), (("silent",), "Runs, but doesn't answer"),
-                             (("down",), "Doesn't run")):
-            some = [p for p in problems if p["value"] in states]
+        for state, text in (("crashing", "Starts and crashes again and again"), ("silent", "Runs, but doesn't answer"), ("down", "Doesn't run")):
+            some = [p for p in problems if p["value"] == state]
             if some:
                 texts.append(f"{text}: {names_of(some)}.")
         return " ".join(texts)
@@ -210,7 +214,8 @@ def end_text(kind, problems, now):
         "power": f"The phone is charging again, after {lasted}.{level}",
         "battery_low": f"The battery is no longer low.{level}",
         "battery_hot": f"The battery has cooled down, after {lasted}.",
-        "card": f"The storage for your data is back, after {lasted}.",
+        "card": f"The storage for your data works again, after {lasted}.",
+        "interrupted": "The restore that was cut off is done.",
         "disk": f"There is enough free storage again: {who}.",
         "service": f"Works again: {who}. It was broken for {lasted}.",
         "tunnel": f"The tunnel to Cloudflare is connected again, after {lasted}.",
@@ -222,7 +227,7 @@ def end_text(kind, problems, now):
 
 def by_kind(problems):
     for kind in KINDS:
-        some = [p for p in problems if p["id"].split(":")[0] == kind]
+        some = [p for p in problems if p["kind"] == kind]
         if some:
             yield kind, some
 
@@ -260,6 +265,9 @@ def without_address(text, cmd):
 def send(text, still_wrong=True):
     """Return "" if the command reported success, else the reason."""
     cmd = command(still_wrong)
+    text = text.replace("\0", "")
+    if text.startswith("@"):
+        text = " " + text                               # curl -d @name would send the file of that name
     if not cmd:
         return "no channel is set: POCKET_ALERT_CMD in .env is empty"
     env = {**ENV, "POCKET_ALERT_TEXT": text, "POCKET_ALERT_SERVICE": text, "POCKET_ALERT_RC": "0", "POCKET_ALERT_FAILS": "0"}
@@ -301,19 +309,22 @@ def read_facts():
     return facts
 
 
-def compare(state, facts, now):
-    """Bring state["problems"] up to date. An entry with "over" has ended, but nobody was told yet."""
+def compare(state, facts, now, alerts):
+    """Bring state["problems"] and state["ended"] up to date. An ended one is "waiting" until
+    the message about its end is out."""
     old = {p["id"]: p for p in state.get("problems", [])}
-    was = {i for i, p in old.items() if not p.get("over")}
-    skip = set((ENV.get("ALERT_SKIP") or "").replace(",", " ").split())
+    was, ended, problems = set(old), state.get("ended", []), []
+    muted = set((ENV.get("ALERT_SKIP") or "").replace(",", " ").split())
     state["phone"], state["services"], state["tunnel"] = {}, {}, "unknown"
     checks = [*check_phone(facts, was, state["phone"])]
-    unknown = "card:" if "service" not in facts else ""      # no card, or a restore is running
-    if not unknown:
+    known = "service" in facts                          # not without the card or during a restore
+    if known:
         checks += [*check_services(facts, state["services"]), *check_tunnel(facts), *check_backups(facts, state, now)]
         state["tunnel"] = facts["tunnel"][0][0]
+    for (answer,) in facts.get("interrupted", []):
+        checks.append(("interrupted", answer == "yes", None))
     checks += check_results(state)
-    suspects, state["suspects"], problems = set(state.get("suspects", [])), [], []
+    suspects, state["suspects"] = set(state.get("suspects", [])), []
     for pid, wrong, value in checks:
         p = old.pop(pid, None)
         if wrong == "maybe":
@@ -324,17 +335,23 @@ def compare(state, facts, now):
             if p:
                 problems.append(p)
         elif wrong:
-            p = p or {"id": pid, "name": pid.partition(":")[2], "since": iso(now), "told": value == "crashing-told"}
-            p.pop("over", None)
-            problems.append({**p, "value": value})
+            back = next((e for e in ended if e["id"] == pid and e.get("waiting")), None)
+            if back:                                    # nobody has heard that it was over
+                ended.remove(back)
+                p = {k: v for k, v in back.items() if k not in ("over", "waiting")}
+            kind, _, name = pid.partition(":")
+            p = p or {"id": pid, "kind": kind, "name": name, "since": iso(now), "told": value == "crashing-told"}
+            p["value"] = value.removesuffix("-told") if isinstance(value, str) else value
+            problems.append({**p, "text": start_text(kind, [p])})
         elif p:
-            problems.append({**p, "over": p.get("over") or iso(now), "value": value})
-    if unknown:
-        problems += [p for p in old.values() if p["id"].split(":")[0] in ("service", "tunnel", "backup")]
+            ended.append({**p, "over": iso(now), "value": value, **({"waiting": True} if alerts and p["kind"] not in muted else {})})
+    if not known:
+        problems += [p for p in old.values() if p["kind"] in ("service", "tunnel", "backup", "interrupted")]
     # The rest of `old` belongs to apps and addresses that are not there any more.
-    state["healthy"] = not (facts["panic"][0][0] or unknown or
-                            any(p["id"].split(":")[0] in ("service", "tunnel") and not p.get("over") for p in problems))
-    state["problems"] = [p for p in problems if p["id"].split(":")[0] not in skip]
+    for p in problems:
+        p["muted"] = p["kind"] in muted
+    state["healthy"] = known and not facts["panic"][0][0] and not any(p["kind"] in ("service", "tunnel") for p in problems)
+    state["problems"], state["ended"] = problems, ended[-50:]
 
 
 def check():
@@ -342,26 +359,25 @@ def check():
     alerts = ENV.get("ENABLE_ALERTS") == "true"
     with locked():
         state = load()
-        compare(state, facts, now)
-        problems = state["problems"]
-        for p in problems:
-            p["text"] = start_text(p["id"].split(":")[0], [p]) if not p.get("over") else p["text"]
-        new = [p for p in problems if not p["told"] and not p.get("over")] if alerts else []
-        over = [p for p in problems if p.get("over")]
+        compare(state, facts, now, alerts)
+        new = [p for p in state["problems"] if alerts and not p["told"] and not p["muted"]]
+        over = [p for p in state["ended"] if p.get("waiting")]
         if not alerts:
-            state["problems"] = problems = [p for p in problems if not p.get("over")]
+            for p in over:
+                del p["waiting"]
             over = []
         state.update(version=1, checked=iso(now), panic=facts["panic"][0][0], alerts_on=alerts)
         # Before sending: if this can't be written, every round would send the same again.
         save(state)
         if new or over:
             lines = [start_text(k, ps) for k, ps in by_kind(new)] + [end_text(k, ps, now) for k, ps in by_kind(over)]
-            error = send("\n".join(lines), still_wrong=len(over) < len(problems))
+            error = send("\n".join(lines), still_wrong=any(not p["muted"] for p in state["problems"]))
             state["message"] = {"time": iso(now), "sent": not error, "error": error}
             if not error:
                 for p in new:
                     p["told"] = True
-                state["problems"] = [p for p in problems if not p.get("over")]
+                for p in over:
+                    del p["waiting"]
             print(f"alerts: {len(new)} new, {len(over)} over, " + (f"NOT sent: {error}" if error else "sent"))
         if ENV.get("HEARTBEAT_URL"):
             error = heartbeat() if state["healthy"] else "not everything runs"
@@ -378,8 +394,9 @@ def last_round(state):
     age = time.time() - epoch(state.get("checked"))
     if age < 3600:
         return ""
+    wanted = ENV.get("ENABLE_ALERTS") == "true" or ENV.get("HEARTBEAT_URL") or ENV.get("ENABLE_ASSISTANT") == "true"
     return ("the checks don't run. They need the watchdog: install the Termux:API app, open it once, then run\n"
-            "  bash scripts/steps/75-install-boot.sh") if ENV.get("ENABLE_ALERTS") == "true" or ENV.get("HEARTBEAT_URL") else \
+            "  bash scripts/steps/75-install-boot.sh") if wanted else \
         "alerts are off. To turn them on, set ENABLE_ALERTS=true in .env"
 
 
@@ -404,6 +421,19 @@ def test():
     return 1 if failed else 0
 
 
+def send_text():
+    """For other programs, for example the report of an assistant job."""
+    text = sys.stdin.read(4000).strip()
+    if not text:
+        error = "there is no text on stdin"
+    elif is_ping():
+        error = "a ping address can't carry text"        # and it would report a fault
+    else:
+        error = send(text)
+    print(f"NOT sent: {error}" if error else "Sent.")
+    return 1 if error else 0
+
+
 def status(as_json):
     state = load()
     if as_json:
@@ -414,7 +444,7 @@ def status(as_json):
         print(f"Note: {note}")
     if state.get("checked"):
         print(f"Last check: {state['checked']}")
-        now = [p for p in state.get("problems", []) if not p.get("over")]
+        now = state.get("problems", [])
         print("Nothing is wrong." if not now else "Wrong now:")
         for p in now:
             print(f"  since {p['since']}: {p['text']}")
@@ -454,6 +484,8 @@ def main():
         return check()
     if args[:1] == ["test"]:
         return test()
+    if args[:1] == ["send"]:
+        return send_text()
     if args[:1] == ["status"]:
         return status("--json" in args)
     if args[:1] == ["record"] and len(args) > 1:

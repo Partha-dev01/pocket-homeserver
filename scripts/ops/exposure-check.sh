@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# ops/exposure-check.sh — which of my addresses are open to everybody?
+# ops/exposure-check.sh: which of my addresses are open to everybody?
 #
 #   bash scripts/ops/exposure-check.sh
 #

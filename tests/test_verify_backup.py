@@ -114,8 +114,8 @@ def test_good_backups_are_proven_and_live_data_stays_as_it_is(phone):
     phone.pack("db", "db", ["-C", str(phone.chat().parent), "db"])
     before = everything_in(live)
     out = phone.verify()
-    assert "chat: proven — all 7 data files of the database are complete, 1 uploaded files" in out
-    assert "memos: proven — 3 files, 1 database without damage" in out
+    assert "chat: proven: all 7 data files of the database are complete, 1 uploaded files" in out
+    assert "memos: proven: 3 files, 1 database without damage" in out
     assert everything_in(live) == before
     assert phone.items()["memos"]["proven"] and phone.items()["chat"]["proven"]
     assert phone.state.stat().st_mode & 0o077 == 0
@@ -133,7 +133,7 @@ def test_a_damaged_database_is_found(phone):
     (d / "fresh.db").write_bytes(raw)
     assert phone.run("backup-apps.sh").returncode == 0
     out = phone.verify("memos", ok=False)
-    assert "memos: NOT proven (failed) — the database fresh.db is damaged" in out
+    assert "memos: NOT proven (failed): the database fresh.db is damaged" in out
     assert phone.items()["memos"]["result"] == "failed" and "proven" not in phone.items()["memos"]
 
 

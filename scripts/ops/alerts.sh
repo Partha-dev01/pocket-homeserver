@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 #
-# ops/alerts.sh — say when something is wrong with the phone or the server, and when it is over.
+# ops/alerts.sh: say when something is wrong with the phone or the server, and when it is over.
 #
 #   bash scripts/ops/alerts.sh test            # send a test message and say whether it went out
 #   bash scripts/ops/alerts.sh status          # what is wrong now, and the last results
 #   bash scripts/ops/alerts.sh status --json   # the same for programs
 #   bash scripts/ops/alerts.sh check           # one round; scripts/watchdog.sh runs it every 15 minutes
+#   ... | bash scripts/ops/alerts.sh send      # send the text on stdin through the same channel
 #
-# Off unless ENABLE_ALERTS=true (messages, sent with POCKET_ALERT_CMD) or HEARTBEAT_URL is
-# set. This script collects the facts; alerts.py compares them with the last round, sends
+# Off unless .env has ENABLE_ALERTS=true (messages, sent with POCKET_ALERT_CMD), a
+# HEARTBEAT_URL, or ENABLE_ASSISTANT=true (it reads the state). This script collects the facts; alerts.py compares them with the last round, sends
 # at most one message, and keeps the result in ~/.pocket/health/health.json. That is on
 # internal storage, so that a memory card that is gone can be reported too.
 # See docs/ALERTS.md.
@@ -25,27 +26,17 @@ export POCKET_HEALTH_FILE="${POCKET_HEALTH_FILE:-$HOME/.pocket/health/health.jso
 PY="${POCKET_ROOT}/scripts/ops/alerts.py"
 
 case "${1:-}" in
-  check) [ "${ENABLE_ALERTS:-false}" = "true" ] || [ -n "${HEARTBEAT_URL:-}" ] || exit 0 ;;
-  test|status) exec python3 "$PY" "$@" ;;
-  *) die "usage: alerts.sh test | status [--json] | check" ;;
+  check) case "${ENABLE_ALERTS:-} ${ENABLE_ASSISTANT:-} " in *"true "*) ;; *) [ -n "${HEARTBEAT_URL:-}" ] || exit 0 ;; esac ;;
+  test|status|send) exec python3 "$PY" "$@" ;;
+  *) die "usage: alerts.sh test | status [--json] | check | send" ;;
 esac
 
 # ── Facts, one per line, fields separated by tabs ────────────────────────────
 fact() { local IFS=$'\t'; printf '%s\n' "$*"; }
 
-# Same rule as may_start in start-stack.sh.
-stopped_on_purpose() {
-  if is_held "$1"; then return 0; fi
-  case "$(panic_mode)" in
-    soft) [ "$1" = "cloudflared" ] ;;
-    hard) [ "$1" != "adminweb" ] ;;
-    *) return 1 ;;
-  esac
-}
-
 service_state() {
   local pid argv=()
-  if stopped_on_purpose "$1"; then echo stopped
+  if is_held "$1" || panic_stops "$1"; then echo stopped
   elif is_degraded "$1"; then
     # The supervisor has sent its own message, if it was started with an alert command.
     pid="$(cat "$POCKET_STATE_DIR/$1.pid" 2>/dev/null)"
@@ -118,7 +109,10 @@ facts() {
   fact disk card "${DATA_DIR:-}"
   fact panic "$(panic_mode)"
   if [ ! -d "${DATA_DIR:-}" ]; then return; fi       # everything below is kept there
-  if is_held _everything; then fact restoring; return; fi
+  state_writable || fact unwritable
+  if is_held _everything; then return; fi            # a restore is running
+  if [ -s "$POCKET_STATE_DIR/restore-unfinished" ]; then fact interrupted yes; return; fi
+  fact interrupted no
   services
   fact tunnel "$(tunnel)"
   backups
@@ -127,7 +121,7 @@ facts() {
 # Once a day: is an app open to everybody?
 case " ${ALERT_SKIP:-} $(panic_mode) " in
   *" exposed "*|*" soft "*|*" hard "*) ;;
-  *) [ "${ENABLE_ALERTS:-false}" != "true" ] || bash "${POCKET_ROOT}/scripts/ops/exposure-check.sh" --if-due ;;
+  *) bash "${POCKET_ROOT}/scripts/ops/exposure-check.sh" --if-due ;;
 esac
 
 facts | python3 "$PY" check

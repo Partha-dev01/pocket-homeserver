@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""verify-backup.py — the part of ops/verify-backup.sh that looks into unpacked files.
+"""verify-backup.py: the part of ops/verify-backup.sh that looks into unpacked files.
 
     app DIR      check every SQLite database below DIR
     chat DIR     check that the Matrix server's database (RocksDB) is complete

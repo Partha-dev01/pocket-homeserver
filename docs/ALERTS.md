@@ -31,9 +31,10 @@ for example without internet, it goes out in the next round.
 | `power` | the phone is not charging: unplugged, or the power is out | |
 | `battery_low` | charge at or below the limit; over 10 points above it | `ALERT_BATTERY_LOW=20` (%) |
 | `battery_hot` | battery at or above the limit; over 3 degrees below it | `ALERT_BATTERY_HOT=45` (°C) |
-| `card` | `DATA_DIR` is gone, for example because the memory card is loose | |
+| `card` | `DATA_DIR` is gone or can't be written: the memory card is loose, full or broken | |
 | `disk` | internal storage or `DATA_DIR` nearly full | `ALERT_DISK_FULL=90` (% used) |
 | `service` | doesn't run, crashes again and again, or (chat and the web server) doesn't answer twice in a row | |
+| `interrupted` | a restore was cut off in the middle, and nothing starts until it has run again | |
 | `tunnel` | not connected to Cloudflare | |
 | `backup` | no new backup of the chat or an app for too long | `ALERT_BACKUP_DAYS` (2, 8 or 32, from your backup schedule) |
 | `restore` | the last test of a backup failed (below) | |
@@ -93,19 +94,56 @@ Cloudflare for something other than Caddy are not known to it.
 
 ## The state, for programs
 
-Everything above is in one file, `~/.pocket/health/health.json`, also printed by
-`alerts.sh status --json`. It has no addresses of channels and no tokens. Times are UTC. A part
-is missing until its check has run.
+Everything above is in one file, `~/.pocket/health/health.json` (only the Termux user can read
+it), also printed by `alerts.sh status --json`. The panel and the assistant read it. It holds no
+addresses of channels and no tokens. It is written in one step, so a reader never sees half of
+it. With `ENABLE_ASSISTANT=true` the rounds run and write it also without `ENABLE_ALERTS`.
+
+- **Is it current?** `checked` is the time of the last round. If it is older than an hour, the
+  watchdog doesn't run and nothing else here can be trusted.
+- **What is wrong now?** `problems`. An empty list means that nothing is.
+- **Is a problem new?** Remember `id` together with `since`. The same `id` with another `since`
+  happened again. `id` alone is not enough.
+- **Is it over?** Then it is no longer in `problems`, but at the end of `ended`.
+
+All times are UTC, like `2026-12-23T04:00:00Z`. A field is missing until its check has run once.
+
+```json
+{
+ "version": 1,
+ "checked": "2026-12-23T10:15:02Z",
+ "healthy": false,
+ "problems": [
+  {"id": "service:freshrss", "kind": "service", "name": "freshrss", "value": "crashing",
+   "since": "2026-12-23T09:45:01Z", "text": "Starts and crashes again and again: freshrss.",
+   "told": true, "muted": false}
+ ],
+ "ended": [
+  {"id": "tunnel", "kind": "tunnel", "name": "", "value": "4", "since": "2026-12-23T02:00:03Z",
+   "over": "2026-12-23T02:15:02Z", "text": "The tunnel to Cloudflare is not connected. ...",
+   "told": true, "muted": false}
+ ]
+}
+```
 
 | Field | Content |
 |---|---|
-| `checked` | time of the last round. Older than an hour: the watchdog doesn't run, so nothing else here is current |
-| `alerts_on`, `healthy`, `panic` | messages are on; every service and the tunnel work; `soft`, `hard` or empty |
-| `problems` | list of `id` (`kind` or `kind:name`), `since`, `text` for people, `told`. With `over`, it has ended and the message about that still waits |
-| `phone` | `battery` (%), `plugged`, `temperature` (°C), `disks` (`used` in %, `free_gb`). `null`: the phone didn't say |
-| `services` | name → `running`, `down`, `crashing`, `silent` (doesn't answer) or `stopped` (on purpose) |
+| `version` | 1. New fields can appear at any time; the number changes when the meaning of an old one does |
+| `alerts_on`, `panic` | messages are switched on; `soft`, `hard` or empty |
+| `healthy` | every service and the tunnel work and there is no panic. The heartbeat goes by this |
+| `problems[]` | `kind` is a name from the table above, or `interrupted`. `name` is the service, app, address or disk, or empty. `value` is what was measured. `text` is a sentence for people. `told`: the owner got a message. `muted`: the owner doesn't want one (`ALERT_SKIP`) |
+| `ended[]` | the last 50 that are over, newest last: the same fields and `over`. `value` is what was measured then, `text` still says what was wrong. `waiting`: the message about the end couldn't be sent yet |
+| `phone` | `battery` (%), `plugged`, `temperature` (°C), `disks` (`phone` and `card`, each with `used` in % and `free_gb`). `null`: the phone didn't say |
+| `services` | name: `running`, `down`, `crashing`, `silent` (doesn't answer) or `stopped` (on purpose) |
 | `tunnel` | number of connections as text, or `down`, `crashing`, `stopped`, `unknown` |
-| `backups` | name → `file` and `time` of the newest one, or `missing_since` |
-| `restore_test` | `time`, and `items`: name → `result`, `detail`, `archive`, `checked`, `proven` (last time it worked) |
-| `exposure` | `time`, and `addresses`: host → `app`, `result`, `detail` |
+| `backups` | name: `file` and `time` of the newest one, or `missing_since`. `chat` is the Matrix server, `system` the full backup |
+| `restore_test` | `time`, and `items`. Name: `result` (`proven`, `failed`, `missing`, `checksum only`, `not checked`, `no space`), `detail`, `archive`, `checked`, and `proven`, the last time it worked |
+| `exposure` | `time`, and `addresses`. Host: `app`, `detail`, and `result` (`open`, `unsure`, `app`, `login`, `gateway`, `access`, `refused`, `public`, `no answer`) |
 | `message`, `heartbeat` | the last one: `sent`, `error`, and `time` or `last` |
+
+A program can send a text of its own through the owner's channel. It ends with 0 if the message
+went out. Texts over 4000 characters are cut.
+
+```sh
+echo "Morning report: everything runs." | bash scripts/ops/alerts.sh send
+```

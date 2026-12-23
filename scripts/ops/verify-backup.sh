@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# ops/verify-backup.sh — prove that the newest backups can be read back.
+# ops/verify-backup.sh: prove that the newest backups can be read back.
 #
 #   bash scripts/ops/verify-backup.sh                 # chat, and every app that has data
 #   bash scripts/ops/verify-backup.sh vaultwarden     # only the named ones ("chat" is the Matrix server)
@@ -31,7 +31,7 @@ for arg in "$@"; do
   case "$arg" in
     -h|--help) sed -n '3,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     chat) names+=(chat) ;;
-    *) is_data_app "$arg" || die "unknown name '$arg' — known: chat ${POCKET_DATA_APPS[*]}"; names+=("$arg") ;;
+    *) is_data_app "$arg" || die "unknown name '$arg'. Known: chat ${POCKET_DATA_APPS[*]}"; names+=("$arg") ;;
   esac
 done
 if [ "${#names[@]}" -eq 0 ]; then
@@ -111,9 +111,9 @@ for name in "${names[@]}"; do
   prove "$name" "$arc"
   empty "$SCRATCH"
   case "$RESULT" in
-    proven) ok "$name: proven — $DETAIL" ;;
-    "checksum only") warn "$name: checksum is right, but NOT proven — $DETAIL" ;;
-    *) warn "$name: NOT proven ($RESULT) — $DETAIL"; bad=1 ;;
+    proven) ok "$name: proven: $DETAIL" ;;
+    "checksum only") warn "$name: checksum is right, but NOT proven: $DETAIL" ;;
+    *) warn "$name: NOT proven ($RESULT): $DETAIL"; bad=1 ;;
   esac
   results+="$name"$'\t'"$RESULT"$'\t'"$DETAIL"$'\t'"$(basename "$arc")"$'\n'
 done

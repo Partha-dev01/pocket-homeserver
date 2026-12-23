@@ -162,7 +162,76 @@ def test_a_full_disk_and_a_missing_card(quick):
     assert quick.messages() == ""
     (quick.tmp / "elsewhere").rename(quick.data)
     quick.check()
-    assert "is back" in quick.messages()
+    assert "works again" in quick.messages()
+
+
+def test_a_card_that_can_only_be_read(quick):
+    """Then no service can be started. An empty folder in place of the state folder's parent: also root can't write there."""
+    quick.state.rename(quick.tmp / "state.real")
+    quick.state.write_text("not a folder")
+    quick.check()
+    text = quick.messages()
+    assert "can't be written" in text and "can't be started again" in text
+    quick.state.unlink()
+    (quick.tmp / "state.real").rename(quick.state)
+    quick.check()
+    assert "storage for your data works again" in quick.messages()
+
+
+def test_a_restore_that_was_cut_off(quick):
+    """start-stack.sh starts nothing then. That is one message, not one for each service."""
+    (quick.state / "restore-unfinished").write_text("rm x\n")
+    for name in ("matrix", "caddy", "cloudflared"):
+        (quick.state / f"{name}.pid").rename(quick.state / f"{name}.old")
+    quick.check()
+    text = quick.messages()
+    assert "restore was cut off" in text and "ops/restore.sh" in text and "Doesn't run" not in text
+    assert not quick.saved()["healthy"] and quick.problems() == {"interrupted"}
+    (quick.state / "restore-unfinished").unlink()
+    for name in ("matrix", "caddy", "cloudflared"):
+        (quick.state / f"{name}.old").rename(quick.state / f"{name}.pid")
+    quick.check()
+    assert "that was cut off is done" in quick.messages() and quick.problems() == set()
+
+
+def test_what_a_program_can_read(quick):
+    """docs/ALERTS.md promises these fields: the assistant starts jobs from them."""
+    quick.config("ENABLE_ASSISTANT=true", "ALERT_SKIP=power", on="false")
+    quick.battery(**{**FINE, "plugged": "UNPLUGGED"})
+    quick.stop("caddy")
+    quick.check()
+    state = quick.saved()
+    assert quick.messages() == "" and state["version"] == 1 and state["alerts_on"] is False
+    power, caddy = state["problems"]
+    assert (power["id"], power["kind"], power["name"], power["muted"]) == ("power", "power", "", True)
+    assert (caddy["id"], caddy["kind"], caddy["name"], caddy["muted"], caddy["value"]) == ("service:caddy", "service", "caddy", False, "down")
+    assert "web server" in caddy["text"] and state["ended"] == []
+    quick.check()
+    assert [(p["id"], p["since"]) for p in quick.saved()["problems"]] == [(p["id"], p["since"]) for p in state["problems"]]
+    quick.start("caddy")
+    quick.check()
+    (over,) = quick.saved()["ended"]
+    assert over["id"] == "service:caddy" and over["since"] == caddy["since"] and over["over"] and "waiting" not in over
+    assert "web server" in over["text"] and quick.problems() == {"power"}
+    quick.stop("caddy")                                                         # a second time is a new problem
+    quick.file.write_text(json.dumps({**quick.saved(), "ended": [{**over, "id": f"service:{i}"} for i in range(60)]}))
+    quick.check()
+    quick.start("caddy")
+    quick.check()
+    assert len(quick.saved()["ended"]) == 50 and quick.saved()["ended"][-1]["id"] == "service:caddy"
+
+
+def test_other_programs_can_use_the_channel(quick):
+    def send(text):
+        return quick.run("ops/alerts.sh", "send", stdin=text)
+    assert send("Morning report:\nall is well\n").returncode == 0
+    assert "all is well" in quick.messages()
+    assert send("@/etc/passwd").returncode == 0
+    assert "-d  @/etc/passwd" in quick.messages()                               # text, not the file of that name
+    assert send("  \n").returncode == 1
+    quick.config(cmd=PING)
+    r = send("Morning report")
+    assert r.returncode == 1 and "can't carry text" in r.stdout and quick.messages() == ""
 
 
 def test_a_service_that_is_down_and_comes_back(quick):

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""exposure-check.py CADDY_DIR [--if-due] — the part of ops/exposure-check.sh that asks.
+"""exposure-check.py CADDY_DIR [--if-due]: the part of ops/exposure-check.sh that asks.
 
 Results: open (no sign-in, and the app has none), unsure (a page without a sign-in, and we
 don't know the app), app (the app's page; it has its own login), login, gateway, access,
