@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 476" width="1200" height="476" role="img" aria-labelledby="t">
+  <title id="t">An open drawer seen from above. Between a ruler, keys and batteries lies a phone on its charging cable, with eight services running.</title>
+  <style>
+    .desk { fill: #1b2030; stroke: #2f374c; stroke-width: 2 }
+    .wall { fill: #1b2030; stroke: #323a50; stroke-width: 2 }
+    .inside { fill: #0b0e15; stroke: #323a50; stroke-width: 2 }
+    .thing { fill: #151a28; stroke: #5d6988; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round }
+    .hole { fill: #0b0e15; stroke: #5d6988; stroke-width: 2.2 }
+    .wire { fill: none; stroke: #5d6988; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round }
+    .fine { fill: none; stroke: #434d66; stroke-width: 2; stroke-linecap: round }
+    .body { fill: #1f2638; stroke: #5fe0bb; stroke-width: 3 }
+    .screen { fill: #05070b }
+    .t { font: 19px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; fill: #e7ebf3; white-space: pre }
+    .d { font: 19px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; fill: #8b96ae; white-space: pre }
+    .rule { stroke: #8b96ae; stroke-width: 1.5; opacity: .5 }
+    .dot { fill: #5fe0bb; animation: beat 5.6s ease-in-out infinite }
+    .cable { fill: none; stroke: #2c8e72; stroke-width: 9; stroke-linecap: round }
+    .charge { fill: none; stroke: #5fe0bb; stroke-width: 3; stroke-linecap: round; stroke-dasharray: 10 190; animation: charge 3.2s linear infinite }
+    @keyframes beat { 0%, 70%, 100% { opacity: 1 } 85% { opacity: .35 } }
+    @keyframes charge { from { stroke-dashoffset: 0 } to { stroke-dashoffset: -200 } }
+    @media (prefers-reduced-motion: reduce) { .dot, .charge { animation: none } }
+  </style>
+  <defs>
+    <radialGradient id="glow"><stop offset="0" stop-color="#40c8a0" stop-opacity=".30"/><stop offset="1" stop-color="#40c8a0" stop-opacity="0"/></radialGradient>
+    <linearGradient id="shade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".28"/><stop offset="1" stop-color="#000" stop-opacity="0"/></linearGradient>
+    <clipPath id="mid"><rect x="333" y="40" width="544" height="378" rx="8"/></clipPath>
+  </defs>
+
+  <!-- drawer, dividers, front board with its handle -->
+  <path class="wall" d="M505 448v10a10 10 0 0 0 10 10h170a10 10 0 0 0 10-10v-10h-14v6h-162v-6z"/>
+  <rect class="wall" x="60" y="20" width="1080" height="412" rx="6"/>
+  <rect class="inside" x="75" y="20" width="246" height="398" rx="8"/>
+  <rect class="inside" x="333" y="20" width="544" height="398" rx="8"/>
+  <rect class="inside" x="889" y="20" width="236" height="216" rx="8"/>
+  <rect class="inside" x="889" y="248" width="236" height="170" rx="8"/>
+  <rect class="wall" x="42" y="418" width="1116" height="32" rx="7"/>
+
+  <!-- left: ruler, pencil, screwdriver -->
+  <g transform="rotate(-3 130 230) translate(98 74)">
+    <rect class="thing" width="52" height="326" rx="4"/>
+    <path class="wire" d="M0 14h24M0 27h13M0 40h13M0 53h13M0 66h13M0 79h24M0 92h13M0 105h13M0 118h13M0 131h13M0 144h24M0 157h13M0 170h13M0 183h13M0 196h13M0 209h24M0 222h13M0 235h13M0 248h13M0 261h13M0 274h24M0 287h13M0 300h13M0 313h13"/>
+    <circle class="hole" cx="38" cy="308" r="6"/>
+  </g>
+  <g transform="rotate(7 208 240) translate(196 84)">
+    <path class="thing" d="M0 44v236h24V44L12 8z"/>
+    <path class="fine" d="M8 48v228M16 48v228"/>
+    <path class="thing" d="M0 280h24v14H0zM2 294h20v12a8 8 0 0 1-8 8H10a8 8 0 0 1-8-8z"/>
+    <path class="wire" d="M0 44q6 7 12 0q6 7 12 0M9 17h6"/>
+  </g>
+  <g transform="rotate(-6 276 230) translate(262 82)">
+    <path class="thing" d="M9 0h10l-2 14v136h-6V14z"/>
+    <path class="thing" d="M8 150h12v12H8zM4 162h20a5 5 0 0 1 5 6l-3 20 4 100a14 14 0 0 1-14 14h-4a14 14 0 0 1-14-14l4-100-3-20a5 5 0 0 1 5-6z"/>
+    <path class="fine" d="M9 200v84M19 200v84"/>
+  </g>
+
+  <!-- middle: the phone on its cable -->
+  <g clip-path="url(#mid)"><ellipse cx="588" cy="238" rx="390" ry="240" fill="url(#glow)"/></g>
+  <path class="cable" d="M822 238c44 0 26-70 26-110V20"/>
+  <path class="charge" d="M848 20v108c0 40 18 110-26 110"/>
+  <path class="wire" d="M806 226h18a6 6 0 0 1 6 6v12a6 6 0 0 1-6 6h-18z" style="fill:#1f2638;stroke:#2c8e72"/>
+  <g transform="translate(362 121)">
+    <path class="wire" style="stroke:#5fe0bb;stroke-width:4" d="M96-3h44M160-3h70"/>
+    <rect class="body" width="446" height="234" rx="32"/>
+    <rect class="screen" x="12" y="12" width="422" height="210" rx="21"/>
+    <g transform="translate(12 0)">
+      <text class="d" x="30" y="48">domain   : <tspan class="t">example.org</tspan></text>
+      <text class="d" x="30" y="74">services : <tspan class="t">8 up / 8 supervised</tspan></text>
+      <path class="rule" d="M30 90h364"/>
+      <circle class="dot" style="animation-delay:0s" cx="34" cy="118" r="5"/><text class="t" x="50" y="124">matrix</text><circle class="dot" style="animation-delay:1.4s" cx="240" cy="118" r="5"/><text class="t" x="256" y="124">vaultwarden</text>
+      <circle class="dot" style="animation-delay:0.3s" cx="34" cy="145" r="5"/><text class="t" x="50" y="151">caddy</text><circle class="dot" style="animation-delay:1.8s" cx="240" cy="145" r="5"/><text class="t" x="256" y="151">navidrome</text>
+      <circle class="dot" style="animation-delay:0.7s" cx="34" cy="172" r="5"/><text class="t" x="50" y="178">cloudflared</text><circle class="dot" style="animation-delay:2.1s" cx="240" cy="172" r="5"/><text class="t" x="256" y="178">memos</text>
+      <circle class="dot" style="animation-delay:1s" cx="34" cy="199" r="5"/><text class="t" x="50" y="205">adminweb</text><circle class="dot" style="animation-delay:2.4s" cx="240" cy="199" r="5"/><text class="t" x="256" y="205">dufs</text>
+    </g>
+  </g>
+
+  <!-- right: keys, batteries, coins, a paper clip -->
+  <g transform="translate(964 112) scale(.9)">
+    <circle class="wire" r="34"/><circle class="wire" r="28"/>
+    <g transform="rotate(-52) translate(0 31)">
+      <path class="thing" d="M-20 18a20 20 0 1 1 28 18v62l-8 9-8-9v-8l6-6-6-6v-8l6-6-6-6v-22a20 20 0 0 1-12-18z"/><circle class="hole" cy="9" r="6"/>
+    </g>
+    <g transform="rotate(-8) translate(0 31)">
+      <path class="thing" d="M-16-2h32a7 7 0 0 1 7 7v24a7 7 0 0 1-7 7h-9v52l-7 7-7-7V78l5-5-5-5v-6l5-5-5-5V36h-9a7 7 0 0 1-7-7V5a7 7 0 0 1 7-7z"/><circle class="hole" cy="10" r="6"/>
+    </g>
+  </g>
+  <g transform="rotate(-9 960 330) translate(906 288)">
+    <path class="thing" d="M4 0h84a4 4 0 0 1 4 4v8h7v12h-7v8a4 4 0 0 1-4 4H4a4 4 0 0 1-4-4V4a4 4 0 0 1 4-4z"/><path class="wire" d="M66 0v36M76 18h8M80 14v8M10 18h8"/>
+  </g>
+  <g transform="rotate(5 960 380) translate(916 344)">
+    <path class="thing" d="M4 0h84a4 4 0 0 1 4 4v8h7v12h-7v8a4 4 0 0 1-4 4H4a4 4 0 0 1-4-4V4a4 4 0 0 1 4-4z"/><path class="wire" d="M66 0v36M76 18h8M80 14v8M10 18h8"/>
+  </g>
+  <circle class="thing" cx="1072" cy="300" r="26"/><circle class="fine" cx="1072" cy="300" r="19"/>
+  <circle class="thing" cx="1092" cy="336" r="20"/><circle class="fine" cx="1092" cy="336" r="14"/>
+  <path class="wire" transform="rotate(38 1060 388)" d="M1036 380h44a8 8 0 0 1 0 16h-50a11 11 0 0 1 0-22h48"/>
+
+  <!-- the desk above it, with its shadow -->
+  <rect x="61" y="40" width="1078" height="34" fill="url(#shade)"/>
+  <rect class="desk" x="1" y="1" width="1198" height="38" rx="8"/>
+</svg>
