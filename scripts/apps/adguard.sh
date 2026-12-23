@@ -28,7 +28,9 @@
 #      POSIX locks that exFAT cannot provide (a verified failure class on this
 #      stack — see docs/RESILIENCE.md). There is no bulk read-mostly data tier
 #      here, so NOTHING goes on the SD card,
-#   3. pre-seeds AdGuardHome.yaml (chmod 600) so the FIRST-RUN setup wizard is
+#   3. keeps an existing AdGuardHome.yaml, with your rules, clients and settings, and
+#      sets only the binds and the admin's password in it. Without one it
+#      pre-seeds AdGuardHome.yaml (chmod 600) so the FIRST-RUN setup wizard is
 #      skipped entirely: web UI bound to 127.0.0.1:9129, plain-HTTP DoH enabled on
 #      that SAME port (http.doh.insecure_enabled — see the version note below), the
 #      DNS resolver listener on a HIGH non-privileged loopback port (127.0.0.1:9130,
@@ -185,26 +187,45 @@ ok "data backing ${DATA_BACKING} (ext4) → ${DATA_MOUNT} (bound at start time)"
 in_data() { proot-distro login debian --bind "${DATA_BACKING}:${DATA_MOUNT}" -- bash -lc "$1"; }
 in_data "mkdir -p ${WORK_MOUNT} && chmod 700 ${WORK_MOUNT}" || die "failed to create ${WORK_MOUNT} on the data mount"
 
-# ── 4. Generate the admin BCRYPT hash OFF-ARGV (password via stdin) ──────────
+# ── 4. The admin's BCRYPT hash, OFF-ARGV (password via stdin) ─────────────────
 # ┌── SECURITY-LOAD-BEARING ───────────────────────────────────────────────────
 # │ htpasswd -niB reads the password from STDIN and prints "user:$2y$..bcrypt..".
 # │   -n : print to stdout (do NOT touch a file)   -i : read password from stdin
 # │   -B : bcrypt                                   (we strip the leading "user:")
 # │ The cleartext ${ADMIN_PASSWORD} is piped on stdin and NEVER appears on argv,
-# │ so it cannot leak via `ps`. We run htpasswd inside the userland (where it was
-# │ installed above) and capture only the hash on the host side.
+# │ so it cannot leak via `ps`. A hash that already fits the password stays as it is.
 # └────────────────────────────────────────────────────────────────────────────
-say "generating the AdGuard admin bcrypt hash (password via stdin, off-argv)"
-AGH_PASS_HASH="$(printf '%s' "${ADMIN_PASSWORD}" \
-  | proot-distro login debian -- bash -lc "htpasswd -niB '${ADMIN_USER}' 2>/dev/null | head -1" \
-  | sed "s/^${ADMIN_USER}://")"
+CONFIG_HOST="${DATA_BACKING}/AdGuardHome.yaml"
+agh_config() { python3 "${POCKET_ROOT}/scripts/lib/adguard-config.py" "$1" "${CONFIG_HOST}" "${@:2}"; }
+AGH_PASS_HASH=""
+if [ -s "${CONFIG_HOST}" ]; then
+  AGH_PASS_HASH="$(agh_config hash "${ADMIN_USER}")" \
+    || die "can't change ${CONFIG_HOST} safely, so it was left alone and AdGuard was not touched. To start with a new one, move it away and run this again"
+  if [ -n "${AGH_PASS_HASH}" ] && ! printf '%s\n%s' "${ADMIN_USER}:${AGH_PASS_HASH}" "${ADMIN_PASSWORD}" \
+      | proot-distro login debian -- bash -lc 'umask 077; f="$(mktemp)"; trap "rm -f \"$f\"" EXIT
+          IFS= read -r line; printf "%s\n" "$line" > "$f"; htpasswd -vi "$f" "${line%%:*}"' >/dev/null 2>&1; then
+    AGH_PASS_HASH=""
+  fi
+fi
+if [ -z "${AGH_PASS_HASH}" ]; then
+  say "generating the AdGuard admin bcrypt hash (password via stdin, off-argv)"
+  AGH_PASS_HASH="$(printf '%s' "${ADMIN_PASSWORD}" \
+    | proot-distro login debian -- bash -lc "htpasswd -niB '${ADMIN_USER}' 2>/dev/null | head -1" \
+    | sed "s/^${ADMIN_USER}://")"
+fi
 case "${AGH_PASS_HASH}" in
   '$2'*) : ;;   # a bcrypt hash starts with $2a$ / $2b$ / $2y$
   *) die "failed to produce a bcrypt hash for the AdGuard admin (got '${AGH_PASS_HASH:-<empty>}') — check that apache2-utils/htpasswd is installed in the userland" ;;
 esac
-ok "AdGuard admin bcrypt hash generated for user '${ADMIN_USER}' (cleartext never on argv)"
 
-# ── 5. Pre-seed AdGuardHome.yaml (chmod 600) — skips the first-run wizard ─────
+# AdGuard reads its config only when it starts, and writes it when it likes. Stopped, it
+# also starts the new version below.
+unsupervise adguard
+
+# ── 5. AdGuardHome.yaml: keep the owner's, or pre-seed one (chmod 600) ────────
+# AdGuard keeps rules, clients and settings in it, so an existing one gets only the lines
+# this script must own (the binds, DNS over HTTPS, the admin's password). A new one is
+# complete, which skips the first-run wizard:
 # ┌── SECURITY-LOAD-BEARING: loopback binds + NO :53 ──────────────────────────
 # │ proot shares the phone's network namespace, so a 0.0.0.0 bind would expose
 # │ AdGuard on the phone's REAL Wi-Fi/cell interfaces. We pin EVERYTHING to
@@ -224,6 +245,13 @@ ok "AdGuard admin bcrypt hash generated for user '${ADMIN_USER}' (cleartext neve
 # ${AGH_UI_PORT}, ${AGH_DNS_PORT}, ${AGH_HOST}, ${TZ}. The bcrypt hash contains '$'
 # but it is a captured variable (the shell substitutes its literal value once); it
 # is wrapped in single quotes in the YAML so AdGuard parses the literal hash.
+if [ -s "${CONFIG_HOST}" ]; then
+  cp -p "${CONFIG_HOST}" "${CONFIG_HOST}.before-install" || die "could not copy ${CONFIG_HOST} — nothing was changed"
+  did="$(printf '%s' "${AGH_PASS_HASH}" | agh_config set "${AGH_UI_PORT}" "${AGH_DNS_PORT}" "${ADMIN_USER}")" \
+    || die "could not change ${CONFIG_HOST} — it is as it was"
+  [ -z "${did}" ] || say "${did}"
+  ok "kept your AdGuard rules and settings (${CONFIG_HOST}; a copy is beside it: AdGuardHome.yaml.before-install)"
+else
 say "writing pre-seeded ${CONFIG_MOUNT} (chmod 600; skips the first-run wizard)"
 proot-distro login debian \
   --bind "${DATA_BACKING}:${DATA_MOUNT}" \
@@ -304,6 +332,7 @@ EOF
 in_data "[ -s ${CONFIG_MOUNT} ]" || die "failed to write ${CONFIG_MOUNT} into the userland"
 in_data "chmod 600 ${CONFIG_MOUNT}" || true
 ok "wrote ${CONFIG_MOUNT} (chmod 600)"
+fi
 
 # ── 5b. FAIL-CLOSED pre-start config assert (loopback + NOT :53) ─────────────
 # ┌── SECURITY-LOAD-BEARING ───────────────────────────────────────────────────
@@ -313,10 +342,8 @@ ok "wrote ${CONFIG_MOUNT} (chmod 600)"
 # │ check (step 7) is the runtime backstop.
 # └────────────────────────────────────────────────────────────────────────────
 say "asserting AdGuard binds are loopback + the resolver is not :53 (pre-start)"
-in_data "grep -Eq '^[[:space:]]*address:[[:space:]]*127\.0\.0\.1:${AGH_UI_PORT}[[:space:]]*\$' ${CONFIG_MOUNT}" \
-  || die "http.address is NOT 127.0.0.1:${AGH_UI_PORT} — refusing to start a LAN-exposed AdGuard (check ${CONFIG_MOUNT})"
-in_data "grep -Eq '^[^#]*0\.0\.0\.0' ${CONFIG_MOUNT}" \
-  && die "AdGuardHome.yaml contains a 0.0.0.0 bind — refusing to start (check ${CONFIG_MOUNT})" || true
+[ "$(agh_config binds)" = "127.0.0.1:${AGH_UI_PORT} 127.0.0.1 ${AGH_DNS_PORT}" ] \
+  || die "AdGuard would not listen on loopback only — refusing to start it (check ${CONFIG_HOST})"
 case "${AGH_DNS_PORT}" in
   53) die "ADGUARD_DNS_PORT is 53 — refusing: a non-root proot cannot bind :53 and the CGNAT/HTTP tunnel cannot carry UDP DNS; use a HIGH loopback port (e.g. 9130)" ;;
 esac

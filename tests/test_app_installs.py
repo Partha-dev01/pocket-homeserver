@@ -96,6 +96,88 @@ def test_adguard_installs_and_can_be_run_again(box):
     assert (box.home / ".pocket/adguard/work").is_dir()
 
 
+# As AdGuard 1.0.3 writes it, shortened, after the owner used its pages.
+OWNERS_ADGUARD = """http:
+  doh:
+    routes:
+      - GET /dns-query
+    insecure_enabled: true
+  pprof:
+    port: 6060
+    enabled: false
+  address: 127.0.0.1:9129
+  session_ttl: 30d
+users:
+  - name: alice
+    password: $2y$05$Test-pass-1
+  - name: 'guest'
+    password: $2y$05$guest
+dns:
+  blocking_ipv4: 0.0.0.0
+  bind_hosts:
+    - 127.0.0.1
+  upstream_dns:
+    - https://dns.example.net/dns-query
+  port: 9130
+user_rules:
+  - 0.0.0.0 tracker.example.net
+  - '||ads.example.net^'
+clients:
+  persistent:
+    - name: alice
+      port: 1
+schema_version: 35
+"""
+
+
+@pytest.fixture()
+def adguard(box):
+    box.env["AGH_VER"] = "9.9.9"
+    cached(box, "AGH", "AdGuardHome_9.9.9_linux_arm64.tar.gz", tarball({"./AdGuardHome/AdGuardHome": "#!/bin/sh\necho v9.9.9\n"}))
+    # The "hash" shows the password. -v compares, as the real one does.
+    box.stub("htpasswd", """#!/bin/bash
+IFS= read -r pw
+if [ "$1" = -vi ]; then grep -qxF -- "$3:\\$2y\\$05\\$$pw" "$2"; else echo "$2:\\$2y\\$05\\$$pw"; fi
+""")
+    box.config = box.home / ".pocket/adguard/AdGuardHome.yaml"
+    box.config.parent.mkdir(parents=True)
+    return box
+
+
+def test_adguard_keeps_what_the_owner_changed(adguard):
+    """A second run or an update wrote the whole file anew: rules, clients and upstreams were gone."""
+    adguard.config.write_text(OWNERS_ADGUARD)
+    install(adguard, "adguard")
+    assert adguard.config.read_text() == OWNERS_ADGUARD
+    assert (adguard.config.parent / "AdGuardHome.yaml.before-install").read_text() == OWNERS_ADGUARD
+
+
+def test_adguard_changes_only_its_ports_and_the_login(adguard):
+    adguard.config.write_text(OWNERS_ADGUARD.replace("127.0.0.1", "0.0.0.0").replace("insecure_enabled: true", "insecure_enabled: false")
+                              .replace("    - 0.0.0.0\n", "    - 0.0.0.0\n    - '::'\n"))
+    adguard.dotenv("ADMIN_USER=alice\nADMIN_PASSWORD=Other-pass-2\nADGUARD_PORT=9127\nADGUARD_DNS_PORT=9128\n")
+    install(adguard, "adguard")
+    assert adguard.config.read_text().replace("'$2y$05$Other-pass-2'", "$2y$05$Other-pass-2") == (
+        OWNERS_ADGUARD.replace("Test-pass-1", "Other-pass-2").replace("9129", "9127").replace("9130", "9128"))
+    assert adguard.config.stat().st_mode & 0o777 == 0o600
+
+
+def test_adguard_gets_a_new_admin_beside_the_old_accounts(adguard):
+    adguard.config.write_text(OWNERS_ADGUARD)
+    adguard.dotenv("ADMIN_USER=bob\nADMIN_PASSWORD=Test-pass-1\n")
+    r = install(adguard, "adguard")
+    assert adguard.config.read_text() == OWNERS_ADGUARD.replace(
+        "    password: $2y$05$guest\n", "    password: $2y$05$guest\n  - name: 'bob'\n    password: '$2y$05$Test-pass-1'\n")
+    assert "alice, guest" in r.stderr
+
+
+def test_an_adguard_config_it_does_not_understand_is_left_alone(adguard):
+    adguard.config.write_text("something: else\n")
+    r = adguard.run("apps/adguard.sh")
+    assert r.returncode != 0 and "AdGuardHome.yaml" in r.stderr
+    assert adguard.config.read_text() == "something: else\n" and not adguard.running("adguard")
+
+
 def trilium_download(u):
     top = "TriliumNotes-Server-9.9.9-linux-arm64/"
     u.env["TRILIUM_VERSION"] = "9.9.9"

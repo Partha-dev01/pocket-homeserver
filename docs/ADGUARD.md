@@ -121,7 +121,10 @@ precisely why only the DoH endpoint is viable.
    tarball: `sha256sum AdGuardHome_linux_arm64.tar.gz`).
 2. Run `scripts/ops/update.sh adguard --to <version> --sha256 <hash> --confirm`. It saves
    the data first and goes back if the new version does not run
-   ([UPDATING.md](UPDATING.md)).
+   ([UPDATING.md](UPDATING.md)). Your rules, clients and settings stay, also when you run
+   `scripts/apps/adguard.sh` again: in an existing `AdGuardHome.yaml` it only sets the two
+   loopback addresses, DNS over HTTPS, and the password of `ADMIN_USER` if `.env` has
+   another one. The file from before is beside it as `AdGuardHome.yaml.before-install`.
 3. If crossing the v0.107.74 boundary, verify the plain-HTTP-DoH key in
    `AdGuardHome.yaml` (`http.doh.insecure_enabled` vs the old
    `tls.allow_unencrypted_doh`) before trusting the rendered config.
