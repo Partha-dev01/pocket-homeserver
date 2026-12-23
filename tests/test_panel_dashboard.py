@@ -226,6 +226,14 @@ def test_a_check_in_a_panic_asks_only_what_runs(apps, monkeypatch, mode):
         assert asked == ["localhost"] and set(got) == {"cloudflared", "caddy"}
 
 
+def test_apps_that_hang_delay_the_health_page_only_once(cloudflared, monkeypatch):
+    monkeypatch.setattr(A, "HEALTH_HTTP_PROBES", [{**A.HEALTH_HTTP_PROBES[0], "name": f"app {i}"} for i in range(6)])
+    monkeypatch.setattr(A, "_probe_http", lambda p, timeout=5: time.sleep(.4) or {"code": 0, "latency_ms": 400, "ok": False, "error": "timed out"})
+    t0 = time.time()
+    got = A.gather_health()["http"]
+    assert time.time() - t0 < 1.8 and [r["name"] for r in got[:6]] == [f"app {i}" for i in range(6)]
+
+
 # ── the stream ───────────────────────────────────────────────────────────────
 
 def first_message(query=""):

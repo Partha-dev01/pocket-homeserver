@@ -1535,8 +1535,8 @@ def gather_health():
     out = {"ts": time.strftime("%FT%TZ", time.gmtime()),
            "http": [], "procs": [], "summary": {}}
     mode = panic_mode()
-    for probe in HEALTH_HTTP_PROBES:
-        out["http"].append({**probe, **_probe_http(probe)})
+    with ThreadPoolExecutor(max_workers=6) as pool:          # one after the other, a few apps that hang cost a minute
+        out["http"] = [{**p, **r} for p, r in zip(HEALTH_HTTP_PROBES, pool.map(_probe_http, HEALTH_HTTP_PROBES))]
     t0 = time.time()
     up, note = tunnel_status()
     code = 200 if up else 503 if "not connected" in note else 0
