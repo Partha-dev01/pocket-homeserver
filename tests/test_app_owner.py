@@ -10,6 +10,7 @@ import threading
 import pytest
 
 import fake_apps
+import test_audiobookshelf_update
 from fake_userland import Userland
 from test_app_installs import tarball
 
@@ -31,7 +32,13 @@ def kavita(u):
     script.write_text(script.read_text().replace("LIBRARY_MOUNT=/library", "LIBRARY_MOUNT=/opt/library"))    # the stub maps /opt
 
 
-APPS = {fake_apps.Navidrome: navidrome, fake_apps.Kavita: kavita}      # and what the installer would download
+def audiobookshelf(u):
+    test_audiobookshelf_update.prepare(u)
+    u.env["ABS_TAG"] = "v1.0.0"
+
+
+# And what their installers would download.
+APPS = {fake_apps.Navidrome: navidrome, fake_apps.Kavita: kavita, fake_apps.Audiobookshelf: audiobookshelf}
 
 
 def write_env(u, pw=PASSWORD, user="owner"):
@@ -150,3 +157,13 @@ def test_a_name_or_password_that_the_app_refuses_is_explained(box, user, pw, set
     assert setting in r.stderr and pw not in r.stderr
     write_env(box)
     assert box.install().returncode == 0 and box.app.owner == ("owner", PASSWORD)
+
+
+@pytest.mark.parametrize("box", [fake_apps.Audiobookshelf], indirect=True)
+def test_the_check_leaves_no_session_and_a_root_without_a_password_is_named(box):
+    """Audiobookshelf's first page also takes no password at all. Then anybody is root."""
+    assert box.install().returncode == 0 and box.app.signed_in == 0
+    box.app.tables = [t.replace("$2a$08$x", "") for t in box.app.tables]
+    fake_apps.make_database(box, box.app)
+    r = box.install()
+    assert r.returncode == 0 and "'stranger\\x1b[2J' (HAS NO PASSWORD)" in r.stderr

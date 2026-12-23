@@ -90,6 +90,35 @@ class Kavita(App):
         return 404, ""
 
 
+class Audiobookshelf(App):
+    name, port, database = "audiobookshelf", "AUDIOBOOKSHELF_PORT", "config/absdatabase.sqlite"
+    tables = ("CREATE TABLE users (username TEXT, pash TEXT, type TEXT)",
+              "INSERT INTO users VALUES ('stranger\x1b[2J', '$2a$08$x', 'root'), ('guest', '$2a$08$y', 'user')")
+    unfit = [("owner", " starts-with-a-blank", "ADMIN_PASSWORD")]
+    signed_in = 0
+
+    def answer(self, call, raw):
+        if call == "GET /healthcheck":
+            return 200, "OK"
+        if call == "GET /status":
+            return 200, {"app": "audiobookshelf", "isInit": self.owner is not None}
+        if call == "POST /logout":
+            self.signed_in -= 1
+            return 200, {"redirect_url": None}
+        body = json.loads(raw or "{}")
+        if call == "POST /init":
+            if self.owner:
+                return 500, "Internal Server Error"
+            self.claim(body["newRoot"]["username"], body["newRoot"]["password"])
+            return 200, "OK"
+        if call == "POST /login":
+            if (body["username"], body["password"]) != self.owner:
+                return 401, "Unauthorized"
+            self.signed_in += 1
+            return 200, {"user": {"username": body["username"], "type": "root", "refreshToken": "r"}}
+        return 404, ""
+
+
 def make_database(u, app):
     """The app was set up long ago, by somebody called "stranger"."""
     f = u.home / ".pocket" / app.name / app.database

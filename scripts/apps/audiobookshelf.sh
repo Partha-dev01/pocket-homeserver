@@ -45,11 +45,11 @@
 # the exFAT SD card (it would corrupt the DB + WAL + locks). Only the bulk audiobook
 # LIBRARY may live on the SD card (ABS_LIBRARY_DIR; ABS only ever READS it).
 #
-# AUTH MODEL (default): ABS keeps its OWN native login (you create the first/root
-# user in its first-run wizard). The hostname is ALSO gated at the Cloudflare edge
+# AUTH MODEL (default): ABS keeps its OWN native login. This script creates the
+# first (root) user from ${ADMIN_USER}/${ADMIN_PASSWORD}, before there is an address. The hostname is ALSO gated at the Cloudflare edge
 # with Cloudflare Access. SHARP EDGE: the ABS mobile/desktop apps authenticate with a
 # JWT bearer to /api (and other non-browser paths) and CANNOT follow a 302-to-login,
-# so the vhost gates only the browser UI and EXEMPTS the API paths (see step 8 + the
+# so the vhost gates only the browser UI and EXEMPTS the API paths (see step 11 + the
 # closing notes). The optional Matrix-SSO gateway is a documented add-on (commented
 # block in the vhost).
 #
@@ -57,10 +57,12 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/first-account.sh"
 
 load_env
 require_var DOMAIN   "your public domain, e.g. example.com"
 require_var DATA_DIR "folder on your large volume / SD card"
+require_var ADMIN_PASSWORD "the initial Audiobookshelf root password (set in .env)"
 require_cmd proot-distro
 require_cmd curl
 
@@ -126,6 +128,8 @@ mkdir -p "${ABS_LIBRARY_DIR}" 2>/dev/null || warn "could not create the library 
 
 # ── Preflight: the userland must exist ───────────────────────────────────────
 in_debian 'true' >/dev/null 2>&1 || die "proot-distro debian not reachable — install the userland first (run scripts/install.sh)"
+
+owners="$(app_owners audiobookshelf "${ABS_DATA_BACKING}/config/absdatabase.sqlite")"      # before anything is touched
 
 # ── 1. Build/runtime deps inside the userland (Node 20 + a C toolchain + ffmpeg) ─
 # ABS's client + server need Node.js + npm; node-pre-gyp pulls a glibc arm64 sqlite3
@@ -279,7 +283,52 @@ in_debian "grep -Eq 'HOST=0\.0\.0\.0|HOST=::' '${ABS}/run.sh'" \
   && die "Audiobookshelf run.sh binds 0.0.0.0/:: — refusing to start (check ${ABS}/run.sh)" || true
 ok "Audiobookshelf bind confirmed loopback (127.0.0.1:${ABS_PORT})"
 
-# ── 8. Caddy vhost (self-contained; imported by the core Caddyfile) ──────────
+# ── 8. Supervise the service ─────────────────────────────────────────────────
+# The shared supervisor (respawn loop + identity-checked pidfile) runs run.sh inside
+# the userland, with the ext4 data dir + the bulk library both bind-mounted. NOTE:
+# proot-distro's --bind has NO read-only flag (a :ro suffix would be misparsed as part
+# of the guest path), so the library is read-MOSTLY by behavior, not by mount: ABS
+# only ever READS the library (originals); everything it WRITES (config/metadata/DB)
+# goes to the separate ext4 data bind. Keep the host library dir non-writable by the
+# userland if you want a stronger guarantee.
+say "supervising Audiobookshelf (Node server in the userland, bind 127.0.0.1:${ABS_PORT})"
+supervise audiobookshelf -- \
+  proot-distro login debian \
+  --bind "${ABS_DATA_BACKING}:${ABS_DATA_MOUNT}" \
+  --bind "${ABS_LIBRARY_DIR}:${ABS_LIBRARY_MOUNT}" \
+  -- bash "${ABS}/run.sh"
+
+# ── 8b. FAIL-CLOSED post-start loopback backstop (ss wildcard check) ─────────
+# ABS (Node/Express) binds 0.0.0.0+:: when HOST is unset; the HOST=127.0.0.1
+# assert above is backed by an empirical socket audit — refuse to leave a wildcard
+# listener for :${ABS_PORT} running. See assert_loopback_listener in lib/common.sh.
+assert_loopback_listener audiobookshelf "${ABS_PORT}"
+
+# ── 9. Best-effort health check ─────────────────────────────────────────────
+# /healthcheck is an unauthenticated liveness endpoint (returns 200). The Node + Nuxt
+# + proot cold start can take a while; poll the loopback port. A non-200 here is a
+# WARNING (the supervisor keeps retrying), not fatal, unless the owner's account is
+# still to be made.
+say "waiting for Audiobookshelf to answer on 127.0.0.1:${ABS_PORT}"
+healthy=0 tries=60
+[ -n "${owners}" ] || tries=150
+for _ in $(seq 1 "${tries}"); do
+  if curl -fsS -m 3 -o /dev/null "http://127.0.0.1:${ABS_PORT}/healthcheck" 2>/dev/null \
+     || curl -fsS -m 3 -o /dev/null "http://127.0.0.1:${ABS_PORT}/ping" 2>/dev/null; then
+    healthy=1; break
+  fi
+  sleep 2
+done
+if [ "${healthy}" -eq 1 ]; then
+  ok "Audiobookshelf answering on 127.0.0.1:${ABS_PORT}"
+else
+  warn "Audiobookshelf not yet answering on :${ABS_PORT} — check ${POCKET_LOG_DIR}/audiobookshelf.log (the supervisor keeps retrying; first boot + DB init can be slow)"
+fi
+
+# ── 10. The owner's account, before there is an address ──────────────────────
+first_account audiobookshelf Audiobookshelf "${ABS_HOST}" "${ABS_PORT}"
+
+# ── 11. Caddy vhost (self-contained; imported by the core Caddyfile) ──────────
 # Listener style matches the other vhosts EXACTLY: explicit
 # http://<host>:${CADDY_PORT} + bind ${CADDY_BIND} (plain HTTP on the shared high
 # loopback port; the Cloudflare Tunnel terminates public TLS).
@@ -379,53 +428,14 @@ in_debian 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile' \
   || die "caddy validate FAILED — refusing to leave a broken vhost in /etc/caddy/apps/audiobookshelf.caddy"
 ok "Audiobookshelf vhost written + Caddyfile validates"
 
-# ── 9. Supervise the service ─────────────────────────────────────────────────
-# The shared supervisor (respawn loop + identity-checked pidfile) runs run.sh inside
-# the userland, with the ext4 data dir + the bulk library both bind-mounted. NOTE:
-# proot-distro's --bind has NO read-only flag (a :ro suffix would be misparsed as part
-# of the guest path), so the library is read-MOSTLY by behavior, not by mount: ABS
-# only ever READS the library (originals); everything it WRITES (config/metadata/DB)
-# goes to the separate ext4 data bind. Keep the host library dir non-writable by the
-# userland if you want a stronger guarantee.
-say "supervising Audiobookshelf (Node server in the userland, bind 127.0.0.1:${ABS_PORT})"
-supervise audiobookshelf -- \
-  proot-distro login debian \
-  --bind "${ABS_DATA_BACKING}:${ABS_DATA_MOUNT}" \
-  --bind "${ABS_LIBRARY_DIR}:${ABS_LIBRARY_MOUNT}" \
-  -- bash "${ABS}/run.sh"
-
-# ── 9b. FAIL-CLOSED post-start loopback backstop (ss wildcard check) ─────────
-# ABS (Node/Express) binds 0.0.0.0+:: when HOST is unset; the HOST=127.0.0.1
-# assert above is backed by an empirical socket audit — refuse to leave a wildcard
-# listener for :${ABS_PORT} running. See assert_loopback_listener in lib/common.sh.
-assert_loopback_listener audiobookshelf "${ABS_PORT}"
-
-# ── 10. Best-effort health check ─────────────────────────────────────────────
-# /healthcheck is an unauthenticated liveness endpoint (returns 200). The Node + Nuxt
-# + proot cold start can take a while; poll the loopback port. A non-200 here is a
-# WARNING (the supervisor keeps retrying), not fatal.
-say "waiting for Audiobookshelf to answer on 127.0.0.1:${ABS_PORT}"
-healthy=0
-for _ in $(seq 1 60); do
-  if curl -fsS -m 3 -o /dev/null "http://127.0.0.1:${ABS_PORT}/healthcheck" 2>/dev/null \
-     || curl -fsS -m 3 -o /dev/null "http://127.0.0.1:${ABS_PORT}/ping" 2>/dev/null; then
-    healthy=1; break
-  fi
-  sleep 2
-done
-if [ "${healthy}" -eq 1 ]; then
-  ok "Audiobookshelf answering on 127.0.0.1:${ABS_PORT}"
-else
-  warn "Audiobookshelf not yet answering on :${ABS_PORT} — check ${POCKET_LOG_DIR}/audiobookshelf.log (the supervisor keeps retrying; first boot + DB init can be slow)"
-fi
-
-# ── 11. Closing notes ─────────────────────────────────────────────────────────
+# ── 12. Closing notes ─────────────────────────────────────────────────────────
 cat >&2 <<EOF
 
 $(ok "Audiobookshelf installed + supervised on 127.0.0.1:${ABS_PORT} (data on ${ABS_DATA_BACKING})" 2>&1)
 
-  FIRST RUN: open audiobooks.${DOMAIN} and create your ROOT (admin) user in the
-  setup wizard, then add a Library pointing at  ${ABS_LIBRARY_MOUNT}  (your bulk
+  ${owner_note}
+
+  Then add a Library pointing at  ${ABS_LIBRARY_MOUNT}  (your bulk
   audiobook files at ${ABS_LIBRARY_DIR}; ABS only reads it — all writes go to ext4).
 
   PLAYBACK: direct-play is the default (no transcode). On-the-fly TRANSCODING is the

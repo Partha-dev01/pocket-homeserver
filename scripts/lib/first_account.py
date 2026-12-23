@@ -25,10 +25,10 @@ class Refused(Exception):
     pass
 
 
-def call(method, path, body=None):
+def call(method, path, body=None, headers=()):
     """The status and the JSON of the answer, None if it isn't JSON."""
     c = http.client.HTTPConnection("127.0.0.1", int(sys.argv[3]), timeout=120)
-    c.request(method, path, None if body is None else json.dumps(body), {"Content-Type": "application/json"})
+    c.request(method, path, None if body is None else json.dumps(body), {"Content-Type": "application/json", **dict(headers)})
     r = c.getresponse()
     try:
         return r.status, json.loads(r.read())
@@ -82,10 +82,34 @@ class kavita:
         return True
 
 
+class audiobookshelf:
+    query = "SELECT username, pash FROM users WHERE type IN ('root', 'admin')"
+
+    def claim():
+        def has_owner():
+            status, answer = call("GET", "/status")
+            expect(status, "to say whether it is set up")
+            return bool(answer and answer.get("isInit"))
+        if has_owner():
+            return False
+        if PASSWORD != PASSWORD.strip():
+            raise Refused("ADMIN_PASSWORD in .env starts or ends with a blank, and this app's sign-in page removes those")
+        status, _ = call("POST", "/init", {"newRoot": {"username": NAME, "password": PASSWORD}})
+        expect(status, "the first account")
+        if not has_owner():
+            return None
+        # It also makes a root user without a password if something goes wrong, so sign in, and out again.
+        status, answer = call("POST", "/login", {"username": NAME, "password": PASSWORD}, {"x-return-tokens": "true"})
+        expect(status, "to sign in with the new account")
+        user = (answer or {}).get("user") or {}
+        call("POST", "/logout", {}, {"x-refresh-token": user.get("refreshToken") or ""})
+        return True if user.get("type") == "root" else None
+
+
 def owners(app, database):
     db = sqlite3.connect(pathlib.Path(database).as_uri() + "?mode=ro", uri=True)
     # ascii(): a stranger may have chosen the name, with control characters for this terminal.
-    return ", ".join(ascii(row[0]) for row in db.execute(app.query))
+    return ", ".join(ascii(name) + ("" if all(password) else " (HAS NO PASSWORD)") for name, *password in db.execute(app.query))
 
 
 def main():

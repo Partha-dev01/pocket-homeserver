@@ -10,6 +10,7 @@ import zipfile
 
 import pytest
 
+import fake_apps
 from fake_userland import Userland
 
 NPM = r"""#!/bin/bash
@@ -24,9 +25,9 @@ python3 -m zipfile -e "$zip" "$dir"
 """
 
 
-@pytest.fixture()
-def box(tmp_path):
-    src = tmp_path / "upstream"
+def prepare(u):
+    """What the installer downloads, and the tools that it builds with."""
+    src = u.tmp / "upstream"
     (src / "client").mkdir(parents=True)
     git = lambda *a: subprocess.run(["git", "-C", str(src), "-c", "user.name=t", "-c", "user.email=t@example.org", *a], check=True, capture_output=True)
     git("init", "-q")
@@ -39,18 +40,24 @@ def box(tmp_path):
     zipped = io.BytesIO()
     with zipfile.ZipFile(zipped, "w") as z:
         z.writestr("libnusqlite3.so", "extension")
-    u = Userland(tmp_path, "", "ADMIN_USER=alice\nADMIN_PASSWORD=Test-pass-1\n")
-    (u.data / "binaries").mkdir()
+    (u.data / "binaries").mkdir(exist_ok=True)
     (u.data / "binaries/libnusqlite3-linux-arm64-v1.2.zip").write_bytes(zipped.getvalue())
-    u.env.update(ABS_REPO=f"file://{src}", ABS_NUSQLITE_VER="v1.2", NPM_LOG=str(tmp_path / "npm.log"),
+    u.env.update(ABS_REPO=f"file://{src}", ABS_NUSQLITE_VER="v1.2", NPM_LOG=str(u.tmp / "npm.log"),
                  ABS_NUSQLITE_SHA256=hashlib.sha256(zipped.getvalue()).hexdigest())
     u.stub("npm", NPM)
     u.stub("node", "#!/bin/sh\necho 24\n")
-    u.stub("curl", "#!/bin/sh\nexit 0\n")
-    u.stub("ss", "#!/bin/sh\necho 'LISTEN 0 1 127.0.0.1:9127 0.0.0.0:*'\n")
     for name in ("ffmpeg", "ffprobe"):
         u.stub(name, "#!/bin/sh\n")
     u.stub("unzip", UNZIP)
+
+
+@pytest.fixture()
+def box(tmp_path):
+    u = Userland(tmp_path, "", "ADMIN_USER=alice\nADMIN_PASSWORD=Test-pass-1\n")
+    prepare(u)
+    u.stub("curl", "#!/bin/sh\nexit 0\n")
+    u.stub("ss", "#!/bin/sh\necho 'LISTEN 0 1 127.0.0.1:9127 0.0.0.0:*'\n")
+    fake_apps.make_database(u, fake_apps.Audiobookshelf)      # it has an owner; test_app_owner.py has the first account
     u.app = u.root / "opt/audiobookshelf"
     yield u
     u.stop_all()

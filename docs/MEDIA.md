@@ -174,9 +174,10 @@ tag — exactly like [Pingvin Share](APPS.md#pingvin-share--file-sharing-shareDO
   installer pre-places both — apt `ffmpeg`/`ffprobe` (mandatory; ABS exits if their
   paths are unset) and the **sha256-pinned** `libnusqlite3.so` — then sets
   `SKIP_BINARIES_CHECK=1` so nothing reaches out.
-- **Login:** the first-run wizard creates the root user. The mobile/desktop apps use a
-  JWT bearer to `/api` and other non-browser paths — exempt them at the edge (see the
-  auth table).
+- **Login:** the installer creates the root user from `ADMIN_USER` and `ADMIN_PASSWORD` in
+  `.env`, before Audiobookshelf has an address. Change the password there; a second run doesn't touch it.
+  The mobile and desktop apps use a JWT bearer to `/api` and other non-browser paths: exempt
+  them at the edge (see the auth table).
 - **Data:** SQLite DB + config + metadata (covers/cache/backups) on ext4
   (`$HOME/.pocket/audiobookshelf`); the audiobook library is read-mostly on the SD.
 
