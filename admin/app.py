@@ -2740,9 +2740,12 @@ var Path = (function () {
       forks[el.dataset.k].lead = line(tall ? start : [[web.r + 1, y], [x, y]], 7);
     });
     if (sel) { aim(sel); [S.l1, S.l2, S.l3].concat(bed, [routes, forks].reduce(function (a, o) { return a.concat(Object.keys(o).map(function (k) { return o[k]; })); }, [])).forEach(function (l) { l.lit = l.want; }); }
+    var under = lights.filter(function (l) { return !l.there && l.end; }); lights = []; edges = []; cells = []; rings = []; sparks = [];      /* they belong to the old lines */
+    under.forEach(function (l) { l.end(); });
     if (raf) cancelAnimationFrame(raf); frame(performance.now(), 1);          /* a new size empties the canvas: fill it before anybody sees that */
   }
   function colours() {
+    kept = false;
     var c = getComputedStyle(D.documentElement), v = function (n) { return c.getPropertyValue(n).trim(); };
     pal = {accent: v("--accent"), bright: v("--accent-bright"), dim: v("--accent-dim"), danger: v("--danger"), warn: v("--warning"), border: v("--border"), dark: c.colorScheme !== "light"};
     dot = D.createElement("canvas"); dot.width = dot.height = 64;
@@ -2781,8 +2784,10 @@ var Path = (function () {
     g.strokeStyle = pal.dark ? "#1c0609" : "#fff"; g.lineWidth = 2.2; g.beginPath(); g.moveTo(x - 3, y - 3); g.lineTo(x + 3, y + 3); g.moveTo(x + 3, y - 3); g.lineTo(x - 3, y + 3); g.stroke();
   }
   function round(b, d, r) { var x = b.l + d, y = b.t + d, w = b.r - b.l - 2 * d, h = b.b - b.t - 2 * d; g.beginPath(); if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h); }
+  /* While only light moves, the lines are one picture that is made once. */
+  var base = D.createElement("canvas"), kept = false;
   function frame(now, fill) {
-    raf = 0;
+    raf = 0; var turning = fill === 1 || !!sel || jobs.some(function (j) { return j.fn; });
     var dt = fill === 1 ? 0 : Math.min(50, now - (last || now)), live = false, i; last = now;
     jobs = jobs.filter(function (j) {
       j.t += dt; var t = Math.min(1, j.t / j.ms); if (j.fn) j.fn(j.ease ? 1 - Math.pow(1 - t, 3) : t);
@@ -2792,7 +2797,11 @@ var Path = (function () {
     if (sel && !still() && now - flowAt > pace(sel)) { flowAt = now; stream(sel); }
     g.clearRect(0, 0, W, H); g.lineCap = "round"; g.lineJoin = "round";
     function one(l) { var d = l.want - l.lit; if (Math.abs(d) > .01) { l.lit += d * Math.min(1, dt / 90); live = true; } else l.lit = l.want; draw(l, now); if (now < l.flick) live = true; }
-    bed.forEach(one); one(S.l3); one(S.l1); one(S.l2); if (sel && routes[sel] && !forks[sel]) one(routes[sel]); for (i in forks) one(forks[i]);
+    if (kept && !turning) { g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(base, 0, 0); g.restore(); }
+    else {
+      bed.forEach(one); one(S.l3); one(S.l1); one(S.l2); if (sel && routes[sel] && !forks[sel]) one(routes[sel]); for (i in forks) one(forks[i]);
+      kept = !turning && !live; if (kept) { base.width = cv.width; base.height = cv.height; base.getContext("2d").drawImage(cv, 0, 0); }
+    }
     cells = cells.filter(function (c) {                                      /* up in a quarter of a second, down in the rest */
       c.t += dt; var t = c.t / 560, p = c.p; if (t >= 1) return false; t = 1 - (1 - t) * (1 - t);
       g.globalAlpha = c.al * (t < .5 ? t * 2 : 2 - t * 2); g.fillStyle = pal.bright; round(p, 0, 10); g.fill(); return true;
@@ -2846,7 +2855,7 @@ var Path = (function () {
   function num(ms) { return ms >= 1000 ? (ms / 1000).toFixed(1) + " s" : (ms < 10 && ms % 1 ? ms.toFixed(1) : Math.round(ms)) + " ms"; }
   function snuff(l) {                                       /* the light goes out at the break */
     var x = l.x[l.n], y = l.y[l.n], warm = l.s === "held"; if (still() || l.s === "ok") return;
-    l.flick = performance.now() + (warm ? 0 : 750); ring(x, y, 7, 24, warm ? pal.warn : pal.danger, 520, .7);
+    kept = false; l.flick = performance.now() + (warm ? 0 : 750); ring(x, y, 7, 24, warm ? pal.warn : pal.danger, 520, .7);
     for (var i = 0; i < (warm ? 3 : 11); i++) { var a = Math.PI * (.75 + Math.random() * 1.1), v = .03 + Math.random() * .11; sparks.push({x: x - 6, y: y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - .02, t: 0, ms: 330 + Math.random() * 420}); }
     kick();
   }
@@ -2929,6 +2938,7 @@ var Path = (function () {
   function heal(k, ms, end) {
     var f = forks[k], card = $('.pfail[data-k="' + k + '"]', root), el = app(k), n = $("#n-up");
     function well() {
+      kept = false;
       if (forks[k]) { forks[k].mend = 1; forks[k].cross = 0; }
       if (card) { card.classList.add("well"); $("b", card).textContent = nameOf(k) + " is back"; $(".txt span", card).textContent = ms == null ? "it runs again" : "answered in " + num(ms); ringAt($(".chip", card), 74, pal.bright, 1100); }
       if (el) { el.dataset.s = "up"; el.classList.remove("mute"); bed.forEach(function (b) { if (b.k === k) b.s = "ok"; }); flash(el, .9); ringAt(el, 70, pal.bright, 1200); ringAt(el, 110, pal.accent, 1700); }
@@ -2946,7 +2956,7 @@ var Path = (function () {
   function relay(keys, state, lines, end) {                /* one station after the other, from the internet inwards */
     var i = 0;
     (function next() {
-      if (i >= ORDER.length) { if (end) wait(260, end); return; }
+      kept = false; if (i >= ORDER.length) { if (end) wait(260, end); return; }
       var k = ORDER[i++], l = S[k];
       if (l) { if (lines[k] === undefined) return next(); if (state === "off") job(130, function (t) { l.from = t; if (k === "l3") bed.forEach(function (b) { b.from = t; }); }, next); else { l.s = lines[k]; l.to = 0; job(170, function (t) { l.to = t; }, next); } return; }
       if (k === "apps") { var all = $$(".pico", root).filter(function (p) { return keys[p.dataset.k]; }); if (state === "up") bed.forEach(function (b) { b.s = b.s === "bad" ? "bad" : lines.l3 || "idle"; }); all.forEach(function (p, j) { wait(j * 38, function () { p.dataset.s = keys[p.dataset.k]; if (state === "up") flash(p, .8); }); }); if (keys.apps) node("apps").dataset.s = keys.apps; return wait(all.length * 38 + 60, next); }
@@ -3019,7 +3029,7 @@ var Path = (function () {
     if (forks[k]) forks[k].want = 1; else if (routes[k]) { routes[k].lit = routes[k].lit || 0; routes[k].want = 1; }
   }
   function pick(k) {
-    if (k === sel) return; sel = k; flowAt = 0; root.classList.toggle("pick", !!k); $$(".lit", root).forEach(function (n) { n.classList.remove("lit"); });
+    if (k === sel) return; kept = false; sel = k; flowAt = 0; root.classList.toggle("pick", !!k); $$(".lit", root).forEach(function (n) { n.classList.remove("lit"); });
     if (k) {
       var on = {net: 1, tunnel: k !== "net", web: k !== "net" && k !== "tunnel", apps: k !== "net" && k !== "tunnel" && k !== "web"};
       Object.keys(on).forEach(function (n) { if (on[n]) node(n).classList.add("lit"); }); if (app(k)) { app(k).classList.add("lit"); var c = $('.pfail[data-k="' + k + '"]', root); if (c) c.classList.add("lit"); }
