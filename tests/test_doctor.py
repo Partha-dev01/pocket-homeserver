@@ -34,7 +34,10 @@ def test_json_has_the_same_checks_as_the_text(doctor):
     doc = json.loads(doctor("--json").stdout)
     text = re.sub(r"\x1b\[[0-9]*m", "", doctor().stdout)
     lines = re.findall(r"(?m)^  \[ ?(ok|warn|FAIL) ?\] (.*)$", text)
-    assert [(c["level"], c["text"]) for c in doc["checks"]] == [(a.lower(), b) for a, b in lines]
+    def fixed(checks):                                  # the free space can change between the two runs
+        return [(level.lower(), re.sub(r"(free space: )\S+", r"\1N", said)) for level, said in checks]
+    assert fixed((c["level"], c["text"]) for c in doc["checks"]) == fixed(lines)
+    assert any("free space: " in c["text"] for c in doc["checks"])
     assert [doc[k] for k in ("ok", "warn", "fail")] == [sum(a.lower() == k for a, _ in lines) for k in ("ok", "warn", "fail")]
     assert {"Configuration", "Storage", "Health"} <= {c["section"] for c in doc["checks"]}
 
