@@ -135,7 +135,7 @@ verify_sha256() {
 # so this is safe to re-run. URL2 is only asked if URL doesn't answer or has another file
 # (a publisher's "back soon" page also says 200); WANT decides for both. Requires curl.
 fetch_verified() {
-  local url="$1" dest="$2" want="$3" second="${4:-}" src from code left
+  local url="$1" dest="$2" want="$3" second="${4:-}" src from code left rc why="If your internet connection works, the publisher's site is away: run it again later"
   if [ -f "$dest" ] && [ "$(sha256sum "$dest" 2>/dev/null | cut -d' ' -f1)" = "$want" ]; then
     ok "cached + sha256-verified: $(basename "$dest")"; return 0
   fi
@@ -144,10 +144,18 @@ fetch_verified() {
   left=${second:+1}
   for src in "$url" ${second:+"$second"}; do
     from="${src#*://}"; from="${from%%/*}"
-    if ! code="$(curl -fsSL --retry 3 --connect-timeout 30 -o "$dest.tmp" -w '%{http_code}' "$src")"; then
-      rm -f "$dest.tmp"
-      case "$code" in 000|'') code="no complete answer" ;; *) code="HTTP $code" ;; esac
-      warn "$(basename "$dest"): no download from $from ($code)"
+    # A site can also accept the connection and then say nothing more: a minute without a byte ends it.
+    rc=0; code="$(curl -fsSL --retry 3 --connect-timeout 30 --speed-limit 1 --speed-time "${POCKET_FETCH_SILENCE:-60}" \
+      -o "$dest.tmp" -w '%{http_code}' "$src")" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      rm -f "$dest.tmp" 2>/dev/null || true
+      case "$rc:$code" in
+        23:*) die "cannot write $dest.tmp: is the storage full, or the card gone?" ;;
+        *:2??) code="the download broke off"; why="The download broke off: run it again, on a better connection if there is one" ;;
+        *:000|*:) code="no answer" ;;
+        *) code="HTTP $code" ;;
+      esac
+      warn "$(basename "$dest"): nothing from $from ($code)"
     elif [ -n "$left" ] && [ "$(sha256sum "$dest.tmp" | cut -d' ' -f1)" != "$want" ]; then
       rm -f "$dest.tmp"; warn "$(basename "$dest"): $from sent another file than the expected one"
     else
@@ -157,7 +165,7 @@ fetch_verified() {
     fi
     [ -z "$left" ] || { left=""; say "trying the second source"; }
   done
-  die "download failed: $url${second:+ and $second}. If your internet connection works, the publisher's site is away: run it again later"
+  die "download failed: $url${second:+ and $second}. $why"
 }
 
 # ── Idempotency markers ─────────────────────────────────────────────────────

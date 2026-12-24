@@ -21,12 +21,23 @@ SHA = hashlib.sha256(GOOD).hexdigest()
 
 @pytest.fixture()
 def web():
-    """/good is the file, /page a page that says 200, /away 403. Remembers what was asked for."""
-    asked = []
+    """/good is the file, /page a page that says 200, /away 403, /half ends in the middle, /silent
+    says 200 and then nothing more. Remembers what was asked for."""
+    asked, over = [], threading.Event()
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             asked.append(self.path)
+            if self.path in ("/half", "/silent"):
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(GOOD)))
+                self.end_headers()
+                self.wfile.write(GOOD[:100])
+                self.wfile.flush()
+                if self.path == "/silent":
+                    over.wait(60)
+                self.close_connection = True
+                return
             code, body = {"/good": (200, GOOD), "/page": (200, b"<h1>Back soon</h1>")}.get(self.path, (403, b""))
             self.send_response(code)
             self.send_header("Content-Length", str(len(body)))
@@ -39,6 +50,7 @@ def web():
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{server.server_port}", asked
+    over.set()
     server.shutdown()
 
 
@@ -46,7 +58,8 @@ def web():
 def fetch(tmp_path, web):
     base, asked = web
     (tmp_path / "env").write_text(f"DATA_DIR={tmp_path}/data\n")
-    env = {**os.environ, "POCKET_ENV": str(tmp_path / "env"), "POCKET_STATE_DIR": str(tmp_path / "state")}
+    env = {**os.environ, "POCKET_ENV": str(tmp_path / "env"), "POCKET_STATE_DIR": str(tmp_path / "state"),
+           "POCKET_FETCH_SILENCE": "2"}
     dest = tmp_path / "cache/program"
 
     def run(*sources):
@@ -59,7 +72,7 @@ def fetch(tmp_path, web):
     return run
 
 
-@pytest.mark.parametrize("first", ["/away", "/page"])
+@pytest.mark.parametrize("first", ["/away", "/page", "/half", "/silent"])
 def test_the_second_source_helps_out(fetch, first):
     r = fetch(first, "/good")
     assert r.returncode == 0 and "GOES ON" in r.out, r.out
@@ -89,6 +102,21 @@ def test_nobody_answers(fetch, sources):
         assert fetch.base + s in r.out
     assert "run it again later" in r.out.lower()
     assert list(fetch.dest.parent.iterdir()) == []
+
+
+def test_a_download_that_breaks_off_is_not_called_an_answer(fetch):
+    """HTTP 200 and "the site is away" would send the owner to the wrong place."""
+    r = fetch("/half")
+    assert r.returncode != 0 and "broke off" in r.out, r.out
+    assert "HTTP 200" not in r.out and "site is away" not in r.out
+
+
+def test_a_card_that_cannot_be_written_is_named(fetch):
+    fetch.dest.parent.mkdir()
+    (fetch.dest.parent / "program.tmp").mkdir()           # curl can't write there, for root neither
+    r = fetch("/good", "/good")
+    assert r.returncode != 0 and "cannot write" in r.out, r.out
+    assert "site is away" not in r.out and fetch.asked in ([], ["/good"])
 
 
 def test_the_chat_server_has_a_second_source_for_exactly_this_version():
