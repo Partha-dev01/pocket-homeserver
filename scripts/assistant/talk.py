@@ -23,7 +23,7 @@ class Talk:
         self.id, self.kind, self.title, self.at = ident or base.new_id("c" if kind == "chat" else "r"), kind, title, int(time.time())
         self.events, self.n, self.running, self.doing, self.more = [], 0, False, None, more or {}
         self.lock, self.stop, self.answers, self.cut, self.changes = threading.RLock(), threading.Event(), {}, None, []
-        self.heard, self.orders = [], 0        # what tools have answered in this answer, and how many lines were kept from the model
+        self.question, self.heard, self.orders = "", [], 0        # what tools have answered in this answer, and how many lines were kept from the model
 
     # ── events ──
     def add(self, type_, **data):
@@ -195,7 +195,7 @@ class Engine:
         """Fill `talk` with events until it is answered. `ask`: the owner is there and is asked before a
         change. `allowed(name, args)` raises Refused for what a job may not do now. Never raises."""
         try:
-            talk.heard, talk.orders = [], 0
+            talk.question, talk.heard, talk.orders = task, [], 0
             reason, text = self._answer(talk, who, task, levels, ask, calls, minutes, allowed)
             for note in self.notes(talk):
                 talk.add("text", text="\n\n" + note)
@@ -283,7 +283,7 @@ class Engine:
                 said = self.use(talk, who, c, choice, levels, ask, allowed, seen)
                 spent += time.monotonic() - began - talk.waited
                 level = {"pocket_updates": "update", "pocket_status": "look"}.get(c["name"], "repair")
-                hint = rules.hint(c["name"], self.args_of(c), said, ask) if level in levels else ""
+                hint = rules.hint(c["name"], self.args_of(c), said, ask, talk.question) if level in levels else ""
                 talk.heard.append((c["name"], said))
                 said, orders = rules.for_model(c["name"], said)
                 talk.orders += orders
@@ -372,7 +372,8 @@ class Engine:
             seen[key] = seen.get(key, 0) + 1
             if tool.level == "look" and seen[key] > 2:
                 raise rules.Refused("You have asked exactly this twice already. Use the answer you have.")
-            if name.startswith("pocket_backup") and name != "pocket_backups_list" and '["pocket_backups_list", {}]' not in seen:
+            if (name.startswith("pocket_backup") and name != "pocket_backups_list" and '["pocket_backups_list", {}]' not in seen
+                    and (not ask or rules.about_old_backups(talk.question))):
                 # Small models want to make a backup when they are asked for the last one, or to unpack all of them.
                 there = self.use(talk, who, {"name": "pocket_backups_list", "arguments": "{}"}, choice, levels, ask, allowed, seen)
                 return there + ("\nNothing was backed up yet: these backups exist already. If that answers the question, answer. If a new one is wanted, call it again."

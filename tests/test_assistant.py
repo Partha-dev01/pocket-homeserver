@@ -264,16 +264,36 @@ def test_a_restart_waits_for_a_yes(a):
 
 def test_before_a_new_backup_it_looks_at_the_old_ones(a):
     """A small model wanted to make a backup when it was asked for the last one."""
-    events = a.answer("!call pocket_backup_db {}\n!say That was it.")
+    events = a.answer("When was the last one?\n!call pocket_backup_db {}\n!say That was it.")
     assert [t["name"] for t in tools(events, "done")] == ["pocket_backups_list"] and not [e for e in events if e["type"] == "ask"]
-    chat = a.ask("!call pocket_backup_db {}\n!call pocket_backup_db {}")
+    chat = a.ask("When was the last one?\n!call pocket_backup_db {}\n!call pocket_backup_db {}")
     assert a.events(chat, "ask")[-1]["title"] == "Back up the chat?"
     a.ok("POST", "/chat/stop", {"chat": chat})
 
 
+def test_an_order_for_a_backup_is_not_answered_with_the_old_ones(a):
+    """The look at the old ones made a small model say: there is one already, no new one was made."""
+    chat = a.ask('Make a backup of the chat now.\n!call pocket_backup_db {}')
+    events = a.events(chat, "ask")
+    assert events[-1]["title"] == "Back up the chat?" and not tools(events)
+    a.ok("POST", "/chat/stop", {"chat": chat})
+    a.events(chat)
+    for question in ("When was the last backup made?", "Delete the old backups."):
+        events = a.answer(question + "\n!call pocket_backup_db {}\n!say That was it.")
+        assert [t["name"] for t in tools(events, "done")] == ["pocket_backups_list"], question
+
+
+def test_a_question_about_an_update_is_not_answered_from_the_state(a):
+    """A small model looked at the app, saw no word about updates, and said that it is up to date."""
+    a.answer('Update FreshRSS.\n!call pocket_app {"app": "freshrss"}')
+    assert "says nothing about updates" in fake_model.Handler.seen[-1]["body"]["messages"][-1]["content"]
+    a.answer('Why is FreshRSS down?\n!call pocket_app {"app": "freshrss"}')
+    assert "says nothing about updates" not in fake_model.Handler.seen[-1]["body"]["messages"][-1]["content"]
+
+
 def test_before_a_check_of_backups_it_looks_at_the_list(a):
     """Asked for the last backup, a small model unpacked all of them. On a phone that takes minutes."""
-    events = a.answer("!call pocket_backup_check {}\n!say That was it.")
+    events = a.answer("When was the last backup made?\n!call pocket_backup_check {}\n!say That was it.")
     assert [t["name"] for t in tools(events, "done")] == ["pocket_backups_list"]
     said = fake_model.Handler.seen[-1]["body"]["messages"][-1]["content"]
     assert "exist already" in said and "call it again" in said

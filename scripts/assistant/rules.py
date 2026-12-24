@@ -406,7 +406,13 @@ def offer(answer):
     return "Only you can delete something."
 
 
-def hint(name, args, text, asks):
+def about_old_backups(question):
+    """Is the question about backups that exist, and not an order to make or prove one?"""
+    return bool(re.search(r"\b(when|last|latest|newest|which|what|how|old|older|oldest|delete|remove|wann|letzte\w*|welche\w*|alte\w*|lösche\w*)\b", question, re.I)
+                and not re.search(r"\b(prove|verify|check|test|damaged|intact|prüfe?n?)\b", question, re.I))
+
+
+def hint(name, args, text, asks, question=""):
     """The server that only looks says "the owner can restart it with restart.sh NAME", because it has no tool
     for that. We have one, so say so, outside the frame. Only for what the question was about. The same for updates."""
     apps = re.findall(r"scripts/mcp/update-app\.sh ([\w-]+)", text) if name == "pocket_updates" else []
@@ -415,6 +421,8 @@ def hint(name, args, text, asks):
                 + (" The owner is asked first." if asks else ""))
     if name == "pocket_status" and "temperature" in text:
         return f"\nThe battery counts as hot from {base.env('ALERT_BATTERY_HOT', '45')} °C on. Below that its temperature is normal."
+    if name == "pocket_app" and re.search(r"updat|upgrad|aktualisier|new(er|est)? version", question, re.I):
+        return "\nThis answer says nothing about updates. For that call pocket_updates."
     if name not in ("pocket_problems", "pocket_app"):
         return ""
     known = services()
