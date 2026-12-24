@@ -100,7 +100,7 @@ mv -f "${DEST}.tmp" "${DEST}"
 
 # ── Integrity sidecar ─────────────────────────────────────────────────────────
 [ -s "${DEST}" ] || die "rootfs archive was not produced at ${DEST}"
-sha256sum "${DEST}" | awk '{print $1}' > "${DEST}.sha256"
+write_sidecar "${DEST}"
 SIZE="$(wc -c < "${DEST}")"
 HASH="$(cat "${DEST}.sha256")"
 ok "rootfs backup: ${DEST} (${SIZE} bytes, sha256:${HASH:0:12}…)"
@@ -110,7 +110,7 @@ if [ -n "${BACKUP_AGE_RECIPIENT:-}" ]; then
   if command -v age >/dev/null 2>&1; then
     say "encrypting the archive to ${DEST}.age (age recipient set)"
     if encrypt_archive "${DEST}"; then
-      sha256sum "${DEST}.age" | awk '{print $1}' > "${DEST}.age.sha256"
+      write_sidecar "${DEST}.age"
       rm -f "${DEST}" "${DEST}.sha256"
       ok "encrypted backup: ${DEST}.age (plaintext removed)"
     else

@@ -18,6 +18,7 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/backup.sh"
 
 load_env
 require_var DATA_DIR "folder on your large volume / SD card"
@@ -71,5 +72,5 @@ done
 [ "$(head -c 21 "${DEST}.tmp" 2>/dev/null)" = "age-encryption.org/v1" ] || die "nothing was saved: the card did not keep the file"
 
 mv -f "${DEST}.tmp" "${DEST}"
-sha256sum "${DEST}" | awk '{print $1}' > "${DEST}.sha256"
+write_sidecar "${DEST}"
 ok "settings and keys saved, encrypted: ${DEST} (${saved[*]})"

@@ -128,11 +128,16 @@ archive_complete() {
   members="$(tar --zstd -tf "$1" 2>/dev/null)" && grep -qxF "$2" <<<"${members}"
 }
 
+# write_sidecar ARCHIVE — its checksum, in ARCHIVE.sha256. Reading a large archive takes minutes on
+# a card, and a backup that was killed meanwhile left an empty file there: the restore then
+# called a good archive damaged.
+write_sidecar() { sha256sum "$1" | awk '{print $1}' > "$1.sha256.part" && mv -f "$1.sha256.part" "$1.sha256"; }
+
 # Verify <archive>.sha256. A mismatch is fatal; a missing sidecar is a warning,
 # because older snapshots may predate sidecars.
 verify_sidecar() {
   local arc="$1" stored computed
-  if [ ! -f "$arc.sha256" ]; then
+  if [ ! -s "$arc.sha256" ]; then        # empty: up to v1.1.0, see write_sidecar
     warn "no .sha256 sidecar for $(basename "$arc") — integrity check skipped"
     return 0
   fi

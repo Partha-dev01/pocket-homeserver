@@ -124,7 +124,7 @@ backup_one() {
     mv -f "${TMP}" "${dest}"
   fi
   TMP=""
-  sha256sum "${dest}" | awk '{print $1}' > "${dest}.sha256"
+  write_sidecar "${dest}"
   ok "${app}: ${dest} ($(wc -c < "${dest}") bytes)"
 }
 

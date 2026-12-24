@@ -95,6 +95,29 @@ def test_a_backup_that_is_killed_while_it_encrypts_does_not_count(box, script, f
     assert not [p.name for p in copies.iterdir() if p.suffix in (".tmp", ".part")]
 
 
+@pytest.mark.parametrize("script, folder", [("backup-db.sh", "db"), ("backup-apps.sh", "apps"), ("backup-all.sh", "rootfs"), ("backup-settings.sh", "apps")])
+def test_a_backup_that_is_killed_while_it_counts_the_checksum_is_not_called_damaged(box, script, folder):
+    """An empty .sha256 beside a complete archive: the restore refused it."""
+    copies = box.data / "backups" / folder
+    copies.mkdir(exist_ok=True)
+    (box.home / ".pocket/memos").mkdir(parents=True)
+    (box.home / ".pocket/memos/memos_prod.db").write_text("notes")
+    if script == "backup-settings.sh":
+        box.dotenv("BACKUP_AGE_RECIPIENT=age1example\n")
+        box.stub("age", '#!/bin/bash\nwhile [ "$1" != -o ]; do shift; done\n{ echo age-encryption.org/v1; cat; } > "$2"\n')
+    before = set(copies.iterdir())
+    box.stub("sha256sum", "#!/bin/bash\nkill -KILL 0\n")
+    r = subprocess.run(["bash", str(box.repo / "scripts/ops" / script)], env=box.env, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, timeout=60)
+    assert r.returncode == -9
+    os.remove(shutil.which("sha256sum", path=box.env["PATH"]))
+    new = [p for p in set(copies.iterdir()) - before if p.name.endswith((".tar.zst", ".tar.zst.age"))]
+    assert len(new) == 1 and not (new[0].parent / f"{new[0].name}.sha256").exists()
+    (new[0].parent / f"{new[0].name}.sha256").touch()                          # as an older version left it
+    r = box.lib(f'. "$POCKET_ROOT/scripts/lib/backup.sh"; verify_sidecar "{new[0]}"')
+    assert r.returncode == 0 and "integrity check skipped" in r.stderr
+
+
 def server(version):
     return f"#!/bin/sh\necho 'continuwuity {version} (abc)'\n"
 
