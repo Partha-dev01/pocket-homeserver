@@ -138,10 +138,9 @@ _vhost_core() {
         if (l == "}#") continue
         if (l ~ /^http:\/\/[^ ]+ \{$/ || l ~ /^request_header (@gated |@open )?-Remote[-_a-zA-Z]*\*?$/ ||
             l ~ /^@(gated not|open) path \/authgw\/\*/) continue
-        # since v1.1.0, the panel: the address of the visitor, and Access in enforce mode
-        if (l == "header_up X-Forwarded-For {client_ip}" || l ~ /^(@no_cf_jwt not header|respond @no_cf_jwt) /) continue
         if (l == "handle /authgw/* {" || l == "forward_auth 127.0.0.1:9095 {" || l == "forward_auth 127.0.0.1:" gw " {" ||
             l == "forward_auth @gated 127.0.0.1:" gw " {") { j = ours(i); if (j) { i = j; continue } }
+        if (l == "@dot path /.*") l = "@dot path /.* */.*"       # since v1.0.0, the start page
         # since v1.1.0: PHP on a socket, Wallabag and IT-Tools addresses, the visitor in front of the vault
         if (l == "try_files {path} /app.php?{query}" || l == "index app.php" || l == "try_files {path} /index.html") continue
         if (l ~ /^php_fastcgi (unix\/\/run\/pocket\/[a-z]+\.sock|127\.0\.0\.1:[0-9]+)( \{)?$/) sub(/ (unix|127)[^ ]*/, "", l)
@@ -151,6 +150,16 @@ _vhost_core() {
     }'
 }
 
+# _vhost_added OLD < NEW, both from _vhost_core — NEW without the lines that later versions put
+# into our files and OLD does not have yet. A line that only OLD has is never left out: the
+# owner added it, and it may be what keeps strangers away.
+_vhost_added() {
+  old="$1" awk '
+    BEGIN { n = split(ENVIRON["old"], line, "\n"); for (i = 1; i <= n; i++) had[line[i]] = 1 }
+    ($0 in had) || !($0 == "header_up X-Forwarded-For {client_ip}" || /^header_up -X-Pocket-(Site|Forms-Gate)$/ ||
+                     /^(@no_cf_jwt not header|respond @no_cf_jwt) /)'
+}
+
 _vhost_sum() { sha256sum | cut -c1-16; }
 
 # _vhost_state OLD NEW — off, or on by "setting" or by "hand"; "edited" if we can't tell.
@@ -158,7 +167,8 @@ _vhost_state() {
   local a b re='^# pocket-homeserver: gate=(off|setting|hand) sum=([0-9a-f]+)$'
   if [[ "${1##*$'\n'}" =~ $re ]] && [ "$(_vhost_sum <<<"${1%$'\n'*}")" = "${BASH_REMATCH[2]}" ]; then
     echo "${BASH_REMATCH[1]}"
-  elif ! a="$(_vhost_core <<<"$1")" || ! b="$(_vhost_core <<<"$2")" || [ -z "$a" ] || [ "$a" != "$b" ]; then echo edited
+  elif ! a="$(_vhost_core <<<"$1")" || ! b="$(_vhost_core <<<"$2")" || ! b="$(_vhost_added "$a" <<<"$b")" ||
+    [ -z "$a" ] || [ "$a" != "$b" ]; then echo edited
   elif grep -Eq '^[[:space:]]*forward_auth[[:space:]]' <<<"$1"; then echo hand
   else echo off
   fi

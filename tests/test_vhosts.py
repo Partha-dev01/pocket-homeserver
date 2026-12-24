@@ -402,6 +402,45 @@ def test_what_the_owner_added_to_them_stays(box, name):
         assert r.returncode == 0 and f.read_text() == mine and f"{name}.caddy.new" in r.stderr
 
 
+def test_the_panel_and_the_start_page_of_v1_0_0_are_known(box):
+    """Nobody has changed these files, so the protection that came later has to reach them."""
+    f = box.apps / "admin.caddy"
+    f.write_text(re.sub(r"(?m)^\s*header_up -X-Pocket-.*\n", "", before(box, "admin")))
+    assert step(box, "admin", CF_ACCESS_MODE="enforce").returncode == 0
+    text = f.read_text()
+    assert all(line in text for line in ("header_up -X-Pocket-Forms-Gate", "header_up X-Forwarded-For {client_ip}", "respond @no_cf_jwt"))
+    f = box.apps / "landing.caddy"
+    f.write_text(before(box, "landing").replace("@dot path /.* */.*", "@dot path /.*"))
+    assert step(box, "landing").returncode == 0 and "@dot path /.* */.*" in f.read_text()
+    assert not list(box.apps.glob("*.new"))
+
+
+ACCESS = """	@no_cf_jwt not header Cf-Access-Jwt-Assertion *
+	respond @no_cf_jwt "Forbidden: Cloudflare Access required" 403
+"""
+
+
+@pytest.mark.parametrize("name", ["admin", "landing", "searxng"])
+@pytest.mark.parametrize("mine", [ACCESS, ACCESS.splitlines(True)[1].replace("@no_cf_jwt ", "")], ids=["access", "closed"])
+def test_an_access_check_that_the_owner_added_stays(box, name, mine):
+    """docs/MCP_SERVER_SPEC.md shows these lines, and the panel's own file has them in enforce mode."""
+    f = box.apps / f"{name}.caddy"
+    text = (OLD if name == "searxng" else before(box, name)).replace("\theader {\n", mine + "\theader {\n", 1)
+    assert mine in text
+    f.write_text(text)
+    for _ in range(2):
+        r = box.write() if name == "searxng" else step(box, name)
+        assert r.returncode == 0 and f.read_text() == text and f"{name}.caddy.new" in r.stderr
+
+
+def test_the_address_of_the_visitor_that_the_owner_passes_on_stays(box):
+    text = OLD.replace("\t\theader_up X-Forwarded-Proto https\n", "\t\theader_up X-Forwarded-Proto https\n\t\theader_up X-Forwarded-For {client_ip}\n")
+    assert text != OLD
+    box.file.write_text(text)
+    r = box.write()
+    assert r.returncode == 0 and box.file.read_text() == text and "searxng.caddy.new" in r.stderr
+
+
 def test_the_start_page_can_ask_for_a_sign_in(box):
     """The file told owners to uncomment a block for that. The sign-in page was behind it too."""
     f = box.apps / "landing.caddy"
