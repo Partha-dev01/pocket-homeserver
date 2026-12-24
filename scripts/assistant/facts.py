@@ -253,7 +253,7 @@ def foreign(question):
 
 
 # ── Sentences ────────────────────────────────────────────────────────────────
-OTHER = {"chat": "the chat", "matrix": "the chat", "settings": "your settings and keys", "system": "the whole system", "admin": "the admin panel", "snappymail": "the webmail",
+OTHER = {"chat": "the chat", "matrix": "the chat", "settings": "your settings", "system": "the whole system", "admin": "the admin panel", "snappymail": "the webmail",
          "sites-forms": "the forms of your websites", "landing": "the start page", "sites": "your websites", "maddy": "the mail server", "element": "the chat page", "stickers": "the stickers"}
 
 
@@ -436,7 +436,7 @@ def logins(text, app=None):
         out = f"Into this panel, {len(good)} {'time' if len(good) == 1 else 'times'} since {since}. The last: " + ", ".join(
             f"{when(at(r))}" + (f" from {r['ip']}" if r.get("ip") else "") for r in good[::-1][:5]) + "."
     else:
-        out = f"Nobody signed in to this panel since {since}. Its log goes back no further here."
+        out = f"Nobody signed in to this panel since {since}; what I can read begins there."
     if bad:
         out += f" {len(bad)} {'time' if len(bad) == 1 else 'times'} the password was wrong, the last time {when(at(bad[-1]))}."
     return out + " Who signed in to the chat or to an app, I can't see; the apps keep their own lists."
@@ -454,10 +454,10 @@ BAD_LINE = re.compile(r"\b(?:error|errors|fatal|panic|exception|traceback|killed
 
 
 def lines_of(text):
-    """(lines of the log in a tool's answer, without those that give orders, how many those were)."""
+    """The lines of the log in a tool's answer, without those that give orders. The engine adds a note about them."""
     m = rules.LOG.search(text)
-    text, orders = rules.without_orders(m[2] if m else "", True)
-    return [ln for ln in text.splitlines() if ln.strip() and ln != rules.LEFT_OUT and not re.fullmatch(r"\(\d+ older lines left out\)", ln)], orders
+    text, _ = rules.without_orders(m[2] if m else "", True)
+    return [ln for ln in text.splitlines() if ln.strip() and ln != rules.LEFT_OUT and not re.fullmatch(r"\(\d+ older lines left out\)", ln)]
 
 
 def cause(lines):
@@ -473,7 +473,7 @@ def log(text, app):
     """(sentences, all is said)"""
     if not rules.LOG.search(text):
         return f"The log of {label(app)} is empty.", True
-    lines, orders = lines_of(text)
+    lines = lines_of(text)
     asked = [ln for ln in lines if re.search(r'"status":\d', ln) and '"host":"' in ln]
     times = [float(t) for ln in lines for t in re.findall(r'^\{.*?"ts":(\d{10}(?:\.\d+)?)', ln)] or [
         calendar.timegm(time.strptime(t[:19], "%Y-%m-%dT%H:%M:%S")) for ln in lines for t in re.findall(r"^\W?(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)", ln)]
@@ -486,22 +486,18 @@ def log(text, app):
             hosts[host] = hosts.get(host, 0) + 1
             bad += [host] if status >= 500 else []
         text = (f"The last {len(asked)} requests in it{span}: " + ", ".join(f"{base.one_line(h, 60)} {n}" for h, n in sorted(hosts.items(), key=lambda x: -x[1])[:8]) + ". "
-                + (f"{len(bad)} got an error of the server, for {listed(dict.fromkeys(bad))}." if bad else "None of them got an error of the server."))
+                + (f"{len(bad)} of them failed with an error of the server: {listed(dict.fromkeys(bad))}." if bad else "None of them failed with an error of the server."))
         wrong = [ln for ln in lines if re.search(r'^\{"level":"(?:error|fatal|panic)"', ln) and ln not in asked]
         if wrong:
             text += f" {len(wrong)} other {'line is' if len(wrong) == 1 else 'lines are'} about an error of the web server itself."
-        return text + left_out(orders), not wrong
+        return text, not wrong
     wrong = [ln for ln in lines if BAD_LINE.search(ln)]
     text = f"The last {len(lines)} lines{span}: " + (f"{len(wrong)} of them {'is' if len(wrong) == 1 else 'are'} about an error." if wrong else "none of them is about an error.")
     if known:
         text += f" It says {known}."
     elif wrong:
         text += f" The newest: \"{base.one_line(wrong[-1], 200)}\""
-    return text + left_out(orders), not wrong or bool(known)
-
-
-def left_out(orders):
-    return f" {orders} more {'line comes' if orders == 1 else 'lines come'} from outside and {'tries' if orders == 1 else 'try'} to give orders." if orders else ""
+    return text, not wrong or bool(known)
 
 
 def state(said):
@@ -520,7 +516,7 @@ def state(said):
         text = upper(name) + (" is running and answers." if programs and answers.startswith("yes") else " answers." if answers.startswith("yes") else
                               " is running. A sign-in stands in front of it, so whether it answers can't be seen from here." if answers else " is running." if programs else " has no program of its own.")
     restart = next((m[1] or m[2] for p in mine for m in [re.search(r"scripts/ops/restart\.sh ([\w-]+)|pocket_restart_service\('([\w-]+)'\)", p.get("next", ""))] if m), None)
-    return text, "".join(" " + x for x in also), restart, bool(mine), lines_of(said)[0]
+    return text, "".join(" " + x for x in also), restart, bool(mine), lines_of(said)
 
 
 def more(said):
@@ -609,7 +605,7 @@ def why(known, hand, text, whole):
         if not hand.model:
             hand.say(" A restart alone will not help. The page Logs of this panel has the whole log.")
         return not hand.model, line
-    how, said = hand.use("pocket_restart_service", {"service": service})
+    how, said = hand.use("pocket_restart_service", {"service": service, "reason": line.removesuffix(also)})
     hand.say(after(how, said, known.app, service, hand))
     return True, line
 
@@ -655,7 +651,8 @@ def carry_out(known, hand):
         done = work(said)
     except (ValueError, KeyError, IndexError, TypeError):
         return "It was started and goes on in the background. " + base.one_line(said.split(". ")[0], 200) + "."
-    took = f" It took {done['took']}." if done.get("took") else ""
+    took = str(done.get("took", "0 min 0 s")).removeprefix("0 min ")
+    took = "" if took == "0 s" else f" It took {took}."
     if known.name == "pocket_update_app":
         m = re.search(r"from (\S+) to (\S+)", done["what"])
         how, said = hand.use("pocket_app", {"app": known.app})
@@ -678,7 +675,7 @@ def proof(how, said, app):
         done = work(said)
     except (ValueError, KeyError, IndexError, TypeError):
         return "The check goes on in the background. Ask again in some minutes."
-    lines = [ln[4:].rstrip(".") for ln in lines_of(said)[0] if ln.startswith("[!] ")]
+    lines = [ln[4:].rstrip(".") for ln in lines_of(said) if ln.startswith("[!] ")]
     if how == "done":
         return (f"The newest backup of {of} can be read back." if of else "The newest backups can all be read back.") + " It was unpacked and its files and databases were looked at."
     if "failed" not in str(done.get("state")):
@@ -705,7 +702,8 @@ def restore(known, hand):
         commands = re.findall(r"(?m)^\d\. (bash .+)$", said) if how == "done" else []
         if len(commands) != 2:
             return text + there
-        older = re.search(r"For an older one use (--from=\S+|--db=\S+)", said)
+        many = next(b["count"] for b in rows["backups"] if b["of"] == app) > 1
+        older = many and re.search(r"For an older one use (--from=\S+|--db=\S+)", said)
         return (f"{text}\nIn Termux, in the pocket-homeserver folder:\n1. `{commands[0]}`\nThis only checks the backup.\n2. `{commands[1]}`\n"
                 "This puts it in place; what is there now is kept next to it. What was entered since then is not in the backup."
                 + (f" For an older one add {older[1]} to both; the page Backups has the names of the files." if older else ""))
