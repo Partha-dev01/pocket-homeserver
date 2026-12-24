@@ -12,6 +12,10 @@ on your own domain. The phone stays unrooted, and you open no port on your route
 [![CI](https://img.shields.io/github/actions/workflow/status/Partha-dev01/pocket-homeserver/ci.yml?branch=main&label=ci)](https://github.com/Partha-dev01/pocket-homeserver/actions/workflows/ci.yml)
 
 <picture>
+  <source media="(prefers-reduced-motion: reduce) and (max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/img/drawer-narrow-dark-still.svg">
+  <source media="(prefers-reduced-motion: reduce) and (max-width: 600px)" srcset="docs/img/drawer-narrow-light-still.svg">
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/img/drawer-dark-still.svg">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/img/drawer-light-still.svg">
   <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/img/drawer-narrow-dark.svg">
   <source media="(max-width: 600px)" srcset="docs/img/drawer-narrow-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/drawer-dark.svg">
@@ -49,6 +53,10 @@ FileBrowser can be installed too, but its developers have archived it. Take Dufs
 
 <p>
 <picture>
+  <source media="(prefers-reduced-motion: reduce) and (max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/img/request-narrow-dark-still.svg">
+  <source media="(prefers-reduced-motion: reduce) and (max-width: 600px)" srcset="docs/img/request-narrow-light-still.svg">
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/img/request-dark-still.svg">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/img/request-light-still.svg">
   <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/img/request-narrow-dark.svg">
   <source media="(max-width: 600px)" srcset="docs/img/request-narrow-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/request-dark.svg">
