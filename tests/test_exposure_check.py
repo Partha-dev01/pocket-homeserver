@@ -129,7 +129,7 @@ def test_every_app_with_an_address_is_known():
     """A new app must say whether it has a login of its own."""
     used = set()
     for f in (REPO_ROOT / "scripts").rglob("*.sh"):
-        used |= set(re.findall(r"/etc/caddy/apps/([a-z-]+)\.caddy", f.read_text(encoding="utf-8")))
+        used |= set(re.findall(r"(?:/etc/caddy/apps/|^\s*install_vhost )([a-z-]+)(?:\.caddy| <<)", f.read_text(encoding="utf-8"), re.M))
     assert used == (check.NO_LOGIN | check.OWN_LOGIN | check.PUBLIC) - {"chat"}
 
 
