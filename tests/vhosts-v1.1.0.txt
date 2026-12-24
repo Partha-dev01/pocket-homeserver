@@ -572,3 +572,68 @@ http://${AI_HOST}:${CADDY_PORT} {
 		header_up X-Forwarded-Proto https
 	}
 }
+=== admin
+http://${ADMIN_VHOST_HOST}:${CADDY_PORT} {
+	bind ${CADDY_BIND}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		-Server
+	}
+
+	reverse_proxy 127.0.0.1:${ADMIN_PORT} {
+		header_up Host {http.request.host}
+		header_up X-Forwarded-Proto https
+		header_up -X-Pocket-Site
+		header_up -X-Pocket-Forms-Gate
+	}
+}
+=== landing
+http://${DOMAIN}:${CADDY_PORT} {
+	bind ${CADDY_BIND}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+	encode gzip
+
+	handle /authgw/* {
+		@authgw_private path /authgw/oidc/token /authgw/oidc/userinfo /authgw/oidc/jwks /authgw/oidc-rs/jwks
+		respond @authgw_private 404
+		reverse_proxy 127.0.0.1:__AUTHGW_PORT__ {
+			header_up X-Forwarded-For {client_ip}
+			header_up X-Real-IP {client_ip}
+		}
+	}
+
+	handle {
+		root * __LANDING_ROOT__
+		@dot path /.* */.*
+		respond @dot 403
+		file_server
+		@html path / /index.html
+		header @html Cache-Control "no-cache"
+		@assets path *.svg *.png *.ico *.css *.js
+		header @assets Cache-Control "public, max-age=120"
+	}
+
+	# request_header -Remote-User
+	# forward_auth 127.0.0.1:9095 {
+	# 	uri /authgw/verify
+	# 	copy_headers Remote-User
+	# 	header_up X-Real-IP {client_ip}
+	# 	header_up X-Forwarded-Uri {uri}
+	# }
+
+	log {
+		output file /var/log/pocket/landing-access.log {
+			roll_size 10MiB
+			roll_keep 5
+		}
+		format json
+	}
+}

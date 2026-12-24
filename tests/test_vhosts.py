@@ -360,3 +360,89 @@ def test_every_app_in_the_real_caddy(box, app, gate):
         caddy.kill()
         backend.shutdown()
         gw.shutdown()
+
+
+# ── the panel and the start page: steps write these ──────────────────────────
+
+def step(box, name, **env):
+    """Step 84, and of step 70 the part that writes the address: the rest installs the panel."""
+    if name == "landing":
+        return box.run("steps/84-install-landing.sh", ENABLE_LANDING="true", **env)
+    code = (box.repo / "scripts/steps/70-install-admin.sh").read_text(encoding="utf-8")
+    code = code[code.index("access_mode="):code.index("# ── 6.")]
+    return box.lib('. "$POCKET_ROOT/scripts/lib/edge.sh"; ADMIN_VHOST_HOST=admin.example.org ADMIN_PORT=9000\n'
+                   'in_debian() { proot-distro login debian -- bash -lc "$1"; }\n' + code, **env)
+
+
+def before(box, name, gate=False):
+    text = V110[name].replace("__LANDING_ROOT__", "/opt/landing").replace("__AUTHGW_PORT__", "9095")
+    text = render(box, name, text, ADMIN_VHOST_HOST="admin.example.org", ADMIN_PORT="9000")
+    return re.sub(r"(?m)^(\s*)# ", r"\1", text) if gate else text
+
+
+@pytest.mark.parametrize("name", ["admin", "landing"])
+def test_the_panel_and_the_start_page_get_the_new_file(box, name):
+    f = box.apps / f"{name}.caddy"
+    for text in (None, before(box, name)):
+        if text:
+            f.write_text(text)
+        r = step(box, name)
+        assert r.returncode == 0 and "gate=off " in f.read_text().splitlines()[-1], r.stderr
+        assert not gated(f.read_text()) and not (box.apps / f"{name}.caddy.new").exists()
+
+
+@pytest.mark.parametrize("name", ["admin", "landing"])
+def test_what_the_owner_added_to_them_stays(box, name):
+    """Their steps wrote them anew each time, without a word: a login in it was gone."""
+    f = box.apps / f"{name}.caddy"
+    mine = before(box, name).replace("\theader {\n", "\tbasic_auth {\n\t\talice $2a$14$x\n\t}\n\theader {\n", 1)
+    f.write_text(mine)
+    for _ in range(2):
+        r = step(box, name)
+        assert r.returncode == 0 and f.read_text() == mine and f"{name}.caddy.new" in r.stderr
+
+
+def test_the_start_page_can_ask_for_a_sign_in(box):
+    """The file told owners to uncomment a block for that. The sign-in page was behind it too."""
+    f = box.apps / "landing.caddy"
+    f.write_text(before(box, "landing", gate=True))
+    assert "\n\tforward_auth 127.0.0.1:9095 {" in f.read_text()
+    for _ in range(2):
+        assert step(box, "landing").returncode == 0 and gated(f.read_text())
+    assert step(box, "landing", GATED_APPS="landing").returncode == 0 and gated(f.read_text())
+    r = step(box, "landing")
+    assert r.returncode == 0 and not gated(f.read_text()) and "no longer asks" in r.stderr
+
+
+@pytest.mark.skipif(not shutil.which("caddy"), reason="caddy not installed")
+@pytest.mark.parametrize("gate", [True, False], ids=["gate", "no-gate"])
+def test_the_start_page_in_the_real_caddy(box, gate):
+    gw = serve(gateway)
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        port = s.getsockname()[1]
+    r = step(box, "landing", CADDY_PORT=str(port), AUTHGW_PORT=str(gw.server_port), GATED_APPS="landing" if gate else "")
+    assert r.returncode == 0, r.stderr
+    text = (box.apps / "landing.caddy").read_text().replace("/opt/landing", str(box.root / "opt/landing")).replace("/var/log/pocket", str(box.tmp))
+    conf = box.tmp / "Caddyfile"
+    conf.write_text("{\n\tadmin off\n\tauto_https off\n}\n" + text)
+    caddy = subprocess.Popen([shutil.which("caddy"), "run", "--config", str(conf), "--adapter", "caddyfile"], stderr=subprocess.PIPE, text=True)
+
+    def get(path="/", **headers):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        c.request("GET", path, headers={"Host": "example.org", **headers})
+        a = c.getresponse()
+        return a.status, a.getheader("Location") or a.read().decode()
+    try:
+        for _ in range(100):
+            with socket.socket() as s:
+                if s.connect_ex(("127.0.0.1", port)) == 0:
+                    break
+            assert caddy.poll() is None, caddy.stderr.read()[-600:]
+            time.sleep(0.05)
+        for path in ("/", "/index.html", "/favicon.svg", "/authgw/../index.html"):
+            assert (get(path) == (302, "/authgw/login")) == gate, path
+        assert get("/authgw/login") == (200, "sign in here") and get("/authgw/oidc/token")[0] == 404
+        assert "<html" in get(Cookie="session=good")[1] and get("/.env", Cookie="session=good")[0] == 403
+    finally:
+        caddy.kill()
+        gw.shutdown()

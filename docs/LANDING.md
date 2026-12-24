@@ -21,9 +21,9 @@ a link directory.
 - Served from a dir **inside the userland** (`/opt/landing`) by the core Caddy via
   a drop-in `/etc/caddy/apps/landing.caddy` apex vhost — no process to supervise,
   nothing new listening.
-- **Auth-agnostic.** By default the portal is public (a link directory). The vhost
-  ships a commented `forward_auth` block so you can gate the whole portal behind
-  the optional Matrix-SSO gateway, and an `/authgw/*` proxy so the page's account
+- **Auth-agnostic.** By default the portal is public (a link directory). `landing` in
+  `GATED_APPS` in `.env` puts the sign-in of the optional Matrix-SSO gateway in front of
+  the whole portal. The vhost has an `/authgw/*` proxy so the page's account
   bar can show your sign-in state when the gateway is enabled (it degrades to
   "signed out" when it is not). See [APP_AUTH.md](APP_AUTH.md).
 

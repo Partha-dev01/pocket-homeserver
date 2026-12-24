@@ -174,8 +174,7 @@ fi
 # DENY, so the vhost only adds HSTS + nosniff and forwards the proxy headers the
 # panel's ProxyFix + CSRF need. Default protection is Cloudflare Access at the edge
 # (a policy you add in the Cloudflare dashboard) + the panel's own login.
-say "writing the Caddy vhost → /etc/caddy/apps/admin.caddy"
-proot-distro login debian -- bash -lc 'mkdir -p /etc/caddy/apps && cat > /etc/caddy/apps/admin.caddy' <<EOF
+install_vhost admin <<EOF
 # Web admin panel — core vhost for pocket-homeserver.
 # Public hostname ${ADMIN_VHOST_HOST}; bound to loopback (the Cloudflare Tunnel
 # forwards public traffic here). The panel runs Termux-native on the loopback
@@ -209,10 +208,6 @@ ${ACCESS_GATE}
 	}
 }
 EOF
-say "validating the Caddyfile inside the userland"
-check_caddy /etc/caddy/Caddyfile \
-  || die "caddy validate FAILED — refusing to leave a broken vhost (fix /etc/caddy/apps/admin.caddy)"
-ok "Caddyfile still valid with the admin vhost added"
 
 # ── 6. Supervise gunicorn (Termux-native) + health-check ─────────────────────
 supervise adminweb -- bash "${ADMIN_DIR}/run.sh"

@@ -50,7 +50,7 @@ check_caddy() {
 # only changes that are understood are the ones the files of v1.1.0 and before told
 # owners to make. With any other change the file stays as it is: a login may be in it.
 
-GATEABLE_APPS="adguard audiobookshelf dufs exobot-ui filebrowser forgejo freshrss gatus ittools kavita linkding memos navidrome pingvin searxng trilium vikunja wallabag"
+GATEABLE_APPS="adguard audiobookshelf dufs exobot-ui filebrowser forgejo freshrss gatus ittools kavita landing linkding memos navidrome pingvin searxng trilium vikunja wallabag"
 
 # gated_apps — GATED_APPS, one name per line. Fails for a name that is no such app:
 # the one that was meant would be open.
@@ -120,6 +120,7 @@ _vhost_core() {
     function known(l) {
       return l == "}" || l == "header_up X-Real-IP {client_ip}" || l == "reverse_proxy 127.0.0.1:9095 {" ||
         l == "reverse_proxy 127.0.0.1:" gw " {" || l == "uri /authgw/verify" || l == "copy_headers Remote-User" ||
+        l == "header_up X-Forwarded-For {client_ip}" || l == "header_up X-Forwarded-Uri {uri}" ||
         l ~ /^@authgw_private path [\/a-z -]+$/ || l == "respond @authgw_private 404"
     }
     # The last line of the block that starts at i, or 0 if a line in it is not ours.
@@ -137,6 +138,8 @@ _vhost_core() {
         if (l == "}#") continue
         if (l ~ /^http:\/\/[^ ]+ \{$/ || l ~ /^request_header (@gated |@open )?-Remote[-_a-zA-Z]*\*?$/ ||
             l ~ /^@(gated not|open) path \/authgw\/\*/) continue
+        # since v1.1.0, the panel: the address of the visitor, and Access in enforce mode
+        if (l == "header_up X-Forwarded-For {client_ip}" || l ~ /^(@no_cf_jwt not header|respond @no_cf_jwt) /) continue
         if (l == "handle /authgw/* {" || l == "forward_auth 127.0.0.1:9095 {" || l == "forward_auth 127.0.0.1:" gw " {" ||
             l == "forward_auth @gated 127.0.0.1:" gw " {") { j = ours(i); if (j) { i = j; continue } }
         # since v1.1.0: PHP on a socket, Wallabag and IT-Tools addresses, the visitor in front of the vault
@@ -240,7 +243,8 @@ apply_gates() {
     if [[ "${text##*$'\n'}" = "# pocket-homeserver: gate="* ]]; then
       install_vhost "$name" <<<"${text%$'\n'*}"
     elif grep -qx "$name" <<<"$list"; then
-      case "$name" in byo-*) missing+=" scripts/apps/proxy-routes.sh" ;; *) missing+=" scripts/apps/${name}.sh" ;; esac
+      case "$name" in byo-*) missing+=" scripts/apps/proxy-routes.sh" ;; landing) missing+=" scripts/steps/84-install-landing.sh" ;;
+        exobot-ui) missing+=" scripts/steps/81-install-exobot.sh" ;; *) missing+=" scripts/apps/${name}.sh" ;; esac
     fi
   done
   [ -z "$missing" ] || die "these have files from an older version, run their installers:${missing}"

@@ -22,8 +22,9 @@
 #      outside any app webroot) that Caddy can serve,
 #   3. renders scripts/landing/landing.caddy.tmpl and drops it into
 #      /etc/caddy/apps/landing.caddy (apex http://${DOMAIN}:${CADDY_PORT}),
-#   4. validates the FULL Caddyfile fail-closed (it does NOT restart Caddy),
-#   5. prints the restart hint + the manual Cloudflare apex-hostname step.
+#      with install_vhost (lib/edge.sh), like the apps: what the owner changed stays, and
+#      GATED_APPS can put a Matrix sign-in in front,
+#   4. prints the manual Cloudflare apex-hostname step.
 #
 # Runtime: this step runs TERMUX-NATIVE but uses `proot-distro login debian` to
 # write the favicon + vhost INTO the userland, because the core Caddy runs
@@ -92,7 +93,6 @@ fi
 # ${VHOST_RENDERED} would survive verbatim and break `caddy validate`. The core
 # Caddyfile imports /etc/caddy/apps/*.caddy, so dropping this file in is all it
 # takes — no hand-edit of the core file.
-say "writing the apex Caddy vhost -> /etc/caddy/apps/landing.caddy"
 VHOST_RENDERED="$(sed \
   -e "s|\${DOMAIN}|${DOMAIN}|g" \
   -e "s|\${CADDY_PORT}|${CADDY_PORT}|g" \
@@ -100,18 +100,7 @@ VHOST_RENDERED="$(sed \
   -e "s|__AUTHGW_PORT__|${AUTHGW_PORT:-9095}|g" \
   -e "s|__LANDING_ROOT__|${LANDING_ROOT}|g" \
   "${VHOST_TMPL}")"
-proot-distro login debian -- bash -lc 'mkdir -p /etc/caddy/apps && cat > /etc/caddy/apps/landing.caddy' <<EOF || die "failed to write /etc/caddy/apps/landing.caddy"
-${VHOST_RENDERED}
-EOF
-ok "wrote /etc/caddy/apps/landing.caddy (apex http://${DOMAIN}:${CADDY_PORT})"
-
-# ── 4. Validate the FULL Caddyfile (fail closed; do NOT restart) ──────────────
-# We do NOT restart Caddy here — print the restart hint instead so an already
-# running stack picks up the new apex vhost on the operator's schedule.
-say "validating the Caddyfile inside the userland"
-check_caddy /etc/caddy/Caddyfile \
-  || die "caddy validate FAILED — refusing to leave a broken vhost in place (fix /etc/caddy/apps/landing.caddy)"
-ok "Caddyfile still valid with the landing vhost added"
+install_vhost landing <<<"${VHOST_RENDERED}"
 
 # ── Closing notes ─────────────────────────────────────────────────────────────
 echo
@@ -123,8 +112,5 @@ say "Manual Cloudflare step (in the Cloudflare dashboard — NOT done by this sc
 say "  In the Tunnel config, add a Public Hostname for the APEX:"
 say "       ${DOMAIN}  ->  http://localhost:${CADDY_PORT}  (apex CNAME-flattened; plain HTTP — the tunnel does TLS)"
 say "  If you already serve mail/MX on the apex, Cloudflare handles both records."
-say "  If the core stack is already running, pick up the new vhost with:"
-say "       bash ${POCKET_ROOT}/scripts/start-stack.sh --restart"
-say "  (brief ingress outage while cloudflared cycles)."
 
 # Generalized from a working deployment; review before running.
