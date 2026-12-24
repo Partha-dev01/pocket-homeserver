@@ -160,7 +160,7 @@ manual escape hatch is the same generic pattern as Jellyfin below.
 A server for audiobooks and podcasts with progress sync and good mobile apps. Upstream
 ships **no arm64 release binary** (only a multi-arch Docker image), so
 `scripts/apps/audiobookshelf.sh` **builds it from source** on-device from a pinned git
-tag — exactly like [Pingvin Share](APPS.md#pingvin-share--file-sharing-shareDOMAIN).
+tag — exactly like [Pingvin Share](APPS.md#pingvin-share--file-sharing-sharedomain).
 
 > ⚠ **First run is very slow** — a client `npm ci && npm run generate` (a full Nuxt
 > build) plus the server's `npm ci` on a phone can take **15–40+ minutes** and is one
