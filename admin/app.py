@@ -6710,7 +6710,7 @@ def sites_page():
     body = f"""<section class="box answer" id=st-answer data-s={cls}><div class=q><span class="chip big {kind}">{_ico("globe")}</span>
 <div><h2>Are your pages online?</h2><p class=ans>{answer}</p>{f"<p>{why}</p>" if why else ""}{'<noscript><p><a href="/sites?ask=1">Ask them now</a></p></noscript>' if cls == "ask" else ""}</div></div>
 {f"<ul class=pts>{list_}</ul>" if list_ else ""}{f"<dl class=nums>{facts}</dl>" if facts else ""}
-<div class=does><a class="btn primary" id=st-open href="/sites?new=1#st-new">{_ico("plus")}<span>New site</span></a>{look}</div>
+<div class=does><a class="btn primary" id=st-open href="/sites?new=.#st-new">{_ico("plus")}<span>New site</span></a>{look}</div>
 {_site_job_html(job)}</section>
 {_site_new_html(sites, new, bool(arg("new")) or not sites)}
 {lines}
@@ -6744,7 +6744,7 @@ def sites_new():
         abort(411)
     if request.content_length > cap + 65536:
         flash_msg(f"The file is larger than {SITES_MAX_UPLOAD_MB} MB. Nothing was published.", "err")
-        return redirect(url_for("sites_page", new=1) + "#st-new")
+        return redirect(url_for("sites_page", new=".") + "#st-new")
     job = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + "-" + secrets.token_hex(2)
     staged, opened = os.path.join(SITES_STAGING, f"upload-{job}.zip"), []
 
@@ -6755,7 +6755,7 @@ def sites_new():
     def no(text, name=""):
         log_audit("sites-upload", name=name, ok=False, reason=text, way="form")
         flash_msg(f"Nothing was published: {text}.", "err")
-        return redirect(url_for("sites_page", new=name if SITE_SUB_RE.fullmatch(name) else 1) + "#st-new")
+        return redirect(url_for("sites_page", new=name if SITE_SUB_RE.fullmatch(name) else ".") + "#st-new")
     started = False
     try:
         os.makedirs(SITES_STAGING, exist_ok=True)

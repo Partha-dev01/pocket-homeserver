@@ -190,6 +190,13 @@ def test_strange_wishes_break_nothing(store):
         assert signed_in().get("/sites?" + q).status_code == 200, q
 
 
+def test_new_site_begins_with_an_empty_name(store):
+    store.add("blog", [3])
+    link = re.search(r'id=st-open href="([^"#]+)', page("/sites"))[1]
+    assert re.search(r'id=st-name [^>]*value=""', page(link)) and "<details class=\"box fold\" id=st-new open>" in page(link)
+    assert re.search(r'id=st-name [^>]*value="1"', page("/sites?new=1"))        # "1" is a name like any other
+
+
 # ── the form without the script ──────────────────────────────────────────────
 def zipped(**files):
     f = io.BytesIO()
