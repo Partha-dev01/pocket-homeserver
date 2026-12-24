@@ -47,14 +47,61 @@ def test_a_config_that_caddy_rejects_is_not_put_in_place(box):
     assert box.caddyfile.read_text() == "# in use\n"
 
 
-def test_force_runs_what_it_has_installed(box):
-    """All steps are stand-ins here; the start is the real one."""
+def service_pids(box):
+    return {n: (box.state / f"{n}.pid").read_text() for n in ("matrix", "caddy", "cloudflared")}
+
+
+@pytest.fixture()
+def installed(box):
+    """All steps are stand-ins here, which note that they ran; the start is the real one."""
     for step in (box.repo / "scripts/steps").glob("*.sh"):
-        step.write_text("exit 0\n")
+        step.write_text(f"echo {step.name[:2]} >> {box.tmp}/ran\n")
+    (box.repo / "scripts/ops/doctor.sh").rename(box.repo / "scripts/ops/real-doctor.sh")
     (box.repo / "scripts/ops/doctor.sh").write_text("exit 0\n")
     box.dotenv("ADMIN_PASSWORD=x\n")
     assert box.run("install.sh").returncode == 0
-    pids = {n: (box.state / f"{n}.pid").read_text() for n in ("matrix", "caddy", "cloudflared")}
+    return box
+
+
+def ran(box, *args):
+    """Run the installer: which steps ran, and did it end well?"""
+    (box.tmp / "ran").write_text("")
+    r = box.run("install.sh", *args)
+    return (box.tmp / "ran").read_text().split(), r.returncode == 0
+
+
+def says_interrupted(box):
+    return "update was interrupted" in box.run("ops/real-doctor.sh", FAKE_SERVICE="exit 0").stdout
+
+
+def test_an_interrupted_update_goes_on_where_it_stopped(installed):
+    """Before, a second run without --force skipped every step: each had a mark from the old version."""
+    pids, broken = service_pids(installed), installed.repo / "scripts/steps/40-install-matrix.sh"
+    good = broken.read_text()
+    broken.write_text("exit 1\n")
+    first, ok = ran(installed, "--force")
+    assert not ok and first[-1] == "30" and service_pids(installed) == pids
+    assert says_interrupted(installed)
+    broken.write_text(good)
+    assert "going on" not in installed.run("install.sh", "--check").stderr         # a plan changes nothing
+    rest, ok = ran(installed)
+    assert ok and rest[0] == "40" and not set(first) & set(rest)
+    assert all(pid != pids[n] for n, pid in service_pids(installed).items())      # and what it installed runs
+    pids = service_pids(installed)
+    assert ran(installed) == ([], True) and service_pids(installed) == pids
+    assert not says_interrupted(installed)
+
+
+def test_reset_also_forgets_what_a_step_did_only_once(installed):
+    """On another phone with the old card, Caddy and the basic packages were not installed."""
+    for name in ("userland-apt", "caddy-apt-2.11.9", "forgejo-admin"):
+        (installed.state / f"{name}.done").touch()
+    assert installed.run("install.sh", "--reset").returncode == 0
+    assert not list(installed.state.glob("*.done"))
+
+
+def test_force_runs_what_it_has_installed(installed):
+    box, pids = installed, service_pids(installed)
     assert box.run("install.sh").returncode == 0
     assert {n: (box.state / f"{n}.pid").read_text() for n in pids} == pids         # a plain run disturbs nothing
     box.run("ops/panic-soft.sh")

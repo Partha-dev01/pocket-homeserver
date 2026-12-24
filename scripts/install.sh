@@ -6,13 +6,14 @@
 #   scripts/install.sh            # run the install/bring-up plan (resumes)
 #   scripts/install.sh --status   # show what's installed + what's running
 #   scripts/install.sh --check    # validate config + print the plan, run nothing
-#   scripts/install.sh --force     # redo every step, ignoring "done" markers
-#   scripts/install.sh --reset     # clear the "done" markers (next run is fresh)
+#   scripts/install.sh --force     # an update: redo every step, then restart everything
+#   scripts/install.sh --reset     # forget what is installed, for example on another phone
 #
 # Persistence: each step that finishes successfully is recorded with a marker file
 # under ${POCKET_STATE_DIR}. On the next run a recorded step is SKIPPED, so re-runs
 # are fast and an interrupted install resumes exactly where it stopped — you can
-# run this again and again from Termux. Two steps always run regardless (they are
+# run this again and again from Termux. --force forgets the markers first, so a run after
+# an interrupted --force goes on in the same way. Two steps always run regardless (they are
 # cheap and idempotent): `render-config` (regenerates configs from .env) and
 # `start` (brings the whole stack up). If you change .env — a new domain, ports, or
 # an app's settings — re-run with --force so the install steps pick the change up.
@@ -106,12 +107,14 @@ step_key() { printf 'step-%s' "${1//[^A-Za-z0-9_.-]/-}"; }
 is_always() { case "$1" in render-config|start) return 0 ;; *) return 1 ;; esac; }
 
 # ── --reset: forget what's done ───────────────────────────────────────────────
+# Also what steps do only once (run_once), such as installing Caddy: on another phone with
+# the old card, none of it is there.
 if [ "$RESET" -eq 1 ]; then
   n=0
   shopt -s nullglob
-  for f in "$POCKET_STATE_DIR"/step-*.done; do rm -f "$f"; n=$((n + 1)); done
+  for f in "$POCKET_STATE_DIR"/*.done; do rm -f "$f"; n=$((n + 1)); done
   shopt -u nullglob
-  ok "cleared $n step marker(s) under $POCKET_STATE_DIR — the next install will run every step"
+  ok "cleared $n marker(s) under $POCKET_STATE_DIR — the next install will run every step"
   exit 0
 fi
 
@@ -183,10 +186,24 @@ run_step() {   # run_step label relpath
   is_always "$label" || mark_done "$key"   # only reached if the step succeeded (set -e)
 }
 
-if say_in_use_but_off && [ "$FORCE" -eq 1 ]; then
-  die "nothing was done yet: --force restarts everything, and that would stop them"
+# ── An update, maybe one that was interrupted ─────────────────────────────────
+# Until everything was restarted, the old versions still run. This file says so to the next run.
+UNFINISHED="$POCKET_STATE_DIR/update-unfinished"
+UPDATE=0
+if [ "$CHECK" -eq 0 ] && { [ "$FORCE" -eq 1 ] || [ -e "$UNFINISHED" ]; }; then UPDATE=1; fi
+
+if say_in_use_but_off && [ "$UPDATE" -eq 1 ]; then
+  die "nothing was done yet: an update restarts everything at its end, and that would stop them"
 fi
 refuse_half_system
+
+if [ "$UPDATE" -eq 1 ] && [ "$FORCE" -eq 1 ]; then
+  mkdir -p "$POCKET_STATE_DIR"
+  : > "$UNFINISHED"
+  rm -f "$POCKET_STATE_DIR"/step-*.done
+elif [ "$UPDATE" -eq 1 ]; then
+  say "the last update was interrupted — going on with the steps it did not finish"
+fi
 
 say "pocket-homeserver install plan for ${DOMAIN}  (check=$CHECK force=$FORCE)"
 for entry in "${core_steps[@]}"; do
@@ -203,12 +220,13 @@ done
 # written its vhost into /etc/caddy/apps, so Caddy loads them all on first start.
 # start-stack.sh re-supervises core + every installed app, so this also restores
 # the whole stack on a plain re-run (e.g. after a reboot).
-# After --force it restarts everything: what runs would otherwise be the old versions and
+# After an update it restarts everything: what runs would otherwise be the old versions and
 # settings until the next reboot.
-if [ "$FORCE" -eq 1 ] && [ "$CHECK" -eq 0 ]; then
+if [ "$UPDATE" -eq 1 ]; then
   say "=== restart ==="
   panic_clear          # like every deliberate start
   bash "$HERE/start-stack.sh" --restart
+  rm -f "$UNFINISHED"
 else
   run_step "start" "start-stack.sh"
 fi

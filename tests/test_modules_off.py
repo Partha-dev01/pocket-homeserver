@@ -288,6 +288,9 @@ def test_an_update_names_the_apps_it_would_stop(stack):
     assert "memos (ENABLE_MEMOS=false)" in said and "ittools (ENABLE_ITTOOLS=false)" in said
     assert not any(n in said for n in ("gatus", "vikunja", "kavita", "searxng"))
     assert stack.running() == before
+    (stack.state / "update-unfinished").touch()                      # the same if it goes on with an interrupted one
+    r = script(stack, "install.sh")
+    assert r.returncode != 0 and "nothing was done yet" in r.stderr and stack.running() == before
 
     (stack.tmp / "bin/proot-distro").write_text("#!/bin/sh\nexit 0\n")
     doctor = script(stack, "ops/doctor.sh").stdout
