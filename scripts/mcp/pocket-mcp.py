@@ -310,7 +310,7 @@ _RE_MATRIX_TOK  = re.compile(r'(?i)\bsy[tr]_[A-Za-z0-9._~+/\-]{10,}=*')
 _RE_PEM_KEY     = re.compile(
     r'(?s)-----BEGIN[^-]*PRIVATE KEY-----.*?-----END[^-]*PRIVATE KEY-----')
 # Credentials embedded in a URL: scheme://user:pass@host.
-_RE_BASIC_AUTH  = re.compile(r'([A-Za-z][A-Za-z0-9+.\-]*://)[^/\s:@]+:[^/\s@]+@')
+_RE_BASIC_AUTH  = re.compile(r'([A-Za-z][A-Za-z0-9+.\-]{0,30}://)[^/\s:@]+:[^/\s@]+@')
 _RE_LONG_HEX    = re.compile(r'\b[A-Fa-f0-9]{32,}\b')
 _RE_LONG_B64    = re.compile(r'[A-Za-z0-9+/]{40,}={0,2}')
 

@@ -142,6 +142,16 @@ def test_other_script_output_is_still_redacted(monkeypatch):
     assert b"leaked-value" not in c.post("/action", data={"_csrf": csrf, "cmd": "run-doctor"}).data
 
 
+@pytest.mark.parametrize("piece", ["a", "a-", "TOKEN", "TOKEN  ", "tskey-"])
+def test_a_long_word_in_a_log_does_not_hold_up_the_panel(piece):
+    """Anybody can write a long address into the web server's log. Masking 8,000 letters took five seconds,
+    twice as many four times as long, and nobody else got an answer meanwhile."""
+    line = "GET /" + (piece * 8000)[:8000] + " ADMIN_TOKEN=leaked-value"
+    begun = time.process_time()
+    masked = A.redact_secrets(line)
+    assert time.process_time() - begun < 1 and "leaked-value" not in masked
+
+
 def test_rotation_signs_out_other_sessions_only(monkeypatch):
     mine, csrf = signed_in()
     stolen, _ = signed_in()

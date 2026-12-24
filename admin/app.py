@@ -768,8 +768,10 @@ def read_file(path, default=""):
 _SECRET_NAME_RE = re.compile(
     r"(?i)(token|secret|password|passwd|api[_-]?key|access[_-]?key|authkey|"
     r"priv(?:ate)?[_-]?key|credential|tunnel)")
+# Begins with the word itself, not with what may stand before it (ADMIN_TOKEN): looking for that
+# at each letter took 19 s for one address of 16,000 letters in a log, and the panel stood still.
 _REDACT_ASSIGN_RE = re.compile(
-    r"(?i)([A-Za-z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|API[_-]?KEY|ACCESS[_-]?KEY|"
+    r"(?i)((?:TOKEN|SECRET|PASSWORD|PASSWD|API[_-]?KEY|ACCESS[_-]?KEY|"
     r"AUTHKEY|PRIVATE[_-]?KEY|CREDENTIAL))"
     r"(\s*[=:]\s*)(\S+)")
 _REDACT_LITERAL_RES = [

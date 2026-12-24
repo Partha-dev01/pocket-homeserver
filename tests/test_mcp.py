@@ -582,3 +582,10 @@ def test_backups_list_looks_inside_the_kind_folders(tmp_path, monkeypatch):
         "db/db-2026-01-01T04-00Z.tar.zst",
         "apps/vaultwarden-2026-01-01T04-00Z.tar.zst.age",
         "rootfs/rootfs-2026-01-01T04-00Z.tar.zst"]
+
+
+def test_a_long_word_in_a_log_does_not_hold_up_the_server():
+    line = "GET /" + "a" * 60000 + " https://someone:leaked-value@example.org/"
+    begun = time.process_time()
+    masked = mcpmod._redact(line)
+    assert time.process_time() - begun < 1 and "leaked-value" not in masked
