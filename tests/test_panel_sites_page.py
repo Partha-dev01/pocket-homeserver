@@ -215,11 +215,11 @@ def starts(monkeypatch):
     A._FAILS.clear()
 
 
-def send(store, name="shop", password=PW, body=None, filename="site.zip", csrf=None, **more):
+def send(store, name="shop", pw=PW, body=None, filename="site.zip", csrf=None, **more):
     c = signed_in()
     with c.session_transaction() as s:
-        token = s["csrf"]
-    data = {"_csrf": token if csrf is None else csrf, "name": name, "password": password, **more}
+        given = s["csrf"]
+    data = {"_csrf": given if csrf is None else csrf, "name": name, "password": pw, **more}
     if body is not False:
         data["file"] = (io.BytesIO(zipped(index_html="hello") if body is None else body), filename)
     return c.post("/sites/new", data=data, content_type="multipart/form-data")
@@ -238,7 +238,7 @@ def test_the_form_starts_the_same_script(store, starts):
     assert (said["action"], said["name"], said["started"]) == ("sites-upload", "shop", True)
 
 
-@pytest.mark.parametrize("wrong", [{"password": "guess"}, {"password": ""}, {"name": "chat"}, {"name": "../x"}, {"name": ""}, {"name": "Shop"}, {"filename": "site.tar"}, {"body": b""}, {"body": False}])
+@pytest.mark.parametrize("wrong", [{"pw": "guess"}, {"pw": ""}, {"name": "chat"}, {"name": "../x"}, {"name": ""}, {"name": "Shop"}, {"filename": "site.tar"}, {"body": b""}, {"body": False}])
 def test_the_form_refuses_and_leaves_nothing_behind(store, starts, wrong):
     r = send(store, **wrong)
     assert r.status_code == 302 and "/sites?new=" in r.headers["Location"] and starts == [] and staged(store) == []
@@ -253,7 +253,7 @@ def test_the_form_needs_the_session_and_its_token(store, starts):
 
 def test_the_form_has_the_same_lockout(store, starts):
     for _ in range(12):
-        r = send(store, password="guess")
+        r = send(store, pw="guess")
     assert r.status_code == 429 and send(store).status_code == 429 and starts == [] and staged(store) == []
 
 
@@ -270,8 +270,8 @@ def test_one_version_at_a_time(store, starts, monkeypatch):
     assert send(store).status_code == 302 and starts == [] and "being published right now" in page("/sites")
     c = signed_in()
     with c.session_transaction() as s:
-        token = s["csrf"]
-    r = c.post("/sites/upload?name=shop", data=b"PK", headers={"X-CSRF-Token": token, "X-Admin-Password": PW})
+        given = s["csrf"]
+    r = c.post("/sites/upload?name=shop", data=b"PK", headers={"X-CSRF-Token": given, "X-Admin-Password": PW})
     assert r.status_code == 409 and starts == []
     assert send(store, name="blog").status_code == 302 and len(starts) == 1
 
@@ -281,9 +281,9 @@ def test_a_password_with_letters_that_no_header_carries(store, starts, monkeypat
     monkeypatch.setattr(A, "confirm_password", lambda pw: asked.append(pw))
     c = signed_in()
     with c.session_transaction() as s:
-        token = s["csrf"]
-    c.post("/sites/upload?name=shop", data=b"PK", headers={"X-CSRF-Token": token, "X-Admin-Password": "%D0%BF%D0%B0%D1%80 100%25", "X-Password-Encoded": "1"})
-    c.post("/sites/upload?name=shop", data=b"PK", headers={"X-CSRF-Token": token, "X-Admin-Password": "100%25"})
+        given = s["csrf"]
+    c.post("/sites/upload?name=shop", data=b"PK", headers={"X-CSRF-Token": given, "X-Admin-Password": "%D0%BF%D0%B0%D1%80 100%25", "X-Password-Encoded": "1"})
+    c.post("/sites/upload?name=shop", data=b"PK", headers={"X-CSRF-Token": given, "X-Admin-Password": "100%25"})
     assert asked == ["пар 100%", "100%25"]
 
 

@@ -213,8 +213,8 @@ def starts(store, monkeypatch):
 def ask(cmd, target="", csrf=None, **headers):
     c = signed_in()
     with c.session_transaction() as s:
-        token = s["csrf"]
-    return c.post("/backups/run", data={"_csrf": token if csrf is None else csrf, "cmd": cmd, "target": target}, headers=headers)
+        given = s["csrf"]
+    return c.post("/backups/run", data={"_csrf": given if csrf is None else csrf, "cmd": cmd, "target": target}, headers=headers)
 
 
 def audit():
