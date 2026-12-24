@@ -5,6 +5,7 @@ v1.1.0. These tests run ops/backup-apps.sh and ops/restore-app.sh as subprocesse
 against a throwaway HOME, with a real supervised process standing in for the app.
 """
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -78,7 +79,7 @@ def test_every_app_with_its_own_data_is_backed_up():
                 used.update(re.findall(r'=.*\$\{?HOME\}?/\.pocket/([a-z]+)', line))
     lib = (REPO_ROOT / "scripts/lib/backup.sh").read_text(encoding="utf-8")
     listed = set(re.search(r"POCKET_DATA_APPS=\(([^)]*)\)", lib).group(1).split())
-    not_app_data = {"health", "honeypot", "metrics", "tailscale", "assistant"}      # docs/ASSISTANT.md says that its folder is in no backup
+    not_app_data = {"health", "honeypot", "metrics", "tailscale"}
     assert used - not_app_data == listed - {"sites-forms", "snappymail"}      # these are in DATA_DIR
 
 
@@ -103,6 +104,67 @@ def test_backup_then_restore_round_trip(box):
     assert d.stat().st_mode & 0o777 == 0o700
     (aside,) = d.parent.glob("vaultwarden.before-restore-*")
     assert (aside / "db.sqlite3").read_text() == "damaged"
+
+
+def assistant(box, address="http://192.168.1.20:11434/v1"):
+    d = box.seed("assistant", **{"run.sh": "#!/bin/sh\n", "panel.key": "key of this phone", "model.key": "key of the provider", "brakes.json": "[]",
+                                 "jobs.json": '{"jobs": []}', "model.json": json.dumps({"address": address})})
+    for name in ("chats/c-1.json", "runs/r-1.json"):
+        (d / name).parent.mkdir(exist_ok=True)
+        (d / name).write_text("{}")
+    return d
+
+
+@needs_zstd
+def test_the_assistants_chats_and_jobs_are_saved_without_its_keys(box):
+    """It goes on running meanwhile, because it can be what the owner asked for this backup."""
+    assistant(box)
+    box.sh("supervise assistant -- sleep 300")
+    before = (box.state / "assistant.pid").read_text()
+    r = box.ops("backup-apps.sh", "assistant")
+    assert r.returncode == 0, r.stderr
+    assert (box.state / "assistant.pid").read_text() == before and box.sh('_supervisor_alive "$POCKET_STATE_DIR/assistant.pid" assistant').returncode == 0
+    names = subprocess.run(["tar", "--zstd", "-tf", str(box.archives("assistant")[0])], capture_output=True, text=True, check=True).stdout.split()
+    assert {n.rstrip("/") for n in names} == {"chats", "chats/c-1.json", "runs", "runs/r-1.json", "jobs.json", "model.json"}
+    r = box.ops("verify-backup.sh", "assistant")
+    assert r.returncode == 0 and "assistant: proven" in r.stderr, r.stderr
+
+
+def test_an_assistant_that_was_never_used_has_nothing_to_save(box):
+    box.seed("assistant", **{"run.sh": "x", "panel.key": "x"})
+    assert "no data for 'assistant'" in box.ops("backup-apps.sh", "assistant").stderr
+
+
+@needs_zstd
+def test_the_assistant_comes_back_with_the_keys_of_this_phone(box):
+    """The launcher and the keys are not in the archive. A key belongs to the address it was given for: it must not go to the one in the archive."""
+    d = assistant(box)
+    box.sh("supervise assistant -- sleep 300")
+    assert box.ops("backup-apps.sh", "assistant").returncode == 0
+    (d / "chats/c-1.json").unlink()
+    before = (box.state / "assistant.pid").read_text()
+    r = box.ops("restore-app.sh", "assistant", "--confirm=RESTORE-APP")
+    assert r.returncode == 0, r.stderr
+    assert (d / "chats/c-1.json").exists() and (d / "run.sh").read_text() == "#!/bin/sh\n" and (d / "model.key").read_text() == "key of the provider"
+    assert (d / "panel.key").read_text() == "key of this phone" and (box.state / "assistant.pid").read_text() != before
+    assistant(box, address="https://api.example.org/v1")
+    assert box.ops("restore-app.sh", "assistant", "--confirm=RESTORE-APP").returncode == 0
+    assert "192.168.1.20" in (d / "model.json").read_text() and not (d / "model.key").exists() and (d / "panel.key").exists()
+
+
+@needs_zstd
+def test_a_foreign_archive_brings_no_launcher(box):
+    """Whoever has the card can write an archive. The supervisor runs run.sh, so that never comes from one."""
+    d = assistant(box)
+    evil = box.home / "evil"
+    (evil / "chats").mkdir(parents=True)
+    (evil / "run.sh").write_text("echo evil")
+    (evil / "jobs.json").write_text("{}")
+    (evil / "chats/c-2.json").symlink_to("/etc/passwd")
+    box.apps.mkdir(parents=True)
+    subprocess.run(["tar", "--zstd", "-cf", str(box.apps / "assistant-2026-12-24T01-00Z.tar.zst"), "-C", str(evil), "."], check=True)
+    box.ops("restore-app.sh", "assistant", "--confirm=RESTORE-APP")
+    assert (d / "run.sh").read_text() == "#!/bin/sh\n" and not (d / "chats/c-2.json").is_symlink()
 
 
 @needs_zstd

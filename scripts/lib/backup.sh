@@ -12,9 +12,12 @@ _POCKET_BACKUP_LIB_LOADED=1
 # that is missing from this list.
 # Two are in DATA_DIR: the webmail's settings and address books (snappymail), and the
 # messages sent through forms on the sites (sites-forms), which is one SQLite file.
-POCKET_DATA_APPS=(adguard audiobookshelf filebrowser forgejo freshrss kavita
+# Of the assistant only ASSISTANT_SAVED is saved: chats, jobs with their reports, and which
+# model it uses. Not its keys, and not run.sh, which starts it.
+POCKET_DATA_APPS=(adguard assistant audiobookshelf filebrowser forgejo freshrss kavita
   linkding maddy memos navidrome radicale sites-forms snappymail syncthing trilium
   vaultwarden vikunja wallabag)
+ASSISTANT_SAVED=(chats runs jobs.json model.json)
 
 is_data_app() {
   local a
@@ -27,14 +30,22 @@ app_data_dir() {
     syncthing) printf '%s\n' "${POCKET_SYNCTHING_HOME:-$HOME/.pocket/syncthing}" ;;
     snappymail)  printf '%s\n' "${DATA_DIR}/snappymail" ;;
     sites-forms) printf '%s\n' "${POCKET_STATE_DIR}/sites-forms.db" ;;
+    assistant) printf '%s\n' "${ASSISTANT_HOME:-$HOME/.pocket/assistant}" ;;
     *)         printf '%s\n' "$HOME/.pocket/$1" ;;
   esac
+}
+
+# Which of ASSISTANT_SAVED are in this folder, one per line.
+assistant_saved() {
+  local f
+  for f in "${ASSISTANT_SAVED[@]}"; do [ ! -e "$1/$f" ] || printf '%s\n' "$f"; done
 }
 
 # Empty folders are no data: an installer that broke off leaves them.
 app_has_data() {
   local dir; dir="$(app_data_dir "$1")"
   if [ "$1" = sites-forms ]; then [ -s "$dir" ]; return; fi
+  if [ "$1" = assistant ]; then [ -n "$(assistant_saved "$dir")" ]; return; fi
   [ -d "$dir" ] && [ -n "$(find "$dir/" ! -type d -print -quit 2>/dev/null)" ]
 }
 

@@ -40,6 +40,7 @@ The chat archives grow with the files people upload.
 | the Debian system, also internal storage | the chat with its uploaded files | `backup-db.sh` and `backup-all.sh` |
 | the Debian system | your Pocket Pages sites, sticker packs, and Pingvin's database | `backup-all.sh` only |
 | `${DATA_DIR}`, usually the SD card | large files: `music`, `books`, `audiobooks`, `files` (FileBrowser), `dufs`, `pingvin/uploads` | **nothing**: copy them yourself |
+| `~/.pocket/assistant` | the assistant's chats, its jobs with their reports, and which model it uses; not its keys | `backup-apps.sh` |
 | `${DATA_DIR}/snappymail`, `${DATA_DIR}/state/sites-forms.db` | webmail settings and address books, messages sent through forms on your sites | `backup-apps.sh` |
 | `.env` in the `pocket-homeserver` folder | all your settings, with passwords | `backup-settings.sh`. Without a key: **nothing** |
 | `${DATA_DIR}/secrets`, `${DATA_DIR}/auth-gw` | passwords and keys of the panel, the bots, some apps and the sign-in gateway | `backup-settings.sh`. Without a key: **nothing** |
@@ -192,7 +193,7 @@ bash scripts/ops/restore-app.sh memos                         # check the newest
 bash scripts/ops/restore-app.sh memos --confirm=RESTORE-APP   # put it back
 ```
 
-`snappymail` (webmail) and `sites-forms` (messages from forms) count as apps here.
+`assistant`, `snappymail` (webmail) and `sites-forms` (messages from forms) count as apps here.
 
 **Only the chat:**
 
@@ -260,7 +261,7 @@ private key.
    bash scripts/ops/restore.sh --key="$HOME/pocket-backup-key.txt" --confirm=ERASE-AND-RESTORE
    ```
 
-8. **Each app** that has a file in `backups/apps`, also `snappymail` and `sites-forms`:
+8. **Each app** that has a file in `backups/apps`, also `assistant`, `snappymail` and `sites-forms`:
 
    ```sh
    bash scripts/ops/restore-app.sh memos --key="$HOME/pocket-backup-key.txt" --confirm=RESTORE-APP

@@ -105,6 +105,15 @@ backup_one() {
   if [ "$app" = sites-forms ]; then
     stage="$(mktemp -d)" && copy_sqlite "${dir}" "${stage}/sites-forms.db" && tar --zstd -cf "${TMP}" -C "${stage}" . || rc=1
     [ -z "${stage}" ] || rm -rf "${stage}"
+  elif [ "$app" = assistant ]; then
+    # Not stopped: it can be what the owner asked for this backup. It replaces each file in one
+    # step; if that happens while tar reads it, tar says so with 1, and we take it again.
+    local parts try; mapfile -t parts < <(assistant_saved "${dir}")
+    for try in 1 2 3; do
+      rc=0; tar --zstd --exclude='*.tmp' -cf "${TMP}" -C "${dir}" "${parts[@]}" || rc=$?
+      [ "$rc" -eq 1 ] && [ "$try" -lt 3 ] || break
+      sleep 1
+    done
   else
     stop_app "$app" && tar --zstd -cf "${TMP}" -C "${dir}" . || rc=1
     start_stopped_apps || true        # it already warned; the copy is still good

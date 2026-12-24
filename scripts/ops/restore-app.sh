@@ -99,6 +99,19 @@ if [ -n "$inner" ]; then cp -R "$inner/." "$new/"
 else tar --zstd --no-same-owner -xf "$plain" -C "$new"
 fi || die "extract failed — the live data was not touched"
 stop_app "$app"
+if [ "$app" = assistant ]; then
+  # Its launcher and keys are those of this phone, never from an archive: whoever has the card
+  # can write one. A key belongs to the address it was given for, so it stays only with that.
+  find "$new" ! -type f ! -type d -delete
+  for f in "$new"/* "$new"/.[!.]*; do
+    case " ${ASSISTANT_SAVED[*]} " in *" ${f##*/} "*) ;; *) rm -rf "$f" ;; esac
+  done
+  for f in run.sh panel.key; do [ ! -f "$dir/$f" ] || cp -p "$dir/$f" "$new/$f"; done
+  if [ -s "$dir/model.key" ]; then
+    if cmp -s "$dir/model.json" "$new/model.json"; then cp -p "$dir/model.key" "$new/model.key"
+    else warn "the backup has another model, so the key of the present one was not kept: enter it again on the page Assistant, under Model"; fi
+  fi
+fi
 if [ -e "$dir" ]; then mv "$dir" "$aside"; fi
 if ! mv "$new" "$dir"; then
   if [ -e "$aside" ]; then mv "$aside" "$dir"; fi
