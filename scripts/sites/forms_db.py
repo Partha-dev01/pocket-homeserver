@@ -66,6 +66,7 @@ def truncate_ip(ip):
         addr = ipaddress.ip_address(ip)
     except ValueError:
         return ""
+    addr = getattr(addr, "ipv4_mapped", None) or addr      # ::ffff:203.0.113.9 is an IPv4 address
     bits = 24 if addr.version == 4 else 48
     return str(ipaddress.ip_network(f"{addr}/{bits}", strict=False).network_address)
 

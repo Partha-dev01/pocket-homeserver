@@ -43,6 +43,7 @@ _spec.loader.exec_module(forms_db)
     ("203.0.113.77", "203.0.113.0"),
     ("10.1.2.3", "10.1.2.0"),
     ("2001:db8:abcd:12:34:56:78:9a", "2001:db8:abcd::"),
+    ("::ffff:203.0.113.77", "203.0.113.0"),      # was "::", one visitor for everybody
     ("", ""),
     ("not-an-ip", ""),
 ])

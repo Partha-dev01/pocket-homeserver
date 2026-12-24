@@ -109,6 +109,10 @@ def test_aggregate_top_paths_sorted_and_query_stripped():
     assert "findme-marker" not in json.dumps(agg)
 
 
+def test_an_ipv4_address_written_as_ipv6_is_one_of_its_24():
+    assert an._truncate_ip("::ffff:203.0.113.77") == an._truncate_ip("203.0.113.5") == "203.0.113.0"
+
+
 def test_aggregate_unique_visitors_truncated_set():
     lines = [
         _line(cf_ip="203.0.113.5"), _line(cf_ip="203.0.113.99"),  # same /24
