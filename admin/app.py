@@ -5009,7 +5009,7 @@ D.addEventListener("submit", function (e) {
   }).catch(function () { say("The panel didn't answer. Reload the page to see whether it was started.", true, $("#bk-answer")); });
 });
 setInterval(function () { var t = $(".jt", job); if (!t || D.hidden) return; var s = Math.max(0, Math.round((Date.now() - new Date(t.dataset.from)) / 1000)), m = Math.floor(s / 60); t.textContent = m >= 60 ? Math.floor(m / 60) + "h " + m % 60 + "m" : m ? m + " min " + s % 60 + " s" : s + " s"; }, 1000);
-ticks(); dress(box); live(); busy(); localTimes();
+localTimes(); ticks(); dress(box); live(); busy();
 var log = $("pre", job); if (log) log.scrollTop = 1e6;
 if (job.dataset.state === "running") { seen = job.dataset.kinds.split(" ").join(); poll = setTimeout(ask, 1200); }
 var first = true; try { first = !sessionStorage.bk; sessionStorage.bk = 1; } catch (_) {}
