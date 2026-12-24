@@ -254,6 +254,32 @@ def test_a_fresh_install_and_a_stop(phone):
     assert wait_until(lambda: not running())
 
 
+def test_freshrss_keeps_the_sign_in_the_owner_chose(phone):
+    """Only a new FreshRSS is told how people sign in. A second run used to set that back."""
+    phone.install("apps/freshrss.sh")
+    args = phone.php_args("cli/do-install.php")
+    assert args[args.index("--auth-type") + 1] == "form"
+    data = phone.home / ".pocket/freshrss"
+    (data / "config.php").write_text("<?php return ['auth_type' => 'http_auth'];")
+    (data / "applied_migrations.txt").write_text("")
+    (phone.root / "php.log").unlink()
+    phone.install("apps/freshrss.sh")
+    calls = (phone.root / "php.log").read_text()
+    assert "base_url" in calls and "do-install" not in calls
+    assert "auth_type" not in calls and "allow_anonymous" not in calls
+
+
+def test_a_freshrss_that_was_cut_off_in_its_setup_is_set_up_again(phone):
+    """do-install writes config.php first and applied_migrations.txt last. Until that one is
+    there, FreshRSS shows its install page to every visitor."""
+    data = phone.home / ".pocket/freshrss"
+    data.mkdir(parents=True)
+    (data / "config.php").write_text("<?php return ['auth_type' => 'form'];")
+    phone.install("apps/freshrss.sh")
+    args = phone.php_args("cli/do-install.php")
+    assert args[args.index("--auth-type") + 1] == "form"
+
+
 @pytest.mark.parametrize("rsync", ["exit 1\n", 'exec /usr/bin/rsync "$@"\n'], ids=["cp", "rsync"])
 def test_a_wallabag_upgrade_leaves_no_old_code_and_keeps_the_data(phone, rsync):
     """Upstream wants web/uploads/import and var/cache gone. rsync is not in the userland by default."""

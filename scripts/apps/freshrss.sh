@@ -19,7 +19,7 @@
 #   4. runs the FreshRSS headless installer (cli/prepare.php + cli/do-install.php)
 #      for SQLite + native `form` login, then creates the initial admin from
 #      ${ADMIN_USER}/${ADMIN_PASSWORD} (idempotent — a no-op if it already exists);
-#      sets base_url to https://rss.${DOMAIN} and disables open registration,
+#      sets base_url to https://rss.${DOMAIN}; registration is closed by default,
 #   5. writes a self-contained Caddy vhost to /etc/caddy/apps/freshrss.caddy
 #      (the php_fastcgi shape) and validates the full Caddyfile fail-closed,
 #   6. (re)starts and supervises php-fpm (the web service) AND a feed-refresh loop via the shared
@@ -188,8 +188,9 @@ ok "wrote ${FR_FPM_CONF}"
 
 # ── 5. Headless install (SQLite + native form login) + initial admin ─────────
 # Run inside the userland with the data dir bind-mounted so the SQLite DB lands on
-# the large volume. cli/prepare.php creates the data dirs; cli/do-install.php
-# writes data/config.php (idempotent: skip if it already exists). We install with
+# the large volume. cli/prepare.php creates the data dirs; cli/do-install.php writes
+# data/config.php first and applied_migrations.txt last. Without that last file FreshRSS
+# shows its install page to every visitor, so that is the one to ask for. We install with
 # auth_type=form (FreshRSS's OWN login) — the gateway/OIDC wiring from the private
 # reference is dropped for the public default. base-url is the public origin
 # (FreshRSS builds links/redirects from it).
@@ -200,7 +201,7 @@ proot-distro login debian \
     set -e
     cd '${FR_DIR}' || exit 1
     php cli/prepare.php
-    if [ ! -f '${FR_DATA_USERLAND}/config.php' ]; then
+    if [ ! -f '${FR_DATA_USERLAND}/applied_migrations.txt' ]; then
       php cli/do-install.php \
         --default-user '${ADMIN_USER:-admin}' \
         --auth-type form \
@@ -234,23 +235,19 @@ printf '%s\n' "${ADMIN_PASSWORD}" | proot-distro login debian \
   " 2>&1 | { grep -v 'proot warning' || true; } || die "FreshRSS admin user creation failed (see output above)"
 ok "initial admin user '${ADMIN_USER:-admin}' present (password from .env ADMIN_PASSWORD)"
 
-# ── 6. Harden config.php: native form login + disable open registration ──────
-# auth_type=form keeps FreshRSS's own login as the inner gate. Open self-
-# registration is disabled and anonymous access is off, so an admin is the only
-# way new accounts are created. base_url is re-asserted (FreshRSS builds absolute
-# links/redirects from it). Idempotent: a pure PHP rewrite of the returned array.
-say "patching ${FR_DATA_USERLAND}/config.php (auth_type=form + base_url + disable open registration / anonymous)"
+# ── 6. The public address in config.php ──────────────────────────────────────
+# FreshRSS builds absolute links/redirects from base_url, so it follows DOMAIN. The
+# sign-in (auth_type=form) was set by do-install above, and reading without a login and
+# automatic sign-in are off in a new FreshRSS. After that these belong to the owner.
+say "setting the public address in ${FR_DATA_USERLAND}/config.php"
 proot-distro login debian \
   --bind "${FR_DATA_HOST}:${FR_DATA_USERLAND}" \
   -- bash -lc "php -r '
     \$p = \"${FR_DATA_USERLAND}/config.php\";
     if (!file_exists(\$p)) { fwrite(STDERR, \"config.php missing\n\"); exit(1); }
     \$c = require \$p;
-    \$c[\"auth_type\"]            = \"form\";
-    \$c[\"base_url\"]             = \"${BASE_URL}\";
-    \$c[\"allow_anonymous\"]      = false;
-    \$c[\"allow_anonymous_refresh\"] = false;
-    \$c[\"unsafe_autologin_enabled\"] = false;
+    if ((\$c[\"base_url\"] ?? \"\") === \"${BASE_URL}\") { exit(0); }
+    \$c[\"base_url\"] = \"${BASE_URL}\";
     file_put_contents(\$p, \"<?php\n return \" . var_export(\$c, true) . \";\n\");
     echo \"config.php patched\n\";
   '" 2>&1 | { grep -v 'proot warning' || true; } || die "config.php patch failed"

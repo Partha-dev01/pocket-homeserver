@@ -151,7 +151,10 @@ The steps are under [Update from 1.1.0](#update-from-110), in the right order.
 - IT-Tools: the address of a single tool opens that tool.
 - AdGuard Home is no longer shown as down while it runs.
 - **Your own settings in apps stay** when their installer or an update runs: AdGuard's rules,
-  clients and settings, Gatus' endpoints, mail settings that you added to Vaultwarden's file.
+  clients and settings, Gatus' endpoints, mail settings that you added to Vaultwarden's file,
+  the way people sign in to FreshRSS and FileBrowser.
+- **FreshRSS:** if its setup was cut off at the wrong moment, the next run of the installer
+  left FreshRSS' own install page open to every visitor. It now does the setup again.
 - **Updates of Vaultwarden and Trilium** take effect at once. Before, the old program went on
   running.
 - **MCP over HTTP** answers clients on the internet, such as claude.ai. It refused every one

@@ -155,7 +155,7 @@ and every Android app can reach a loopback port. Wallabag and webmail do the sam
 - **Login:** FreshRSS's native form login (`auth_type=form`); open registration
   and anonymous access are off. The installer creates an initial admin from
   `ADMIN_USER` / `ADMIN_PASSWORD` (idempotent) — change the password after first
-  login.
+  login. If you choose another sign-in or let visitors read, a second run keeps that.
 - **Data:** `~/.pocket/freshrss` (SQLite DB, config, feed cache). Upgrades keep
   the existing `data/` dir.
 
