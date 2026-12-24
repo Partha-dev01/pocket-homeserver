@@ -61,7 +61,7 @@ Every clickable action maps to a fixed entry in an allow-list (`SCRIPTS_OK`) —
 user input ever reaches a shell. The backing scripts live in
 [scripts/ops/](../scripts/ops/):
 
-- **restarts** — `ops/restart.sh <service>` re-supervises a single service from the
+- **restarts** — `bash scripts/ops/restart.sh <service>` re-supervises a single service from the
   exact command the supervisor recorded at start time; `start-stack.sh --restart`
   cycles the core stack and every app (the panel itself keeps running).
 - **backups** — `ops/backup-db.sh`, `ops/backup-apps.sh`, `ops/backup-all.sh`,

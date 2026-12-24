@@ -236,7 +236,7 @@ enabled, so a client never sees a tool it cannot call.
 
 | Tool | Wraps | Notes |
 | --- | --- | --- |
-| `pocket_restart_service` | `ops/restart.sh <svc>` | `<svc>` validated against the supervised set |
+| `pocket_restart_service` | `bash scripts/ops/restart.sh <svc>` | `<svc>` validated against the supervised set |
 | `pocket_backup_db` | `ops/backup-db.sh` | **detached**, no time limit; the result is at the end of `mcp-async.log`, see §8.5 |
 | `pocket_backup_all` | `ops/backup-all.sh` | **detached**, no time limit; the result is at the end of `mcp-async.log`, see §8.5 |
 | `pocket_mint_invite_token` | `bootstrap/mint-invite-token.sh` | returns invites, each for one person (their purpose is to be shared); also the "invite" user-mgmt op; no separate `pocket_user_invite` exists (AD-6) |
@@ -265,7 +265,7 @@ acting on *any* target with the same unchanging string.
 | `pocket_panic_soft` | `ops/panic-soft.sh` (drop the tunnel — server goes dark, recoverable) | fixed phrase = tool name |
 | `pocket_panic_hard` | `ops/panic-hard.sh` (stop everything except the admin panel) | fixed phrase = tool name |
 | `pocket_user_deactivate` (v1.1.0) | `ops/user-deactivate.sh` (only if `ENABLE_USER_ADMIN`) — effectively irreversible | `confirm == user`, compared against the raw argument as typed (the panel's shipped retype-the-exact-id behavior) |
-| `pocket_site_delete` (v1.1.0) | `sites/site-delete.sh --yes` (only if `ENABLE_SITES`) — deletes the site and ALL release history | `confirm == site` |
+| `pocket_site_delete` (v1.1.0) | `bash scripts/sites/site-delete.sh --yes` (only if `ENABLE_SITES`) — deletes the site and ALL release history | `confirm == site` |
 
 ### 8.4 Intentionally NOT exposed as mutating tools
 

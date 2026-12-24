@@ -45,11 +45,11 @@ wildcard level.
 
 ```bash
 # a pre-built site (dir with index.html at its root, or a zip of one):
-scripts/sites/site-deploy.sh mysite /path/to/dist-or.zip
+bash scripts/sites/site-deploy.sh mysite /path/to/dist-or.zip
 
 # with an on-phone build (toolchain installs lazily on first use):
-scripts/sites/site-deploy.sh blog source.zip --build hugo
-scripts/sites/site-deploy.sh app  source.zip --build node   # npm ci && npm run build
+bash scripts/sites/site-deploy.sh blog source.zip --build hugo
+bash scripts/sites/site-deploy.sh app  source.zip --build node   # npm ci && npm run build
 ```
 
 Every deploy creates an immutable `releases/<id>/` tree and flips the site's
@@ -71,11 +71,11 @@ stay CLI-only. See [ADMIN.md](ADMIN.md#sites-pocket-pages-section-optional).
 > tunnel straight to the panel, or `scp` + the CLI deploy over local Wi-Fi.
 
 ```bash
-scripts/sites/site-list.sh              # what's deployed
-scripts/sites/site-rollback.sh mysite   # instant: point back at the previous release
-scripts/sites/site-rollback.sh mysite <release-id>
-scripts/sites/site-delete.sh  mysite    # asks you to type the site name to confirm
-scripts/sites/site-gc.sh                # retention + staging + job-record cleanup (also runs after each deploy)
+bash scripts/sites/site-list.sh              # what's deployed
+bash scripts/sites/site-rollback.sh mysite   # instant: point back at the previous release
+bash scripts/sites/site-rollback.sh mysite <release-id>
+bash scripts/sites/site-delete.sh  mysite    # asks you to type the site name to confirm
+bash scripts/sites/site-gc.sh                # retention + staging + job-record cleanup (also runs after each deploy)
 ```
 
 ## Build tiers

@@ -125,7 +125,7 @@ already running (`bash scripts/ops/restart.sh caddy`), and in the Cloudflare
 dashboard add the public hostname `git.${DOMAIN} -> http://localhost:${CADDY_PORT}`
 **and** the service-token exemption for git-http / `/api/v1` / LFS. To disable: set
 `ENABLE_FORGEJO=false`, then run
-`scripts/start-stack.sh --restart` ([details](APPS.md#enabling-disabling-and-upgrading)).
+`bash scripts/start-stack.sh --restart` ([details](APPS.md#enabling-disabling-and-upgrading)).
 
 ## See also
 

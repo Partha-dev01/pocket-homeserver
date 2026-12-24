@@ -134,7 +134,7 @@ PROXY_ROUTES="grafana=127.0.0.1:3000 uptime=localhost:3001"
 
 Then `./pocket.sh` → Install (or `scripts/install.sh`), and in the Cloudflare
 dashboard add a Public Hostname + Access policy for each subdomain. To disable: set
-`ENABLE_PROXY_ROUTES=false`, then run `scripts/start-stack.sh --restart`. To drop one
+`ENABLE_PROXY_ROUTES=false`, then run `bash scripts/start-stack.sh --restart`. To drop one
 route, take it out of `PROXY_ROUTES` and run `scripts/apps/proxy-routes.sh` first.
 
 ## See also

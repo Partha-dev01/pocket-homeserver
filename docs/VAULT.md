@@ -102,7 +102,7 @@ rootfs rebuild.
 ## Upgrades (deliberate, not a silent re-run)
 
 1. **Back up the DB first** (admin panel → Backups → *backup app data*, or
-   `scripts/ops/backup-apps.sh vaultwarden`).
+   `bash scripts/ops/backup-apps.sh vaultwarden`).
    SQLite schema migrations run automatically on first start of a new binary and
    are **one-way** (no downgrade).
 2. Pull the new `vaultwarden/server:<newver>-alpine` image, read its **linux/arm64
@@ -138,7 +138,7 @@ Then `./pocket.sh` → Install (or `scripts/install.sh`), restart Caddy if the s
 already running (`bash scripts/ops/restart.sh caddy`), and in the Cloudflare
 dashboard add the public hostname **and** the service-token exemption for
 `vault.${DOMAIN}`. To disable: set `ENABLE_VAULTWARDEN=false`, then run
-`scripts/start-stack.sh --restart` ([details](APPS.md#enabling-disabling-and-upgrading)).
+`bash scripts/start-stack.sh --restart` ([details](APPS.md#enabling-disabling-and-upgrading)).
 
 ## See also
 

@@ -120,7 +120,7 @@ Put your auth key in `${DATA_DIR}/secrets/tailscale.env` (`TS_AUTHKEY=tskey-auth
 0600), then run `bash scripts/steps/90-install-tailscale.sh`. (The installer skips this
 step if it has run once with the flag off.) Lock down your tailnet ACL in the Tailscale
 admin console. To disable: set `ENABLE_TAILSCALE=false`, then run
-`scripts/start-stack.sh --restart` ([details](APPS.md#enabling-disabling-and-upgrading)).
+`bash scripts/start-stack.sh --restart` ([details](APPS.md#enabling-disabling-and-upgrading)).
 
 ## See also
 

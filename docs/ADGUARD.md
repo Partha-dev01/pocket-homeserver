@@ -139,7 +139,7 @@ Then `./pocket.sh` → Install (or `scripts/install.sh`), restart Caddy if the s
 already running (`bash scripts/ops/restart.sh caddy`), and in the Cloudflare
 dashboard add the public hostname `dns.${DOMAIN} -> http://localhost:${CADDY_PORT}`
 **and** the `/dns-query` path-bypass. To disable: set `ENABLE_ADGUARD=false`, then run
-`scripts/start-stack.sh --restart` ([details](APPS.md#enabling-disabling-and-upgrading)).
+`bash scripts/start-stack.sh --restart` ([details](APPS.md#enabling-disabling-and-upgrading)).
 
 ## See also
 

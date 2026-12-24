@@ -99,7 +99,7 @@ Then `./pocket.sh` → Install, restart Caddy if the stack was
 already running (`bash scripts/ops/restart.sh caddy`), add the `wiki.${DOMAIN}` public hostname (and an
 Access policy) in the Cloudflare dashboard, and sign in. To
 disable: set `ENABLE_TRILIUM=false`, then run
-`scripts/start-stack.sh --restart` ([details](APPS.md#enabling-disabling-and-upgrading)).
+`bash scripts/start-stack.sh --restart` ([details](APPS.md#enabling-disabling-and-upgrading)).
 
 ## You already have notes in the desktop app
 

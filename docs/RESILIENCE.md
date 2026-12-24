@@ -58,7 +58,7 @@ alone is unreliable. The DEGRADED marker is the reliable signal and is surfaced:
 - **`/health` page**: the process row reads `CRASH-LOOPING ⚠`.
 - The marker clears by itself once the service has stayed up for
   `POCKET_HEALTHY_SECS`, and on a manual restart or stop
-  (`scripts/ops/restart.sh <service>` / the panel's restart button).
+  (`bash scripts/ops/restart.sh <service>` / the panel's restart button).
 
 ### 3. Optional crash-loop alerting (`POCKET_ALERT_CMD`)
 

@@ -23,12 +23,12 @@ set `ENABLE_USER_ADMIN=true` in `.env`; it shows up at the next page load.
 | Action | Panel / CLI | continuwuity command run |
 |---|---|---|
 | List users | Users page / `ops/user-list.sh` | `admin users list-users` |
-| Create a user | `ops/user-create.sh <localpart>` | `admin users create-user <localpart>` |
-| Reset a password | `ops/user-reset-password.sh <localpart>` | `admin users reset-password <localpart>` |
-| Suspend (read-only) | `ops/user-suspend.sh <user>` | `admin users suspend <mxid>` |
-| Unsuspend | `ops/user-unsuspend.sh <user>` | `admin users unsuspend <mxid>` |
-| Deactivate (close) | `ops/user-deactivate.sh <user>` | `admin users deactivate <mxid>` |
-| Invite people | Users page / `ops/user-invite.sh [N]` / `./pocket.sh` → Chat accounts | `admin token issue --once` |
+| Create a user | `bash scripts/ops/user-create.sh <localpart>` | `admin users create-user <localpart>` |
+| Reset a password | `bash scripts/ops/user-reset-password.sh <localpart>` | `admin users reset-password <localpart>` |
+| Suspend (read-only) | `bash scripts/ops/user-suspend.sh <user>` | `admin users suspend <mxid>` |
+| Unsuspend | `bash scripts/ops/user-unsuspend.sh <user>` | `admin users unsuspend <mxid>` |
+| Deactivate (close) | `bash scripts/ops/user-deactivate.sh <user>` | `admin users deactivate <mxid>` |
+| Invite people | Users page / `bash scripts/ops/user-invite.sh [N]` / `./pocket.sh` → Chat accounts | `admin token issue --once` |
 
 `create-user` and `reset-password` let the **server generate** the password and
 return it in its reply — pocket-homeserver never puts a password on a command line.

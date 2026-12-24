@@ -26,7 +26,7 @@ There is also a standalone helper you run on demand:
 
 | Helper | What it does |
 |---|---|
-| `scripts/bootstrap/mint-invite-token.sh [N]` | Makes `N` invites (default `1`, at most 99). Each works once. Also saved in `${DATA_DIR}/secrets/invite-tokens.txt` (`0600`). `scripts/ops/user-invite.sh` is the same. |
+| `bash scripts/bootstrap/mint-invite-token.sh [N]` | Makes `N` invites (default `1`, at most 99). Each works once. Also saved in `${DATA_DIR}/secrets/invite-tokens.txt` (`0600`). `scripts/ops/user-invite.sh` is the same. |
 
 All helpers run **Termux-native** and talk to the homeserver over the loopback
 client-server API (`http://127.0.0.1:8448`). None of them enter the proot userland.

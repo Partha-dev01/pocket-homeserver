@@ -194,7 +194,7 @@ design).
 
 | Tool | What it does |
 |---|---|
-| `pocket_restart_service` | `ops/restart.sh <svc>` — `<svc>` validated against the supervised set; refused for anything a panic stopped |
+| `pocket_restart_service` | `bash scripts/ops/restart.sh <svc>` — `<svc>` validated against the supervised set; refused for anything a panic stopped |
 | `pocket_restart_stack` | `start-stack.sh --restart` — matrix, Caddy, cloudflared, then every app; refused while a panic is active |
 | `pocket_backup_db` | starts `ops/backup-db.sh` in the background, without a time limit. The answer only says that it has started. Whether it worked is at the end of `pocket_logs("mcp-async.log")` |
 | `pocket_backup_all` | starts `ops/backup-all.sh` the same way. It can take an hour, and the chat server is off while it copies |
@@ -209,8 +209,8 @@ invite-mint, which is tier-gated only):
 
 | Tool | What it does |
 |---|---|
-| `pocket_user_create` | `ops/user-create.sh <localpart>` — the **generated password is the reply** (the one tool family, with reset-password, whose return value is deliberately a fresh credential) |
-| `pocket_user_reset_password` | `ops/user-reset-password.sh <localpart>` — same credential-return caveat |
+| `pocket_user_create` | `bash scripts/ops/user-create.sh <localpart>` — the **generated password is the reply** (the one tool family, with reset-password, whose return value is deliberately a fresh credential) |
+| `pocket_user_reset_password` | `bash scripts/ops/user-reset-password.sh <localpart>` — same credential-return caveat |
 | `pocket_user_suspend` | `ops/user-suspend.sh` — reversible; takes a localpart or a full `@user:server` MXID |
 | `pocket_user_unsuspend` | `ops/user-unsuspend.sh` — lifts a suspension |
 | `pocket_mint_invite_token` | `bootstrap/mint-invite-token.sh`: make invites; each works once and has no end date. Needs the administrator's chat account to be set up here ([USERS.md](USERS.md)). `ops/user-invite.sh` is the same script, so there is no separate `pocket_user_invite` |

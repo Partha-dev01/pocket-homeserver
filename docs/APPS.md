@@ -222,7 +222,7 @@ the userland behind the core Caddy.
   server was already running, restart Caddy so that it serves the new address:
   `bash scripts/ops/restart.sh caddy`. Add the public hostname and a Cloudflare Access
   policy ([SETUP.md](SETUP.md), step 4).
-- **Disable:** set the flag to `false`, then run `scripts/start-stack.sh --restart`
+- **Disable:** set the flag to `false`, then run `bash scripts/start-stack.sh --restart`
   (everything is unreachable while it runs), or reboot the phone. This works for
   every module with an `ENABLE_` flag, bots and the honeypot included:
   - The service stops and stays off. Its data is kept.

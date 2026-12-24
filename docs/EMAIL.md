@@ -149,7 +149,7 @@ message is lost, and only one that was being delivered at that moment can arrive
 - Back up the Maddy `imapsql.db` + `credentials.db` together with the drain ledger
   (a ledger newer than its DB snapshot would re-inject still-pending mail on
   restore). They live under `$HOME/.pocket/maddy` and `${POCKET_STATE_DIR}`.
-  `scripts/ops/backup-apps.sh maddy` saves the mail; the backup daemon does too.
+  `bash scripts/ops/backup-apps.sh maddy` saves the mail; the backup daemon does too.
 - Up to v1.1.0 the mail was in `${DATA_DIR}/mail/maddy-state`. Re-running
   `scripts/steps/85-install-email.sh` moves it to internal storage once and leaves the
   old copy for you to delete.

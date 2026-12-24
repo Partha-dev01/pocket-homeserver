@@ -227,7 +227,7 @@ none of it on purpose.
   `./scripts/install.sh`. The app installs. If the stack was already running, restart
   Caddy: `bash scripts/ops/restart.sh caddy`. Then add the Cloudflare **public hostname** and an **Access policy**
   (with the API-path exemption from the auth table, where applicable).
-- **Disable:** set the flag to `false`, then run `scripts/start-stack.sh --restart`
+- **Disable:** set the flag to `false`, then run `bash scripts/start-stack.sh --restart`
   ([details](APPS.md#enabling-disabling-and-upgrading)).
 - **Upgrade Navidrome or Kavita:**
   `scripts/ops/update.sh <app> --to <version> --sha256 <hash> --confirm`. It saves the
