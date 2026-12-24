@@ -417,6 +417,7 @@ def test_a_job_that_may_repair(a):
     run = a.run(job)
     assert a.pid("freshrss"), run
     assert run["state"] == "found" and run["text"].startswith("Restarted FreshRSS. ")
+    assert "Still wrong" not in run["text"], "the chat, which this test does not have, was not what it repaired"
     assert not wrong(run) and not [e for e in run["events"] if e["type"] == "ask"]
     assert {ln["user"] for ln in a.audit("pocket_restart_service")} == {"assistant, job Test"}
     assert a.ok("GET", "/jobs")[-1]["last"]["run"] == run["id"] and a.ok("GET", f"/jobs/{job}/runs")[0]["state"] == "found"
@@ -615,6 +616,18 @@ def test_problems_in_plain_words(a):
             "assert said({'problems': [{'where': 'memos', 'problem': 'its program is not running; without it nobody reaches x'}]}) == ['Memos is not running; without it nobody reaches x.']\n")
     r = subprocess.run([sys.executable, "-c", code], cwd=a.root / "scripts/assistant", env={**a.env, "TZ": "Europe/Berlin", "PYTHONDONTWRITEBYTECODE": "1"},
                        capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+
+
+def test_the_last_line_after_a_repair(a):
+    code = ("import jobs\n"
+            "def p(name): return {'id': name, 'what': name.capitalize() + ' is not running.'}\n"
+            "done = [{'name': 'pocket_restart_service', 'args': {'service': 'memos'}, 'title': 'Restarted Memos', 'ok': True}]\n"
+            "def line(before, after): return jobs.Jobs._line([p(x) for x in before], [p(x) for x in after], done)\n"
+            "assert line(['memos'], []) == 'Restarted Memos. Everything works again.'\n"
+            "assert line(['gatus', 'memos'], ['gatus']) == 'Restarted Memos. That helped. Something else is wrong: Gatus is not running.'\n"
+            "assert line(['gatus', 'memos'], ['gatus', 'memos']) == 'Restarted Memos. Still wrong: Memos is not running. And 1 more.'\n")
+    r = subprocess.run([sys.executable, "-c", code], cwd=a.root / "scripts/assistant", env={**a.env, "PYTHONDONTWRITEBYTECODE": "1"}, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
 
 

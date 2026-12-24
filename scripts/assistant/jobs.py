@@ -436,10 +436,15 @@ class Jobs:
             failed = [lower(rules.title(c["name"], c["args"])) for c in changed if not c["ok"]]
             if failed:
                 parts.append(f"This did not work: {', '.join(dict.fromkeys(failed))}.")
+            touched = {c["args"].get("service") for c in changed}
+            same = [p for p in after if p["id"] in touched]
             if before and not after:
                 parts.append("Everything works again.")
+            elif same:
+                parts.append("Still wrong: " + first(same + [p for p in after if p not in same]))
             elif after:
-                parts.append("Still wrong: " + first(after))
+                helped = {p["id"] for p in before} & touched
+                parts.append(("That helped. Something else is wrong: " if helped else "Wrong now: ") + first(after))
         else:
             parts.append(first(after) if after else "Nothing is wrong.")
         return " ".join(parts)
