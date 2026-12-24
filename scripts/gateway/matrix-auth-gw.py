@@ -42,6 +42,7 @@ import base64
 import hashlib
 import hmac
 import html
+import ipaddress
 import json
 import os
 import re
@@ -125,6 +126,13 @@ def _session_epoch():
 # bucket (which would let a single attacker lock everyone out).
 RATE_WINDOW = int(os.getenv("AUTHGW_RATE_WINDOW", "300"))   # 5 min
 RATE_MAX = int(os.getenv("AUTHGW_RATE_MAX", "20"))          # attempts / window / IP
+# With IPv6 one line has at least a /64, and many customers get a /56 or a whole /48. So a /64 counts as one
+# visitor, and the /48 around it has a higher limit of its own, which one /64 can't use up alone.
+RATE_NET_MAX = int(os.getenv("AUTHGW_RATE_NET_MAX", str(3 * RATE_MAX)))
+# Somebody else in the same /48 could keep that limit used up. It doesn't count for a browser that has signed in
+# before, as a signed cookie says; that browser has RATE_MAX attempts of its own, whatever addresses it uses. Only for
+# the name it signed in with: otherwise a member could sign in again and again, each time for more guesses at others.
+BROWSER_COOKIE = "authgw_browser"
 # Loopback / unknown-IP requests are NOT fully exempt. A request whose resolved
 # client IP is a loopback literal (legit case: a request that genuinely lacks a
 # forwarded header; abuse case: a forged `X-Real-IP: 127.0.0.1` reaching the
@@ -339,7 +347,7 @@ _oidc_tokens = {}  # access_token -> {sub,email,preferred_username,exp}
 
 # Per-IP login rate-limit state (module-level, lock-guarded like the OIDC stores)
 _rate_lock = threading.Lock()
-_rate = {}  # client_ip -> [recent POST /authgw/login attempt epoch seconds]
+_rate = {}  # visitor or browser -> [recent POST /authgw/login attempt epoch seconds]
 _rate_loopback = []  # shared global bucket for loopback / unknown-IP attempts
 
 
@@ -349,8 +357,19 @@ def _oidc_purge(now):
             store.pop(k, None)
 
 
-def _rate_allow(ip):
-    """Return True if this IP may make another login attempt now.
+def _one_visitor(address):
+    """An IPv4 address, or the /64 of an IPv6 address, written out so that a /48 is the same first 14 characters."""
+    try:
+        a = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    if a.version == 4 or a.ipv4_mapped:
+        return str(a if a.version == 4 else a.ipv4_mapped)
+    return str(a) if a.is_loopback else a.exploded[:19] + "::/64"
+
+
+def _rate_allow(ip, browser=None):
+    """Return True if this visitor may make another login attempt now.
 
     Loopback / unknown IPs (no forwarded header — OR a forged
     `X-Real-IP: 127.0.0.1`) share ONE low-rate global bucket
@@ -361,6 +380,7 @@ def _rate_allow(ip):
     header-less loopback traffic (health, `ssh -L`) is never blocked."""
     now = time.time()
     cutoff = now - RATE_WINDOW
+    ip = _one_visitor(ip)
     if not ip or ip in ("127.0.0.1", "::1"):
         with _rate_lock:
             hits = [t for t in _rate_loopback if t >= cutoff]
@@ -375,12 +395,17 @@ def _rate_allow(ip):
         if len(_rate) > 4096:
             for k in [k for k, v in _rate.items() if not v or v[-1] < cutoff]:
                 _rate.pop(k, None)
-        hits = [t for t in _rate.get(ip, []) if t >= cutoff]
+        recent = lambda key: [t for t in _rate.get(key, ()) if t >= cutoff]
+        hits = recent(ip)
         if len(hits) >= RATE_MAX:
             _rate[ip] = hits
             return False
-        hits.append(now)
-        _rate[ip] = hits
+        if ip.endswith("::/64"):
+            around = sum(len(recent(k)) for k in _rate if k.endswith("::/64") and k[:14] == ip[:14])
+            if around >= RATE_NET_MAX and (not browser or len(recent(browser)) >= RATE_MAX):
+                return False
+        for key in filter(None, (ip, browser)):
+            _rate[key] = recent(key) + [now]
         return True
 
 
@@ -593,6 +618,28 @@ def verify_session(token):
     return localpart
 
 
+def _browser_sig(value):
+    # A localpart has no ":", so no session cookie can pass for this one, or this one for a session.
+    return _b64e(hmac.new(SECRET, b"browser:" + value.encode(), hashlib.sha256).digest())
+
+
+def sign_browser(localpart):
+    value = f"{_b64e(localpart.encode())}.{secrets.token_hex(8)}.{_session_epoch()}"
+    return f"{value}.{_browser_sig(value)}"
+
+
+def browser_key(cookie, username):
+    """The name in _rate of a browser in which this user has signed in since the last global logout, else None."""
+    value, _, sig = (cookie or "").rpartition(".")
+    if not hmac.compare_digest(sig.encode(), _browser_sig(value).encode()):
+        return None
+    name, _, epoch = value.split(".")
+    typed = username.strip().lower().removeprefix("@").split(":", 1)[0]      # matrix_login takes @user:server too
+    if _b64d(name).decode() != typed or epoch != str(_session_epoch()):
+        return None
+    return f"browser:{value}"
+
+
 # ---- Matrix credential validation -----------------------------------------
 def matrix_login(username, password):
     """Validate creds. Return localpart on success, None on failure.
@@ -753,8 +800,8 @@ class Handler(BaseHTTPRequestHandler):
                  "Secure", "SameSite=Lax", f"Max-Age={CSRF_TTL}"]
         return ("Set-Cookie", "; ".join(attrs))
 
-    def _set_cookie(self, value, max_age):
-        attrs = [f"{COOKIE_NAME}={value}", "Path=/", "HttpOnly", "Secure", "SameSite=Lax"]
+    def _set_cookie(self, value, max_age, name=COOKIE_NAME, path="/"):
+        attrs = [f"{name}={value}", f"Path={path}", "HttpOnly", "Secure", "SameSite=Lax"]
         if COOKIE_DOMAIN:
             attrs.append(f"Domain={COOKIE_DOMAIN}")
         if max_age is not None:
@@ -1030,11 +1077,11 @@ class Handler(BaseHTTPRequestHandler):
         # Checked after the cheap CSRF/Origin gates so only legit-shaped requests
         # consume a slot, and before the network round-trip to the homeserver.
         ip = self._client_ip()
-        if not _rate_allow(ip):
+        username = (form.get("username", [""])[0]).strip()
+        if not _rate_allow(ip, browser_key(self._get_cookie(BROWSER_COOKIE), username)):
             self.log_message("rate-limited login from %s", ip)
             return self._send(429, "Too many attempts. Wait a minute and retry.",
                               "text/plain; charset=utf-8")
-        username = (form.get("username", [""])[0]).strip()
         password = form.get("password", [""])[0]
         if not username or not password:
             return self._render_login(400, nxt, "Enter username and password.")
@@ -1043,7 +1090,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._render_login(401, nxt, "Invalid username or password.")
         cookie = sign_session(localpart)
         return self._send(302, b"", extra=[("Location", nxt),
-                          self._set_cookie(cookie, SESSION_TTL)])
+                          self._set_cookie(cookie, SESSION_TTL),
+                          self._set_cookie(sign_browser(localpart), 365 * 24 * 3600, BROWSER_COOKIE, PREFIX)])
 
 
 def main():

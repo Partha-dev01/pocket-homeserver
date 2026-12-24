@@ -199,7 +199,10 @@ app with its own login still asks for it: the installers don't set up any app to
   the installer fills from your enabled apps) **plus** a double-submit CSRF token
   on the login form.
 - **Rate-limit**: `POST /authgw/login` is capped per real client IP
-  (`AUTHGW_RATE_MAX`, default 20 / `AUTHGW_RATE_WINDOW`=300 s) → `429`. This relies
+  (`AUTHGW_RATE_MAX`, default 20 / `AUTHGW_RATE_WINDOW`=300 s) → `429`. With IPv6 a
+  whole `/64` counts as one visitor, and the `/48` around it has a limit of its own
+  (`AUTHGW_RATE_NET_MAX`, default 60), which doesn't apply to a browser in which the
+  same user has signed in before. This relies
   on Caddy setting `X-Real-IP {client_ip}` in the `handle /authgw/*` block.
 - **Forged-header bypass is prevented**: client `Remote-*` is stripped before the
   gate and `copy_headers` overwrites it from the verified response.
@@ -220,7 +223,7 @@ app with its own login still asks for it: the installers don't set up any app to
 
 Advanced tunables read from `${DATA_DIR}/auth-gw/oidc-clients.env` (OIDC client
 registration) are listed under *Native OIDC* above. Rate-limit / CSRF TTLs
-(`AUTHGW_RATE_MAX`, `AUTHGW_RATE_WINDOW`, `AUTHGW_CSRF_TTL`) have sensible
+(`AUTHGW_RATE_MAX`, `AUTHGW_RATE_NET_MAX`, `AUTHGW_RATE_WINDOW`, `AUTHGW_CSRF_TTL`) have sensible
 defaults and can be overridden in the launcher if needed.
 
 ## See also
