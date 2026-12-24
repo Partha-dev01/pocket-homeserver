@@ -43,9 +43,10 @@ class App:
         talk.AFTER_START = self.engine.ended_since
 
     def recover(self):
-        """After a start: what was cut off gets an end. A backup that still runs can take minutes, so
+        """After a start: a model that was left behind is ended, and what was cut off gets an end. A backup that still runs can take minutes, so
         the clock for the jobs begins after that, and the service answers meanwhile."""
         try:
+            model.PHONE.end_left_behind()
             self.chats.recover()
             self.jobs.recover()
         except Exception as e:      # noqa: BLE001

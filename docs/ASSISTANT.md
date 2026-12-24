@@ -92,7 +92,8 @@ Clock times are in the time zone from `TZ` in `.env`.
   jobs again. The log is `assistant.log` in the log folder. It contains no questions and no keys.
 - The service takes about 30 MB of memory. The tools (the MCP server) take about as much again
   or more while they are used, and for five minutes after. A model on the phone takes the size
-  of its file and more.
+  of its file and more. It is ended ten minutes after the last answer, and when the assistant
+  ends.
 - **"The model can't be reached"**: is the computer on, and does its program listen on the
   network? Try `curl http://ADDRESS:PORT/v1/models` in Termux.
 - **"This model can't use tools"**: choose another one.

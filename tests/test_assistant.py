@@ -634,6 +634,44 @@ def test_killed_in_the_middle(a):
     assert text(a.answer("!say hello", chat)) == "hello"
 
 
+LLAMA = """#!{python}
+import os, sys, time
+sys.path.insert(0, {tests!r})
+import fake_model
+from http.server import ThreadingHTTPServer
+fake_model.Handler.do_GET = lambda h: h.answer(200, {{"status": "ok"}})
+ThreadingHTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), fake_model.Handler).serve_forever()
+"""
+
+
+def test_a_model_on_the_phone_ends_with_the_assistant(a):
+    """Android can end the assistant alone. Its llama-server stayed, with some gigabytes, and nobody ended it."""
+    prog, port = a.tmp / "bin/llama-server", str(free_port())
+    prog.write_text(LLAMA.format(python=sys.executable, tests=str(REPO_ROOT / "tests")))
+    prog.chmod(0o755)
+    (a.tmp / "small.gguf").touch()
+
+    def models():
+        return subprocess.run(["pgrep", "-f", f"{prog} -m .*--port {port}"], capture_output=True, text=True).stdout.split()
+    phone = {"LLAMA_SERVER_BIN": str(prog), "MODEL_PATH": str(a.tmp / "small.gguf"), "LLAMA_SERVER_PORT": port, "EXOBOT_PROOT_DISTRO": ""}
+    a.kill()
+    a.start(**phone)
+    a.ok("POST", "/model", {"where": "phone"})
+    assert not models() and text(a.answer("!say hello")) == "hello" and len(models()) == 1
+    os.kill(a.proc.pid, signal.SIGKILL)                       # only this program, not its children
+    a.proc.wait(10)
+    try:
+        assert len(models()) == 1
+        a.start(**phone)
+        wait(lambda: not models(), 10)
+        assert text(a.answer("!say hello again")) == "hello again" and len(models()) == 1
+        os.kill(a.proc.pid, signal.SIGTERM)
+        a.proc.wait(10)
+        wait(lambda: not models(), 10)
+    finally:
+        subprocess.run(["pkill", "-KILL", "-f", f"{prog} -m"])
+
+
 # ── The key of the panel, the key of the model ───────────────────────────────
 def test_the_panel_key(a):
     for wrong in ("", "x", a.key()[:-1], "ä"):

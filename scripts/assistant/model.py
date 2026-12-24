@@ -318,12 +318,41 @@ def descendants(pid):
     return found
 
 
+def end_family(pid, child=None):
+    """With proot in between, the model is a child of the program that was started."""
+    family = descendants(pid)
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        for p in family:
+            try:
+                os.kill(p, sig)
+            except OSError:
+                pass
+        end = time.monotonic() + 5
+        while time.monotonic() < end:
+            if child:
+                child.poll()
+            if not any(os.path.exists(f"/proc/{p}") for p in family):
+                return
+            time.sleep(0.1)
+
+
 class PhoneModel:
     """llama-server on the phone. If the chat bot (ENABLE_EXOBOT) has one, that one is used: two
     models don't fit into a phone. Otherwise it is started for a question and ended after ten minutes."""
     def __init__(self):
         self.child, self.used, self.lock = None, 0, threading.Lock()
         threading.Thread(target=self._end_idle, daemon=True).start()
+
+    def end_left_behind(self):
+        """At the start: Android can end this program alone. Its model would stay, with some gigabytes, for ever."""
+        old = base.load("phone.json", {})
+        try:
+            with open(f"/proc/{int(old['pid'])}/cmdline", encoding="utf-8", errors="replace") as f:
+                words = f.read()
+        except (OSError, KeyError, TypeError, ValueError):
+            return
+        if old.get("model") and old["model"] in words:         # not another program with that number
+            end_family(old["pid"])
 
     @staticmethod
     def health():
@@ -357,6 +386,7 @@ class PhoneModel:
                     argv = ["proot-distro", "login", distro, "--", *argv]
                 try:
                     self.child = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    base.save("phone.json", {"pid": self.child.pid, "model": model})
                 except OSError as e:
                     raise base.Problem("model_unreachable", f"The model could not be started ({e.strerror}).", todo(Choice("phone"))) from None
             doing("The model is being loaded")
@@ -376,18 +406,7 @@ class PhoneModel:
 
     def end(self):
         if self.child and self.child.poll() is None:
-            family = descendants(self.child.pid)
-            for sig in (signal.SIGTERM, signal.SIGKILL):
-                for p in family:
-                    try:
-                        os.kill(p, sig)
-                    except OSError:
-                        pass
-                try:
-                    self.child.wait(5)
-                    break
-                except subprocess.TimeoutExpired:
-                    continue
+            end_family(self.child.pid, self.child)
         self.child = None
 
     def _end_idle(self):
