@@ -25,7 +25,7 @@ Config-driven bring-up for pocket-homeserver. Every script reads `../.env`
   - backups — `backup-db.sh`, `backup-all.sh`, `rotate-backups.sh`, and the
     optional scheduled `backup-daemon.sh` (gated on `ENABLE_BACKUP_DAEMON`);
   - recovery — `restore.sh` (dry-run by default);
-  - checks and messages: `doctor.sh`, `alerts.sh`, `verify-backup.sh`, `exposure-check.sh`;
+  - checks and messages: `doctor.sh`, `alerts.sh`, `verify-backup.sh`, `backup-job.sh` (runs the backup scripts for the panel), `exposure-check.sh`;
   - credential rotation — `rotate-admin-password.sh`,
     `rotate-registration-token.sh`, `rotate-tunnel-token.sh`,
     `rotate-authgw-rs.sh`, `rotate-adminbot-token.sh`, and `rotate-all.sh`;
