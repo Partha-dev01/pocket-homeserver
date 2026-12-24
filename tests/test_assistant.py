@@ -664,6 +664,9 @@ def test_problems_in_plain_words(a):
             "assert said({'problems': [{'where': 'memos', 'problem': 'No new backup for too long: memos. The oldest is from 2026-12-12.'}]}) == ['No new backup for too long: Memos. The oldest is from 2026-12-12.']\n"
             "assert said({'problems': [{'where': 'status.example.org', 'problem': 'Open to everybody on the internet, without a sign-in: status.example.org.'}]})"
             " == ['Open to everybody on the internet, without a sign-in: status.example.org.']\n"
+            "assert said({'problems': [{'where': 'battery_hot', 'problem': 'The battery is hot: 47 °C. Give the phone air and shade.'}, {'where': 'panic', 'problem': 'A hard panic stopped everything.'}]})"
+            " == ['The battery is hot: 47 °C. Give the phone air and shade.', 'A hard panic stopped everything.']\n"
+            "assert said({'problems': [{'where': 'freshrss', 'problem': 'Caddy has not loaded this address yet'}]}) == ['FreshRSS: Caddy has not loaded this address yet.']\n"
             "assert said({'problems': [{'where': 'freshrss', 'problem': 'nothing listens there'}]}) == ['FreshRSS does not answer: nothing listens there.']\n"
             "assert said({'problems': [{'where': 'memos', 'problem': 'its program is not running; without it nobody reaches x'}]}) == ['Memos is not running; without it nobody reaches x.']\n")
     r = subprocess.run([sys.executable, "-c", code], cwd=a.root / "scripts/assistant", env={**a.env, "TZ": "Europe/Berlin", "PYTHONDONTWRITEBYTECODE": "1"},

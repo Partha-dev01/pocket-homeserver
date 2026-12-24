@@ -173,7 +173,7 @@ def read_problems(d):
         since = re.search(r"since[ =](\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)", text)
         if text.startswith(("crash-looping", "service=")):
             text = " keeps crashing" + (f" since {clock(since[1])}." if since else ".")
-        elif named(text, where) != text or f": {where}" in text:            # from the watchdog's file, a sentence of its own
+        elif named(text, where) != text or f": {where}" in text or text[:1].isupper() and text.endswith("."):            # from the watchdog's file, a sentence of its own
             name, text = "", named(text, where)
         elif text.startswith(NO_ANSWER):
             text = f" does not answer: {text.rstrip('.')}."
