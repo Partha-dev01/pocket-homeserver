@@ -87,6 +87,7 @@ def test_open_addresses(health):
     text = page("/problems")
     assert "tools.example.org" in text and "docs/APP_AUTH.md" in text and "2026-12-22T04:00:00Z" in text
     assert "my.example.org" in text and "music.example.org" not in text
+    assert text.count("tools.example.org") == 1 and '<time datetime="2026-12-21T09:45:01Z">' in text      # once, with its beginning
     health(exposure={"time": "2026-12-22T04:00:00Z", "addresses": {"music.example.org": where["music.example.org"]}})
     assert "None of 1 address is open to everybody" in words("/problems")
     health()
@@ -123,7 +124,8 @@ def test_without_alerts_the_page_says_how_to_get_them(tmp_path, monkeypatch, clo
 
 
 @pytest.mark.parametrize("content", ["", "[]", "{", '{"checked": 5, "problems": 7, "backups": [], "exposure": {"addresses": 3}, "restore_test": "x"}',
-                                     '{"checked": "NOW", "problems": [3, {}, {"id": 1, "text": null, "since": []}], "backups": {"chat": 1}, "restore_test": {"items": {"chat": []}}, "exposure": {"addresses": {"a": 1}}}'])
+                                     '{"checked": "NOW", "problems": [3, {}, {"id": 1, "text": null, "since": []}], "backups": {"chat": 1}, "restore_test": {"items": {"chat": []}}, "exposure": {"addresses": {"a": 1}}}',
+                                     '{"checked": "NOW", "problems": [{"id": "exposed:x", "kind": "exposed", "name": ["x"], "text": "t", "since": "s"}]}'])
 def test_a_damaged_file_breaks_no_page(health, content):
     health.file.write_text(content.replace("NOW", stamp()))
     for path in ("/", "/problems", "/backups"):

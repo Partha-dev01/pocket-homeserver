@@ -2017,8 +2017,8 @@ def _alerts_html(rows):
     found = _watch_problems(loud=True)
     if found:
         cls = "err" if any(p["kind"] in ("card", "interrupted", "restore", "exposed") for p in found) else "warn"
-        text = " ".join(f'<strong>{e(p["text"])}</strong> <small>since {_when(p["since"]) or "?"}</small>' for p in found[:2])
-        text += f" And {len(found) - 2} more." if len(found) > 2 else ""
+        text = "<br>".join(f'<strong>{e(p["text"])}</strong> <small>since {_when(p["since"]) or "?"}</small>' for p in found[:2])
+        text += f"<br><small>and {len(found) - 2} more</small>" if len(found) > 2 else ""
         out += (f'<div class="flash {cls} row" role=status>{_ico("alert")}<span class=grow>{text}</span>'
                 '<a href="/problems">Open problems</a></div>')
     watch = _watch()
@@ -6063,11 +6063,13 @@ def _watch_html():
     """The page Problems: what the rounds found besides services, how old that is, open addresses, and the two buttons."""
     if not _script_present("alerts-check"):
         return ""
-    watch, found = _watch(), _watch_problems()
+    watch = _watch()
+    hosts, opened = watch["addresses"], {str(p.get("name")): _when(p["since"]) for p in watch["problems"] if p["kind"] == "exposed"}
+    found = [p for p in _watch_problems() if not (p["kind"] == "exposed" and str(p.get("name")) in hosts)]      # these are in the second box
     on = watch["fresh"] or ENABLE.get("alerts") or _switch("ENABLE_ASSISTANT") == "true"
     rows, buttons = "", ""
     for p in found:
-        page_ = {"backup": '<a href="/backups">Backups</a>', "restore": '<a href="/backups">Backups</a>', "exposed": ""}.get(p["kind"], '<a href="/stats">Stats</a>')
+        page_ = {"backup": '<a href="/backups">Backups</a>', "restore": '<a href="/backups">Backups</a>'}.get(p["kind"], '<a href="/stats">Stats</a>')
         muted = ". You get no message about it: ALERT_SKIP in .env" if p.get("muted") else ""
         rows += f'<li><p><b>{e(p["text"])}</b><small>since {_when(p["since"]) or "?"}{muted}</small></p>{page_}</li>'
     if watch["fresh"]:
@@ -6083,16 +6085,15 @@ def _watch_html():
                 "<small>Switch it on with <code>./setup.sh</code> in Termux. See docs/ALERTS.md</small></p></li>")
     if on:
         buttons = f'<hr>{action_btn("alerts-check", "Check now")} {action_btn("alerts-test", "Send a test message")}'
-    hosts = watch["addresses"]
     asked = _when(str(watch["asked"]))
-    who = "".join(f'<li><p><b>{e(h)}</b><small>{say}</small></p><span class="pill {cls}">{word}</span></li>'
+    who = "".join(f'<li><p><b>{e(h)}</b><small>{f"since {opened[h]}. " if opened.get(h) else ""}{say}</small></p><span class="pill {cls}">{word}</span></li>'
                   for result, cls, word, say in (("open", "down", "open to everybody", "It has no login. Put Cloudflare Access or the sign-in gateway in front: docs/APP_AUTH.md"),
                                                  ("unsure", "warn", "can't tell", "It shows a page without a sign-in. Has it a login of its own?"))
                   for h, a in sorted(hosts.items()) if a.get("result") == result)
     if hosts and not any(a.get("result") == "open" for a in hosts.values()):
         who = f'<li><p>None of {len(hosts)} address{"" if len(hosts) == 1 else "es"} is open to everybody.</p></li>' + who
     who = who or "<li><p>Never asked. <small>In Termux: <code>bash scripts/ops/exposure-check.sh</code></small></p></li>"
-    return f"""<div class=grid2><section class=box><h2><span class=chip>{_ico("phone")}</span>Phone and backups {pill}</h2>
+    return f"""<div class=grid2 style="margin-top:var(--s-4)"><section class=box><h2><span class=chip>{_ico("phone")}</span>Phone and backups {pill}</h2>
 <ul class=doing>{rows}</ul>{buttons}</section>
 <section class=box><h2><span class=chip>{_ico("shield")}</span>Who can reach your apps?</h2>
 <ul class=doing>{who}</ul>{f"<p class=small>Asked at {asked}, over the internet and without a sign-in.</p>" if asked else ""}</section></div>"""
