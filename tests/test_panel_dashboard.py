@@ -64,7 +64,7 @@ def test_the_list_says_what_is_wrong(env, panel, cloudflared):
     assert got["memos"]["state"] == "down" and got["kavita"]["state"] == "new" and not got["kavita"]["cmd"]
     assert got["freshrss"]["state"] == "crash" and "5 failed starts" in got["freshrss"]["detail"]
     text = page("/")
-    assert "2 problems" in text and "FreshRSS keeps crashing" in text and "memos is not running" in text
+    assert "2 problems" in text and "FreshRSS keeps crashing" in text and "Memos is not running" in text
     assert "service=&lt;b&gt;" not in text and "service=<b>" not in text
 
 

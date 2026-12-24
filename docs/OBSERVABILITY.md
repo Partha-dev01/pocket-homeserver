@@ -51,8 +51,8 @@ Independent of the sampler, the panel surfaces trouble loudly:
   a restart button, and a link to its log;
 - a **run doctor** button runs [`ops/doctor.sh`](../scripts/ops/doctor.sh) (the
   read-only preflight) right from the dashboard / problems page;
-- the **log viewer** (`/logs/<name>`) takes a case-insensitive `filter` and a line
-  count, so you can grep a service's log without a shell.
+- the page **`/logs`** shows all logs through time and lets you search them without a shell:
+  see [ADMIN.md](ADMIN.md#the-logs-page).
 
 ### Storage tier & resource notes
 

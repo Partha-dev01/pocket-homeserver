@@ -54,7 +54,7 @@ break-glass path if the edge is misbehaving.
 | **stats** (`/stats`) | device / CPU / memory / thermal / network detail |
 | **backups** (`/backups`) | whether you could get everything back today; every backup on a line through time; make one, test that it can be read back, delete it; what the rotation removes next; push encrypted backups off-device (when `ENABLE_OFFSITE_BACKUP`): see below |
 | **tokens** (`/tokens`) | reveal (password-gated) the Matrix registration token |
-| **logs** (`/logs`) | tail any service log, with a case-insensitive filter + line count |
+| **logs** (`/logs`) | what happened, and when: every log on a strip through time, below it the lines, newest first, by log, level, text and time: see below |
 | **metrics** (`/metrics`) | sparklines + a 24h health strip (when `ENABLE_METRICS`) — see [OBSERVABILITY.md](OBSERVABILITY.md) |
 | **users** (`/users`) | list / create / reset-password / suspend / deactivate (when `ENABLE_USER_ADMIN`): see [USERS.md](USERS.md) |
 | **problems** (`/problems`) | appears when a service is crash-looping or down: per-service detail + restart + a *run doctor* button |
@@ -113,6 +113,24 @@ at that moment. Choose a point for its size, its age, and the commands that rest
   test. The whole system and large files such as music are not part of it.
 - Before you delete the only backup of something, or the only one that was tested, the page
   says so.
+
+### The logs page
+
+Each log has a strip. The bars upwards say how much was written, the ones downwards count its
+errors, and the sign of a restart stands where a service ended and was started again. Choose
+a bar, or drag over a part, and the list below shows what was written then. A line opens with
+the lines around it. *Follow* adds new lines while you look.
+
+- A log is read from its end: 256 KB for the strips, 8 MB for a search in one log, 1 MB of
+  each for a search in all. What was not read is hatched on the strip, or the page says so.
+  To search further back, use `grep` in Termux.
+- A line has a time or a level only if it says so itself. The page never guesses one. A line
+  without a time stands behind the last one that has one.
+- A time without a time zone is UTC or the phone's own time: the one that fits the last change
+  of the file.
+- *Its last lines as plain text* shows 20 to 2000 lines as they stand in the file, to copy.
+- The visits to your sites and what scanners asked for have views of their own. They are not
+  among the other lines.
 
 ### The danger zone
 

@@ -31,6 +31,7 @@ import http.client
 import io
 import ipaddress
 import json
+import math
 import os
 import queue
 import re
@@ -47,7 +48,7 @@ import urllib.request
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
-from functools import wraps
+from functools import lru_cache, wraps
 
 # Force this process (incl. Werkzeug's request logger) to stamp times in UTC,
 # regardless of the device timezone, so logs/audits are consistent and comparable.
@@ -907,12 +908,12 @@ def _secret_values():
     return sorted(vals, key=len, reverse=True)
 
 
-def redact_secrets(text):
-    """Scrub secret values from `text` before it is served. Never raises."""
+def redact_secrets(text, vals=None):
+    """Scrub secret values from `text` before it is served. Never raises. Somebody with many texts looks up the values once."""
     if not text:
         return text
     try:
-        for v in _secret_values():
+        for v in _secret_values() if vals is None else vals:
             if v in text:
                 text = text.replace(v, "***REDACTED***")
         text = _REDACT_ASSIGN_RE.sub(lambda m: m.group(1) + m.group(2) + "***REDACTED***", text)
@@ -1810,7 +1811,7 @@ def _mark(icon, kind=""):
 SERVICES = {
     "matrix":           ("Chat", "chat", "chat", "app", "The Matrix chat server, with Element as its web app."),
     "sites":            ("Pocket Pages", "page", "", "app", "Your own static websites. Drop a zip file, get an address, go back with one click."),
-    "memos":            ("memos", "note", "notes", "app", "Notes and quick capture."),
+    "memos":            ("Memos", "note", "notes", "app", "Notes and quick capture."),
     "vikunja":          ("Vikunja", "kanban", "tasks", "app", "Tasks and kanban boards."),
     "linkding":         ("linkding", "bookmark", "links", "app", "A bookmark manager."),
     "freshrss":         ("FreshRSS", "rss", "rss", "app", "A feed reader."),
@@ -4748,7 +4749,7 @@ def backups():
     cls, answer, why, points = _backup_answer(found, rows, cfg)
     newest = max((f["ts"] for f in files if not f["open"]), default=None)
     facts = (f'<div><dt>Newest</dt><dd>{_ago(newest)}</dd></div>' if newest else "") + f'<div><dt>Archives</dt><dd>{len(files)}</dd></div><div><dt>In total</dt><dd>{human_bytes(sum(f["size"] for f in files))}</dd></div>'
-    marks, kind = {"down": "cross", "warn": "alert", "no": "dots"}, {"ok": "", "warn": "warn", "down": "bad"}[cls]
+    marks, kind = {"down": "cross", "warn": "alert", "no": "shield"}, {"ok": "", "warn": "warn", "down": "bad"}[cls]
     list_ = "".join(f"<li data-s={s}>{_ico(marks[s])}<span>{t}</span></li>" for s, t in points)
     other = f'<p class="flash warn">{e(busy)}.</p>' if busy and job["state"] != "running" else ""
     body = f"""{_page_assets()}
@@ -5193,72 +5194,833 @@ def tokens_page():
     return render(f"tokens — {BRAND} admin", body)
 
 
+# ---------- logs ----------
+# One view over all logs. Nothing is kept on the card: the end of each file is read, with fixed limits for bytes and time,
+# and what was found is remembered, so that later looks read only what is new.
+LOG_TAIL = 256 * 1024           # of each file, for the strips
+LOG_LOOK_S = 2.0                # for all files in one request; the page asks again for the rest
+LOG_DEEP = 8 * 1024 * 1024      # of one log, for its list and for a search. Of each log if all are searched: an eighth
+_LOG_NAME = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,120}")
+_LOG_BUCKET = 300
+_LOG_NOW_S = 1800               # an error counts as "now" for half an hour
+_LOG_RANGES = {6: ("6 hours", 300), 24: ("24 hours", 900), 168: ("7 days", 7200)}       # hours: (words, seconds per bar)
+_LOG_LABELS = {"adminweb-async": ("Installs and updates", "archive"), "admin-audit": ("What was done here", "key"), "watchdog": ("Watchdog", "shield"), "watchdog-last": ("Watchdog, last round", "shield"),
+               "backup-job": ("Backups from this panel", "archive"), "boot": ("Start of the phone", "phone"), "sites-access": ("Visits to your sites", "globe"), "landing-access": ("Visits to the start page", "globe"),
+               "mcp-access": ("Calls to the MCP server", "plug"), "honeypot": ("Scanners", "shield"), "alerts": ("Alerts", "alert")}
+_LOG_APART = ("sites-access", "landing-access", "mcp-access", "honeypot")       # strangers' visits: their own view, not among the others
+_LOGS_SEEN = {}                 # path -> what was found in it
+_LOGS_LOCK = threading.Lock()
+_MONTHS = {m: i + 1 for i, m in enumerate("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split())}
+_LOG_TIME = re.compile(r'(\d{4})[-/](\d\d)[-/](\d\d)[T ](\d\d):(\d\d):(\d\d)(?:[.,]\d+)?(?: ?(Z|UTC|[+-]\d\d:?\d\d)(?!\d))?'
+                       r'|"(?:ts|time)": ?(\d{10})(?:\.\d+)?\b'
+                       r'|(\d\d)[-/ ]([A-Z][a-z]{2})[-/ ](\d{4})[: ](\d\d):(\d\d):(\d\d)(?: ?(UTC|[+-]\d{4}))?'
+                       r'|([A-Z][a-z]{2}) +(\d{1,2}) (\d\d):(\d\d):(\d\d) (\d{4})')
+_LOG_LEVEL = re.compile(r'"level": ?"(\w+)"|\blevel=(\w+)|^\[([x!+*])\] '
+                        r'|(?<![\w/.=-])(TRACE|DEBUG|INFO|NOTICE|WARN|WARNING|ERROR|CRITICAL|FATAL|PANIC|TRC|DBG|INF|WRN|ERR|FTL)(?![\w/.=-])'
+                        r'|\[(debug|info|notice|warn|warning|error|crit|critical|alert|emerg|fatal|[TDIWEFC])\]'
+                        r'|^(PHP (?:Fatal|Parse) error|Traceback \(most recent call last\)|panic: |fatal error: )|^(PHP Warning)|"status": ?(\d)\d\d\b')
+_LOG_BAD = frozenset("error err fatal ftl critical crit panic emerg alert e f c x".split())
+_LOG_WARN = frozenset("warn warning wrn w !".split())
+_LOG_RESPAWN = re.compile(r"\[[^\]]{19,21}\] supervise:\S+ (exited rc=(\S+) after (\d+)s|RECOVERED|DEGRADED)")
+_LOG_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_LOG_CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")     # also the ones that turn the direction of a text around
+
+
+@lru_cache(4096)
+def _utc_day(y, m, d):
+    try:
+        return calendar.timegm((y, m, d, 0, 0, 0)) if 1 <= m <= 12 and 1 <= d <= 31 and y > 2000 else None
+    except ValueError:
+        return None
+
+
+def _log_time(line):
+    """(seconds, whether it says its zone, match) for the time a line begins with, or None. Only at the beginning:
+    a date further on is what the line is about."""
+    m = _LOG_TIME.search(line, 0, 400 if line.startswith("{") else 200 if line.startswith("[pid: ") else 64)
+    if not m:
+        return None
+    g = m.groups()
+    if g[7]:
+        return int(g[7]), True, m
+    if g[0]:
+        y, mo, d, h, mi, s, zone = g[:7]
+    elif g[8]:
+        d, mo, y, h, mi, s, zone = g[8:15]
+        mo = _MONTHS.get(mo, 0)
+    else:
+        mo, d, h, mi, s, y = g[15:]
+        mo, zone = _MONTHS.get(mo, 0), None
+    day = _utc_day(int(y), int(mo), int(d))
+    if day is None:
+        return None
+    t = day + int(h) * 3600 + int(mi) * 60 + int(s)
+    if zone and zone[0] in "+-":
+        t -= (1 if zone[0] == "+" else -1) * (int(zone[1:3]) * 3600 + int(zone[-2:]) * 60)
+    return t, bool(zone), m
+
+
+def _log_level(line):
+    """2 for an error, 1 for a warning, 0 for anything milder, None if the line doesn't say."""
+    m = _LOG_LEVEL.search(line, 0, 400 if line.startswith("{") else 160)
+    if not m:
+        return None
+    if m[6] or m[8] == "5":
+        return 2
+    word = (m[1] or m[2] or m[3] or m[4] or m[5] or "").lower()
+    return 2 if word in _LOG_BAD else 1 if word in _LOG_WARN or m[7] else 0
+
+
+def _log_zone(raw, mtime):
+    """What to take off a time that names no zone, in seconds. Programs in Debian write UTC, those of Termux the phone's
+    time: it is the one that fits the last change of the file."""
+    here = time.localtime(mtime).tm_gmtoff
+    for line in reversed(raw[-32768:].split(b"\n")) if here else ():
+        t = _log_time(line[:500].decode("utf-8", "replace"))
+        if t and not t[1]:
+            fits = [(gap, z) for gap, z in ((mtime - t[0], 0), (mtime - t[0] + here, here)) if gap > -120]
+            return min(fits)[1] if fits else 0
+    return 0
+
+
+def _log_lines_of(raw, start, zone, latest):
+    """(offset, time or None, level, what the supervisor says or None, text) for each line of a piece that begins at `start`."""
+    at = start
+    for b in raw.split(b"\n"):
+        off, at = at, at + len(b) + 1
+        if not b.strip():
+            continue
+        line = b[:8192].decode("utf-8", "replace")
+        if "\x1b" in line:
+            line = _LOG_ANSI.sub("", line)
+        t = _log_time(line)
+        ts = None if t is None else t[0] if t[1] else t[0] - zone
+        if ts is not None and ts > latest:                  # a time to come is not the line's own
+            ts = None
+        again = _LOG_RESPAWN.match(line)
+        level = (0 if again[1] == "RECOVERED" else 1 if again[2] == "0" else 2) if again else _log_level(line)
+        yield off, ts, level, again, line
+
+
+def _log_plain(line):
+    """A line without its time, for the list, and without its numbers, to find the same one again."""
+    if line.startswith("{"):
+        try:
+            d = json.loads(line)
+        except ValueError:
+            d = None
+        if isinstance(d, dict):
+            req = d.get("request")
+            if isinstance(req, dict):
+                visit = f'{req.get("method", "")} {req.get("host", "")}{str(req.get("uri", "")).split("?")[0]}: {d.get("status", "")}'
+                return visit if d.get("msg", "handled request") == "handled request" else f'{d["msg"]} ({visit})'
+            if d.get("msg"):
+                return " ".join(str(d[k]) for k in ("logger", "msg", "error", "err") if d.get(k))
+            if d.get("action"):
+                said = [f"{k} {v}" for k, v in d.items() if k not in ("ts", "action", "ua", "ip", "user", "ok") and v not in ("", None)]
+                return ": ".join(x for x in (str(d["action"]).replace("-", " ") + (" refused" if d.get("ok") is False else ""), ", ".join(said)) if x)
+        return line
+    again = _LOG_RESPAWN.match(line)
+    if again:
+        return (f"ended after {again[3]} s with the code {again[2]} and was started again" if again[2] else
+                "runs again" if again[1] == "RECOVERED" else "keeps ending. It is tried again, with longer and longer pauses")
+    m = re.search(r'\bmsg=("(?:[^"\\]|\\.)*"|\S+)', line)
+    if m:
+        why = re.search(r'\berr(?:or)?=("(?:[^"\\]|\\.)*"|\S+)', line)
+        return ": ".join(x[1].strip('"') for x in (m, why) if x)
+    t = _log_time(line)
+    if t and t[2].start() < 12:
+        line = line[t[2].end():].lstrip(" ]:|") if not line[:t[2].start()].strip(' ["time=') else line
+        m = _LOG_LEVEL.match(line) or re.match(r'\[(?:DEBUG|INFO|WARN|WARNING|ERROR)\]', line)
+        if m and m.end() < 14:
+            line = line[m.end():].lstrip(" ]:|")
+    return line.strip()
+
+
+def _log_same(text):
+    return re.sub(r"[0-9a-f]{8,}|\d+", "#", re.sub(r" \([A-Z]+ \S+: \d+\)$", "", text))[:160]
+
+
+def _log_scan(path, st):
+    """What the end of a file says, kept from look to look. Only what is new is read."""
+    seen = _LOGS_SEEN.get(path)
+    fresh = not seen or seen["ino"] != st.st_ino or not 0 <= st.st_size - seen["end"] <= LOG_TAIL
+    start = max(0, st.st_size - LOG_TAIL) if fresh else seen["end"]
+    if fresh:
+        seen = {"ino": st.st_ino, "end": start, "slots": {}, "first": None, "last": None, "wait": [0, 0, 0], "loose": [0, 0, 0], "errors": {}, "telling": False, "whole": start == 0, "zone": None}
+    if st.st_size > seen["end"]:
+        with open(path, "rb") as f:
+            f.seek(start)
+            raw = f.read(st.st_size - start)
+        cut = raw.find(b"\n") + 1 if fresh and start else 0
+        end = raw.rfind(b"\n") + 1                          # a line that isn't finished waits for the next look
+        if end > cut:
+            raw, start = raw[cut:end], start + cut
+            if seen["zone"] is None:
+                seen["zone"] = _log_zone(raw, st.st_mtime)
+            for off, ts, level, again, line in _log_lines_of(raw, start, seen["zone"], st.st_mtime + 120):
+                seen["telling"] |= level is not None
+                if ts is None:
+                    seen["wait"][0] += 1
+                    if level:
+                        seen["wait"][level] += 1
+                else:
+                    # Lines without a time stand between two that have one. If both are in the same five minutes, so are they.
+                    if seen["wait"][0]:
+                        same = seen["last"] is not None and seen["last"] // _LOG_BUCKET == ts // _LOG_BUCKET
+                        to = seen["slots"].setdefault(ts // _LOG_BUCKET, [0, 0, 0, 0]) if same else seen["loose"]
+                        for i, n in enumerate(seen["wait"]):
+                            to[i] += n
+                        seen["wait"] = [0, 0, 0]
+                    slot = seen["slots"].setdefault(ts // _LOG_BUCKET, [0, 0, 0, 0])
+                    slot[0] += 1
+                    if level:
+                        slot[level] += 1
+                    if again and again[2]:
+                        slot[3] += 1
+                    seen["first"], seen["last"] = seen["first"] or ts, ts
+                if level == 2:
+                    text = _log_plain(line)[:400]
+                    known = seen["errors"].setdefault(_log_same(text), {"times": deque(maxlen=400)})
+                    known.update(text=text, off=off, own=ts is not None)
+                    known["times"].append(ts or seen["last"] or 0)
+                    if len(seen["errors"]) > 60:
+                        seen["errors"].pop(min(seen["errors"], key=lambda k: seen["errors"][k]["times"][-1]))
+            seen["end"] = start + len(raw)
+    if len(seen["slots"]) > 4096:                           # two weeks
+        for old in sorted(seen["slots"])[:-3000]:
+            del seen["slots"][old]
+    _LOGS_SEEN[path] = seen
+    return seen
+
+
+def _log_files():
+    """[(name, path, stat)] of every log, the one written last first."""
+    out = []
+    for fn in _listdir(LOGS):
+        if fn.endswith(".log"):
+            path = os.path.join(LOGS, fn)
+            try:
+                out.append((fn[:-4], path, os.stat(path)))
+            except OSError:
+                continue
+    return sorted((f for f in out if os.path.isfile(f[1])), key=lambda f: -f[2].st_mtime)
+
+
+def _log_label(name):
+    if name in SERVICES:
+        return SERVICES[name][:2]
+    return _LOG_LABELS.get(name) or (name, "terminal")
+
+
+def _log_rows(files, hours, deadline):
+    """One row per log that was written in this time: its bars, what is wrong in it. What there was no time for is `rest`."""
+    step = _LOG_RANGES[hours][1]
+    n = hours * 3600 // step
+    t1 = (int(time.time()) // step + 1) * step
+    t0, rows, rest = t1 - n * step, [], 0
+    with _LOGS_LOCK:
+        for name, path, st in files:
+            if st.st_mtime < t0 or not re.fullmatch(r"[a-z][a-z0-9_-]*", name) or name.startswith("site-deploy-"):
+                continue
+            seen = _LOGS_SEEN.get(path)
+            if time.monotonic() > deadline and not (seen and seen["end"] == st.st_size):
+                rest += 1
+                continue
+            try:
+                seen = _log_scan(path, st)
+            except OSError:
+                continue
+            bars = [[0, 0, 0, 0] for _ in range(n)]
+            for bucket, counts in seen["slots"].items():
+                i = (bucket * _LOG_BUCKET - t0) // step
+                if 0 <= i < n:
+                    for k in range(4):
+                        bars[i][k] += counts[k]
+            last = seen["last"] is not None and seen["last"] // _LOG_BUCKET == st.st_mtime // _LOG_BUCKET       # what stands behind the last time was written before the last change
+            i = int((seen["last"] or 0) - t0) // step
+            if last and 0 <= i < n:
+                for k in range(3):
+                    bars[i][k] += seen["wait"][k]
+            loose = seen["loose"] if last else [a + b for a, b in zip(seen["loose"], seen["wait"])]
+            errors = []
+            for x in seen["errors"].values():
+                times = [t for t in x["times"] if t >= t0]
+                if times:
+                    errors.append({"text": x["text"], "off": x["off"], "n": len(times), "last": times[-1], "own": x["own"], "name": name})
+            label, icon = _log_label(name)
+            rows.append({"name": name, "label": label, "icon": icon, "bars": bars, "lines": sum(b[0] for b in bars), "warn": sum(b[1] for b in bars), "bad": sum(b[2] for b in bars), "again": sum(b[3] for b in bars),
+                         "now": any(time.time() - x["last"] < _LOG_NOW_S for x in errors), "loose": loose, "errors": sorted(errors, key=lambda x: -x["last"]), "telling": seen["telling"], "timed": seen["last"] is not None, "size": st.st_size, "wrote": st.st_mtime,
+                         "known": t0 if seen["whole"] or (seen["first"] or t1) < t0 else seen["first"] or t1, "stuck": bool(_degraded_marker(name)) and not _stopped_by_panic(name)})
+        for path in set(_LOGS_SEEN) - {f[1] for f in files}:
+            del _LOGS_SEEN[path]
+    rows.sort(key=lambda r: (not r["stuck"], r["name"] in _LOG_APART, not (r["bad"] or r["again"]), -max([x["last"] for x in r["errors"]] or [0]), not r["warn"], -r["lines"], r["label"]))
+    return rows, t0, t1, step, rest
+
+
+def _log_seek(f, size, zone, ts):
+    """An offset behind which every line is from `ts` or later. A log is in order, so that some looks are enough, also in 50 MB."""
+    lo, hi = 0, size
+    while hi - lo > 65536:
+        mid = (lo + hi) // 2
+        f.seek(mid)
+        piece = f.read(16384)
+        found = next((t for _, t, *_ in _log_lines_of(piece[piece.find(b"\n") + 1:], 0, zone, 1 << 40) if t is not None), None)
+        if found is None:
+            break
+        lo, hi = (mid, hi) if found < ts else (lo, mid)
+    return min(size, hi + 16384)
+
+
+def _log_find(name, path, st, want, t0, t1, level, words, deep, deadline):
+    """The newest lines of one log that fit, newest first, and why it stopped: "", "time" (or bytes) or "more".
+    A line is a dict: off, ts (its own time or None), near (that of the last line before it that has one), level, text, before."""
+    out, waiting, head, words = [], [], None, words.lower()
+    with open(path, "rb") as f:
+        f.seek(max(0, st.st_size - 32768))
+        zone = _log_zone(f.read(32768), st.st_mtime)
+        end = _log_seek(f, st.st_size, zone, t1) if t1 else st.st_size
+        first = max(0, end - deep)
+        while end > first:
+            start = max(0, end - LOG_TAIL)
+            f.seek(start)
+            raw = f.read(end - start)
+            if start:
+                cut = raw.find(b"\n") + 1
+                if cut in (0, len(raw)):                    # inside one line that is longer than a piece: its beginning is further ahead
+                    end = start
+                    continue
+                raw, start = raw[cut:], start + cut
+            piece, near, before = [], None, ""
+            for off, ts, lv, again, line in _log_lines_of(raw, start, zone, st.st_mtime + 120):
+                near = ts if ts is not None else near
+                piece.append({"name": name, "off": off, "ts": ts, "near": near, "level": lv, "text": line, "before": before})
+                before = line
+            for x in waiting:                               # the first lines of the piece after this one had no time before them
+                x["near"] = near
+            waiting = [x for x in piece + waiting if x["near"] is None]
+            if head:
+                head["before"] = before
+            head = piece[0] if piece else head
+            fits = [x for x in piece if (not level or (x["level"] or 0) >= level) and (not words or words in x["text"].lower())]
+            out += reversed(fits)
+            if (t0 and any(x["ts"] is not None and x["ts"] < t0 for x in piece[:50])) or start == 0:
+                end = 0
+                break
+            end = start
+            enough = sum(1 for x in out if x["near"] is not None and (not t0 or x["near"] >= t0) and (not t1 or x["near"] < t1)) if t0 or t1 else len(out)
+            if enough > want or time.monotonic() > deadline:
+                break
+    if t0 or t1:
+        out = [x for x in out if x["near"] is not None and (not t0 or x["near"] >= t0) and (not t1 or x["near"] < t1)]
+    return out[:want], "more" if len(out) > want else "time" if end > 0 else ""
+
+
+def _log_mask(line, before, vals):
+    """A line as the panel may show it. A name at the end of the line before may belong to a secret at the beginning of this one."""
+    out = redact_secrets(_LOG_CONTROL.sub(" ", before[-200:]) + "\n" + _LOG_CONTROL.sub(" ", line), vals)
+    return out.split("\n", 1)[1] if "\n" in out else "***REDACTED***"
+
+
+def _log_list(files, name, want, t0, t1, level, words, deadline):
+    """The lines for the list, newest first, and what is not in it, in words."""
+    lines, notes, some, silent = [], [], [f for f in files if (f[0] == name if name else re.fullmatch(r"[a-z][a-z0-9_-]*", f[0]) and f[0] not in _LOG_APART and not f[0].startswith("site-deploy-"))], []
+    late, cut = [], False
+    for f in some:
+        edge = sorted((x["near"] for x in lines), reverse=True)[want - 1] if len(lines) >= want else 0
+        if f[2].st_mtime < max(edge, t0 or 0):
+            continue
+        if time.monotonic() > deadline:
+            late.append(_log_label(f[0])[0])
+            continue
+        try:
+            found, why = _log_find(*f, want, t0, t1, level, words, LOG_DEEP if name else LOG_DEEP // 8, deadline)
+        except OSError:
+            notes.append(f"{_log_label(f[0])[0]} can't be read.")
+            continue
+        cut |= why == "more"
+        if why == "time" and (words or level or t0):
+            size = human_bytes(LOG_DEEP if name else LOG_DEEP // 8)
+            notes.append(f"Of {_log_label(f[0])[0]} only the last {size} were looked through." if f[2].st_size > (LOG_DEEP if name else LOG_DEEP // 8) and time.monotonic() < deadline else f"{_log_label(f[0])[0]} is long: the time ran out before all of it was looked through.")
+        elif why == "time":
+            cut = True
+        if not name:
+            if found and all(x["near"] is None for x in found):
+                silent.append(_log_label(f[0])[0])
+                continue
+            found = [x for x in found if x["near"] is not None]
+        lines += found
+    if not name:
+        lines.sort(key=lambda x: -x["near"])                # stable: inside one log its own order stays
+    cut |= len(lines) > want
+    if silent:
+        notes.append(f"{', '.join(silent[:4])}{f' and {len(silent) - 4} more' if len(silent) > 4 else ''}: no line says when it was written, so {'it is' if len(silent) == 1 else 'they are'} not here. Choose {'it' if len(silent) == 1 else 'one'} above.")
+    if late:
+        notes.append(f"The time ran out before {', '.join(late[:4])}{' and others' if len(late) > 4 else ''}. Ask again for the rest.")
+    vals, out = _secret_values(), []
+    for x in lines[:want]:
+        whole = _log_mask(x["text"], x["before"], vals)
+        if words and words.lower() not in whole.lower():    # it was only in what is masked
+            continue
+        x["show"] = _log_plain(whole)
+        same = (x["name"], x["level"], _log_same(x["show"]))
+        if out and out[-1]["same"] == same and x["near"] is not None and not words:
+            out[-1]["n"] += 1
+            out[-1]["until"] = x["near"]
+            continue
+        out.append({**x, "same": same, "n": 1, "until": x["near"]})
+    return out, notes, cut
+
+
+def _log_around(files, at, vals):
+    """One line with its neighbours: [(is it the one, own time, text)] and the line, or None if there is no line at that place."""
+    m = re.fullmatch(r"([A-Za-z0-9_.-]+):(\d{1,15})", at)
+    f = next((f for f in files if m and f[0] == m[1]), None)
+    if not f or int(m[2]) >= f[2].st_size:
+        return None
+    off, back = int(m[2]), max(0, int(m[2]) - 12288)
+    try:
+        with open(f[1], "rb") as h:
+            h.seek(max(0, f[2].st_size - 32768))
+            zone = _log_zone(h.read(32768), f[2].st_mtime)
+            h.seek(back)
+            raw = h.read(off - back + 20480)
+    except OSError:
+        return None
+    if off and raw[off - back - 1:off - back] != b"\n":
+        return None
+    cut = raw.find(b"\n") + 1 if back else 0
+    some = list(_log_lines_of(raw[cut:], back + cut, zone, f[2].st_mtime + 120))
+    i = next((i for i, x in enumerate(some) if x[0] == off), None)
+    if i is None:
+        return None
+    near = next((x[1] for x in reversed(some[:i + 1]) if x[1] is not None), None)
+    first = max(0, i - 7)
+    return {"name": f[0], "off": off, "ts": some[i][1], "near": near, "level": some[i][2],
+            "lines": [(x[0] == off, _log_mask(x[4][:4000], some[first + k - 1][4] if first + k else "", vals)) for k, x in enumerate(some[first:i + 8])]}
+
+
+def _log_url(name="", **more):
+    q = urllib.parse.urlencode({k: v for k, v in more.items() if v})
+    return f"/logs{'/' + urllib.parse.quote(name) if name else ''}{'?' + q if q else ''}"
+
+
+def _logs_answer(rows, hours, files, vals):
+    """"What happened, and when?" as (state, answer, what it rests on, the errors that count)."""
+    span = _LOG_RANGES[hours][0]
+    if not files:
+        return "no", "Nothing yet.", "No service has written anything so far.", []
+    ours = [r for r in rows if r["name"] not in _LOG_APART]
+    stuck, bad = [r for r in ours if r["stuck"]], [r for r in ours if r["errors"]]
+    found = sorted((x for r in bad for x in r["errors"]), key=lambda x: (-any(x["name"] == r["name"] for r in stuck), -x["last"]))
+    points, had = [], {}
+    for x in found:                                         # two per log at most, so that one of them doesn't hide the others
+        had[x["name"]] = had.get(x["name"], 0) + 1
+        if had[x["name"]] <= 2 and len(points) < 4:
+            text = _log_mask(x["text"], "", vals)
+            when_ = f'<span class=sh>{_when_ts(x["last"])}</span>' if x["last"] else ""
+            points.append(("down" if time.time() - x["last"] < _LOG_NOW_S else "no", _log_label(x["name"])[1],
+                           f'<b>{e(_log_label(x["name"])[0])}</b> <a class=said href="{e(_log_url(x["name"], h=hours, at=x["name"] + ":" + str(x["off"])))}#lg-open">{e(text[:150])}{"…" if len(text) > 150 else ""}</a>'
+                           f'<small>{f"{_n(x["n"], "time")}, last " if x["n"] > 1 else ""}{"" if x["own"] else "shortly after "}{when_}</small>'))
+    if stuck:
+        first = stuck[0]
+        since = re.search(r"\bsince=(\S+)", _degraded_marker(first["name"]) or "")
+        since = _when(since[1]) if since else ""
+        return ("down", f'{e(first["label"])} keeps crashing' + (f' and {_n(len(stuck) - 1, "other")} too.' if len(stuck) > 1 else "."),
+                (f"Since {since}. " if since else "") + "It is started again and again. What it wrote last:", points)
+    if bad:
+        last = max(x["last"] for x in found)
+        quiet = time.time() - last
+        if quiet < _LOG_NOW_S:
+            some = [r for r in bad if r["now"]]
+            return "warn", f"{e(some[0]['label'])} has errors." if len(some) == 1 else f"{len(some)} logs have errors.", f"The last one was {_ago(last)}:", points
+        return "ok", f"Quiet since <span class=sh>{_when_ts(last)}</span>.", "Before that:", points
+    mute = sum(not r["telling"] for r in ours)
+    return ("ok", "Nothing went wrong.", f"No log has an error in the last {span}." + (f" {_n(mute, 'log')} {'does' if mute == 1 else 'do'} not say how bad a line is." if mute else ""), []) if ours else (
+        "no", "Nobody wrote anything.", f"No log has a new line in the last {span}.", [])
+
+
+def _log_bars(row, top, t0, t1, step, keep):
+    """The strip of one log. Upwards how much it wrote, downwards its errors. Both by the same measure, on a scale on which one line is visible beside a thousand."""
+    n = len(row["bars"])
+    scale = lambda x, most: most * math.log1p(x) / math.log1p(max(top, 20))  # noqa: E731
+    up = "".join(f"M{i + .14:.2f} 62v-{max(5, scale(b[0], 60)):.1f}h.72v{max(5, scale(b[0], 60)):.1f}z" for i, b in enumerate(row["bars"]) if b[0])
+    down = "".join(f"M{i + .14:.2f} 67v{max(9, scale(b[2], 33)):.1f}h.72v-{max(9, scale(b[2], 33)):.1f}z" for i, b in enumerate(row["bars"]) if b[2])
+    runs = []                                               # ends that stand close together are one sign
+    for i, b in enumerate(row["bars"]):
+        if b[3] and runs and i - runs[-1][1] <= max(2, n // 36):
+            runs[-1][1:] = i, runs[-1][2] + b[3]
+        elif b[3]:
+            runs.append([i, i, b[3]])
+    again = "".join(f'<a class=rs style="--x:{(t1 - t0 - ((i + k) / 2 + .5) * step) / 3600:.2f}" href="{e(_log_url(row["name"], **{**keep, "from": t0 + i * step, "to": t0 + (k + 1) * step}))}" data-from={t0 + i * step} data-to={t0 + (k + 1) * step} '
+                    f'aria-label="{e(row["label"])} ended {_n(c, "time")} and was started again">{_ico("restart")}</a>' for i, k, c in runs)
+    gap = f'<span class=unread style="--w:{(row["known"] - t0) / 3600:.2f}"></span>' if row["known"] - t0 > step else ""
+    return f'<svg class=bars3 viewBox="0 0 {n} 100" preserveAspectRatio=none aria-hidden=true><path class=u d="{up}"/><path class=d d="{down}"/></svg>{gap}{again}'
+
+
+def _logs_strips_html(rows, name, hours, t0, t1, step, rest, chosen, keep):
+    span = (t1 - t0) / 3600
+    top = max([b[0] for r in rows for b in r["bars"]] or [0])
+    every = {6: 3600, 24: 3 * 3600, 168: 86400}[hours]
+    ticks, t = "", (t1 // every) * every
+    while t > t0:
+        x = (t1 - t) / 3600
+        if x > .05 * span:
+            words = time.strftime("%d %b" if hours == 168 else "%H:%M", time.gmtime(t)).lstrip("0" if hours == 168 else "")
+            ticks += f'<a class="tk is" data-t={t} style="--x:{x:.2f}" href="{e(_log_url(name, **{**keep, "from": t, "to": t + every}))}" title="Only what was written from here on">{words}</a>'
+        t -= every
+    show = [r for r in rows if r["bad"] or r["again"] or r["stuck"] or r["name"] == name]
+    show += [r for r in rows if r not in show][:max(0, 8 - len(show))]
+
+    def row(r):
+        data = json.dumps([[i, *b] for i, b in enumerate(r["bars"]) if any(b)], separators=(",", ":"))
+        state = "down" if r["stuck"] or r["now"] else "over" if r["errors"] else "no"
+        words = ("keeps crashing" if r["stuck"] else _n(r["bad"], "error") if r["bad"] else f'{_n(r["loose"][2], "error")} without a time' if r["loose"][2] and r["errors"] else
+                 _n(r["warn"], "warning") if r["warn"] else "no errors" if r["telling"] else "says no level")
+        more = f'last <span class=sh>{_when_ts(r["errors"][0]["last"])}</span>' if r["errors"] and r["errors"][0]["last"] else "" if r["timed"] else "says no times"
+        sr = f'{r["label"]}: {_n(r["lines"], "line")}, {_n(r["bad"], "error")} in {_LOG_RANGES[hours][0]}'
+        small = f"{human_bytes(r['size'])}, last line {_ago(r['wrote'])}"
+        return (f'<li class="tl{" on" if r["name"] == name else ""}" id="lg-{e(r["name"])}" data-k="{e(r["name"])}" data-b={state} data-n="{r["size"]}" data-v="{e(data)}">'
+                f'<a class=who href="{e(_log_url("" if r["name"] == name else r["name"], **keep))}"{" aria-current=true" if r["name"] == name else ""}>{_mark(r["icon"], "bad" if state == "down" else "")}<span><b>{e(r["label"])}</b><small>{small}</small></span></a>'
+                f'<div class=track><i class=cur role=img aria-label="{e(sr)}"></i>{_log_bars(r, top, t0, t1, step, keep)}<i class=wr></i></div>'
+                f'<span class=say><b>{"<i class=lv></i>" if state != "no" else ""}{words}</b><small>{more}</small></span></li>')
+    calm = [r for r in rows if r not in show]
+    more = f'<li class=calm><details{" open" if any(r["name"] == name for r in calm) else ""}><summary>{_ico("chevron", "chev")}{_n(len(calm), "more log")}, without an error</summary><ul class=tls>{"".join(row(r) for r in calm)}</ul></details></li>' if calm else ""
+    seg = "<nav class=segs aria-label='How far back'>" + "".join(
+        f'<a href="{e(_log_url(name, **{**keep, "h": h, "from": 0, "to": 0}))}"{" aria-current=true" if h == hours else ""}>{w}</a>' for h, (w, _) in _LOG_RANGES.items()) + "</nav>"
+    pick = f' chosen" style="--span:{span};--a:{(t1 - max(t0, chosen[0])) / 3600:.3f};--b:{(t1 - min(t1, chosen[1])) / 3600:.3f}' if chosen else f'" style="--span:{span}'
+    empty = "" if rows else f'<li class=none>No log has a new line in the last {_LOG_RANGES[hours][0]}.</li>'
+    return f"""<section class="box tlbox{pick}" id=lg-strips data-t0={t0} data-t1={t1} data-step={step} data-rest={rest}>
+<header><h2><span class=chip>{_ico("pulse")}</span>Every log, through time</h2>{seg}</header>
+<ul class=tls><li class=axis><span class=asof></span><div class=track>{ticks}<b class=nowl>now</b></div></li>{"".join(row(r) for r in show)}{empty}{more}</ul>
+<p class="small hint"><i class=ku></i>lines <i class=kd></i>errors. Choose a bar, or drag over a part, to read what was written then.{f" {_n(rest, 'log')} not read yet: there was no time." if rest else ""}</p></section>"""
+
+
+def _log_line_html(x, name, keep, opened=None):
+    at = f'{x["name"]}:{x["off"]}'
+    level = {2: ("bad", "error"), 1: ("warn", "warning")}.get(x["level"], ("", ""))
+    text = x["show"]
+    stamp = f'<time data-t={x["ts"]}>{time.strftime("%H:%M:%S", time.gmtime(x["ts"]))}</time>' if x["ts"] is not None else f'<span class=nt title="This line has no time of its own. It stands after one that has">{"no time" if x["near"] is None else "then"}</span>'
+    many = f'<span class=lx data-t={x["until"]}>{x["n"]} times since <time data-t={x["until"]}>{time.strftime("%H:%M", time.gmtime(x["until"]))}</time></span>' if x["n"] > 1 else ""
+    who = "" if name else f'<span class=ls>{e(_log_label(x["name"])[0])}</span>'
+    return (f'<li class="ln{" open" if opened else ""}" data-id="{e(at)}" data-l="{level[0]}" data-near="{x["near"] or ""}"><a class=lh href="{e(_log_url(name, **{**keep, "at": at}))}#lg-open">{stamp}{who}'
+            f'<span class=lt>{f"<i class=lv></i><span class=sr>{level[1]}: </span>" if level[0] else ""}{e(text[:400])}{"…" if len(text) > 400 else ""}</span>{many}</a>{opened or ""}</li>')
+
+
+def _log_open_html(a, name, keep):
+    """A line with its neighbours, as they stand in the file."""
+    own = _when_ts(a["ts"]) if a["ts"] is not None else "It has no time of its own" + (f". The last one before it: {_when_ts(a['near'])}" if a["near"] is not None else "")
+    lines = "".join(f'<li{" class=it aria-current=true" if it else ""}>{e(t)}</li>' for it, t in a["lines"])
+    around = _log_url(a["name"], h=keep.get("h"), **{"from": a["near"] - 600, "to": a["near"] + 600}) if a["near"] is not None else _log_url(a["name"])
+    return (f'<div class=around id=lg-open tabindex=-1><header><b>{e(_log_label(a["name"])[0])}</b><span>{own}</span><a class="btn small st shutb" href="{e(_log_url(name, **{**keep, "at": ""}))}" aria-label="Close">{_ico("cross")}</a></header>'
+            f'<ol>{lines}</ol><p class=small><a href="{e(around)}">Only this log{", ten minutes before and after" if a["near"] is not None else ""}</a><a href="{e(_log_url(a["name"], plain=1))}">Its last lines as plain text</a></p></div>')
+
+
+def _logs_list_html(found, notes, cut, files, rows, name, hours, chosen, level, words, want, opened, keep):
+    lines, day = "", None
+    for x in found:
+        d = x["near"] // 86400 if x["near"] is not None else None
+        if d != day and d is not None:
+            lines += f'<li class=dd data-day={d}>{time.strftime("%d %B", time.gmtime(d * 86400)).lstrip("0")}, UTC</li>'
+        day = d if d is not None else day
+        lines += _log_line_html(x, name, keep, _log_open_html(opened, name, keep) if opened and (opened["name"], opened["off"]) == (x["name"], x["off"]) else None)
+    alone = _log_open_html(opened, name, keep) if opened and not any((opened["name"], opened["off"]) == (x["name"], x["off"]) for x in found) else ""
+    names = [f[0] for f in files if _LOG_NAME.fullmatch(f[0])]
+    options = "".join(f'<option value="{e(n)}"{" selected" if n == name else ""}>{e(_log_label(n)[0])}</option>' for n in sorted(names, key=lambda n: (n.startswith("site-deploy-"), _log_label(n)[0].lower())))
+    segs = "".join(f'<a href="{e(_log_url(name, **{**keep, "level": v}))}" data-v="{v}"{" aria-current=true" if v == level else ""}>{w}</a>' for v, w in (("", "Everything"), ("warn", "Warnings"), ("bad", "Errors")))
+    part = (f'<a class="pill ok part" href="{e(_log_url(name, **{**keep, "from": 0, "to": 0}))}" title="Show every time again">{_when_ts(chosen[0])} to {_when_ts(chosen[1])}{_ico("cross")}</a>' if chosen else "")
+    hidden = "".join(f'<input type=hidden name={k} value="{e(str(keep[k]))}">' for k in ("h", "level", "from", "to") if keep.get(k))
+    nothing = ("" if found else '<li class=none>' + ("Nothing fits. Take away the text, the level or the time you chose." if words or level or chosen else "Nothing is written here yet." if files else "No service has written a log so far.") + "</li>")
+    older = f'<a class="btn small older" href="{e(_log_url(name, **{**keep, "n": min(2000, want + 200)}))}">Show older lines</a>' if cut and want < 2000 else '<p class=small>These are the last 2000 lines that fit. For older ones choose a time above.</p>' if cut else ""
+    title = f"{e(_log_label(name)[0])}, newest first" if name else "All of them, newest first"
+    apart = [r["label"] for r in rows if r["name"] in _LOG_APART] if not name else []
+    if apart:
+        notes = notes + [f"Without {', '.join(apart)}: choose one above to see it."]
+    return f"""<section class=box id=lg-list><header><h2><span class=chip>{_ico("terminal")}</span>{title}</h2><button type=button class=small id=lg-follow aria-pressed=false hidden><i class=dot></i><span>Follow</span></button></header>
+<form method=get action=/logs class=lf><label class=sr for=lg-q>Text to look for</label><input type=search id=lg-q name=q value="{e(words)}" placeholder="Look for a text" autocomplete=off spellcheck=false>
+<label class=sr for=lg-s>Which log</label><select id=lg-s name=s><option value="">All logs</option>{options}</select>{hidden}<button type=submit class=small>Show</button><nav class=segs aria-label="How bad">{segs}</nav>{part}</form>
+{alone}<ol class=lines>{lines}{nothing}</ol>{older}{"".join(f"<p class=small>{e(t)}</p>" for t in notes)}</section>"""
+
+
+def _logs_files_html(files):
+    rows = "".join(f'<tr><td>{f"<a href={chr(34)}{e(_log_url(n))}{chr(34)}>{e(n)}</a>" if _LOG_NAME.fullmatch(n) else e(n)}</td><td>{e(_log_label(n)[0]) if _log_label(n)[0] != n else ""}</td><td>{human_bytes(st.st_size)}</td><td>{_when_ts(int(st.st_mtime))}</td>'
+                   f'<td>{f"<a href={chr(34)}{e(_log_url(n, plain=1))}{chr(34)}>plain text</a>" if _LOG_NAME.fullmatch(n) else ""}</td></tr>' for n, _, st in sorted(files)) or "<tr><td colspan=5>no logs</td></tr>"
+    return f"""<details class="box fold" id=lg-files><summary>{_ico("chevron", "chev")}All files as a table<small>{_n(len(files), "file")}</small></summary>
+<div class=tablewrap><table><thead><tr><th>file</th><th>what it is</th><th>size</th><th>last change</th><th></th></tr></thead><tbody>{rows}</tbody></table></div>
+<p class=small>In <code>{e(LOGS)}</code>. Passwords, tokens and keys are masked on this page, also in what you search.</p></details>"""
+
+
+def _logs_number(key, low=0, high=1 << 33, default=0):
+    try:
+        return max(low, min(high, int(request.args.get(key, ""))))
+    except ValueError:
+        return default
+
+
+def _logs_page(name):
+    arg, deadline = request.args.get, time.monotonic() + LOG_LOOK_S
+    files = _log_files()
+    if name and not any(f[0] == name for f in files):
+        abort(404)
+    hours, want = _logs_number("h", default=24), _logs_number("n", 20, 2000, 100)
+    hours = hours if hours in _LOG_RANGES else 24
+    words, level = (arg("q") or arg("grep") or "").strip()[:200], arg("level", "") if arg("level") in ("warn", "bad") else ""
+    t0, t1 = _logs_number("from"), _logs_number("to")
+    chosen = (t0, t1) if t0 and t1 > t0 else None
+    keep = {"h": hours if hours != 24 else 0, "level": level, "q": words, "from": chosen[0] if chosen else 0, "to": chosen[1] if chosen else 0}
+    sig = hashlib.sha256(repr([(n, st.st_size, st.st_ino) for n, _, st in sorted(files)]).encode()).hexdigest()[:16]
+    if arg("sig") == sig:
+        return "", 204
+    vals = _secret_values()
+    around = _log_around(files, arg("at", ""), vals) if arg("at") else None
+    if arg("part") == "around":                             # the page's own script asks for the neighbours of one line
+        return _log_open_html(around, name, keep) if around else ("", 404)
+    rows, a, b, step, rest = _log_rows(files, hours, deadline)
+    found, notes, cut = _log_list(files, name, want, *(chosen or (0, 0)), {"warn": 1, "bad": 2}.get(level, 0), words, max(deadline, time.monotonic() + 1))
+    cls, answer, why, points = _logs_answer(rows, hours, files, vals)
+    kind = {"ok": "", "no": "", "warn": "warn", "down": "bad"}[cls]
+    points = "".join(f"<li data-s={s}>{_ico(icon)}<span>{t}</span></li>" for s, icon, t in points)
+    last = max((r["wrote"] for r in rows), default=None)
+    ours = [r for r in rows if r["name"] not in _LOG_APART]
+    facts = (f'<div><dt>Last line</dt><dd>{_ago(last)}</dd></div>' if last else "") + f'<div><dt>Errors</dt><dd>{sum(r["bad"] for r in ours)}</dd></div><div><dt>Lines</dt><dd>{sum(r["lines"] for r in ours)}</dd></div>'
+    body = f"""<section class="box answer" id=lg-answer data-s={cls} data-sig={sig}><div class=q><span class="chip big {kind}">{_ico("terminal")}</span>
+<div><h2>What happened, and when?</h2><p class=ans>{answer}</p>{f"<p>{why}</p>" if why else ""}</div></div>
+{f"<ul class=pts>{points}</ul>" if points else ""}<dl class=nums>{facts}</dl></section>
+{_logs_strips_html(rows, name, hours, a, b, step, rest, chosen, keep)}
+{_logs_list_html(found, notes, cut, files, rows, name, hours, chosen, level, words, want, around, keep)}
+{_logs_files_html(files)}"""
+    if arg("part"):
+        return body
+    return render(f"{'log ' + name if name else 'logs'} — {BRAND} admin", _page_assets() + body)
+
+
 @app.route("/logs")
 @login_required
 def logs_index():
-    rows = []
-    if os.path.isdir(LOGS):
-        for fn in sorted(os.listdir(LOGS)):
-            if fn.endswith(".log"):
-                p = os.path.join(LOGS, fn)
-                rows.append(
-                    f'<tr><td><a href="/logs/{e(fn[:-4])}">{e(fn[:-4])}</a></td>'
-                    f"<td>{os.path.getsize(p)/1024:.1f} KB</td></tr>"
-                )
-    table = "\n".join(rows) or '<tr><td colspan=2>no logs</td></tr>'
-    body = f"""
-<div class=box>
-<h2>Service logs</h2>
-<table><tr><th>service</th><th>size</th></tr>{table}</table>
-<p class=small>view shows the last 200 lines. Logs live under <code>{e(LOGS)}</code>.</p>
-</div>"""
-    return render(f"logs — {BRAND} admin", body)
+    name = request.args.get("s", "")
+    if name:                                                # the choice in the list, without the script
+        return redirect(_log_url(name, **{k: request.args.get(k) for k in ("q", "h", "level", "from", "to", "n")})) if _LOG_NAME.fullmatch(name) else abort(400)
+    return _logs_page("")
 
 
 @app.route("/logs/<name>")
 @login_required
 def logs_view(name):
-    if "/" in name or ".." in name or not name.replace("-", "").replace("_", "").isalnum():
+    if not _LOG_NAME.fullmatch(name) or ".." in name:
         abort(400)
+    return _logs_plain(name) if request.args.get("plain") else _logs_page(name)
+
+
+def _logs_plain(name):
+    """The last lines as they stand in the file, to read or copy: 20 to 2000 of them, with a filter by text."""
     path = os.path.join(LOGS, name + ".log")
     if not os.path.isfile(path):
         abort(404)
-    try:
-        n = int(request.args.get("n", "200"))
-    except (TypeError, ValueError):
-        n = 200
-    n = max(20, min(n, 2000))
-    # grep is a plain CASE-INSENSITIVE SUBSTRING filter, not a regex — there is no
-    # pattern to compile and no shell, so no injection or ReDoS surface.
+    n = _logs_number("n", 20, 2000, 200)
+    # A plain substring, not a pattern: nothing to compile and no shell.
     grep = (request.args.get("grep", "") or "").strip()
-    total = matched = 0
-    try:
-        with open(path, errors="replace") as f:
-            lines = f.readlines()
-        total = len(lines)
-        if grep:
-            gl = grep.lower()
-            lines = [ln for ln in lines if gl in ln.lower()]
-            matched = len(lines)
-        content = "".join(lines[-n:])
-    except Exception as ex:
-        content = f"[read error] {ex}"
-    filt = (f' · matched <strong>{matched}</strong> of {total} lines for '
-            f'<code>{e(grep)}</code>' if grep else f' · {total} lines')
-    body = f"""
+    lines = _LOG_CONTROL.sub(" ", _LOG_ANSI.sub("", _tail(path, LOG_DEEP))).splitlines(keepends=True)
+    total, some = len(lines), [ln for ln in lines if grep.lower() in ln.lower()] if grep else lines
+    whole = os.path.getsize(path) <= LOG_DEEP
+    filt = f"{len(some)} of {_n(total, 'line')} fit <code>{e(grep)}</code>" if grep else _n(total, "line")
+    body = f"""{_page_assets()}
 <div class=box>
-<h2>Log: {e(name)}</h2>
-<form method=get action="/logs/{e(name)}" class=block>
-  <input type=text name=grep value="{e(grep)}" placeholder="filter (substring, case-insensitive)" autocomplete=off>
-  <input type=text name=n value="{n}" inputmode=numeric pattern="[0-9]*" style="min-width:5rem" title="lines to show (20–2000)">
-  <button type=submit class=small>filter</button>
-  {('<a href="/logs/' + e(name) + '" class="btn small">clear</a>') if grep else ''}
-</form>
-<p class=small>showing last {n} lines{filt}.</p>
-<pre>{e(redact_secrets(content)) or '(no matching lines)'}</pre>
-<a href="/logs">← logs</a>
+<h2><span class=chip>{_ico("terminal")}</span>{e(_log_label(name)[0])}, as plain text</h2>
+<form method=get class=lf><input type=hidden name=plain value=1>
+<label class=sr for=grep>Text to look for</label><input type=search id=grep name=grep value="{e(grep)}" placeholder="Look for a text" autocomplete=off>
+<label class=sr for=n>How many lines</label><input type=text id=n name=n value="{n}" inputmode=numeric pattern="[0-9]*" title="How many lines, 20 to 2000"><button type=submit class=small>Show</button></form>
+<p class=small>The last {n} lines, oldest first. {filt}{"" if whole else f" in the last {human_bytes(LOG_DEEP)}"}. <a href="{e(_log_url(name))}">Back to the log with its times</a></p>
+<pre tabindex=0>{e(redact_secrets("".join(ln if len(ln) <= 8192 else ln[:8192] + "…\n" for ln in some[-n:]))) or '(no matching lines)'}</pre>
 </div>"""
     return render(f"log {name} — {BRAND} admin", body)
+
+
+_PAGES_CSS_PARTS.append(r"""
+/* ----- Logs: the strips. Same lines and measures as the backups: --x hours before now, --span hours from the left edge to now. ----- */
+#lg-strips :is(.tl,.axis) { grid-template-columns:minmax(9.5rem,13.5rem) minmax(0,1fr) minmax(7.5rem,10.5rem) } #lg-strips .tl { min-height:56px; border-radius:var(--r-sm) } #lg-strips .tl.on { background:color-mix(in srgb,var(--accent) 9%,transparent) } #lg-strips { transition:none }
+#lg-strips .tl .say b { color:var(--text-dim) } #lg-strips .tl[data-b=down] .say b { color:var(--danger) } .say .lv { width:7px; height:7px } [data-b=over] .say .lv { background:none; box-shadow:inset 0 0 0 1.5px var(--danger) }
+#lg-strips .who { color:inherit } #lg-strips .who:hover { text-decoration:none } #lg-strips .who:hover b { color:var(--accent-bright) } #lg-strips .track { cursor:crosshair; touch-action:pan-y; -webkit-user-select:none; user-select:none; -webkit-tap-highlight-color:transparent } #lg-strips .axis .track { cursor:default } .cur { inset:-2px 4px } .cur:focus-visible { z-index:3; border-radius:var(--r-sm); outline-offset:0 }
+.bars3 { left:14px; top:0; width:calc(100% - 28px); height:100%; overflow:visible } .bars3 .u { fill:color-mix(in srgb,var(--mark) 72%,var(--surface)) } .bars3 .d { fill:var(--danger) } .tl .track::after { content:""; position:absolute; left:14px; right:14px; top:64.5%; height:1px; background:var(--border) } #bk-lines .tl:not(.live) .track::after { display:none }
+.unread { left:14px; top:0; bottom:0; width:calc((100% - 28px)*var(--w)/var(--span)); background:repeating-linear-gradient(115deg,transparent 0 6px,color-mix(in srgb,var(--text-muted) 16%,transparent) 6px 7px) }
+.track>.rs { z-index:2; top:-5px; left:calc(14px + (100% - 28px)*(1 - var(--x)/var(--span))); display:grid; place-items:center; width:20px; height:20px; margin-left:-10px; border-radius:50%; background:var(--surface); box-shadow:0 0 0 1px var(--border); color:var(--text-dim) } .rs .ic { width:13px; height:13px; stroke-width:2 } .rs::after { content:""; position:absolute; inset:-4px } .rs:hover,.rs:focus-visible { color:var(--accent-bright); box-shadow:0 0 0 1px var(--accent-dim) } .hint .ku,.hint .kd { display:inline-block; margin:0 .3em 0 .8em; vertical-align:-1px } .hint .ku { margin-left:0 }
+.ku,.kd { width:5px; height:11px; border-radius:1px; background:color-mix(in srgb,var(--mark) 72%,var(--surface)) } .kd { background:var(--danger); height:7px }
+/* the chosen part, on every strip */
+.chosen .tl .track::before { content:""; position:absolute; z-index:0; top:0; bottom:0; left:calc(14px + (100% - 28px)*(1 - var(--a)/var(--span))); width:max(3px,calc((100% - 28px)*(var(--a) - var(--b))/var(--span))); border-inline:1px solid var(--accent-bright); background:color-mix(in srgb,var(--accent) 15%,transparent) } .pulling,.pulling * { cursor:col-resize!important }
+#lg-strips.past .tk.is,#lg-strips.past .nowl { opacity:.25!important } #lg-strips.past .who { opacity:1 } #lg-strips a.tk:hover { color:var(--accent-bright) } #lg-strips .beam { top:30px } .cell { z-index:1; top:0; bottom:0; border-radius:2px; background:color-mix(in srgb,var(--text) 11%,transparent); pointer-events:none }
+/* a log that has just been written to */
+.wr { right:3px; top:50%; width:8px; height:8px; margin-top:-4px; border-radius:50%; background:var(--accent-bright); opacity:0 } .wrote .wr { animation:wrote 1.8s var(--ease) } @keyframes wrote { 0% { opacity:1; transform:scale(.5); box-shadow:0 0 0 0 color-mix(in srgb,var(--accent) 60%,transparent) } 40% { opacity:1; transform:none } 100% { opacity:0; box-shadow:0 0 0 13px transparent } }
+.begin .bars3 { animation:sweep .95s var(--ease-in-out) both } @keyframes sweep { from { clip-path:inset(-4px 100% -4px 0) } to { clip-path:inset(-4px -2px) } } .begin .track>.rs { animation:popin .4s .75s var(--ease) both }
+.calm summary { display:flex; align-items:center; gap:var(--s-2); min-height:44px; padding:var(--s-2) 0; border-top:1px solid color-mix(in srgb,var(--border) 70%,transparent); color:var(--text-dim); font-size:var(--fs-xs); font-weight:600; cursor:pointer; list-style:none } .calm summary::-webkit-details-marker { display:none } .calm summary:hover { color:var(--text) } .calm summary .ic { width:15px; height:15px; transition:transform var(--dur) var(--ease) } .calm [open]>summary .ic { transform:rotate(180deg) } .calm .tls { margin:0 }
+.none { padding:var(--s-4) 0; color:var(--text-dim) }
+.pts li>span { min-width:0; overflow-wrap:anywhere } .said { margin-left:.35em; color:var(--text); font-weight:400; font-family:var(--font-mono); font-size:.9em } .said:hover { color:var(--accent-bright) } .pts small { margin-left:.7em; color:var(--text-muted); font-size:var(--fs-xs); white-space:nowrap }
+/* ----- the lines ----- */
+#lg-list>header { display:flex; align-items:center; justify-content:space-between; gap:var(--s-3); margin:0 } #lg-list>header h2 { margin:0 } #lg-follow { flex:none } #lg-follow .dot { width:8px; height:8px; margin:0; background:var(--text-muted); box-shadow:none } #lg-follow[aria-pressed=true] { color:var(--accent-bright); border-color:var(--accent-dim) } #lg-follow[aria-pressed=true] .dot { background:var(--accent-bright); animation:breathe 1.8s var(--ease-in-out) infinite } @keyframes breathe { 50% { box-shadow:0 0 0 5px color-mix(in srgb,var(--accent) 22%,transparent) } }
+.box>.lf.lf { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2) var(--s-3); margin:var(--s-4) 0 var(--s-3) } .lf.lf>:is(input,select) { margin:0 } .lf input[type=search] { flex:1 1 14rem; max-width:24rem } .lf select { flex:0 1 13rem } .lf input[type=text] { flex:0 0 6rem; width:6rem } .js .lf[action] button[type=submit] { display:none } .part .ic { width:13px; height:13px } .part:hover { text-decoration:none; border-color:var(--accent-bright) }
+.lines { margin:0; padding:0; list-style:none; transition:opacity var(--dur-fast) } .wait .lines { opacity:.45 } .ln { position:relative; border-top:1px solid color-mix(in srgb,var(--border) 55%,transparent) } .dd { padding:var(--s-3) 0 var(--s-1); color:var(--text-dim); font-size:var(--fs-xs); font-weight:600 } .dd+.ln { border-top:0 }
+.lh { display:grid; grid-template-columns:4.6rem 8.6rem minmax(0,1fr) auto; gap:0 var(--s-3); align-items:baseline; margin-inline:calc(-1*var(--s-2)); padding:6px var(--s-2); border-radius:var(--r-sm); color:var(--text-dim); font-size:var(--fs-xs); line-height:1.5 } .lh:hover { background:color-mix(in srgb,var(--surface-2) 60%,transparent); text-decoration:none } #lg-list[data-one] .lh { grid-template-columns:4.6rem minmax(0,1fr) auto }
+.lh time,.nt { color:var(--text-muted); font-variant-numeric:tabular-nums } .ls { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text); font-weight:600 } .lt { min-width:0; font-family:var(--font-mono); overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden } .ln:is([data-l=bad],[data-l=warn],.open) .lt { color:var(--text) }
+.lv { display:inline-block; width:8px; height:8px; margin-right:.75em; border-radius:2px; transform:rotate(45deg); background:var(--danger) } [data-l=warn] .lv { background:none; box-shadow:inset 0 0 0 2px var(--warning) } .lx { padding:.1em .7em; border-radius:var(--r-pill); background:var(--surface-2); color:var(--text-dim); white-space:nowrap } .lx time { color:inherit }
+.ln.fresh { animation:arrive .7s var(--ease) both } @keyframes arrive { from { opacity:0; transform:translateY(-10px); background:color-mix(in srgb,var(--accent) 22%,transparent) } 60% { opacity:1; transform:none } } .older { margin-top:var(--s-3) } #lg-list>p.small { margin:var(--s-3) 0 0 }
+.ow { display:grid; grid-template-rows:1fr } .ow.anim { transition:grid-template-rows .34s var(--ease) } .ow.shut { grid-template-rows:0fr } .ow>* { min-height:0; overflow:hidden }
+.around { margin-inline:calc(-1*var(--s-2)); padding:0 var(--s-4); border-block:1px solid color-mix(in srgb,var(--accent-dim) 55%,transparent); background:color-mix(in srgb,var(--accent) 4%,var(--surface)); outline:0 } .around header { display:flex; align-items:center; gap:var(--s-3); padding:var(--s-3) 0 var(--s-2) } .around header span { flex:1; min-width:0; color:var(--text-dim); font-size:var(--fs-xs) } .around .st { width:36px; height:36px; min-height:0; padding:0; border-radius:var(--r-md) }
+.around ol { margin:0; padding:0; list-style:none; font:400 var(--fs-xs)/1.55 var(--font-mono); color:var(--text-muted) } .around li { padding:3px var(--s-3); border-left:2px solid var(--border); overflow-wrap:anywhere; white-space:pre-wrap; max-height:24em; overflow-y:auto } .around .it { border-color:var(--accent-bright); background:color-mix(in srgb,var(--accent) 9%,transparent); color:var(--text) } .around p { display:flex; flex-wrap:wrap; gap:var(--s-1) var(--s-5); margin:0; padding:var(--s-3) 0 }
+@media (max-width:980px) { #lg-strips .tl,#lg-strips .axis { grid-template-columns:minmax(0,1fr) auto } #lg-strips .tl { padding-block:var(--s-2) var(--s-3); row-gap:var(--s-1) } }
+@media (max-width:720px) { .lh,#lg-list[data-one] .lh { grid-template-columns:auto minmax(0,1fr) auto; gap:2px var(--s-3); padding-block:9px } .lt { grid-column:1/-1; -webkit-line-clamp:3 } .lx { grid-area:1/3 } .lf>:is(input[type=search],select) { flex:1 1 100%; max-width:none } .around { padding-inline:var(--s-3) } .around .st { width:44px; height:44px } .around p a { padding-block:var(--s-2) } .pts small { white-space:normal } input[type=search] { min-height:44px; font-size:1rem } }
+""")
+_PAGES_JS_PARTS.append(r"""
+/* ===== Logs ===== */
+(function () {
+if (!$("#lg-strips")) return;
+H.classList.add("js");
+var asked = 0, poll = 0, typing = 0, following = false, tries = 0, pull = null, at = null, told = null;
+function strips() { return $("#lg-strips"); }
+function T(i) { var s = strips().dataset; return +s.t0 + i * s.step; }
+function many(n, w) { return n + " " + w + (n === 1 ? "" : "s"); }
+function count() { var s = strips().dataset; return Math.round((s.t1 - s.t0) / s.step); }
+function link(change, name) {              // the address of what is shown now, with something changed
+  var u = new URL(location); u.hash = ""; if (name !== undefined) u.pathname = "/logs" + (name ? "/" + encodeURIComponent(name) : "");
+  ["at", "n", "part", "sig", "s", "grep"].forEach(function (k) { u.searchParams.delete(k); });
+  Object.keys(change).forEach(function (k) { if (change[k]) u.searchParams.set(k, change[k]); else u.searchParams.delete(k); });
+  return u.pathname + u.search;
+}
+function short(a, b) { return when(new Date(a * 1000)) + " to " + clock(new Date(b * 1000)); }
+
+/* ---- hours and days of this place, not UTC ---- */
+function dress() {
+  var s = strips(), span = parseFloat(s.style.getPropertyValue("--span")), every = {6: 3600, 24: 10800, 168: 86400}[span] || 10800;
+  $$("a.tk", s).forEach(function (a) {
+    var t = +a.dataset.t, off = -new Date(t * 1000).getTimezoneOffset() * 60; t = Math.floor((t + off) / every) * every - off; if (t < s.dataset.t0) t += Math.ceil((s.dataset.t0 - t) / every) * every;
+    var x = (s.dataset.t1 - t) / 3600; a.style.setProperty("--x", x); a.classList.toggle("is", x > .05 * span && x < .965 * span); a.textContent = every === 86400 ? day(new Date(t * 1000)) : clock(new Date(t * 1000)); a.href = link({from: t, to: t + every});
+  });
+  $$(".track", s).forEach(function (t) { var c = $(".cur", t); if (!c) return; c.tabIndex = 0; c.setAttribute("role", "slider"); c.setAttribute("aria-valuemin", 0); c.setAttribute("aria-valuemax", count() - 1); point(t, count() - 1, true); });
+  var list = $("#lg-list"), last = ""; list.toggleAttribute("data-one", !$(".ls", list) && !!$(".ln", list));
+  $$(".dd", list).forEach(function (d) { d.remove(); });
+  $$(".ln", list).forEach(function (l) { if (!l.dataset.near) return; var d = new Date(l.dataset.near * 1000).toDateString(); if (d !== last && (last || d !== new Date().toDateString())) l.insertAdjacentElement("beforebegin", make("li", "dd", d === new Date().toDateString() ? "Today" : new Date(l.dataset.near * 1000).toLocaleDateString([], {weekday: "long", day: "numeric", month: "long"}))); last = d; });
+  $$("time[data-t]", list).forEach(function (t) { t.textContent = clock(new Date(t.dataset.t * 1000), !t.closest(".lx")); });
+  var f = $("#lg-follow"); f.hidden = false; f.setAttribute("aria-pressed", following);
+  localTimes($("#lg-answer")); $$(".sh time").forEach(function (t) { t.textContent = t.textContent.replace("today, ", ""); }); localTimes(s); localTimes(list); beams();
+  $$(".part", list).forEach(function (a) { var t = $$("time", a), x = t.map(function (e) { return new Date(e.dateTime); }); if (x.length === 2 && x[0].toDateString() === x[1].toDateString()) t[1].textContent = clock(x[1]); });
+}
+
+/* ---- the moment under the pointer, through all strips ---- */
+var beam, chip;
+function beams() { beam = strips().querySelector(".tls").appendChild(make("i", "beam")); chip = beam.appendChild(make("b")); }
+function data(track) { return track._v || (track._v = JSON.parse(track.closest(".tl").dataset.v).reduce(function (o, b) { o[b[0]] = b; return o; }, {})); }
+function words(track, i) { var b = data(track)[i]; return b ? many(b[1], "line") + (b[3] ? ", " + many(b[3], "error") : "") + (b[2] ? ", " + many(b[2], "warning") : "") + (b[4] ? ", ended " + many(b[4], "time") : "") : "nothing written"; }
+function point(track, i, quiet) { var c = $(".cur", track); track._i = i; c.setAttribute("aria-valuenow", i); c.setAttribute("aria-valuetext", short(T(i), T(i + 1)) + ": " + words(track, i)); if (!quiet) show(track, i); }
+function show(track, i) {
+  var s = strips(), r = track.getBoundingClientRect(), w = (r.width - 28) / count(), x = r.left + 14 + w * i, errors = 0, logs = 0, c = $(".cell", s) || make("i", "cell");
+  beam.style.left = x + w / 2 - $(".tls", s).getBoundingClientRect().left + "px"; chip.textContent = when(new Date(T(i) * 1000)); s.classList.add("past");
+  $$(".tl .track", s).forEach(function (t) { var b = data(t)[i]; if (b) { logs++; errors += b[3]; } });
+  $(".asof", s).textContent = logs ? many(logs, "log") + (errors ? ", " + many(errors, "error") : "") : "nothing written";
+  track.appendChild(c); c.style.left = 14 + w * i - 1 + "px"; c.style.width = w + 2 + "px";
+  note({getBoundingClientRect: function () { return {left: x, width: w, top: r.top, bottom: r.bottom}; }}, words(track, i), $(".who b", track.closest(".tl")).textContent + ", " + short(T(i), T(i + 1)));
+}
+function ends(m) { note(m, m.getAttribute("aria-label"), short(+m.dataset.from, +m.dataset.to)); }
+function gone() { at = null; strips().classList.remove("past"); $(".asof", strips()).textContent = ""; var c = $(".cell"); if (c) c.remove(); unnote(); }
+function slot(track, x) { var r = track.getBoundingClientRect(); return Math.max(0, Math.min(count() - 1, Math.floor((x - r.left - 14) / (r.width - 28) * count()))); }
+function part(a, b) { var s = strips(); s.classList.add("chosen"); s.style.setProperty("--a", (s.dataset.t1 - T(Math.min(a, b))) / 3600); s.style.setProperty("--b", (s.dataset.t1 - T(Math.max(a, b) + 1)) / 3600); }
+D.addEventListener("pointermove", function (e) {
+  if (pull) { var i = slot(pull.track, e.clientX); if (i !== pull.i || pull.far) { pull.far = true; pull.b = i; part(pull.i, i); strips().classList.add("pulling"); unnote(); chip.textContent = short(T(Math.min(pull.i, i)), T(Math.max(pull.i, i) + 1)); } return; }
+  if (e.pointerType === "touch") return;
+  var m = e.target.closest && e.target.closest("a.rs"); if (m) { if (at) gone(); return ends(m); }
+  var t = e.target.closest && e.target.closest("#lg-strips .tl .track"); if (!t) { if (at) gone(); return; }
+  var n = slot(t, e.clientX); if (at && at[0] === t && at[1] === n) return; at = [t, n]; show(t, n);
+});
+D.addEventListener("pointerdown", function (e) { var t = e.target.closest("#lg-strips .tl .track"); if (!t || e.button || e.target.closest(".rs")) return; pull = {track: t, i: slot(t, e.clientX), far: false, was: strips().getAttribute("style"), had: strips().classList.contains("chosen")}; pull.b = pull.i; });
+D.addEventListener("pointerup", function () { if (!pull) return; var p = pull; pull = null; strips().classList.remove("pulling"); choose(p.track, p.i, p.b, p.far); });
+function drop() { if (!pull) return; var s = strips(); s.setAttribute("style", pull.was); s.classList.toggle("chosen", pull.had); s.classList.remove("pulling"); pull = null; }
+D.addEventListener("pointercancel", drop);
+function choose(track, a, b, wide) {       // a part of the time; one bar alone also means its log
+  part(a, b); unnote();
+  go(link({from: T(Math.min(a, b)), to: T(Math.max(a, b) + 1)}, wide ? undefined : track.closest(".tl").dataset.k), true).then(function () { var l = $("#lg-list"); if (l.getBoundingClientRect().top > innerHeight * .6) l.scrollIntoView({block: "start", behavior: still() ? "auto" : "smooth"}); });
+}
+D.addEventListener("keydown", function (e) {
+  if (e.key === "Escape") { if (pull) return drop(); var o = $("#lg-open"); if (o && o.contains(D.activeElement)) return shut(o.closest(".ln"), true); if (strips().classList.contains("chosen") && !e.target.closest("input")) go(link({from: 0, to: 0}), true); return; }
+  var c = e.target.closest && e.target.closest("#lg-strips .cur"), t = c && c.parentNode; if (!t) return;
+  var step = {ArrowLeft: -1, ArrowRight: 1, PageDown: -8, PageUp: 8}[e.key], i = t._i;
+  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); choose(t, t._a === undefined ? i : t._a, i, t._a !== undefined && t._a !== i); return; }
+  if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); var all = $$(".tl .track", strips()).filter(function (x) { return x.checkVisibility ? x.checkVisibility() : true; }), to = all[all.indexOf(t) + (e.key === "ArrowUp" ? -1 : 1)]; if (to) { $(".cur", to).focus(); point(to, i); } return; }
+  if (e.key === "Home") step = -i; if (e.key === "End") step = count() - 1 - i; if (!step) return;
+  e.preventDefault(); var n = Math.max(0, Math.min(count() - 1, i + step)); if (e.shiftKey) { if (t._a === undefined) t._a = i; part(t._a, n); } else t._a = undefined; point(t, n);
+});
+D.addEventListener("pointerout", function (e) { if (e.target.closest && e.target.closest("a.rs") && e.pointerType !== "touch") unnote(); });
+D.addEventListener("focusin", function (e) { if (e.target.matches && e.target.matches("a.rs:focus-visible")) ends(e.target); if (e.target.matches && e.target.matches("#lg-strips .cur:focus-visible")) show(e.target.parentNode, e.target.parentNode._i); });
+D.addEventListener("focusout", function (e) { if (e.target.matches && e.target.matches("a.rs")) unnote(); if (e.target.matches && e.target.matches("#lg-strips .cur")) gone(); });
+
+/* ---- the page again, and only what is new in it ---- */
+function put(d, quiet) {
+  var a = $("#lg-answer"), b = $("#lg-answer", d), s = strips(), t = $("#lg-strips", d), l = $("#lg-list"), m = $("#lg-list", d), sizes = {}, ids = {}, focus = D.activeElement;
+  if (a._was === undefined || a._was !== b.innerHTML) { var w = b.innerHTML; b = D.importNode(b, true); b._was = w; a.replaceWith(b); } else a.dataset.sig = b.dataset.sig;
+  if (!pull) {
+    $$(".tl", s).forEach(function (r) { sizes[r.dataset.k] = +r.dataset.n; });
+    t = D.importNode(t, true); if ($(".calm details", s) && $(".calm details", t)) $(".calm details", t).open = $(".calm details", s).open;
+    if (quiet && !still()) $$(".tl", t).forEach(function (r) { if (+r.dataset.n > sizes[r.dataset.k]) r.classList.add("wrote"); });
+    var k = focus && focus.closest && focus.matches("#lg-strips .cur") && focus.closest(".tl"), i = k && T(focus.parentNode._i), past = s.classList.contains("past"); at = null; s.replaceWith(t);
+  }
+  $$(".ln", l).forEach(function (x) { ids[x.dataset.id] = x; });
+  m = D.importNode(m, true); var open = $(".ln.open", l), q = $("#lg-q", l), nq = $("#lg-q", m), typed = focus === q, from = typed && q.selectionStart, top, mark;
+  if (quiet) { mark = $$(".ln", l).filter(function (x) { return x.getBoundingClientRect().bottom > 70; })[0]; if (mark && l.getBoundingClientRect().top < 40) top = mark.getBoundingClientRect().top; }
+  if (typed) nq.value = q.value;
+  if (quiet && open) { var same = $('.ln[data-id="' + CSS.escape(open.dataset.id) + '"]', m); if (same && !$(".around", same)) { same.classList.add("open"); same.appendChild(open.lastElementChild); } }
+  l.replaceWith(m); dress();
+  if (quiet && !still()) $$(".ln", m).forEach(function (x) { if (!ids[x.dataset.id]) x.classList.add("fresh"); });
+  if (typed) { nq.focus({preventScroll: true}); try { nq.setSelectionRange(from, from); } catch (_) {} }
+  if (k && !typed) { var row = D.getElementById(k.id); if (row) { $(".cur", row).focus({preventScroll: true}); i = Math.floor((i - t.dataset.t0) / t.dataset.step); if (past && i >= 0 && i < count()) point($(".track", row), i); else gone(); } }
+  if (focus && focus.id === "lg-follow") $("#lg-follow").focus({preventScroll: true});
+  if (top !== undefined) { var now = $('.ln[data-id="' + CSS.escape(mark.dataset.id) + '"]'); if (now) scrollBy(0, now.getBoundingClientRect().top - top); }
+  var fold = $("#lg-files"), nf = $("#lg-files", d); if (fold && nf && !fold.open) { nf = D.importNode(nf, true); fold.replaceWith(nf); localTimes(nf); }
+}
+function piece(url, more) { var u = new URL(url, location); u.hash = ""; u.searchParams.set("part", "1"); if (more) u.searchParams.set("sig", more); return get(u.pathname + u.search); }
+function out(r, url) { if (r && r.type === "opaqueredirect") location.reload(); else if (url) location.href = url; }
+function go(url, push) {
+  var mine = ++asked; $("#lg-list").classList.add("wait"); clearTimeout(poll);
+  return piece(url).then(function (html) {
+    if (mine !== asked) return; var u = new URL(url, location);
+    if (push !== undefined) history[push ? "pushState" : "replaceState"](null, "", u.pathname + u.search); put(parse(html)); again();
+    if (u.hash === "#lg-open" && $("#lg-open")) { $("#lg-open").scrollIntoView({block: "center", behavior: still() ? "auto" : "smooth"}); $("#lg-open").focus({preventScroll: true}); }
+  }).catch(function (r) { if (mine === asked) out(r, url); });
+}
+addEventListener("popstate", function () { go(location.href); });
+function again() {                         // follow, and the logs that there was no time for
+  clearTimeout(poll); var rest = +strips().dataset.rest && tries < 12; if (!following && !rest) return;
+  poll = setTimeout(function () {
+    if (D.hidden || pull) return again(); if (rest) tries++; var mine = asked;
+    piece(location.href, rest ? "" : $("#lg-answer").dataset.sig).then(function (html) { if (mine === asked && html) put(parse(html), true); again(); }).catch(function (r) { if (r && r.type === "opaqueredirect") return location.reload(); poll = setTimeout(again, 6000); });
+  }, rest ? 300 : 2500);
+}
+
+/* ---- a line opens with its neighbours ---- */
+function shut(line, back) { var o = $(".ow", line) || $(".around", line); line.classList.remove("open"); if (!o) return; if (o.classList.contains("ow")) { o.classList.add("anim"); void o.offsetHeight; o.classList.add("shut"); } setTimeout(function () { o.remove(); }, still() || !o.classList.contains("ow") ? 0 : 340); if (back) $(".lh", line).focus({preventScroll: true}); history.replaceState(null, "", link({})); }
+function open(line, focus) {
+  $$(".ln.open").forEach(function (x) { shut(x); }); line.classList.add("open"); var u = new URL($(".lh", line).href); u.searchParams.set("part", "around"); u.hash = "";
+  get(u.pathname + u.search).then(function (html) {
+    if (!line.classList.contains("open")) return; var w = make("div", "ow shut"); w.appendChild(D.importNode(parse(html).body.firstElementChild, true)); line.appendChild(w); localTimes(w); void w.offsetHeight; w.classList.add("anim"); w.classList.remove("shut");
+    history.replaceState(null, "", link({at: line.dataset.id})); if (focus) $("#lg-open").focus({preventScroll: true});
+    setTimeout(function () { var r = w.getBoundingClientRect(); if (r.bottom > innerHeight - 20) w.scrollIntoView({block: "nearest", behavior: still() ? "auto" : "smooth"}); }, still() ? 0 : 360);
+  }).catch(function (r) { out(r, $(".lh", line).href); });
+}
+D.addEventListener("click", function (e) {
+  if (e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
+  var f = e.target.closest("#lg-follow"); if (f) { following = !following; f.setAttribute("aria-pressed", following); again(); return; }
+  var a = e.target.closest(":is(#lg-answer,#lg-strips,#lg-list) a"); if (!a || a.origin !== location.origin || !/^\/logs(\/|$)/.test(a.pathname) || /[?&]plain=/.test(a.search)) return;
+  e.preventDefault(); var line = a.closest(".ln");
+  if (a.matches(".rs") && e.pointerType === "touch" && told !== a) { told = a; return ends(a); }           // the first tap says what it is, the second one shows the lines
+  if (a.matches(".lh")) { if (String(getSelection())) return; if (line.classList.contains("open")) shut(line); else open(line, e.detail === 0); }
+  else if (a.matches(".shutb") && line) shut(line, true);
+  else if (a.matches(".older")) go(a.href, false); else go(a.href, true);
+});
+function ask(push) { var f = $(".lf"); return go(link({q: $("#lg-q").value.trim()}, $("#lg-s").value), push); }
+D.addEventListener("input", function (e) { if (e.target.id !== "lg-q") return; clearTimeout(typing); typing = setTimeout(function () { ask(false); }, 350); });
+D.addEventListener("change", function (e) { if (e.target.id === "lg-s") ask(true); });
+D.addEventListener("submit", function (e) { if (!e.target.matches("form.lf[action]")) return; e.preventDefault(); clearTimeout(typing); ask(true); });
+
+$("#lg-answer")._was = undefined; dress(); again();
+if (location.hash === "#lg-open" && $("#lg-open")) $("#lg-open").scrollIntoView({block: "center"});
+var first = true; try { first = !sessionStorage.lg; sessionStorage.lg = 1; } catch (_) {}
+if (first && !still()) { var box = strips(); box.classList.add("begin"); setTimeout(function () { box.classList.remove("begin"); }, 1400); }
+})();
+""")
 
 
 # ---------- app catalog (in-panel module manager) ----------
