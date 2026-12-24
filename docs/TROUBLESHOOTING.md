@@ -64,6 +64,9 @@ bash scripts/start-stack.sh
   again. If it happens again, don't work around it: open an issue.
 - **It hangs at "registering the watchdog":** that was a fault up to v1.1.0 if the
   Termux:API app is missing. Press Ctrl-C, [update](UPDATING.md), and run it again.
+- **An update was interrupted:** run `bash scripts/install.sh`. It goes on with the step that
+  was not finished.
+- **"in use, but switched off in .env":** see [UPDATING.md](UPDATING.md#update-pocket-homeserver-itself).
 - **It says `skip (already done)`, but you changed something:** see "After you change `.env`"
   in [SETUP.md](SETUP.md#7-install-and-start-the-stack).
 
@@ -89,23 +92,24 @@ it stopped stays off until you end it:
 bash scripts/start-stack.sh
 ```
 
-## "Another backup appears to be in progress"
+## "Another backup is running"
 
-Usually that is true: wait. If Android stopped a backup in the middle, a leftover file blocks
-all later ones. First check that no backup is running:
+Then it is true: wait, a full backup can take an hour. A backup that Android stopped in the
+middle doesn't block the next one. Only a file that v1.1.0 left behind does, for up to six
+hours.
+
+To see whether new files arrive: `./pocket.sh` → Backups & restore → *List existing backups*.
+
+## "A restore was interrupted"
+
+Android stopped a full restore in the middle, so the Debian system is not complete. Nothing
+but the admin panel starts, and no backup is made. Run the restore again:
 
 ```sh
-pgrep -fl 'scripts/ops/backup-(db|apps|all)'
+bash scripts/ops/restore.sh --confirm=ERASE-AND-RESTORE
 ```
 
-If that prints nothing, remove the file:
-
-```sh
-( . ./.env && rm "$DATA_DIR/state/.backup.lock" )
-```
-
-Then run the backup again, and check that new files arrive:
-`./pocket.sh` → Backups & restore → *List existing backups*.
+Or go back to the system from before. `bash scripts/ops/doctor.sh` shows the command for that.
 
 ## Ask for help
 

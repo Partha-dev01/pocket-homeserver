@@ -193,8 +193,8 @@ The installer **remembers what's already done**: each completed step is recorded
 on your data volume and skipped next time, so re-runs are fast and an interrupted
 install resumes where it left off. Run it again any time — it's the same command
 that brings the whole stack back up after a reboot. `./scripts/install.sh
---status` shows what's installed and running; `--force` redoes everything;
-`--reset` forgets the markers.
+--status` shows what's installed and running; `--force` redoes everything and restarts it;
+`--reset` forgets what is done, which you need if you moved the card to another phone.
 
 **After you change `.env`:** a plain re-run installs newly enabled *apps*, but skips every
 other step that is done, and running services keep their old settings. This applies any change:

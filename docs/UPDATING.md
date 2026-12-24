@@ -15,8 +15,13 @@ bash scripts/ops/backup-apps.sh        # the apps
 bash scripts/install.sh --force        # redoes every step, then restarts everything
 ```
 
-The last command can take a while. If it is interrupted, run the same line again, with
-`--force`: without it, every step counts as done from the old version and is skipped.
+The last command can take a while. If it is interrupted, or one app stops it, run
+`bash scripts/install.sh`: it goes on with the step that was not finished, and restarts
+everything at its end.
+
+If an app is in use but switched off in `.env`, the installer names it and does nothing.
+Change its line to `=true` to keep the app. To let it go, run
+`bash scripts/start-stack.sh --restart` first.
 
 Run this in Termux or over SSH, not from the admin panel: the panel would keep running in
 its old version.
@@ -110,7 +115,7 @@ the converted database is kept next to it as `db.before-restore-<UTC>`.
 | Tier | Components | Rollback behaviour |
 |---|---|---|
 | binary | cloudflared, maddy, dufs, tailscale | reinstalls the previous version + restarts |
-| app | memos, vikunja, freshrss, forgejo, adguard, … | same. The app's data is **snapshotted first**; if the old version can't read it any more, use `scripts/ops/restore-app.sh`. SnappyMail's settings are in `${DATA_DIR}/snappymail`, which no backup saves: copy that folder yourself first |
+| app | memos, vikunja, freshrss, forgejo, adguard, … | same. The app's data is **snapshotted first**; if the old version can't read it any more, use `scripts/ops/restore-app.sh` |
 | source | pingvin, searxng | the new version is built while the old one keeps running, which needs room for a second copy. A rollback puts the old build back, with its database, in seconds |
 | source | linkding, gatus | rebuilt in place, and rebuilt again on a rollback |
 | static | element, it-tools, hugo | files re-deployed; no service to restart |
