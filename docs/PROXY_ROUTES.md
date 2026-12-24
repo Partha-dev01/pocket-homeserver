@@ -22,6 +22,20 @@ e.g. `PROXY_ROUTES="grafana=127.0.0.1:3000 uptime=localhost:3001"`. Each becomes
 `sub.${DOMAIN}` fronted by the loopback Caddy edge (`http://sub.${DOMAIN}:${CADDY_PORT}`
 with `bind ${CADDY_BIND}`), exactly like every shipped app vhost.
 
+## Keep your program running
+
+This module gives your program an address. It does not start it, watch it or back up its
+data. To start it after a reboot, put a script into `~/.termux/boot/`, for example
+`~/.termux/boot/50-plants.sh` (this needs the Termux:Boot app, as the server itself does):
+
+```sh
+#!/data/data/com.termux/files/usr/bin/bash
+cd ~/plants && exec python3 plants.py >> ~/plants/plants.log 2>&1
+```
+
+Run `chmod +x` on it once. The program must listen on `127.0.0.1`, not on `0.0.0.0`. If it
+crashes, it stays off until the next reboot or until you start it again.
+
 ## The loopback / off-loopback gate (load-bearing security)
 
 Before writing anything, the generator **REFUSES** — fail-closed, with `die()` — any
