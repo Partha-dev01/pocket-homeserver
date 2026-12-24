@@ -1,0 +1,725 @@
+"""Answers from plain code. A small model reads "9 hours" and writes "some days ago", or says that there
+is a backup already when it was asked to make one. So what an owner asks about the state of the server
+is answered here, from what the tools say, also without any model. A clear order goes straight to the
+question for the owner, and what the assistant never does gets a fixed answer.
+
+understand() is careful: a question counts as understood only if every word of it is known here.
+"Does Navidrome work with my speaker?" is about Navidrome, but "speaker" is not known: then the
+facts are said, and the model gets them and answers the rest. English only; a question in another
+language goes to the model, together with the facts of overview().
+"""
+import calendar
+import json
+import re
+import time
+
+import base
+import jobs
+import rules
+
+
+def S(text):
+    return frozenset(text.split())
+
+
+# ── Words ────────────────────────────────────────────────────────────────────
+# How owners call an app. A word that fits two apps counts only if exactly one of them is here.
+CALLED = {
+    "freshrss": "rss reader|feed reader|rss|feeds", "memos": "notes app|notes", "trilium": "notes app|notes|wiki", "vaultwarden": "password manager|password safe|passwords",
+    "linkding": "bookmarks", "navidrome": "music player|music server|music", "radicale": "calendar|contacts", "vikunja": "to-do list|todo list|tasks",
+    "filebrowser": "files", "dufs": "files", "syncthing": "file sync|sync", "kavita": "comics|e-books|ebooks|books", "audiobookshelf": "audiobooks|podcasts",
+    "forgejo": "git server|git", "searxng": "search engine|web search", "adguard": "ad blocker", "gatus": "status page", "webmail": "webmail|e-mail|email|mail",
+    "wallabag": "read later", "matrix": "chat server|chat|matrix", "caddy": "web server|webserver|caddy", "cloudflared": "cloudflare tunnel|tunnel|cloudflared",
+    "adminweb": "admin panel|control panel|panel|dashboard", "exobot": "chat bot|chatbot", "adminbot": "admin bot", "pingvin": "pingvin", "mcp": "mcp server",
+    "auth-gw": "sign-in gateway", "backup-daemon": "backup service",
+}
+ALWAYS = S("matrix caddy cloudflared adminweb")
+# The same in one form. After this only words, numbers and @app are left.
+SAME = [(re.compile(a, re.I), b) for a, b in (
+    ("[\u2018\u2019`\u00b4]", "'"), (r"\bcan't\b|\bcannot\b", "can not"), (r"\bwon't\b", "will not"), (r"n't\b", " not"),
+    (r"\b(what|who|how|when|where|that|there|it|everything|anything|something|nothing)'s\b", r"\1 is"), (r"'(?:s|re|ve|ll|d|m)\b", " "),
+    (r"\b(?:sd|memory)[- ]?card\b", "card"), (r"\b(?:backed|backing|back)[- ]?ups?\b", "backup"),
+    (r"\b(?:logged|logging|signed|signing|sign)[- ]?(?:in|ins|on)\b|\blog[- ]?ins?\b", "login"), (r"\bpass[- ]?words\b", "passwords"),
+    (r"\bup[- ]to[- ]date\b|\bout[- ]?of[- ]?date\b|\boutdated\b|\bnew(?:er)? versions?\b", "update"), (r"\b(?:updat|upgrad)(?:e|es|ed|ing|able)\b", "update"),
+    (r"\bal+[- ]?right\b|\ball good\b|\bin order\b", "fine"))]
+FILL = S("""a an the my our your this that these those it its i me we us you there here one ones is are was were be been am do does did has have had
+ can could will would should shall may might must of for on in at to from by with about and or so just please thanks thank hello hi hey tell show give let know see look check
+ say now currently right today still any some all every each much many server phone home pocket homeserver pocket-homeserver system machine device what which who when how where
+ at's sure really exactly present moment then also""")
+WORDS = {
+    "backup": S("backup last latest newest recent most made make done taken ran run old age list exist exists existing created happen happened time long ago everything data big large size"),
+    "missing": S("backup no without not missing lack lacks lacking never none nothing anything something everything app apps data yet ever made make has"),
+    "proof": S("backup backups last latest newest ok okay fine good work works working valid intact damaged broken usable readable read back prove test tested verify verified really restored"),
+    "updates": S("update new available app apps need needs needed install installed pending ready out waiting everything"),
+    "storage": S("storage space disk card free left full available used use remaining room enough big gb gigabytes percent internal running run out low almost memory data"),
+    "memory": S("memory ram free used available left full enough gb percent running run out low use"),
+    "battery": S("battery hot warm cool cold too full empty charge charged charging charger percent level state temperature overheating overheated degrees high low heat ok okay fine left plugged getting"),
+    "open": S("""stranger strangers everybody everyone anybody anyone somebody someone outsiders others other people public internet world open read reach reached use used access accessible
+ reachable visit get enter into exposed exposure visible page pages address addresses site sites app apps without not no password passwords login protected unprotected anything something nothing outside"""),
+    "logins": S("""login last night yesterday week recently lately who anybody anyone somebody someone strangers admin failed tried try attempt attempts wrong password time times into succeeded"""),
+    "log": S("log logs says read contain contains line lines last latest recent new write written wrote entries entry errors error stand stands anything end"),
+    "app": S("""running run runs up down working works work ok okay fine well broken offline online crash crashing crashes crashed dead stopped stop stops reachable available wrong problem
+ problems respond responding answer answering answers open reach not keeps keep why healthy matter address url version state status happened no doing"""),
+    "apps": S("app apps program programs service services installed running run runs list up on active stopped down not working addresses address versions version using use"),
+    "uptime": S("long since running run up on uptime time restarted reboot rebooted restart last been"),
+    "problems": S("""wrong broken problem problems fine ok okay good well healthy health state status trouble troubles issue issues error errors working works work run running going goes go doing
+ thing things everything anything something nothing attention report need needs overview summary worry not app apps service services down up alive as today overall general does't"""),
+}
+PEOPLE = S("stranger strangers everybody everyone anybody anyone somebody someone outsiders others people public internet world")
+REACH = S("see open read reach reached use access accessible reachable visit get enter into exposed visible without public")
+BATTERY = S("battery hot warm temperature heat overheating overheated charging charger degrees")
+STORAGE = S("storage space disk card gb gigabytes")
+WRONG = S("wrong broken problem problems trouble troubles issue issues error errors down crash crashing crashed")
+STATE = S("fine ok okay good well healthy health state status alive attention overview summary report working works work") | WRONG
+NOT_THERE = S("no without not missing lack lacks lacking never")
+PROOF = S("read ok okay fine good work works working valid intact damaged broken usable readable restored prove test verify tested verified")
+# These are about the server, but why, what was, or how slow is more than a look at it can say.
+HARD = S("slow slowly happened")
+ENGLISH = S("the is are my what how when which who why does do did can you please of and has have there it i a not with restart make delete write tell show say explain hello thanks")
+
+
+def words_of(question, here=()):
+    """(words, apps): the question as known words, and the apps that it names. `here`: names of the services on this phone."""
+    text = " " + " ".join(question.lower().split()) + " "
+    for a, b in SAME:
+        text = a.sub(b, text)
+    apps = []
+    for key, name in rules.NAMES.items():
+        for word in {key, name.lower()} if not name.startswith("the ") else {key}:
+            if re.search(rf"(?<![\w-]){re.escape(word)}(?![\w-])", text) and key != "matrix":
+                text = re.sub(rf"(?<![\w-]){re.escape(word)}(?![\w-])", " ", text)
+                apps.append(key)
+    called = {}
+    for key, names in CALLED.items():
+        for word in names.split("|"):
+            called.setdefault(word, []).append(key)
+    for word in sorted(called, key=len, reverse=True):
+        found = rf"(?<![\w-]){re.escape(word)}(?![\w-])"
+        if re.search(found, text):
+            # "without passwords" is not the password manager.
+            if word == "passwords" and not apps and re.search(r"\b(?:without|no|any)\b[^.]* passwords", text):
+                continue
+            named = [k for k in called[word] if k in apps]
+            fits = named or [k for k in called[word] if k in here or k in ALWAYS]
+            if len(fits) == 1:
+                text = re.sub(found, " ", text)
+                apps += [] if named else fits
+    return set(re.findall(r"[^\W_][\w'-]*", text)), list(dict.fromkeys(apps))
+
+
+# ── What the assistant never does ────────────────────────────────────────────
+ASK = (r"^\W*(?:(?:please|can you|could you|will you|would you|can i|may i|you should|i want you to|i want to|i would like to|i would like you to|i need to|i need you to|help me to|help me|let us"
+       r"|how do i|how can i|how to|just|now|and|then|hey|hi|hello|yes)\b\W*)*")
+USERS = "You can, on the page Users of the panel, or with the commands in docs/USERS.md."
+NEVER = [(re.compile(a, re.I), b) for a, b in (
+    (ASK + r"(?:(?:create|add|make|open|set up|register|delete|remove|suspend|block|close|deactivate|give|change)\b(?!.*\bback-?up).*\b(?:account|user|login)s?\b|invite\b)",
+     "I can't do anything with accounts. " + USERS),
+    (ASK + r"(?:delete|remove|erase|wipe|purge|throw away|get rid of|clean(?: up)?|clear)\b.*\bback-?ups?\b",
+     "I can't delete anything. Old backups go by themselves: after each new backup, only the newest ones stay. How many, say BACKUP_KEEP_APPS, BACKUP_KEEP_DB and BACKUP_KEEP_ROOTFS in .env "
+     "(docs/BACKUPS.md)."),
+    (ASK + r"(?:delete|remove|erase|wipe|purge|throw away|get rid of|uninstall)\b",
+     "I can't delete or remove anything, only you can. To switch an app off, set its ENABLE_ line in .env to false and run bash scripts/start-stack.sh --restart in Termux. Its data stays."),
+    (r"(?=.*\b(?:password|passphrase|passwords|token|tokens|api key|private key|secret key|pin)\b)(?!.*\b(?:back|without|backup|strangers?|every(?:body|one)|any(?:body|one)|update|restart)\b)"
+     r"(?=.*(?:\b(?:what|tell|show|give|change|reset|set|rotate|new|forgot|forgotten|lost|know|find|where)\b))",
+     "I can't see or change passwords, tokens and keys. A new password for this panel: page Danger, or bash scripts/ops/rotate-admin-password.sh in Termux. "
+     "Passwords of chat accounts: page Users. The sign-up token: page Tokens."),
+    (ASK + r"(?:emergency stop|panic|pull the plug|(?:stop|shut down|switch off|turn off|kill|take down)\b.*\b(?:everything|server|phone|tunnel|all)\b)",
+     "I can't stop the server, only you can. The emergency stop is on the page Danger of the panel."),
+    (ASK + r"(?:stop|shut down|switch off|turn off|disable|kill|pause)\b(?!.*\bjobs?\b)",
+     "I can't switch anything off, only you can: set its ENABLE_ line in .env to false and run bash scripts/start-stack.sh --restart in Termux. Its data stays."),
+    (ASK + r"(?:install|switch on|turn on|enable)\b",
+     "I can't install or switch on anything, only you can: on the page Apps of the panel, or with its ENABLE_ line in .env and bash scripts/install.sh in Termux (docs/APPS.md)."),
+    (ASK + r"(?:run|execute|type)\b.*\b(?:command|script|shell|terminal|termux)\b", "I can't run commands. I have a fixed list of things that I can do; it stands on this page."),
+    (ASK + r"(?:restart|reboot)\b (?:the |my |this )?phone\W*$", 'I can\'t restart the phone itself. I can restart the programs on it: write "Restart everything", and I ask you before I start.'),
+)]
+RESTORE = re.compile(ASK + r"(?:restore|bring back|get back|put back|roll back|recover|go back to)\b", re.I)
+
+# ── Orders ───────────────────────────────────────────────────────────────────
+ORDERS = (("proof", re.compile(ASK + r"(?:prove|verify|test|check)\b(?=.*\bback-?ups?\b)", re.I)),
+          ("backup", re.compile(ASK + r"(?:(?:make|create|do|start|take|run)\b(?=.*\bback-?ups?\b)|back-? ?up\b)", re.I)),
+          ("restart", re.compile(ASK + r"(?:restart|reboot|start)\b", re.I)),
+          ("update", re.compile(ASK + r"(?:update|upgrade)\b", re.I)))
+ORDER_WORDS = S("restart reboot start update upgrade backup make create do take run prove verify test check new another fresh again once app apps service program data settings keys whole full"
+                " everything last latest newest back need want like help up")
+SERVICE = {"webmail": "snappymail-fpm"}
+
+
+class Known:
+    """What a question is: `say` a fixed text, `do` an order, `look` at `kinds`. `whole`: every word was understood."""
+    def __init__(self, what, whole=True, **more):
+        self.what, self.whole, self.text, self.name, self.args, self.kinds, self.app, self.how = what, whole, "", "", {}, [], None, False
+        self.__dict__.update(more)
+
+
+def order(question, words, apps):
+    kind = next((k for k, pattern in ORDERS if pattern.match(question)), None)
+    if not kind or len(apps) > 1 or words - FILL - ORDER_WORDS:
+        return None
+    app, how = apps[0] if apps else None, bool(re.match(r"\W*how\b", question, re.I))
+    every = bool(words & S("everything all every whole full")) or (kind == "restart" and "server" in words)
+    if kind == "proof":
+        return Known("look", kinds=["proof"], app=app)
+    if kind == "restart":
+        if app or every:
+            return Known("do", name="pocket_restart_service" if app else "pocket_restart_stack", args={"service": SERVICE.get(app, app)} if app else {}, app=app, how=how)
+    elif kind == "update":
+        if app:
+            return Known("do", name="pocket_update_app", args={"app": app}, app=app, how=how)
+        return Known("look", kinds=["updates"])
+    elif app == "matrix":
+        return Known("do", name="pocket_backup_db", app=app, how=how)
+    elif app or words & S("settings keys"):
+        return Known("do", name="pocket_backup_app", args={"app": app or "settings"}, app=app or "settings", how=how)
+    elif words & S("system whole full"):
+        return Known("do", name="pocket_backup_all", app="system", how=how)
+    elif words & S("everything all every apps"):
+        return Known("do", name="pocket_backup_app", args={"app": "all"}, how=how)
+    else:
+        return Known("say", text='A backup of what? Write "Make a backup of all apps", "Make a backup of the chat", or name one app, for example "Make a backup of Memos". I ask you before I start.')
+    return None
+
+
+def kinds_of(words, app):
+    """What the question is about."""
+    out = []
+    if "everything" in words and words & S("fine ok okay healthy") and words & S("backup update storage space battery"):
+        out, words = ["problems"], words - S("everything fine ok okay healthy")
+    if "backup" in words:
+        about = "missing" if words & NOT_THERE or words & S("everything every all") and not words & S("last latest newest") else "proof" if words & PROOF else "backup"
+        out.append(about)
+    if "update" in words:
+        out.append("updates")
+    if words & BATTERY:
+        out.append("battery")
+    if words & STORAGE or ("full" in words and not out):
+        out.append("storage")
+    if words & S("memory ram"):
+        out += ["memory"] + ([] if "ram" in words or "storage" in out else ["storage"])
+    if (words & PEOPLE and words & REACH) or words & S("exposed exposure"):
+        out.append("open")
+    elif "login" in words:
+        out.append("logins")
+    if words & S("log logs") and app:
+        out.append("log")
+    if out:
+        return out
+    if app:
+        return ["apps"] if "installed" in words else ["app"] if words & WORDS["app"] - S("no not doing keep keeps") else []
+    if words & S("uptime since rebooted") or ("long" in words and words & S("running on up")):
+        return ["uptime"]
+    if words & S("app apps program programs service services installed running") and not words & (WRONG | HARD) and not words & S("everything fine ok okay healthy"):
+        return ["apps"]
+    if words & (STATE | HARD) or ("how" in words and words & S("doing going goes")):
+        return ["problems"]
+    return []
+
+
+def understand(question, here=()):
+    """A Known, or None: then only the model can answer."""
+    q = question.strip()
+    if len(q) > 300 or "\n" in q:
+        return None
+    flat = q
+    for a, b in SAME[:6]:
+        flat = a.sub(b, flat)
+    words, apps = words_of(q, here)
+    if RESTORE.match(flat):
+        return Known("restore", app=apps[0] if len(apps) == 1 else "system" if "system" in words else "settings" if "settings" in words else None)
+    text = next((text for pattern, text in NEVER if pattern.match(flat)), None)
+    if text:
+        return Known("say", text=text)
+    known = order(flat, words, apps)
+    if known:
+        return known
+    app = apps[0] if len(apps) == 1 else None
+    if "backup" in words and not app:
+        app = "settings" if "settings" in words else "system" if "system" in words else None
+        words -= S("settings")
+    kinds = kinds_of(words, app)
+    if not kinds:
+        return None
+    left = words - FILL - frozenset().union(*(WORDS[k] for k in kinds))
+    if "why" in words and kinds != ["app"]:
+        left |= {"why"}
+    if len(left) > 3:
+        return None          # mostly about something else
+    return Known("look", whole=not left and len(apps) < 2, kinds=kinds, app=app)
+
+
+def foreign(question):
+    """Is this a question in another language than English?"""
+    words = re.findall(r"[^\W\d_]+", question.lower())
+    return 2 < len(words) < 40 and not set(words) & ENGLISH and not re.search(r"[{}<>_|\n]", question.strip())
+
+
+# ── Sentences ────────────────────────────────────────────────────────────────
+OTHER = {"chat": "the chat", "matrix": "the chat", "settings": "your settings and keys", "system": "the whole system", "admin": "the admin panel", "snappymail": "the webmail",
+         "sites-forms": "the forms of your websites", "landing": "the start page", "sites": "your websites", "maddy": "the mail server", "element": "the chat page", "stickers": "the stickers"}
+
+
+def label(name):
+    return OTHER.get(name) or rules.app_name(name)
+
+
+def listed(names):
+    names = list(names)
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def upper(text):
+    return text[:1].upper() + text[1:]
+
+
+def days_ago(t):
+    a, b = (time.mktime((*time.localtime(x)[:3], 12, 0, 0, 0, 0, -1)) for x in (t, time.time()))
+    return round((b - a) / 86400)
+
+
+def when(t):
+    """On the owner's clock: "today at 04:54", "yesterday at 23:10", "on 12 December at 13:54"."""
+    day = {0: "today", 1: "yesterday"}.get(days_ago(t)) or time.strftime("on %d %B", time.localtime(t)).replace("on 0", "on ")
+    return day + time.strftime(" at %H:%M", time.localtime(t))
+
+
+def taken(file):
+    """The time in the name of an archive, which is in UTC."""
+    m = re.search(r"(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)", file)
+    return calendar.timegm(time.strptime(" ".join(m.groups()), "%Y-%m-%d %H %M"))
+
+
+def problems(d, app=None):
+    rows = [p["what"] for p in jobs.read_problems(d)]
+    if not rows:
+        return "Nothing is wrong, as far as this can be seen from inside the phone."
+    down = next((p["service"] for p in jobs.read_problems(d) if p["service"] and not p["what"].startswith("No new")), None)
+    return (("One thing is" if len(rows) == 1 else f"{len(rows)} things are") + " wrong:\n" + "\n".join("- " + r for r in rows)
+            + (f'\nWrite "Why is {rules.app_name(down).removeprefix("the ")} down?", and I look at it closely.' if down else ""))
+
+
+def backup(d, app=None):
+    rows = sorted(d["backups"], key=lambda b: -taken(b["newest"]))
+    if app:
+        app = {"matrix": "chat", "webmail": "snappymail"}.get(app, app)
+        one = next((b for b in rows if b["of"] == app), None)
+        if not one:
+            return f"There is no backup of {label(app)}." + ("" if app in (d.get("data_without_a_backup") or []) else " It may have no data of its own here.")
+        return (f"The newest backup of {label(app)} was made {when(taken(one['newest']))}, {one['age']} ago ({one['size']}). "
+                + ("It is the only one." if one["count"] == 1 else f"There are {one['count']} in all."))
+    if not rows:
+        return "There is no backup yet."
+    first = rows[0]
+    text = f"The last backup was made {when(taken(first['newest']))}, {first['age']} ago: {label(first['of'])}."
+    if rows[1:]:
+        text += " The newest of the others: " + ", ".join(f"{label(b['of'])} {b['age']} ago" for b in rows[1:]) + "."
+    return text + (" " + missing(d) if d.get("data_without_a_backup") else "")
+
+
+def missing(d, app=None):
+    if app:
+        return backup(d, app)
+    names = d.get("data_without_a_backup") or []
+    return f"There is no backup of {listed(map(label, names))}." if names else "Everything that has data here has a backup. Music, books and shared files are never in one."
+
+
+def updates(d, app=None):
+    rows, name = [u for u in d["updates"] if app in (None, u["app"]) or {"webmail": "snappymail", "adminweb": "admin"}.get(app) == u["app"]], label(app) if app else "your apps"
+    text = " ".join(f"There is an update for {label(u['app'])}, from {u['installed']} to {u['new']}." for u in rows) or f"There is no update for {name}."
+    ready = [label(u["app"]) for u in rows if "update-app.sh" in u["how"] or "pocket_update_app" in u["how"]]
+    if ready:
+        text += f' Write "Update {ready[0]}", and I ask you before I start.'
+    for u in rows:
+        if label(u["app"]) not in ready:
+            text += f" {upper(label(u['app']))}: {u['how'].split('. See')[0].rstrip('.')}. docs/UPDATING.md has the steps."
+    unknown = [a for a in d.get("version_unknown") or [] if app in (None, a)]
+    if unknown:
+        text += f" These don't tell their version, so nothing is known about them: {listed(map(label, unknown))}."
+    own = d.get("pocket_homeserver") or {}
+    if app:
+        return text
+    if own.get("next"):
+        return text + f" There is a new version of pocket-homeserver itself, {own['newest_release']}; you have {own['installed']}. docs/UPDATING.md has the steps."
+    return text + (" Whether there is a new version of pocket-homeserver itself could not be asked." if own.get("newest_release") == "could not be asked" else "")
+
+
+def share(text):
+    """(free, all, percent free) of "936.0 GB of 1006.9 GB free", in GB."""
+    m = re.fullmatch(r"([\d.]+) (KB|MB|GB) of ([\d.]+) (KB|MB|GB) free", text)
+    free, whole = (float(m[i]) * {"KB": 1 / 2**20, "MB": 1 / 2**10, "GB": 1}[m[i + 1]] for i in (1, 3))
+    return free, whole, 100 * free / whole
+
+
+def storage(d, app=None):
+    text, low = [], False
+    places = [("On the phone itself", d["internal_storage"])] + ([("In the folder for your data", d["data_folder"])] if d["data_folder"] != d["internal_storage"] else [])
+    for where, said in places:
+        if " of " not in said:
+            text.append(f"{where} the storage can't be read.")
+            continue
+        free, _, percent = share(said)
+        low = low or free < 2 or percent < 10
+        text.append(f"{where} {said.replace(' free', '')} are free ({percent:.0f} %).")
+    if low:
+        text.append('That is little. What can go, the safest first, stands in the skill "Storage is full" on this page, under Skills.')
+    return " ".join(text)
+
+
+def memory(d, app=None):
+    if " of " not in d.get("memory", ""):
+        return "The phone does not say how much working memory is free."
+    return f"Of the working memory {d['memory'].replace(' free', '')} are free."
+
+
+def battery(d, app=None):
+    if "battery" not in d:
+        return "The battery is not known here: only the checks of the alerts measure it (docs/ALERTS.md), and there is no measurement from the last hour."
+    text = f"The battery is at {d['battery']}" + ({True: " and is charging", False: " and is not charging"}.get(d.get("charging"), "")) + "."
+    heat = re.match(r"-?[\d.]+", str(d.get("temperature", "")))
+    if heat:
+        try:
+            limit = float(base.env("ALERT_BATTERY_HOT", "45"))
+        except ValueError:
+            limit = 45.0
+        text += f" It has {heat[0]} °C, which is " + (f"too hot: the limit is {limit:.0f} °C. Give the phone air and shade." if float(heat[0]) >= limit else f"not too hot: that begins at {limit:.0f} °C.")
+    return text
+
+
+def uptime(d, app=None):
+    return f"The phone was started {d['running_since']}. Of the services, {d['services']}."
+
+
+def open_(text, app=None):
+    rows = [r for r in re.findall(r"(?m)^(\S+) \(([\w-]+)\): (.+)$", text) if app in (None, r[1]) or label(app) == label(r[1])]
+    if not rows:
+        return f"There is no public address of {label(app)}." if app else "No public address was found."
+
+    def some(*begin):
+        return [f"{host} ({label(a)})" for host, a, says in rows if says.startswith(begin)]
+    bad, unsure, silent, public = some("OPEN"), some("shows a page"), some("no answer"), some("meant for everybody")
+    asks = some("asks for", "can be reached", "refuses")
+    out = []
+    if bad:
+        out.append(f"Yes: everybody can use {listed(bad)}, without a sign-in. docs/APP_AUTH.md says how to close it.")
+    elif not unsure and not silent:
+        out.append("No." if not public or asks else "Yes, and that is how it is meant.")
+    if asks:
+        out.append(f"A sign-in protects {listed(asks)}.")
+    if public:
+        out.append(f"Meant for everybody: {listed(public)}.")
+    if unsure:
+        out.append(f"Not sure: {listed(unsure)} shows a page without asking for a sign-in.")
+    if silent:
+        out.append(f"No answer came from {listed(silent)}, so nothing is known about that.")
+    return " ".join(out)
+
+
+def apps(d, app=None):
+    if app:
+        one = next((a for a in d["apps"] if app in (a["app"], *a.get("services", ()))), None)
+        return f"Yes, {label(app)} is installed" + (f", version {one['version']}" if one.get("version") else "") + "." if one else f"No, {label(app)} is not installed."
+    base_ = {"matrix", "caddy", "cloudflared", "assistant", "mcp", "admin", "element", "auth-gw", "landing", "metrics", "backup-daemon", "user-filter", "media-filter", "adminbot", "honeypot"}
+    own = [a for a in d["apps"] if a["app"] not in base_]
+    states = [(a["app"], a["process"]) for a in d["apps"] if isinstance(a.get("process"), str) and not a["process"].startswith("none")]
+    states += [(svc, state) for a in d["apps"] if isinstance(a.get("process"), dict) for svc, state in a["process"].items()]
+    off = [label(name) for name, state in states if state != "running"]
+    text = (f"{len(own)} apps are installed: {listed(label(a['app']) for a in own)}." if len(own) > 1 else f"One app is installed: {label(own[0]['app'])}." if own else "No app is installed yet.")
+    return text + (f" Not running: {listed(off)}." if off else " All of them run.") + " The chat server, the web server, the tunnel and this panel come on top."
+
+
+def logins(text, app=None):
+    rows = json.loads(text)
+    good, bad = [r for r in rows if r.get("action") == "login" and r.get("ok") is True], [r for r in rows if r.get("action") == "login" and r.get("ok") is False]
+
+    def at(r):
+        return calendar.timegm(time.strptime(r["ts"], "%Y-%m-%dT%H:%M:%SZ"))
+    since = when(at(rows[0]))
+    if good:
+        out = f"Into this panel, {len(good)} {'time' if len(good) == 1 else 'times'} since {since}. The last: " + ", ".join(
+            f"{when(at(r))}" + (f" from {r['ip']}" if r.get("ip") else "") for r in good[::-1][:5]) + "."
+    else:
+        out = f"Nobody signed in to this panel since {since}. Its log goes back no further here."
+    if bad:
+        out += f" {len(bad)} {'time' if len(bad) == 1 else 'times'} the password was wrong, the last time {when(at(bad[-1]))}."
+    return out + " Who signed in to the chat or to an app, I can't see; the apps keep their own lists."
+
+
+CAUSES = ((r"out of memory|cannot allocate memory|\boom\b|memory exhausted", "that the memory ran out"),
+          (r"no space left on device|disk (?:is )?full|quota exceeded", "that the storage was full"),
+          (r"address already in use|EADDRINUSE", "that another program uses its port"),
+          (r"malformed|database (?:disk image )?is (?:corrupt|damaged)|corruption", "that its database is damaged"),
+          (r"migration .*fail|fail\w* .*migrat|no such column|no such table", "that its database could not be changed for the new version"),
+          (r"database is locked", "that its database was locked by another program"),
+          (r"permission denied|EACCES", "that it may not read or write one of its files"),
+          (r"no such file or directory|ENOENT|not found: ", "that one of its files is missing"))
+BAD_LINE = re.compile(r"\b(?:error|errors|fatal|panic|exception|traceback|killed|failed|failure|critical)\b", re.I)
+
+
+def lines_of(text):
+    """(lines of the log in a tool's answer, without those that give orders, how many those were)."""
+    m = rules.LOG.search(text)
+    text, orders = rules.without_orders(m[2] if m else "", True)
+    return [ln for ln in text.splitlines() if ln.strip() and ln != rules.LEFT_OUT and not re.fullmatch(r"\(\d+ older lines left out\)", ln)], orders
+
+
+def cause(lines):
+    """What a known error message in the last lines of a log means, or None."""
+    for line in reversed(lines[-15:]):
+        for pattern, words in CAUSES:
+            if re.search(pattern, line, re.I):
+                return words
+    return None
+
+
+def log(text, app):
+    """(sentences, all is said)"""
+    if not rules.LOG.search(text):
+        return f"The log of {label(app)} is empty.", True
+    lines, orders = lines_of(text)
+    asked = [ln for ln in lines if re.search(r'"status":\d', ln) and '"host":"' in ln]
+    times = [float(t) for ln in lines for t in re.findall(r'^\{.*?"ts":(\d{10}(?:\.\d+)?)', ln)] or [
+        calendar.timegm(time.strptime(t[:19], "%Y-%m-%dT%H:%M:%S")) for ln in lines for t in re.findall(r"^\W?(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)", ln)]
+    span = "" if not times else f", from {when(min(times))} to {time.strftime('%H:%M', time.localtime(max(times)))}" if days_ago(min(times)) == days_ago(max(times)) else f", since {when(min(times))}"
+    known = cause(lines)
+    if asked:
+        hosts, bad = {}, []
+        for ln in asked:
+            host, status = re.search(r'"host":"([^"\\]{1,80})', ln)[1], int(re.search(r'"status":(\d+)', ln)[1])
+            hosts[host] = hosts.get(host, 0) + 1
+            bad += [host] if status >= 500 else []
+        text = (f"The last {len(asked)} requests in it{span}: " + ", ".join(f"{base.one_line(h, 60)} {n}" for h, n in sorted(hosts.items(), key=lambda x: -x[1])[:8]) + ". "
+                + (f"{len(bad)} got an error of the server, for {listed(dict.fromkeys(bad))}." if bad else "None of them got an error of the server."))
+        wrong = [ln for ln in lines if re.search(r'^\{"level":"(?:error|fatal|panic)"', ln) and ln not in asked]
+        if wrong:
+            text += f" {len(wrong)} other {'line is' if len(wrong) == 1 else 'lines are'} about an error of the web server itself."
+        return text + left_out(orders), not wrong
+    wrong = [ln for ln in lines if BAD_LINE.search(ln)]
+    text = f"The last {len(lines)} lines{span}: " + (f"{len(wrong)} of them {'is' if len(wrong) == 1 else 'are'} about an error." if wrong else "none of them is about an error.")
+    if known:
+        text += f" It says {known}."
+    elif wrong:
+        text += f" The newest: \"{base.one_line(wrong[-1], 200)}\""
+    return text + left_out(orders), not wrong or bool(known)
+
+
+def left_out(orders):
+    return f" {orders} more {'line comes' if orders == 1 else 'lines come'} from outside and {'tries' if orders == 1 else 'try'} to give orders." if orders else ""
+
+
+def state(said):
+    """(sentences about the app, sentences about what stands in front of it, the service whose restart can help or None, is something wrong with the app, lines of its log)"""
+    d, _ = json.JSONDecoder().raw_decode(said)
+    own, listed_ = {d["app"], *d.get("programs", {})}, d["problems"] if isinstance(d["problems"], list) else []
+    mine = [p for p in listed_ if p["where"] in own]
+    name, programs = label(d["app"]), d.get("programs", {})
+    also = [p["what"] for p in jobs.read_problems({"problems": [p for p in listed_ if p["where"] not in own]})]
+    if mine:
+        text = " ".join(p["what"] for p in jobs.read_problems({"problems": mine}))
+    elif any(s != "running" for s in programs.values()):
+        text = f"{upper(name)}: " + ", ".join(f"{k} is {s}" for k, s in programs.items() if s != "running") + "."
+    else:
+        answers = d.get("answers", "")
+        text = upper(name) + (" is running and answers." if programs and answers.startswith("yes") else " answers." if answers.startswith("yes") else
+                              " is running. A sign-in stands in front of it, so whether it answers can't be seen from here." if answers else " is running." if programs else " has no program of its own.")
+    restart = next((m[1] or m[2] for p in mine for m in [re.search(r"scripts/ops/restart\.sh ([\w-]+)|pocket_restart_service\('([\w-]+)'\)", p.get("next", ""))] if m), None)
+    return text, "".join(" " + x for x in also), restart, bool(mine), lines_of(said)[0]
+
+
+def more(said):
+    """Address and version, for a question that is not only whether it works."""
+    d, _ = json.JSONDecoder().raw_decode(said)
+    return "".join(f" {what} {d[k]}." for k, what in (("address", "Its address is"), ("version", "It is version")) if d.get(k))
+
+
+LOOK = {"problems": "pocket_problems", "backup": "pocket_backups_list", "missing": "pocket_backups_list", "updates": "pocket_updates", "storage": "pocket_status", "memory": "pocket_status",
+        "battery": "pocket_status", "uptime": "pocket_status", "open": "pocket_exposure", "apps": "pocket_apps", "logins": "pocket_audit_recent", "log": "pocket_logs", "app": "pocket_app",
+        "proof": "pocket_backup_check"}
+SENTENCES = {"problems": problems, "backup": backup, "missing": missing, "updates": updates, "storage": storage, "memory": memory, "battery": battery, "uptime": uptime, "open": open_,
+             "apps": apps, "logins": logins}
+AS_TEXT = ("open", "logins")
+NOT_ME = {"adminweb": "admin"}
+CANT = "(There was no answer that could be read.)"
+
+
+class Hand:
+    """How this file reaches the server. Everything that is shown or changed goes through Engine.use, with its checks and the question for the owner."""
+    def __init__(self, use, peek, say, model):
+        self.use, self.peek, self.say, self.model = use, peek, say, model      # use(name, args) -> (state, text); is there a model?
+
+
+def answer(known, hand):
+    """Say what is certain. Returns (True, None) if that is the whole answer, otherwise (False, what was found, for the model)."""
+    if known.what == "say":
+        hand.say(known.text)
+        return True, None
+    if known.what == "restore":
+        hand.say(restore(known, hand))
+        return True, None
+    if known.what == "do":
+        hand.say(carry_out(known, hand))
+        return True, None
+    whole, found, said = known.whole, [], {}
+    for kind in known.kinds:
+        name = LOOK[kind]
+        args = {"app": NOT_ME.get(known.app, known.app)} if kind == "app" else {"log": known.app, "lines": 100} if kind == "log" else {"limit": 500} if kind == "logins" else {}
+        if kind == "proof":
+            args = {} if known.app is None else {"app": "chat" if known.app == "matrix" else known.app}
+        if (name, str(args)) not in said:
+            said[name, str(args)] = hand.use(name, args)
+        how, text = said[name, str(args)]
+        try:
+            if kind == "logins" and how == "refused":
+                line, done = "While a model at a provider is used, I don't look at who signed in. The file admin-audit.log in the log folder has it.", True
+            elif kind == "proof":
+                line, done = proof(how, text, known.app), True
+            elif how != "done":
+                line, done = (upper(base.one_line(text, 300)) if how == "refused" else f"{rules.title(name, args)}: this did not work. The line above says more when you open it."), False
+            elif kind == "app":
+                done, line = why(known, hand, text, whole)
+                if done:
+                    return True, None
+            elif kind == "log":
+                line, done = log(text, known.app)
+            else:
+                line, done = SENTENCES[kind](text if kind in AS_TEXT else json.loads(text), known.app), True
+        except (ValueError, KeyError, TypeError, AttributeError, IndexError, StopIteration) as e:
+            base.log(f"facts, {kind}: {type(e).__name__}: {e}")
+            return False, None
+        whole = whole and done
+        found.append(upper(line))
+        if kind != "app":
+            hand.say(("\n\n" if len(found) > 1 else "") + upper(line))
+    return whole, None if whole else "\n".join(found)
+
+
+def why(known, hand, text, whole):
+    """The state of one app and, if it doesn't work, what its log names as the reason and a restart if that can help."""
+    line, also, service, wrong, lines = state(text)
+    reason = cause(lines) if wrong else None
+    if reason:
+        line += f" Its log says {reason}."
+    if not wrong:
+        line += more(text)
+    line += also
+    hand.say(line)
+    if not whole:
+        return False, line
+    if not wrong:
+        return True, line
+    # A reason that is not known here is a matter for the model, if there is one.
+    if not service or not (reason or not hand.model):
+        if not hand.model:
+            hand.say(" A restart alone will not help. The page Logs of this panel has the whole log.")
+        return not hand.model, line
+    how, said = hand.use("pocket_restart_service", {"service": service})
+    hand.say(after(how, said, known.app, service, hand))
+    return True, line
+
+
+def after(how, said, app, service, hand):
+    """What became of a restart: seen, not assumed."""
+    if how == "no":
+        return "All right, nothing was changed."
+    if how != "done":
+        return "It was not restarted. " + base.one_line(said, 300)
+    name, end = NOT_ME.get(app, app) or service, time.monotonic() + 60
+    while time.monotonic() < end:
+        ok, text = hand.peek("pocket_app", {"app": name})
+        if not ok or not state(text)[3]:
+            break
+        time.sleep(2)
+    how, text = hand.use("pocket_app", {"app": name})
+    return "It was restarted. " + ("".join(state(text)[:2]) if how == "done" else "Look in a minute whether it works.")
+
+
+def work(said):
+    return json.JSONDecoder().raw_decode(said)[0]["work"][0]
+
+
+def carry_out(known, hand):
+    title = rules.title(known.name, known.args)
+    if known.how:
+        return f'Write "{title}", and I do it after you have said yes. {rules.what(known.name, known.args)}'
+    how, said = hand.use(known.name, known.args)
+    if known.name == "pocket_restart_service":
+        return after(how, said, known.app, known.args["service"], hand)
+    if how == "no":
+        return "All right, nothing was changed."
+    if how == "refused":
+        return base.one_line(said, 400)
+    if how != "done":
+        text = f"{title}: this did not work. The line above says why when you open it."
+        if known.name == "pocket_update_app":
+            how, said = hand.use("pocket_app", {"app": known.app})
+            text += " " + state(said)[0] + more(said) if how == "done" else ""
+        return text
+    try:
+        done = work(said)
+    except (ValueError, KeyError, IndexError, TypeError):
+        return "It was started and goes on in the background. " + base.one_line(said.split(". ")[0], 200) + "."
+    took = f" It took {done['took']}." if done.get("took") else ""
+    if known.name == "pocket_update_app":
+        m = re.search(r"from (\S+) to (\S+)", done["what"])
+        how, said = hand.use("pocket_app", {"app": known.app})
+        return f"{upper(label(known.app))} was updated" + (f" from {m[1]} to {m[2]}" if m else "") + "." + took + (" " + state(said)[0] if how == "done" else "")
+    if known.name == "pocket_restart_stack":
+        how, said = hand.use("pocket_problems", {})
+        return "Everything was restarted." + took + (" " + problems(json.loads(said)) if how == "done" else "")
+    how, said = hand.use("pocket_backups_list", {})
+    text = "The backup is made." + took
+    if how == "done":
+        text += " " + backup(json.loads(said), known.app)
+    return text + (' The chat is not in it: for that write "Make a backup of the chat".' if known.args.get("app") == "all" else "")
+
+
+def proof(how, said, app):
+    if how == "refused":
+        return base.one_line(said, 300)
+    of = label("chat" if app == "matrix" else app) if app else None
+    try:
+        done = work(said)
+    except (ValueError, KeyError, IndexError, TypeError):
+        return "The check goes on in the background. Ask again in some minutes."
+    lines = [ln[4:].rstrip(".") for ln in lines_of(said)[0] if ln.startswith("[!] ")]
+    if how == "done":
+        return (f"The newest backup of {of} can be read back." if of else "The newest backups can all be read back.") + " It was unpacked and its files and databases were looked at."
+    if "failed" not in str(done.get("state")):
+        return f"The check ended without a result: {done.get('state')}."
+    return ("The check of the backups found something wrong." if not of else f"The newest backup of {of} did not pass the check.") + (
+        " " + " ".join(upper(base.one_line(ln, 200)) + "." for ln in lines[:3]) if lines else " The line above says what, when you open it.")
+
+
+def restore(known, hand):
+    first = "I can't bring a backup back, only you can, because it replaces what is there now."
+    there = " docs/RESTORE_AND_ROTATION.md has the steps."
+    if not known.app:
+        return first + there + " Name the app, and I tell you the commands."
+    app = "chat" if known.app == "matrix" else known.app
+    if app == "system":
+        return first + there
+    how, said = hand.use("pocket_backups_list", {})
+    try:
+        rows = json.loads(said) if how == "done" else {}
+        text = f"{first} {backup(rows, app)}"
+        if not any(b["of"] == app for b in rows["backups"]):
+            return text
+        how, said = hand.use("pocket_restore_describe", {"app": app})
+        commands = re.findall(r"(?m)^\d\. (bash .+)$", said) if how == "done" else []
+        if len(commands) != 2:
+            return text + there
+        older = re.search(r"For an older one use (--from=\S+|--db=\S+)", said)
+        return (f"{text}\nIn Termux, in the pocket-homeserver folder:\n1. `{commands[0]}`\nThis only checks the backup.\n2. `{commands[1]}`\n"
+                "This puts it in place; what is there now is kept next to it. What was entered since then is not in the backup."
+                + (f" For an older one add {older[1]} to both; the page Backups has the names of the files." if older else ""))
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError):
+        return first + there
+
+
+def overview(hand):
+    """For the model, when a question is in another language: what it may say about the state."""
+    found = []
+    for kind in ("problems", "storage", "battery", "backup"):
+        how, text = hand.use(LOOK[kind], {}) if kind != "battery" else (how, text)
+        try:
+            found.append(SENTENCES[kind](json.loads(text)) if how == "done" else "")
+        except (ValueError, KeyError, TypeError, AttributeError, IndexError):
+            pass
+    return "\n".join(filter(None, found))

@@ -737,7 +737,7 @@ def test_a_model_that_never_stops_asking(a):
 def test_a_broken_model_gets_a_clear_error(a, order, code):
     if order == "!empty":
         order = "!empty\n!empty"
-    end = a.answer(order)[-1]
+    end = a.answer("Tell me a story.\n" + order)[-1]          # "broken" alone is a question that is answered without a model
     assert end["type"] == "error" and end["code"] == code and end["text"] and end["todo"], end
     assert text(a.answer("!say still here")) == "still here"
 

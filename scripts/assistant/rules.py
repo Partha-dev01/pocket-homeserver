@@ -90,11 +90,13 @@ TOOLS = {
                           "Which parts are switched on. No secrets.", rare=True),
     "pocket_restore_describe": Tool("look", "See how a backup is brought back", "Look how a backup is brought back",
                                     "Looked how a backup is brought back",
-                                    "The steps with which the owner brings a backup back. Changes nothing.", rare=True),
+                                    "The steps with which the owner brings a backup back. Changes nothing.",
+                                    {"app": {**TEXT, "description": "an app, chat or settings"}}, rare=True),
     "pocket_sites_list": Tool("look", "List the websites", "List the websites", "Listed the websites",
                               "The owner's websites on this server.", rare=True),
     "pocket_audit_recent": Tool("look", "Read who changed something", "Read who changed something", "Read who changed something",
-                                "What was changed lately, and by whom.", rare=True, private=True),
+                                "Who signed in to the panel and what was changed lately, and by whom.",
+                                {"limit": {**NUMBER, "description": "how many lines, at most 500", "maximum": 500}}, rare=True, private=True),
     "pocket_matrix_users": Tool("look", "List the chat accounts", "List the chat accounts", "Listed the chat accounts",
                                 "Who has a chat account.", rare=True, private=True),
     "pocket_honeypot_recent": Tool("look", "See who tried to break in", "Look who tried to break in", "Looked who tried to break in",
@@ -194,7 +196,7 @@ def check_args(name, given):
             continue
         if tool.args[key]["type"] == "integer":
             try:
-                out[key] = max(1, min(int(value), 100))
+                out[key] = max(1, min(int(value), tool.args[key].get("maximum", 100)))
             except (TypeError, ValueError):
                 raise Refused(f"{key} must be a number.") from None
         elif not isinstance(value, str) or not WORD.fullmatch(value.strip()):
@@ -404,6 +406,19 @@ def offer(answer):
     if "backup" in answer.lower():
         return "Old backups go by themselves after each new one: the BACKUP_KEEP_ numbers in .env say how many stay."
     return "Only you can delete something."
+
+
+MEASURED = re.compile(r"(?<![\w.,])(\d+(?:[.,]\d+)?)\s?(GB|MB|KB|TB|GiB|MiB|%|°\s?C|percent\b|degrees\b|Prozent\b|Grad\b)")
+
+
+def unfounded(answer, read):
+    """Measurements in an answer whose number stands nowhere in what was read: "4 GB" that the model has made up. Rounded is fine."""
+    known = [float(n) for n in re.findall(r"\d+(?:\.\d+)?", read)]
+
+    def there(n):
+        places = len(n.partition(".")[2])
+        return any(round(k, places) == float(n) for k in known)
+    return [m[0] for m in MEASURED.finditer(answer) if not there(m[1].replace(",", "."))]
 
 
 def about_old_backups(question):

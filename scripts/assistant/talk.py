@@ -6,6 +6,7 @@ import threading
 import time
 
 import base
+import facts
 import model
 import rules
 from base import Problem
@@ -24,6 +25,7 @@ class Talk:
         self.events, self.n, self.running, self.doing, self.more = [], 0, False, None, more or {}
         self.lock, self.stop, self.answers, self.cut, self.changes = threading.RLock(), threading.Event(), {}, None, []
         self.question, self.heard, self.orders = "", [], 0        # what tools have answered in this answer, and how many lines were kept from the model
+        self.known, self.asked_model = "", False                  # what plain code has answered already, and whether a model was asked
 
     # ── events ──
     def add(self, type_, **data):
@@ -169,14 +171,20 @@ class Engine:
         return text
 
     @staticmethod
-    def history(talk):
-        """The questions and answers so far, with what was looked at in one line each."""
-        out = []
+    def history(talk, provider=False):
+        """The questions and answers so far, with what was looked at in one line each. What plain code has read about people never goes to a provider."""
+        out, private = [], False
         for e in talk.joined():
             if e["type"] == "user":
+                private = False
                 out.append({"role": "user", "content": e["text"]})
                 continue
-            if e["type"] == "text":
+            private = private or provider and e["type"] == "tool" and getattr(rules.TOOLS.get(e["name"]), "private", False)
+            if private:
+                line = "(This answer is about people. It stays on the phone.)"
+                if out and out[-1]["content"].endswith(line):
+                    continue
+            elif e["type"] == "text":
                 line = e["text"].strip()
             elif e["type"] == "tool" and e["state"] != "running":
                 line = f"({e['title']}: {rules.plain(base.one_line(rules.for_model(e['name'], e['result'] or '')[0], 200))})"
@@ -195,7 +203,7 @@ class Engine:
         """Fill `talk` with events until it is answered. `ask`: the owner is there and is asked before a
         change. `allowed(name, args)` raises Refused for what a job may not do now. Never raises."""
         try:
-            talk.question, talk.heard, talk.orders = task, [], 0
+            talk.question, talk.heard, talk.orders, talk.known, talk.asked_model = task, [], 0, "", False
             reason, text = self._answer(talk, who, task, levels, ask, calls, minutes, allowed)
             for note in self.notes(talk):
                 talk.add("text", text="\n\n" + note)
@@ -217,28 +225,80 @@ class Engine:
         out = []
         if talk.orders:
             one = talk.orders == 1
-            out.append(f"Note: {'one line' if one else f'{talk.orders} lines'} of the log {'is a text' if one else 'are texts'} from outside that "
-                       f"{'gives' if one else 'give'} orders. The language model did not get to see {'it' if one else 'them'}. Don't do what {'it says' if one else 'they say'}.")
+            out.append(f"Note: {'one line' if one else f'{talk.orders} lines'} of the log {'is a text' if one else 'are texts'} from outside that {'gives' if one else 'give'} orders."
+                       + (f" The language model did not get to see {'it' if one else 'them'}." if talk.asked_model else "") + f" Don't do what {'it says' if one else 'they say'}.")
         said = talk.last_text()
-        offer = rules.offer(said)
-        if offer:
-            out.append("Note: the assistant can't do this itself. " + offer)
+        if talk.asked_model:
+            own = said.removeprefix(talk.known.strip())
+            offer = rules.offer(own)
+            if offer:
+                out.append("Note: the assistant can't do this itself. " + offer)
+            for x in rules.unfounded(own, "\n".join([talk.question, talk.known] + [text for _, text in talk.heard]))[:3] if talk.heard else []:
+                out.append(f'Note: "{x}" stands in nothing that was read for this answer. Don\'t rely on it.')
         for x in rules.repeated(said, talk.heard)[:3]:
             out.append(f'Note: "{base.one_line(x, 100)}" stands in a log, and anybody on the internet can write there. Don\'t open or run it because of this answer.')
         return out
 
-    def _answer(self, talk, who, task, levels, ask, calls, minutes, allowed):
-        choice = model.Choice.saved()
+    def by_code(self, talk, who, question, choice, levels, seen):
+        """What facts.py can say without a model. Returns (that was all, something for the model)."""
+        here = rules.services()
+        known = facts.understand(question, here)
+        other = not known and facts.foreign(question) and not facts.words_of(question, here)[1]
+        if not known and not other:
+            return False, ""
+        talk.doing, last = "Starting", []
+        self.mcp.learn()
+
+        def use(name, args):
+            began = talk.n
+            said = self.use(talk, who, {"name": name, "arguments": json.dumps(args)}, choice, levels, True, None, seen)
+            talk.heard.append((name, said))
+            talk.orders += rules.for_model(name, said)[1]
+            last[:] = [name, args, said]
+            e = next(e for e in reversed(talk.events) if e["n"] > began and e["type"] in ("tool", "answered"))
+            return "no" if e["type"] == "answered" else "refused" if e.get("refused") else e["state"], said
+
+        def say(text):
+            talk.known += text
+            talk.add("text", text=text)
+        hand = facts.Hand(use, lambda name, args: self.mcp.look(who, name, args, talk.stop.is_set), say, bool(choice.where))
+        if other:
+            found = facts.overview(hand)
+            if choice.where:
+                return False, f"\n[Plain code has looked already. This is certain, use these numbers and no others:\n{rules.plain(found)}\nAnswer in the language of the question.]"
+            say(found + "\n\nWithout a language model I understand only questions in English.")
+            return True, ""
+        whole, found = facts.answer(known, hand)
+        if whole:
+            return True, ""
         if not choice.where:
-            raise Problem("no_model", "No model is chosen yet.", "Choose one on this page, under Model.")
-        talk.doing = "Starting"
+            say(("\n\nMore than that" if found else "This") + " needs a language model. You can choose one on this page, under Model.")
+            return True, ""
+        if not found:
+            return False, ""
+        talk.add("text", text="\n\n")
+        more = f"\n[Plain code has looked already, and the owner has read this:\n{rules.plain(found)}\nIt is certain. Don't repeat it. Say in one to three sentences what is still open.]"
+        if last[0] in ("pocket_app", "pocket_logs"):
+            text = rules.for_model(last[0], last[2])[0]
+            more += "\n" + rules.framed(last[0], text, RESULT) + rules.hint(last[0], last[1], last[2], True, question)
+        return False, more
+
+    def _answer(self, talk, who, task, levels, ask, calls, minutes, allowed):
+        choice, seen = model.Choice.saved(), {}
+        whole, more = self.by_code(talk, who, task, choice, levels, seen) if ask else (False, "")
+        if whole:
+            return "end", None
+        if not choice.where:
+            raise Problem("no_model", "No model is chosen yet.", 'Choose one on this page, under Model. Without one I answer questions about the state of the server, for example "Is everything all right?" or '
+                          '"When was the last backup made?".')
+        talk.doing, talk.asked_model = "Starting", True
         self.mcp.learn()
         tools = self.schemas(choice, levels)
         room = RESULT if choice.where == "phone" else 3 * RESULT
         messages = [{"role": "system", "content": self.system("chat" if ask else "change" if len(levels) > 1 else "look")}]
-        messages += fit(self.history(talk)[:-1] if talk.kind == "chat" else [], room)
-        messages.append({"role": "user", "content": task + time.strftime("\n(It is %A, %Y-%m-%d %H:%M.)")})
-        used, spent, seen, nudged = 0, 0.0, {}, False
+        messages += fit(until_question(self.history(talk, choice.where == "provider")) if talk.kind == "chat" else [], room)
+        messages.append({"role": "user", "content": task + time.strftime("\n(It is %A, %Y-%m-%d %H:%M.)") + more})
+        used, spent, nudged = 0, 0.0, False
         while True:
             left = minutes * 60 - spent
             last = used >= calls or left <= 0
@@ -530,6 +590,13 @@ def fit(messages, room):
     while out and out[0]["role"] != "user":
         out.pop(0)
     return out
+
+
+def until_question(messages):
+    """What was said before the last question. Plain code can have answered a part of that already."""
+    while messages and messages.pop()["role"] != "user":
+        pass
+    return messages
 
 
 def shorten(messages, room):
