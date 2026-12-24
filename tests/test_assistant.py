@@ -458,6 +458,25 @@ def health(a, problems, age=0):
         for n, since in problems]}))
 
 
+def test_a_problem_that_two_sources_know_is_one_problem(a):
+    """From v1.3 on, pocket_problems reads the watchdog's file too, and the report counted these twice."""
+    code = ("import jobs, rules; rules.services = lambda: ['memos']\n"
+            "class Mcp:\n"
+            "    def learn(self): pass\n"
+            "    def look(self, *a): return True, '{\"problems\": [{\"where\": \"memos\", \"problem\": \"No new backup for too long: memos.\"}]}'\n"
+            "class Engine: mcp = Mcp()\n"
+            "w = jobs.Watch(Engine())\n"
+            "assert [p['what'] for p in w.look(True)] == ['No new backup for too long: Memos.', 'Open to everybody: x.example.org.']\n")
+    health(a, [])
+    f = a.home / ".pocket/health/health.json"
+    d = json.loads(f.read_text())
+    d["problems"] = [{"id": f"{kind}:{name}", "kind": kind, "name": name, "since": "x", "text": said, "muted": False} for kind, name, said in (
+        ("backup", "memos", "No new backup for too long: memos."), ("exposed", "x.example.org", "Open to everybody: x.example.org."))]
+    f.write_text(json.dumps(d))
+    r = subprocess.run([sys.executable, "-c", code], cwd=a.root / "scripts/assistant", env={**a.env, "PYTHONDONTWRITEBYTECODE": "1"}, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+
+
 def test_something_breaks(a):
     a.kill()
     a.start(ASSISTANT_TICK="0.3")
@@ -539,7 +558,12 @@ def test_problems_in_plain_words(a):
             "assert said({'problems': [{'where': 'memos', 'problem': 'its program is not running', 'next': 'x'}]}) == ['Memos is not running.']\n"
             "assert said({'degraded': [{'service': 'memos', 'detail': 'service=memos\\trc=1\\tfails=5\\tsince=2026-11-03T10:00:00Z'}], 'down': ['freshrss']})"
             " == ['Memos keeps crashing since 03 November, 11:00.', 'FreshRSS is not running.']\n"
-            "assert said({'problems': [{'where': 'storage', 'problem': 'the card is full'}]}) == ['Storage: the card is full.']\n")
+            "assert said({'problems': [{'where': 'storage', 'problem': 'the card is full'}]}) == ['Storage: the card is full.']\n"
+            "assert said({'problems': [{'where': 'memos', 'problem': 'No new backup for too long: memos. The oldest is from 2026-12-12.'}]}) == ['No new backup for too long: Memos. The oldest is from 2026-12-12.']\n"
+            "assert said({'problems': [{'where': 'status.example.org', 'problem': 'Open to everybody on the internet, without a sign-in: status.example.org.'}]})"
+            " == ['Open to everybody on the internet, without a sign-in: status.example.org.']\n"
+            "assert said({'problems': [{'where': 'freshrss', 'problem': 'nothing listens there'}]}) == ['FreshRSS does not answer: nothing listens there.']\n"
+            "assert said({'problems': [{'where': 'memos', 'problem': 'its program is not running; without it nobody reaches x'}]}) == ['Memos is not running; without it nobody reaches x.']\n")
     r = subprocess.run([sys.executable, "-c", code], cwd=a.root / "scripts/assistant", env={**a.env, "TZ": "Europe/Berlin", "PYTHONDONTWRITEBYTECODE": "1"},
                        capture_output=True, text=True)
     assert r.returncode == 0, r.stderr

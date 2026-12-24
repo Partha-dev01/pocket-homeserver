@@ -127,7 +127,7 @@ class Watch:
                 continue
             service = {"service": p.get("name"), "tunnel": "cloudflared"}.get(p.get("kind"))
             out.append({"id": service or p["id"], "kind": p.get("kind"), "service": service, "since": p.get("since"),
-                        "what": base.one_line(p.get("text"), 300), "todo": None, "muted": bool(p.get("muted"))})
+                        "what": named(base.one_line(p.get("text"), 300), p.get("name")), "todo": None, "muted": bool(p.get("muted"))})
         return out if d else None
 
     def look(self, fresh=False, who="checks"):
@@ -147,9 +147,20 @@ class Watch:
             raise Problem("no_mcp", "The server's state could not be read.")
         before = {p["id"]: p["since"] for p in self.items}
         self.items = [{**p, "since": before.get(p["id"]) or int(time.time()), "muted": False} for p in read_problems(d)]
-        self.items += [p for p in filed or [] if not p["service"] and p["kind"] not in NOT_FOR_A_MODEL]
+        # The MCP server of v1.3 has read the file too.
+        there = {p["what"] for p in self.items}
+        self.items += [p for p in filed or [] if not p["service"] and p["kind"] not in NOT_FOR_A_MODEL and p["what"] not in there]
         self.at, self.source = int(time.time()), "asked"
         return self.items
+
+
+# How pocket_problems says that a program runs, but nothing sensible comes from it.
+NO_ANSWER = ("nothing listens there", "no answer within", "it answers with an error", "Caddy gets no answer", "the app itself answers")
+
+
+def named(text, name):
+    """The sentences of the watchdog end with names: "No new backup for too long: freshrss." """
+    return re.sub(rf"(?<=[:,] ){re.escape(name)}(?=[,.]|$)", lambda m: rules.app_name(name), text) if name else text
 
 
 def read_problems(d):
@@ -162,6 +173,10 @@ def read_problems(d):
         since = re.search(r"since[ =](\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)", text)
         if text.startswith(("crash-looping", "service=")):
             text = " keeps crashing" + (f" since {clock(since[1])}." if since else ".")
+        elif named(text, where) != text or f": {where}" in text:            # from the watchdog's file, a sentence of its own
+            name, text = "", named(text, where)
+        elif text.startswith(NO_ANSWER):
+            text = f" does not answer: {text.rstrip('.')}."
         elif text.startswith("its program is not running"):
             text = " is not running" + text[len("its program is not running"):].rstrip(".") + "."
         else:
