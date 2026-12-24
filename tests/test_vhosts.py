@@ -253,7 +253,8 @@ def app_seen(req):
     return 200, {}, "app " + ",".join(f"{k}={v}" for k, v in req.headers.items() if k.lower().startswith("remote"))
 
 
-FORGED = {"Remote-User": "root", "Remote_User": "root", "Remote-Admin": "1"}
+FORGED = {"Remote-User": "root", "Remote_User": "root", "Remote-Admin": "1",
+          "Remote-Groups": "root", "Remote-Name": "root", "Remote-Email": "root"}
 PATHS = ("/", "/health", "/api/health", "/api/healthz", "/ping", "/rest/x", "/share/x", "/dns-query", "/api/x", "/public/x",
          "/feed/x", "/hls/x", "/status", "/healthcheck", "/api/opds/x", "/login.html", "/HEALTH", "//health", "/x/../health")
 

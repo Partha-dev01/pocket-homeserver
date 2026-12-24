@@ -76,6 +76,9 @@ again; [APP_AUTH.md](APP_AUTH.md) has the details. Each of them then gets this i
 	}
 	request_header @gated -Remote_*
 	request_header @gated -Remote-Admin
+	request_header @gated -Remote-Groups
+	request_header @gated -Remote-Name
+	request_header @gated -Remote-Email
 	request_header @open -Remote*
 	handle /authgw/* {
 		@authgw_private path /authgw/oidc/token /authgw/oidc/userinfo /authgw/oidc/jwks /authgw/oidc-rs/jwks

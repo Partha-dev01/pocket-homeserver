@@ -46,7 +46,8 @@ gated_apps() {
 #
 # An app may trust Remote-User, so what a visitor sends in it must never arrive. On gated
 # pages forward_auth replaces it. Caddy runs request_header after forward_auth, wherever
-# they stand, so there it may only remove the others; everywhere else it removes them all.
+# they stand, so there it may only remove the others, by name: gateways like Authelia send
+# groups, a name and an address too. Everywhere else it removes them all.
 # (PHP and Python programs read Remote_User as the same name.) A gate inside a `handle`
 # doesn't cover the rest of the site: such a site block has a request_header of its own.
 _vhost_gate() {
@@ -66,7 +67,8 @@ _vhost_gate() {
           print t "\tcopy_headers Remote-User"
           print t "}"
           print t "request_header @gated -Remote_*"
-          print t "request_header @gated -Remote-Admin"
+          split("Admin Groups Name Email", other, " ")
+          for (k = 1; k in other; k++) print t "request_header @gated -Remote-" other[k]
           print t "request_header @open -Remote*"
           print t "handle /authgw/* {"
           print t "\t@authgw_private path /authgw/oidc/token /authgw/oidc/userinfo /authgw/oidc/jwks /authgw/oidc-rs/jwks"
