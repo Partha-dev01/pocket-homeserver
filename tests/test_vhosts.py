@@ -433,6 +433,29 @@ def test_an_access_check_that_the_owner_added_stays(box, name, mine):
         assert r.returncode == 0 and f.read_text() == text and f"{name}.caddy.new" in r.stderr
 
 
+LOGIN = "\tbasic_auth {\n\t\talice $2a$14$x\n\t}\n\n"
+APPLY = '. "$POCKET_ROOT/scripts/lib/edge.sh"; apply_gates'
+
+
+@pytest.mark.parametrize("gates", ["", "searxng"], ids=["no-gate", "gate"])
+def test_a_login_that_the_owner_added_later_stays_after_the_gates_are_applied(box, gates):
+    """Step 60 applies GATED_APPS to the files as they are. That must not make a file ours that the owner has
+    changed, or the next installer writes it anew."""
+    assert box.write(GATED_APPS=gates).returncode == 0
+    mine = box.file.read_text().replace("\theader {\n", LOGIN + "\theader {\n", 1)
+    assert LOGIN in mine
+    box.file.write_text(mine)
+    for _ in range(2):
+        assert box.lib(APPLY, GATED_APPS=gates).returncode == 0
+        assert LOGIN in box.file.read_text() and gated(box.file.read_text()) == bool(gates)
+        r = box.write(GATED_APPS=gates)
+        assert r.returncode == 0 and LOGIN in box.file.read_text() and "searxng.caddy.new" in r.stderr
+    # The setting still switches the gate on and off, around what the owner wrote.
+    for now in ("searxng", "", "searxng", ""):
+        assert box.lib(APPLY, GATED_APPS=now).returncode == 0
+        assert LOGIN in box.file.read_text() and gated(box.file.read_text()) == bool(now)
+
+
 def test_the_address_of_the_visitor_that_the_owner_passes_on_stays(box):
     text = OLD.replace("\t\theader_up X-Forwarded-Proto https\n", "\t\theader_up X-Forwarded-Proto https\n\t\theader_up X-Forwarded-For {client_ip}\n")
     assert text != OLD

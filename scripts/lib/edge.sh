@@ -162,22 +162,31 @@ _vhost_added() {
 
 _vhost_sum() { sha256sum | cut -c1-16; }
 
+# _vhost_ours FILE-TEXT — is it exactly what an installer wrote? The last line tells. "changed"
+# there means that apply_gates has set the gate in a file that the owner had changed.
+_vhost_ours() {
+  local re='^# pocket-homeserver: gate=(off|setting|hand) sum=([0-9a-f]+)$'
+  [[ "${1##*$'\n'}" =~ $re ]] && [ "$(_vhost_sum <<<"${1%$'\n'*}")" = "${BASH_REMATCH[2]}" ]
+}
+
 # _vhost_state OLD NEW — off, or on by "setting" or by "hand"; "edited" if we can't tell.
 _vhost_state() {
-  local a b re='^# pocket-homeserver: gate=(off|setting|hand) sum=([0-9a-f]+)$'
-  if [[ "${1##*$'\n'}" =~ $re ]] && [ "$(_vhost_sum <<<"${1%$'\n'*}")" = "${BASH_REMATCH[2]}" ]; then
-    echo "${BASH_REMATCH[1]}"
+  local a b last="${1##*$'\n'}"
+  if _vhost_ours "$1"; then
+    last="${last#*gate=}"; echo "${last%% *}"
   elif ! a="$(_vhost_core <<<"$1")" || ! b="$(_vhost_core <<<"$2")" || ! b="$(_vhost_added "$a" <<<"$b")" ||
     [ -z "$a" ] || [ "$a" != "$b" ]; then echo edited
+  elif [ "$last" = "# pocket-homeserver: gate=setting sum=changed" ]; then echo setting
   elif grep -Eq '^[[:space:]]*forward_auth[[:space:]]' <<<"$1"; then echo hand
   else echo off
   fi
 }
 
-# install_vhost NAME < SITE-BLOCK — write the file, check the whole Caddy configuration,
-# and let a running Caddy load it. The app is reachable from here on.
+# install_vhost NAME [changed] < SITE-BLOCK — write the file, check the whole Caddy
+# configuration, and let a running Caddy load it. The app is reachable from here on.
+# "changed": the block has lines of the owner in it, so later installers must keep the file.
 install_vhost() {
-  local name="$1" new text old kind="" list was="" gate=off rc=0 f="/etc/caddy/apps/$1.caddy"
+  local name="$1" changed="${2:-}" new text old kind="" list was="" gate=off rc=0 f="/etc/caddy/apps/$1.caddy"
   new="$(cat)"
   list="$(gated_apps)" || exit 1
   # The file in use, or the one put aside: by unpublish_vhost, or with the module off.
@@ -192,7 +201,7 @@ install_vhost() {
     was=edited
   fi
   text="$(_vhost_gate "$([ "$gate" = off ] && echo off || echo on)" <<<"$new")"
-  text+=$'\n'"# pocket-homeserver: gate=${gate} sum=$(_vhost_sum <<<"$text")"
+  text+=$'\n'"# pocket-homeserver: gate=${gate} sum=${changed:-$(_vhost_sum <<<"$text")}"
 
   if [ "$was" = edited ]; then
     if [ "$gate" = setting ] && ! grep -Eq '^[[:space:]]*forward_auth[[:space:]]' <<<"$old"; then
@@ -243,7 +252,7 @@ unpublish_vhost() {
 # apply_gates — after a change of GATED_APPS: every installed app gets the gate it should
 # have, without its installer.
 apply_gates() {
-  local list name text missing="" routes="" route
+  local list name text changed missing="" routes="" route
   list="$(gated_apps)" || exit 1
   for route in ${PROXY_ROUTES:-}; do route="${route%%=*}"; routes+=" byo-${route,,}"; done
   for name in ${GATEABLE_APPS}${routes}; do
@@ -251,7 +260,8 @@ apply_gates() {
       || die "could not read the address file of ${name}"
     [ -n "$text" ] || continue
     if [[ "${text##*$'\n'}" = "# pocket-homeserver: gate="* ]]; then
-      install_vhost "$name" <<<"${text%$'\n'*}"
+      if _vhost_ours "$text"; then changed=""; else changed=changed; fi
+      install_vhost "$name" "$changed" <<<"${text%$'\n'*}"
     elif grep -qx "$name" <<<"$list"; then
       case "$name" in byo-*) missing+=" scripts/apps/proxy-routes.sh" ;; landing) missing+=" scripts/steps/84-install-landing.sh" ;;
         exobot-ui) missing+=" scripts/steps/81-install-exobot.sh" ;; *) missing+=" scripts/apps/${name}.sh" ;; esac
