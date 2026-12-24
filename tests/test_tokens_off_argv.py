@@ -63,6 +63,21 @@ def test_the_token_reaches_the_server_and_not_the_command_line(tmp_path, server,
     assert signed and [p for p, auth in server.seen if auth is None and "/login" not in p] == []
 
 
+@NEEDS
+def test_no_readable_copy_of_the_bots_password_is_left(tmp_path, server):
+    """One went to the backup folder on the card with each rotation, and stayed there."""
+    u = Userland(tmp_path, env="ENABLE_ADMINBOT=true\n")
+    (u.data / "secrets").mkdir()
+    bot = u.data / "secrets/adminbot.env"
+    bot.write_text("BOT_USER=bot\nBOT_PASS=open-sesame\nBOT_TOKEN=old\n")
+    path = u.repo / "scripts/ops/rotate-adminbot-token.sh"
+    path.write_text(path.read_text().replace("http://127.0.0.1:8448", server.url))
+    r = u.run("ops/rotate-adminbot-token.sh")
+    u.stop_all()
+    assert r.returncode == 0 and "BOT_TOKEN=new" in bot.read_text() and "BOT_PASS=open-sesame" in bot.read_text(), r.stderr
+    assert [f for f in u.data.rglob("*") if f.is_file() and "open-sesame" in f.read_text()] == [bot]
+
+
 def test_no_script_writes_a_token_into_a_header_argument():
     # vaultwarden.sh: a token that ghcr.io gives to anybody. alert-matrix.sh: still to do.
     exceptions = {"vaultwarden.sh", "alert-matrix.sh"}

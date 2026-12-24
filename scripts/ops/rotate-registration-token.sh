@@ -51,14 +51,13 @@ fi
 SECRETS_DIR="${DATA_DIR}/secrets"
 TOKEN_FILE="${SECRETS_DIR}/registration-token.txt"
 umask 077
-mkdir -p "${SECRETS_DIR}" "${BACKUP_DIR}/config"
+mkdir -p "${SECRETS_DIR}"
 chmod 700 "${SECRETS_DIR}" 2>/dev/null || true
 
 OLD="$(cat "${TOKEN_FILE}" 2>/dev/null || true)"
 NEW="$(openssl rand -hex 16)"
 
 say "writing the new token to the deployed conduwuit.toml"
-matrix_config > "${BACKUP_DIR}/config/conduwuit.toml-pre-rotate-$(date -u +%FT%H-%MZ)" || true
 set_registration open "${NEW}"
 printf '%s\n' "${NEW}" > "${TOKEN_FILE}"
 chmod 600 "${TOKEN_FILE}" 2>/dev/null || true

@@ -159,6 +159,11 @@ def test_rotate_all_does_not_reopen(box):
     assert setting(box) == "true" and token(box) != first
 
 
+def test_no_old_token_stays_in_the_backup_folder(box):
+    tokens = [open_registration(box), open_registration(box)]
+    assert not [f for f in (box.data / "backups").rglob("*") if f.is_file() and any(t in f.read_text() for t in tokens)]
+
+
 def test_the_rest_of_the_config_survives(box):
     before = [line for line in box.toml.read_text().splitlines() if "registration" not in line]
     open_registration(box)

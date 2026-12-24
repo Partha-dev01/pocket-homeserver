@@ -94,9 +94,15 @@ bash scripts/ops/restore-settings.sh <archive> --key=<file> --confirm=RESTORE-SE
    bash scripts/ops/rotate-tunnel-token.sh < new-token.txt
    ```
 
-   It rewrites the `CF_TUNNEL_TOKEN` line in `.env` (atomic, 0600; previous `.env`
-   backed up under `${BACKUP_DIR}/config`) and restarts the stack. Then it waits up
-   to 30 seconds for the new tunnel to connect to Cloudflare, and fails if it doesn't.
+   It rewrites the `CF_TUNNEL_TOKEN` line in `.env` (atomic, 0600) and restarts the
+   stack. Then it waits up to 30 seconds for the new tunnel to connect to Cloudflare,
+   and fails if it doesn't. The previous `.env` stays next to the new one, as
+   `.env.bak-tunnel`, until a tunnel has connected.
+
+   Up to v1.1.0 the rotation scripts left readable copies in `${BACKUP_DIR}/config`:
+   `env-pre-tunnel-rotate-*` holds all your passwords, `adminbot.env-pre-rotate-*` the
+   admin bot's, `conduwuit.toml-pre-rotate-*` an old registration token. Nothing uses
+   them. Delete them when everything works.
 
 ### Auth-gateway RS256 key — `rotate-authgw-rs.sh`
 

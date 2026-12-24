@@ -47,7 +47,7 @@ def rotate(tmp_path, ready):
     (tmp_path / "logs").mkdir()
     log = tmp_path / "logs/cloudflared.log"
     log.write_text(OLD_LOG.format(port=ready.port))      # the old one may still be shutting down
-    (tmp_path / "env").write_text(f"DATA_DIR={tmp_path}/data\nCF_TUNNEL_TOKEN=old-value\n")
+    (tmp_path / "env").write_text(f"DATA_DIR={tmp_path}/data\nCF_TUNNEL_TOKEN=old-value\nADMIN_PASSWORD=open-sesame\n")
     pd = tmp_path / "bin/proot-distro"
 
     def run(new_log):
@@ -64,6 +64,7 @@ def rotate(tmp_path, ready):
         subprocess.run(["bash", "-c", f'. "{REPO_ROOT}/scripts/lib/common.sh"; load_env; '
                         'for f in "$POCKET_STATE_DIR"/*.pid; do unsupervise "$(basename "$f" .pid)"; done'],
                        env=env, capture_output=True, timeout=30)
+        r.copies = [f for f in tmp_path.rglob("*") if f.is_file() and f != tmp_path / "env" and "PASSWORD=open-sesame" in f.read_text(errors="replace")]
         assert "CF_TUNNEL_TOKEN=new-value" in (tmp_path / "env").read_text()
         assert "new-value" not in r.stdout + r.stderr
         return r
@@ -80,6 +81,16 @@ def test_a_connected_tunnel_is_confirmed(rotate, ready):
     r = rotate(OLD_LOG.format(port=ready.port))
     assert r.returncode == 0, r.stderr
     assert "Cloudflare: 4" in r.stderr and "tunnel token rotated" in r.stderr
+    assert r.copies == [], "a readable copy of every password"
+
+
+def test_the_last_env_that_worked_is_kept_until_one_does(rotate, tmp_path):
+    """A copy went to the backup folder on the card, readable, also with a backup key, and stayed."""
+    for _ in range(2):
+        r = rotate("2026-12-22T07:52:45Z ERR Register tunnel error from server side\n")
+        assert r.copies == [tmp_path / "env.bak-tunnel"] and str(r.copies[0]) in r.stderr
+        assert r.copies[0].stat().st_mode & 0o777 == 0o600 and "CF_TUNNEL_TOKEN=old-value" in r.copies[0].read_text()
+        (tmp_path / "env").write_text((tmp_path / "env").read_text().replace("new-value", "wrong-value"))
 
 
 def test_a_tunnel_without_connections_is_not_confirmed(rotate, ready):

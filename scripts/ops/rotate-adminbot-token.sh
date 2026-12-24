@@ -61,8 +61,8 @@ API="http://127.0.0.1:8448/_matrix/client/v3"
 #   2. log back in to mint a fresh token — the JSON body is built by jq (the
 #      credential read from the environment, never argv) and streamed to curl on
 #      stdin, then .access_token is extracted (DIE on empty),
-#   3. persist it FAIL-CLOSED: back up ${BOT_ENV}, then rewrite the BOT_TOKEN line
-#      in place under umask 077 (temp + atomic mv), preserving 0600, never echoed.
+#   3. persist it FAIL-CLOSED: rewrite the BOT_TOKEN line in place under umask 077
+#      (temp + atomic mv), preserving 0600, never echoed.
 # Returns non-zero on any hard failure so the restart below is skipped.
 rotate_token() {
   # 1) Invalidate the current token (best-effort — a failure here is non-fatal;
@@ -94,12 +94,11 @@ rotate_token() {
     die "admin bot re-login failed (no access_token in the response above) — credentials unchanged"
   fi
 
-  # 3) Persist FAIL-CLOSED: back up the credentials env, then rewrite the
-  #    BOT_TOKEN= line in place under umask 077 (preserving 0600), via a temp +
-  #    atomic replace. The new token is passed to python through the ENVIRONMENT,
-  #    never argv, and is never echoed.
-  mkdir -p "${BACKUP_DIR}/config"
-  cp -f "${BOT_ENV}" "${BACKUP_DIR}/config/adminbot.env-pre-rotate-$(date -u +%FT%H-%MZ)" 2>/dev/null || true
+  # 3) Persist FAIL-CLOSED: rewrite the BOT_TOKEN= line in place under umask 077
+  #    (preserving 0600), via a temp + atomic replace. The new token is passed to
+  #    python through the ENVIRONMENT, never argv, and is never echoed. No copy goes
+  #    to the backup folder: the bot's password would be readable there, and the old
+  #    token has just been signed out.
   umask 077
   _NEW_BOT_TOKEN="${new_token}" python3 - "${BOT_ENV}" <<'PY'
 import os, sys, tempfile

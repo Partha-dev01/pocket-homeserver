@@ -23,8 +23,9 @@
 #     or feed it on stdin:
 #     bash scripts/ops/rotate-tunnel-token.sh < new-token.txt
 #
-# The token never appears on a command line or in the process table. A timestamped
-# backup of the previous .env is kept under ${BACKUP_DIR}/config before mutation.
+# The token never appears on a command line or in the process table. The previous .env
+# stays next to the new one, as .env.bak-tunnel, until the tunnel has connected with the
+# new token. No copy goes to the backup folder: everything in .env would be readable there.
 #
 # Generalized from a working deployment; review before running on a fresh phone.
 
@@ -68,11 +69,12 @@ fi
 # so the secret never lands in a world-readable temp and the swap is atomic. The
 # token is passed to python3 via the ENVIRONMENT (not argv) so it stays off the
 # process table even during the rewrite.
-mkdir -p "${BACKUP_DIR}/config"
-cp -f "$ENVF" "${BACKUP_DIR}/config/env-pre-tunnel-rotate-$(date -u +%FT%H-%MZ)" 2>/dev/null || true
+umask 077
+PREVIOUS="${ENVF}.bak-tunnel"
+# After a token that didn't work, the copy is still the last .env that did.
+[ -e "${PREVIOUS}" ] || cp "$ENVF" "${PREVIOUS}" || die "could not keep a copy of ${ENVF}; nothing was changed"
 
 say "rewriting CF_TUNNEL_TOKEN in ${ENVF}"
-umask 077
 _NEW_CF_TOKEN="$NEW_TOKEN" python3 - "$ENVF" <<'PY'
 import os, sys, tempfile
 envf = sys.argv[1]
@@ -120,6 +122,7 @@ ok "CF_TUNNEL_TOKEN updated in .env"
 # start-stack run (idempotent — only restarts what is down + re-stages the token).
 if [ -n "$(panic_mode)" ]; then
   ok "the new token is saved; the tunnel stays off until you end the panic: bash ${POCKET_ROOT}/scripts/start-stack.sh"
+  say "the previous .env is in ${PREVIOUS}. It holds your passwords too: delete it when the tunnel works"
   exit 0
 fi
 say "restarting the tunnel with the new token"
@@ -136,5 +139,6 @@ for _ in $(seq 1 "${TUNNEL_WAIT_SECS:-30}"); do
   sleep 1
 done
 [ "${connections}" -gt 0 ] \
-  || die "the new token is saved, but the tunnel is not connected to Cloudflare — check the token, then ${POCKET_LOG_DIR}/cloudflared.log"
+  || die "the new token is saved, but the tunnel is not connected to Cloudflare — check the token, then ${POCKET_LOG_DIR}/cloudflared.log. The previous .env is in ${PREVIOUS}"
+rm -f "${PREVIOUS}"
 ok "tunnel token rotated — live connections to Cloudflare: ${connections}"
