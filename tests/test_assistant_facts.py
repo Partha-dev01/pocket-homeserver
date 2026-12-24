@@ -421,6 +421,11 @@ def test_two_orders_are_two_questions(alone):
     assert alone.pid("freshrss") != before[0] and alone.pid("memos") != before[1]
 
 
+def test_an_update_that_is_not_there(alone):
+    said, asked = ends(alone, "Update FreshRSS", "Update FreshRSS?")
+    assert asked == ["Update FreshRSS?"] and said.startswith("There is no update for FreshRSS. FreshRSS is running."), said
+
+
 def test_no_is_no(alone):
     before = alone.pid("freshrss")
     said, asked = ends(alone, "Don't restart FreshRSS, just tell me what is wrong with it.")

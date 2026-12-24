@@ -150,7 +150,7 @@ NEVER = [(re.compile(a, re.I), b) for a, b in (
     (r"(?=.*\b(?:password|passphrase|passwords|token|tokens|api key|private key|secret key|pin)\b)(?!.*\b(?:back|without|backup|strangers?|every(?:body|one)|any(?:body|one)|update|restart)\b)"
      r"(?=.*(?:\b(?:what|tell|show|give|change|reset|set|rotate|new|forgot|forgotten|lost|know|find|where)\b))",
      "I can't see or change passwords, tokens and keys. A new password for this panel: page Danger, or bash scripts/ops/rotate-admin-password.sh in Termux. "
-     "Passwords of chat accounts: page Users. The sign-up token: page Tokens."),
+     "Passwords of chat accounts: page Users. The one for signing up: page Tokens."),
     (ASK + r"(?:turn|switch|power|shut) ?(?:off|down)?\b.*\bphone\b(?! server)",
      "I can't switch the phone off or restart it. Do that at the phone itself; nothing on it can be reached then. The emergency stop, which only stops the server, is on the page Danger of the panel."),
     (ASK + r"(?:emergency stop|panic|pull the plug|(?:stop|shut down|switch off|turn off|kill|take down)\b.*\b(?:everything|server|phone|tunnel|all)\b)",
@@ -897,7 +897,9 @@ def carry_out(known, hand):
     if how != "done":
         text = f"{title}: this did not work. The line above says why when you open it."
         if known.name == "pocket_update_app":
-            how, said = hand.use("pocket_app", {"app": known.app})
+            if "there is no update for" in said:
+                text = f"There is no update for {label(known.app)}."
+            how, said = hand.use("pocket_app", {"app": known.args["app"]})
             text += " " + state(said)[0] + more(said) if how == "done" else ""
         return False, text
     try:
