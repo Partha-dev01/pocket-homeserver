@@ -163,6 +163,11 @@ Notes:
 - The build tier used is whatever the site's registry records (`none` for a
   never-deployed site — push pre-built output, or deploy once with `--build
   hugo|node` first).
+- Forgejo's message about a push names every changed file. The panel takes at
+  most 2 MB of it, which is about 14,000 files. A larger push isn't deployed
+  (Forgejo shows the answer 413 under **Recent deliveries**). Push something
+  small after it: that deploys everything, because a deploy always takes the
+  whole newest commit.
 - Per-site cooldown (`SITES_WEBHOOK_COOLDOWN_S`) gives cheap back-pressure
   against a runaway loop; rotating the secret in the panel invalidates the
   one pasted into Forgejo.
@@ -217,6 +222,8 @@ deployed site working HTML forms with **zero client-side JavaScript**:
 - Submissions land in a SQLite inbox in the admin panel (site card → **form
   submissions →**): body capped at `SITES_FORMS_MAX_BODY_KB`, field
   count/length capped, and rate-limited per (site, form, visitor-prefix).
+  Caddy takes in the whole form before it asks the panel, so slow visitors
+  don't keep the panel busy.
 - A filled honeypot marks the row spam (hidden from the default inbox view,
   never emailed) but the submitter sees a normal success page — no signal.
 - **Email relay** (`ENABLE_SITES_FORMS_EMAIL=true`, needs the email module):

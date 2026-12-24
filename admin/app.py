@@ -28,6 +28,7 @@ import hashlib
 import hmac
 import html
 import http.client
+import io
 import ipaddress
 import json
 import os
@@ -758,14 +759,18 @@ def _password_id():
         return ""
 
 
+def _signed_in():
+    """Not only a cookie that once was good: it ends with a sign-out, a new password and a restart."""
+    return bool(session.get("auth") and session.get("boot_nonce") == BOOT_NONCE
+                and session.get("pw_id") == _password_id() and session.get("csrf") not in _SIGNED_OUT)
+
+
 def login_required(f):
     @wraps(f)
     def inner(*a, **kw):
-        if not session.get("auth"):
-            return redirect(url_for("login"))
-        if (session.get("boot_nonce") != BOOT_NONCE or session.get("pw_id") != _password_id()
-                or session.get("csrf") in _SIGNED_OUT):
-            session.clear()
+        if not _signed_in():
+            if session.get("auth"):
+                session.clear()
             return redirect(url_for("login"))
         return f(*a, **kw)
     return inner
@@ -1224,6 +1229,68 @@ refresh_switches()
 @app.before_request
 def _refresh_switches():
     refresh_switches()
+
+
+# Each request takes one of the four threads until its body has arrived. Four visitors who sent
+# a form one byte at a time stopped the panel for as long as they liked. So the bodies of people
+# who aren't signed in are read here, before anything else: at most two at once, where a third
+# one ends the one that has been at it longest, and each with a limit of time and size.
+_BODY_AT_ONCE, _BODY_MAX_S = 2, 20
+_BODY_READERS = []                   # what ends each of them, the oldest first
+_BODY_LOCK = threading.Lock()
+# Forgejo's push message names every changed file, those of the last commit twice: 2 MB are about
+# 14,000 files. Forgejo shows a refused one (413) under "Recent deliveries", and the next smaller
+# push deploys everything, because a deploy takes the whole newest commit.
+_WEBHOOK_MAX_BODY = 2 * 1024 * 1024
+
+
+def _largest_body():
+    """What a stranger may send to this address, in bytes. 0: nothing there wants to hear anything."""
+    if request.endpoint == "sites_webhook_forgejo":
+        return _WEBHOOK_MAX_BODY if ENABLE.get("sites") and ENABLE.get("sites-webhooks") else 0
+    if request.endpoint == "sites_forms_submit":
+        return SITES_FORMS_MAX_BODY_KB * 1024 if ENABLE.get("sites") and ENABLE.get("sites-forms") else 0
+    return 64 * 1024                 # the sign-in; the other pages only say "sign in first"
+
+
+@app.before_request
+def _read_body_of_a_stranger():
+    sock = request.environ.get("gunicorn.socket")
+    if sock is None or _signed_in() or not (request.content_length or request.headers.get("Transfer-Encoding")):
+        return
+    cap = _largest_body()
+
+    def give_up():
+        try:
+            sock.shutdown(socket.SHUT_RD)            # whoever reads from it gets the end at once
+        except OSError:
+            pass
+
+    if not cap or (request.content_length or 0) > cap:
+        give_up()
+        abort(413 if cap else 404)
+    with _BODY_LOCK:
+        if len(_BODY_READERS) >= _BODY_AT_ONCE:
+            _BODY_READERS.pop(0)()
+        _BODY_READERS.append(give_up)
+    timer = threading.Timer(_BODY_MAX_S, give_up)
+    timer.daemon = True
+    timer.start()
+    try:
+        body = request.environ["wsgi.input"].read(cap + 1)
+    except Exception:
+        body = None
+    finally:
+        timer.cancel()
+        with _BODY_LOCK:
+            if give_up in _BODY_READERS:
+                _BODY_READERS.remove(give_up)
+    if body is None or len(body) < (request.content_length or 0):
+        abort(408)
+    if len(body) > cap:
+        give_up()
+        abort(413)
+    request.environ["wsgi.input"] = io.BytesIO(body)
 
 
 def _probe_http(probe, timeout=5):

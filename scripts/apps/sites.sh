@@ -120,7 +120,10 @@ if [ "${ENABLE_SITES_FORMS:-false}" = "true" ]; then
   # reverse_proxy block — a delete listed alongside a set for the same header
   # runs AFTER it and wipes Caddy's own value, killing the feature. Delete-only
   # strips (the admin vhost's belt in steps/70) are unaffected.
-  FORMS_BLOCK=$'\t@forms path /__pocket-forms__/*\n\treverse_proxy @forms 127.0.0.1:'"${ADMINWEB_PORT:-9000}"$' {\n\t\theader_up X-Pocket-Site {labels.'"${LABEL_INDEX}"$'}\n\t\theader_up X-Pocket-Forms-Gate '"${FORMS_GATE_TOKEN}"$'\n\t}'
+  # request_buffers: Caddy takes in the whole form before it asks the panel, which has only
+  # four threads. The panel ends the slowest visitors when there are several; with this they
+  # don't get that far, and somebody on a bad line keeps the form.
+  FORMS_BLOCK=$'\t@forms path /__pocket-forms__/*\n\treverse_proxy @forms 127.0.0.1:'"${ADMINWEB_PORT:-9000}"$' {\n\t\trequest_buffers '"${SITES_FORMS_MAX_BODY_KB:-64}"$'KiB\n\t\theader_up X-Pocket-Site {labels.'"${LABEL_INDEX}"$'}\n\t\theader_up X-Pocket-Forms-Gate '"${FORMS_GATE_TOKEN}"$'\n\t}'
 fi
 
 # Analytics-lite (SPEC-DIFFERENTIATORS §9, AD-5/AD-10): the per-vhost JSON
