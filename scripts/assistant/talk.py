@@ -264,10 +264,9 @@ class Engine:
         hand = facts.Hand(use, lambda name, args: self.mcp.look(who, name, args, talk.stop.is_set), say, bool(choice.where))
         if other:
             found = facts.overview(hand)
-            if choice.where:
-                return False, f"\n[Plain code has looked already. This is certain, use these numbers and no others:\n{rules.plain(found)}\nAnswer in the language of the question.]"
-            say(found + "\n\nWithout a language model I understand only questions in English.")
-            return True, ""
+            say(found + ("\n\n" if choice.where else "\n\nWithout a language model I understand only questions in English."))
+            return not choice.where, (f"\n[Plain code has looked already, and the owner has read this in English:\n{rules.plain(found)}\nIt is certain. Answer the question from it, in the language of the "
+                                      "question. Name everything that is wrong, change no number and no name, and add nothing.]")
         whole, found = facts.answer(known, hand)
         if whole:
             return True, ""

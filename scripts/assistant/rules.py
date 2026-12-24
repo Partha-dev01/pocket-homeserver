@@ -19,7 +19,10 @@ NAMES = {
     "linkding": "Linkding", "matrix": "the chat server (Matrix)", "mcp": "the MCP server", "memos": "Memos",
     "navidrome": "Navidrome", "pingvin": "Pingvin Share", "radicale": "Radicale", "searxng": "SearXNG",
     "syncthing": "Syncthing", "trilium": "Trilium", "vaultwarden": "Vaultwarden", "vikunja": "Vikunja",
-    "wallabag": "Wallabag", "webmail": "the webmail",
+    "wallabag": "Wallabag", "webmail": "the webmail", "assistant": "the assistant", "exobot-ui": "the AI chat", "exobot-waker": "the AI chat starter",
+    "freshrss-refresh": "the feed refresh", "honeypot-watcher": "the honeypot", "linkding-tasks": "the linkding tasks", "maddy": "the mail server", "mail-drain": "the mail pick-up",
+    "media-filter": "the media filter", "metrics-sampler": "the history of measurements", "snappymail-fpm": "the webmail", "sticker-backend": "the sticker picker",
+    "sticker-importer": "the sticker import", "tailscaled": "Tailscale", "user-filter": "the user filter",
 }
 
 

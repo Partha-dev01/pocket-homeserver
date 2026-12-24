@@ -62,6 +62,7 @@ def seen(known):
     ("How much storage is left on the phone?", "storage"), ("How much space is left on the memory card?", "storage"), ("Is the disk full?", "storage"), ("How much memory is free?", "memory+storage"),
     ("Is the phone too hot, and how full is the battery?", "battery"), ("Is the battery charging?", "battery"), ("What temperature does the phone have?", "battery"),
     ("Can strangers see any of my pages without a password?", "open"), ("Is anything open to everybody?", "open"), ("Can strangers open Memos?", "open:memos"),
+    ("Is my music backed up?", "say"), ("Make a backup of my files", "say"), ("When was the last backup of Navidrome?", "backup:navidrome"), ("The tunnel is not connected: why?", "app:cloudflared"),
     ("Who logged in to my server last night?", "logins"), ("Did anybody sign in yesterday?", "logins"), ("What does the log of the web server say?", "log:caddy"),
     ("Show me the log of Memos", "log:memos"), ("Which apps are installed?", "apps"), ("Is Memos installed?", "apps:memos"), ("What is running on my server?", "apps"),
     ("How long has the phone been running?", "uptime"), ("Is everything all right, and when was the last backup made?", "problems+backup"),
@@ -316,7 +317,14 @@ def test_another_language_gets_the_facts(a):  # noqa: F811
     events = a.answer("Wie geht es meinem Server?")
     assert {"pocket_problems", "pocket_status", "pocket_backups_list"} <= {t["name"] for t in tools(events, "done")}
     asked = fake_model.Handler.seen[0]["body"]["messages"][-1]["content"]
-    assert "Answer in the language of the question" in asked and " are free (" in asked and "There is no backup yet." in asked
+    assert "in the language of the question" in asked and " are free (" in asked and "There is no backup yet." in asked
+    first, _, rest = text(events).partition("\n\n")                      # the facts themselves, whatever the model makes of them
+    assert " are free (" in first and "There is no backup yet." in first and rest and "Note:" not in rest
+
+
+def test_another_language_without_a_model(alone):
+    said = text(alone.answer("Wie geht es meinem Server?"))
+    assert " are free (" in said and said.endswith("Without a language model I understand only questions in English.")
 
 
 def test_a_made_up_number_gets_a_note(facts):
@@ -325,7 +333,9 @@ def test_a_made_up_number_gets_a_note(facts):
     t.save, t.asked_model, t.question, t.heard = lambda: None, True, "How is my server?", [("pocket_status", "936.0 GB of 1006.9 GB free")]
     t.add("text", text="About 4 GB are free.")
     assert talk.Engine.notes(t) == ['Note: "4 GB" stands in nothing that was read for this answer. Don\'t rely on it.']
-    t.asked_model = False
+    t.events[-1]["text"], t.known = "93 % are free.", "936.0 GB of 1006.9 GB are free (93 %)."            # counted by plain code
+    assert talk.Engine.notes(t) == []
+    t.events[-1]["text"], t.asked_model = "About 4 GB are free.", False
     assert talk.Engine.notes(t) == []
 
 

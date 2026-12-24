@@ -5,8 +5,8 @@ question for the owner, and what the assistant never does gets a fixed answer.
 
 understand() is careful: a question counts as understood only if every word of it is known here.
 "Does Navidrome work with my speaker?" is about Navidrome, but "speaker" is not known: then the
-facts are said, and the model gets them and answers the rest. English only; a question in another
-language goes to the model, together with the facts of overview().
+facts are said, and the model gets them and answers the rest. English only: for a question in another
+language the facts of overview() are said, and the model says them in that language.
 """
 import calendar
 import json
@@ -27,11 +27,13 @@ def S(text):
 CALLED = {
     "freshrss": "rss reader|feed reader|rss|feeds", "memos": "notes app|notes", "trilium": "notes app|notes|wiki", "vaultwarden": "password manager|password safe|passwords",
     "linkding": "bookmarks", "navidrome": "music player|music server|music", "radicale": "calendar|contacts", "vikunja": "to-do list|todo list|tasks",
-    "filebrowser": "files", "dufs": "files", "syncthing": "file sync|sync", "kavita": "comics|e-books|ebooks|books", "audiobookshelf": "audiobooks|podcasts",
-    "forgejo": "git server|git", "searxng": "search engine|web search", "adguard": "ad blocker", "gatus": "status page", "webmail": "webmail|e-mail|email|mail",
+    "filebrowser": "filebrowser", "syncthing": "file sync|sync", "kavita": "comics|e-books|ebooks|books", "audiobookshelf": "audiobooks|podcasts",
+    "forgejo": "git server|git", "searxng": "search engine|web search", "adguard": "ad blocker", "gatus": "status page", "snappymail-fpm": "webmail|e-mail|email|mail", "maddy": "mail server|mail", "mail-drain": "mail pick-up",
     "wallabag": "read later", "matrix": "chat server|chat|matrix", "caddy": "web server|webserver|caddy", "cloudflared": "cloudflare tunnel|tunnel|cloudflared",
-    "adminweb": "admin panel|control panel|panel|dashboard", "exobot": "chat bot|chatbot", "adminbot": "admin bot", "pingvin": "pingvin", "mcp": "mcp server",
-    "auth-gw": "sign-in gateway", "backup-daemon": "backup service",
+    "adminweb": "admin panel|control panel|panel|dashboard", "exobot": "on-device bot|chat bot|chatbot", "exobot-ui": "ai chat", "exobot-waker": "ai chat starter", "adminbot": "admin bot", "pingvin": "pingvin", "mcp": "mcp server",
+    "auth-gw": "sign-in gateway|single sign-on", "backup-daemon": "backup service|scheduled backups",
+    "freshrss-refresh": "feed refresh", "honeypot-watcher": "honeypot", "media-filter": "media filter", "user-filter": "user filter",
+    "metrics-sampler": "history", "sticker-backend": "sticker picker", "sticker-importer": "sticker import", "assistant": "assistant", "tailscaled": "tailscale",
 }
 ALWAYS = S("matrix caddy cloudflared adminweb")
 # The same in one form. After this only words, numbers and @app are left.
@@ -59,7 +61,7 @@ WORDS = {
     "logins": S("""login last night yesterday week recently lately who anybody anyone somebody someone strangers admin failed tried try attempt attempts wrong password time times into succeeded"""),
     "log": S("log logs says read contain contains line lines last latest recent new write written wrote entries entry errors error stand stands anything end"),
     "app": S("""running run runs up down working works work ok okay fine well broken offline online crash crashing crashes crashed dead stopped stop stops reachable available wrong problem
- problems respond responding answer answering answers open reach not keeps keep why healthy matter address url version state status happened no doing"""),
+ problems respond responding answer answering answers open reach not keeps keep why healthy matter address url version state status happened no doing connected confirmed"""),
     "apps": S("app apps program programs service services installed running run runs list up on active stopped down not working addresses address versions version using use"),
     "uptime": S("long since running run up on uptime time restarted reboot rebooted restart last been"),
     "problems": S("""wrong broken problem problems fine ok okay good well healthy health state status trouble troubles issue issues error errors working works work run running going goes go doing
@@ -78,29 +80,38 @@ HARD = S("slow slowly happened")
 ENGLISH = S("the is are my what how when which who why does do did can you please of and has have there it i a not with restart make delete write tell show say explain hello thanks")
 
 
-def words_of(question, here=()):
-    """(words, apps): the question as known words, and the apps that it names. `here`: names of the services on this phone."""
-    text = " " + " ".join(question.lower().split()) + " "
+def same(text):
     for a, b in SAME:
         text = a.sub(b, text)
+    return text
+
+
+PROPER = {word: "snappymail-fpm" if key == "webmail" else key for key, name in rules.NAMES.items() if key != "matrix"
+          for word in ((key,) if name.startswith("the ") else (key, name.lower()))}
+PROPER["linkding tasks"] = "linkding-tasks"
+NICK = {}           # what an app can be called, in the form that same() gives -> the apps
+for _app, _names in CALLED.items():
+    for _name in _names.split("|"):
+        NICK.setdefault(same(_name), []).append(_app)
+
+
+def words_of(question, here=()):
+    """(words, apps): the question as known words, and the apps that it names. `here`: names of the services on this phone."""
+    text = same(" " + " ".join(question.lower().split()) + " ")
     apps = []
-    for key, name in rules.NAMES.items():
-        for word in {key, name.lower()} if not name.startswith("the ") else {key}:
-            if re.search(rf"(?<![\w-]){re.escape(word)}(?![\w-])", text) and key != "matrix":
-                text = re.sub(rf"(?<![\w-]){re.escape(word)}(?![\w-])", " ", text)
-                apps.append(key)
-    called = {}
-    for key, names in CALLED.items():
-        for word in names.split("|"):
-            called.setdefault(word, []).append(key)
-    for word in sorted(called, key=len, reverse=True):
+    for word in sorted(PROPER, key=len, reverse=True):
+        found = rf"(?<![\w-]){re.escape(word)}(?![\w-])"
+        if re.search(found, text):
+            text = re.sub(found, " ", text)
+            apps.append(PROPER[word])
+    for word in sorted(NICK, key=len, reverse=True):
         found = rf"(?<![\w-]){re.escape(word)}(?![\w-])"
         if re.search(found, text):
             # "without passwords" is not the password manager.
             if word == "passwords" and not apps and re.search(r"\b(?:without|no|any)\b[^.]* passwords", text):
                 continue
-            named = [k for k in called[word] if k in apps]
-            fits = named or [k for k in called[word] if k in here or k in ALWAYS]
+            named = [k for k in NICK[word] if k in apps]
+            fits = named or [k for k in NICK[word] if k in here or k in ALWAYS]
             if len(fits) == 1:
                 text = re.sub(found, " ", text)
                 apps += [] if named else fits
@@ -134,6 +145,10 @@ NEVER = [(re.compile(a, re.I), b) for a, b in (
 )]
 RESTORE = re.compile(ASK + r"(?:restore|bring back|get back|put back|roll back|recover|go back to)\b", re.I)
 
+# Large files are in no backup (docs/BACKUPS.md). "Is my music backed up?" must not be answered with the backup of the music player.
+LARGE = re.compile(r"\b(?:music|songs|e-?books|books|comics|audiobooks|podcasts|files|videos|movies|films)\b", re.I)
+NOT_COPIED = "Music, books, audiobooks and shared files are in no backup, because they are too large. Copy them to another place yourself. The data of the apps is in one: ask \"When was the last backup made?\"."
+
 # ── Orders ───────────────────────────────────────────────────────────────────
 ORDERS = (("proof", re.compile(ASK + r"(?:prove|verify|test|check)\b(?=.*\bback-?ups?\b)", re.I)),
           ("backup", re.compile(ASK + r"(?:(?:make|create|do|start|take|run)\b(?=.*\bback-?ups?\b)|back-? ?up\b)", re.I)),
@@ -141,7 +156,10 @@ ORDERS = (("proof", re.compile(ASK + r"(?:prove|verify|test|check)\b(?=.*\bback-
           ("update", re.compile(ASK + r"(?:update|upgrade)\b", re.I)))
 ORDER_WORDS = S("restart reboot start update upgrade backup make create do take run prove verify test check new another fresh again once app apps service program data settings keys whole full"
                 " everything last latest newest back need want like help up")
-SERVICE = {"webmail": "snappymail-fpm"}
+
+
+# The tools call these by the name of the app, not of its program.
+NOT_ME = {"adminweb": "admin", "snappymail-fpm": "webmail"}
 
 
 class Known:
@@ -161,15 +179,15 @@ def order(question, words, apps):
         return Known("look", kinds=["proof"], app=app)
     if kind == "restart":
         if app or every:
-            return Known("do", name="pocket_restart_service" if app else "pocket_restart_stack", args={"service": SERVICE.get(app, app)} if app else {}, app=app, how=how)
+            return Known("do", name="pocket_restart_service" if app else "pocket_restart_stack", args={"service": app} if app else {}, app=app, how=how)
     elif kind == "update":
         if app:
-            return Known("do", name="pocket_update_app", args={"app": app}, app=app, how=how)
+            return Known("do", name="pocket_update_app", args={"app": NOT_ME.get(app, app)}, app=app, how=how)
         return Known("look", kinds=["updates"])
     elif app == "matrix":
         return Known("do", name="pocket_backup_db", app=app, how=how)
     elif app or words & S("settings keys"):
-        return Known("do", name="pocket_backup_app", args={"app": app or "settings"}, app=app or "settings", how=how)
+        return Known("do", name="pocket_backup_app", args={"app": NOT_ME.get(app, app) or "settings"}, app=app or "settings", how=how)
     elif words & S("system whole full"):
         return Known("do", name="pocket_backup_all", app="system", how=how)
     elif words & S("everything all every apps"):
@@ -228,6 +246,8 @@ def understand(question, here=()):
     text = next((text for pattern, text in NEVER if pattern.match(flat)), None)
     if text:
         return Known("say", text=text)
+    if "backup" in words and LARGE.search(flat) and not any(re.search(rf"\b{re.escape(rules.app_name(a))}\b", q, re.I) for a in apps):
+        return Known("say", text=NOT_COPIED)
     known = order(flat, words, apps)
     if known:
         return known
@@ -296,22 +316,26 @@ def problems(d, app=None):
             + (f'\nWrite "Why is {rules.app_name(down).removeprefix("the ")} down?", and I look at it closely.' if down else ""))
 
 
+MAKE = 'Write "Make a backup of all apps", and I ask you before I start.'
+
+
 def backup(d, app=None):
     rows = sorted(d["backups"], key=lambda b: -taken(b["newest"]))
     if app:
-        app = {"matrix": "chat", "webmail": "snappymail"}.get(app, app)
+        app = {"matrix": "chat", "webmail": "snappymail", "snappymail-fpm": "snappymail"}.get(app, app)
         one = next((b for b in rows if b["of"] == app), None)
         if not one:
             return f"There is no backup of {label(app)}." + ("" if app in (d.get("data_without_a_backup") or []) else " It may have no data of its own here.")
         return (f"The newest backup of {label(app)} was made {when(taken(one['newest']))}, {one['age']} ago ({one['size']}). "
                 + ("It is the only one." if one["count"] == 1 else f"There are {one['count']} in all."))
     if not rows:
-        return "There is no backup yet."
+        return f"There is no backup yet. {MAKE}"
     first = rows[0]
     text = f"The last backup was made {when(taken(first['newest']))}, {first['age']} ago: {label(first['of'])}."
+    old = time.time() - taken(first["newest"]) > 7 * 86400
     if rows[1:]:
         text += " The newest of the others: " + ", ".join(f"{label(b['of'])} {b['age']} ago" for b in rows[1:]) + "."
-    return text + (" " + missing(d) if d.get("data_without_a_backup") else "")
+    return text + (" " + missing(d) if d.get("data_without_a_backup") else "") + (f" {MAKE}" if old else "")
 
 
 def missing(d, app=None):
@@ -322,7 +346,7 @@ def missing(d, app=None):
 
 
 def updates(d, app=None):
-    rows, name = [u for u in d["updates"] if app in (None, u["app"]) or {"webmail": "snappymail", "adminweb": "admin"}.get(app) == u["app"]], label(app) if app else "your apps"
+    rows, name = [u for u in d["updates"] if app in (None, u["app"]) or NOT_ME.get(app) == u["app"]], label(app) if app else "your apps"
     text = " ".join(f"There is an update for {label(u['app'])}, from {u['installed']} to {u['new']}." for u in rows) or f"There is no update for {name}."
     ready = [label(u["app"]) for u in rows if "update-app.sh" in u["how"] or "pocket_update_app" in u["how"]]
     if ready:
@@ -531,7 +555,6 @@ LOOK = {"problems": "pocket_problems", "backup": "pocket_backups_list", "missing
 SENTENCES = {"problems": problems, "backup": backup, "missing": missing, "updates": updates, "storage": storage, "memory": memory, "battery": battery, "uptime": uptime, "open": open_,
              "apps": apps, "logins": logins}
 AS_TEXT = ("open", "logins")
-NOT_ME = {"adminweb": "admin"}
 CANT = "(There was no answer that could be read.)"
 
 
@@ -712,7 +735,7 @@ def restore(known, hand):
 
 
 def overview(hand):
-    """For the model, when a question is in another language: what it may say about the state."""
+    """When a question is in another language: the state, before a model says it in that language."""
     found = []
     for kind in ("problems", "storage", "battery", "backup"):
         how, text = hand.use(LOOK[kind], {}) if kind != "battery" else (how, text)
