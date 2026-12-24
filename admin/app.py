@@ -6302,6 +6302,14 @@ def _release_ts(rel):
         return None
 
 
+def _release_made(name, rel):
+    """When the folder of a version was made: for two versions of the same second, as in scripts/sites/lib-sites.sh."""
+    try:
+        return os.stat(os.path.join(SITES_ROOT, name, "releases", rel)).st_mtime if _SITE_JOB_RE.fullmatch(rel) else 0
+    except OSError:
+        return 0
+
+
 def _sites_known():
     """The registry in the shape the page needs. What doesn't look like a site is left out."""
     reg, out = _read_sites_registry(), []
@@ -6312,7 +6320,7 @@ def _sites_known():
         url = str(s.get("url") or "")
         active = str(s.get("active_release") or "")
         versions = [{"id": r, "ts": _release_ts(r), "on": r == active} for r in map(str, s["releases"] if isinstance(s.get("releases"), list) else []) if _release_ts(r)]
-        out.append({"name": name, "url": url if re.fullmatch(r"https://[a-z0-9.:-]+/?", url) else f"https://{name}.{DOMAIN}", "active": active, "versions": sorted(versions, key=lambda v: (-v["ts"], v["id"])),
+        out.append({"name": name, "url": url if re.fullmatch(r"https://[a-z0-9.:-]+/?", url) else f"https://{name}.{DOMAIN}", "active": active, "versions": sorted(versions, key=lambda v: (-v["ts"], -_release_made(name, v["id"]))),
                     "build": str(s.get("build") or "none"), "bytes": s["bytes"] if isinstance(s.get("bytes"), int) else 0})
     return out
 
@@ -6344,7 +6352,7 @@ def _site_job(ident, j=None):
     state = j.get("state") if j.get("state") in ("running", "done", "failed") else "failed"
     site = str(j.get("site") or "")
     age = _age(j.get("started"))
-    if state == "running" and age is not None and age > 10 and not _proc_alive(rf"site-(deploy|rollback)\.sh {re.escape(site)}( |$)")[0]:
+    if state == "running" and age is not None and age > 10 and not _proc_alive(rf"site-(deploy|rollback|delete)\.sh {re.escape(site)}( |$)")[0]:
         state = "stopped"
     text = _LOG_CONTROL.sub(" ", _LOG_ANSI.sub("", _tail(os.path.join(LOGS, f"site-deploy-{ident}.log"), 1 << 16)).replace("\r", ""))
     said = lambda *some: any(s in text for s in some)  # noqa: E731
@@ -6367,8 +6375,8 @@ def _site_job_html(job):
     if not job:
         return '<div id=st-job data-state="" hidden></div>'
     run = job["state"] == "running"
-    what = {"rollback": "Going back"}.get(job["kind"], "Publishing")
-    word = {"running": what + (f' {job["site"]}' if job["site"] else ""), "done": f'{job["site"]} is online', "failed": f'{job["site"]} was not published' if job["kind"] == "deploy" else f'{job["site"]}: going back did not work', "stopped": f'{job["site"]}: cut off before the end'}[job["state"]]
+    what = {"rollback": "Going back", "delete": "Deleting"}.get(job["kind"], "Publishing")
+    word = {"running": what + (f' {job["site"]}' if job["site"] else ""), "done": f'{job["site"]} {"was deleted" if job["kind"] == "delete" else "is online"}', "failed": f'{job["site"]} was not published' if job["kind"] == "deploy" else f'{job["site"]}: {"deleting" if job["kind"] == "delete" else "going back"} did not work', "stopped": f'{job["site"]}: cut off before the end'}[job["state"]]
     cls = {"running": "", "done": "ok", "failed": "down", "stopped": "warn"}[job["state"]]
     steps = "".join(f'<li data-s={s["state"]}><i class=sm></i>{e(s["word"])}</li>' for s in job["steps"])
     when = f'<span class=jt data-from="{e(job["started"])}">{human_seconds(job["seconds"])}</span>' if run else _when(job["ended"] or job["started"]) or "ended"

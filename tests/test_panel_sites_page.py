@@ -113,6 +113,11 @@ def test_a_job_that_android_killed_is_not_shown_as_running(store, monkeypatch):
     assert A._site_refused("blog") == ""                    # and it doesn't block the next one
 
 
+def test_a_deleted_site_is_not_called_online(store):
+    job("shop", 60, "done", kind="delete")
+    assert "shop was deleted" in page("/sites") and "shop is online" not in page("/sites")
+
+
 # ── versions and visits ──────────────────────────────────────────────────────
 def test_what_a_version_changed(store):
     same = "x" * 100
@@ -120,6 +125,17 @@ def test_what_a_version_changed(store):
     text = page(f"/sites?site=blog&v={b}")
     assert "2 changed, 1 new, 1 gone" in text and re.findall(r"<li data-c=(\w+)>([^<]+)", text) == [("changed", "index.html"), ("changed", "size.txt"), ("new", "new.html"), ("gone", "old/gone.html")]
     assert "nothing to compare it with" in page(f"/sites?site=blog&v={a}")
+
+
+def test_two_versions_of_the_same_second_keep_their_order(store):
+    store.add("blog", [2, 2])
+    same = [re.sub(r"-\w{4}$", t, store.reg["sites"]["blog"]["releases"][0]) for t in ("-ffff", "-0000")]
+    for i, rel in enumerate(same):                          # the names say nothing, the folders do
+        os.makedirs(store.dir / "blog/releases" / rel)
+        os.utime(store.dir / "blog/releases" / rel, (NOW + i, NOW + i))
+    store.reg["sites"]["blog"].update(releases=sorted(same), active_release=same[1])
+    store.save()
+    assert [v["id"] for v in A._sites_known()[0]["versions"]] == [same[1], same[0]]
 
 
 def test_the_details_offer_to_go_back(store):
