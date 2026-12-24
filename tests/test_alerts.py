@@ -424,7 +424,8 @@ def test_a_backup_that_is_too_old_or_missing(quick):
     assert quick.messages() == ""
     (quick.state / "panic").unlink()
     quick.check()
-    assert "No new backup for too long: chat, memos, the whole system." in quick.messages()
+    said = quick.messages()
+    assert "No new backup for too long: chat, memos, the whole system. The oldest is that of chat, from " in said and " There is none yet of memos, the whole system." in said
     quick.backup("db", "db")
     quick.backup("apps", "memos")
     quick.backup("rootfs", "rootfs", days=30)                                   # monthly, so 30 days are fine

@@ -178,6 +178,16 @@ def test_only_apps_with_data_can_be_backed_up(app, name):
     assert not list(app.state.glob("mcp-work-*"))
 
 
+def test_the_time_is_that_of_the_owners_clock(box, monkeypatch):
+    """The name of the file is in UTC. A model took its date for the owner's: yesterday, although it was made this morning."""
+    (box.backups / "db").mkdir(parents=True)
+    (box.backups / "db/db-2026-01-01T19-20Z.tar.zst").write_text("x")
+    for zone, made in (("Asia/Kolkata", "2026-01-02 00:50"), ("Etc/UTC", "2026-01-01 19:20"), ("No/Where", "2026-01-01 19:20 UTC"), ("", "2026-01-01 19:20 UTC")):
+        monkeypatch.setattr(M, "OWNER_ZONE", M._zone(zone))
+        assert json.loads(M.pocket_backups_list())["backups"][0]["made"] == made
+        assert json.loads(M.pocket_backups_list(of="chat"))["backups"][0]["made"] == made
+
+
 def test_the_age_comes_from_the_name_and_the_newest_is_first(box):
     (box.backups / "db").mkdir(parents=True)
     (box.backups / "rootfs").mkdir()

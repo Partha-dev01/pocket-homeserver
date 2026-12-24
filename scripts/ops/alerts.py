@@ -264,8 +264,14 @@ def start_text(kind, problems):
     if kind == "tunnel":
         return "The tunnel to Cloudflare is not connected. Your addresses can't be reached from outside."
     if kind == "backup":
-        last = min((p["value"] for p in problems if p["value"]), default=None)
-        return f"No new backup for too long: {who}. " + (f"The oldest is from {last[:10]}." if last else "There is none yet.")
+        some, none = [p for p in problems if p["value"]], [p for p in problems if not p["value"]]
+        text = f"No new backup for too long: {who}. "
+        if not some:
+            return text + "There is none yet."
+        old = min(some, key=lambda p: p["value"])
+        day = time.strftime("%Y-%m-%d", time.localtime(epoch(old["value"])))
+        return (text + (f"The last one is from {day}." if len(problems) == 1 else f"The oldest is that of {names_of([old])}, from {day}.")
+                + (f" There is none yet of {names_of(none)}." if none else ""))
     if kind == "lost":
         return ("An app has lost its data: " + "; ".join(f"{names_of([p])} ({p['value']})" for p in problems)
                 + ". Before you start or update the app: docs/BACKUPS.md, \"When an app has lost its data\".")

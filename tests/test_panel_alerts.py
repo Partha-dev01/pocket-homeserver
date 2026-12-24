@@ -238,6 +238,6 @@ def test_the_panel_reads_what_the_real_program_writes(health, monkeypatch):
                        env={"POCKET_HEALTH_FILE": str(health.file), "ENABLE_ALERTS": "true", "PATH": "/usr/bin:/bin"})
     assert r.returncode == 0, r.stderr
     text = words("/problems")
-    assert "The battery is at 12 %." in text and "The phone is not charging" in text and "No new backup for too long: chat. The oldest is from" in text
+    assert "The battery is at 12 %." in text and "The phone is not charging" in text and "No new backup for too long: chat. The last one is from" in text
     assert "Problems <span class=count>3</span>" in page("/")
     assert "Chat" in words("/backups") and "never proven" in words("/backups")

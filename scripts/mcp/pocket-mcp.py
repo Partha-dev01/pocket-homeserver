@@ -27,6 +27,7 @@ What must stay true:
 import asyncio
 import base64
 import calendar
+import datetime
 import hashlib
 import hmac
 import http.client
@@ -41,11 +42,13 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zoneinfo
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 
 # Force this process to stamp times in UTC, regardless of the device timezone,
 # so audit lines are consistent and comparable (mirrors admin/app.py).
+_OWNER_TZ = os.environ.get("TZ", "")
 os.environ["TZ"] = "UTC"
 try:
     time.tzset()
@@ -1647,6 +1650,24 @@ _ARCHIVE = re.compile(r"(.+)-(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)[^.]*\.tar\.zst(\.ag
 _BUCKETS = {"db": "chat", "rootfs": "system"}
 
 
+def _zone(name):
+    """The owner's time zone, or None if this Python doesn't know it."""
+    try:
+        return zoneinfo.ZoneInfo(name)
+    except (ValueError, OSError, zoneinfo.ZoneInfoNotFoundError):
+        return None
+
+
+OWNER_ZONE = _zone(_OWNER_TZ or _DOTENV.get("TZ", ""))
+
+
+def _owner_time(when):
+    """On the owner's clock, as the panel shows it. The name of an archive has the time in UTC."""
+    if OWNER_ZONE:
+        return datetime.datetime.fromtimestamp(when, OWNER_ZONE).strftime("%Y-%m-%d %H:%M")
+    return time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(when))
+
+
 def _backups():
     """{what: [archives, newest first]} from BACKUP_DIR. The time is the one in the name: a
     copied file has a new date of its own."""
@@ -1663,7 +1684,7 @@ def _backups():
             except (OSError, ValueError):
                 continue
             found.setdefault(_BUCKETS.get(bucket, m[1]), []).append(
-                {"file": f"{bucket}/{fn}", "age": _age(taken), "size": _size(size), "encrypted": bool(m[5]), "taken": taken})
+                {"file": f"{bucket}/{fn}", "made": _owner_time(taken), "age": _age(taken), "size": _size(size), "encrypted": bool(m[5]), "taken": taken})
     for rows in found.values():
         rows.sort(key=lambda r: -r["taken"])
     return found
@@ -1700,7 +1721,7 @@ def _backup_name(name):
 
 @_looks
 def pocket_backups_list(of: str = "") -> str:
-    """Which backups there are, with age and size of the newest one: "chat" (the Matrix server
+    """Which backups there are, with time (the owner's clock), age and size of the newest one: "chat" (the Matrix server
     with its database), "system" (the Debian userland with all programs), "settings" (.env,
     passwords and keys, always encrypted) and each app's data. Names what has no backup.
 
@@ -1713,7 +1734,7 @@ def pocket_backups_list(of: str = "") -> str:
         if not rows:
             raise ValueError(f"no backup of {of[:80]!r}. There are backups of: {', '.join(sorted(found)) or 'nothing'}")
         return _rows({"of": _backup_name(of), "backups": [{k: v for k, v in r.items() if k != "taken"} for r in rows]})
-    doc = {"backups": [{"of": n, "newest": rows[0]["file"], "age": rows[0]["age"], "size": rows[0]["size"],
+    doc = {"backups": [{"of": n, "newest": rows[0]["file"], "made": rows[0]["made"], "age": rows[0]["age"], "size": rows[0]["size"],
                         "encrypted": rows[0]["encrypted"], "count": len(rows)} for n, rows in sorted(found.items())]}
     without = [n for n in ("chat", "settings") if n not in found] + [a for a, data in _data_apps().items() if data and a not in found]
     if without:
