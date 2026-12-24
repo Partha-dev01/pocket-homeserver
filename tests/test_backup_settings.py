@@ -8,6 +8,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -32,11 +33,13 @@ class Phone:
         self.envf, self.state = self.repo / ".env", self.data / "state"
         self.apps = self.data / "backups/apps"
 
-    def ops(self, script, *args):
+    def env(self):
         keep = {k: v for k, v in os.environ.items() if not k.startswith(("BACKUP_", "POCKET_", "DATA_DIR"))}
+        return {**keep, "HOME": str(self.home), "PREFIX": str(self.top / "prefix"), "TMPDIR": str(self.tmpdir), "PATH": f"{self.bin}:{os.environ['PATH']}"}
+
+    def ops(self, script, *args):
         r = subprocess.run(["bash", str(self.repo / "scripts/ops" / script), *map(str, args)], stdin=subprocess.DEVNULL,
-                           env={**keep, "HOME": str(self.home), "PREFIX": str(self.top / "prefix"), "TMPDIR": str(self.tmpdir), "PATH": f"{self.bin}:{os.environ['PATH']}"},
-                           capture_output=True, text=True, timeout=60)
+                           env=self.env(), capture_output=True, text=True, timeout=60)
         assert MARK not in r.stdout + r.stderr                    # no value is ever printed
         assert not list(self.tmpdir.iterdir()) and not list(self.home.glob(".pocket-settings*"))
         return r
@@ -319,3 +322,27 @@ def test_the_guide_names_every_package_the_new_phone_needs():
     guide = (REPO_ROOT / "docs/BACKUPS.md").read_text().split("### On a new phone")[1].split("```")[0]
     assert needs == {"age", "python"}
     assert needs <= set(re.search(r"`pkg install ([^`]+)`", guide).group(1).split())
+
+
+@needs_age
+def test_a_second_one_at_the_same_time_is_refused(old):
+    """Both wrote to one name, and the checksum of one ended up next to the archive of the other."""
+    key, public = make_key(old.top)
+    old.fill(BACKUP_AGE_RECIPIENT=public)
+    begun, go = old.top / "begun", old.top / "go"
+    old.stub("tar", f'#!/bin/bash\nif mkdir "{begun}" 2>/dev/null; then while [ ! -e "{go}" ]; do sleep 0.05; done; fi\nexec {shutil.which("tar")} "$@"\n')
+    run = lambda: subprocess.Popen(["bash", str(old.repo / "scripts/ops/backup-settings.sh")], env=old.env(), stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    first = run()
+    while not begun.exists():
+        assert first.poll() is None
+        time.sleep(0.05)
+    second = run()
+    said = second.communicate(timeout=30)[0]
+    go.touch()
+    assert first.wait(timeout=30) == 0
+    assert second.returncode != 0 and "another backup of the settings is running" in said
+    archive, = old.apps.glob("settings-*.age")
+    r = old.ops("restore-settings.sh", archive, f"--key={key}")
+    assert r.returncode == 0 and "complete" in r.stderr, r.stderr
+    assert old.ops("backup-settings.sh").returncode == 0, "the lock is gone again"

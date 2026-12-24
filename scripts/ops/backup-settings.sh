@@ -42,9 +42,12 @@ DEST_DIR="${BACKUP_DIR}/apps"
 DEST="${DEST_DIR}/settings-$(date -u +%FT%H-%MZ).tar.zst.age"
 mkdir -p "${DEST_DIR}"
 umask 077
-stage="$(mktemp -d)"
-trap 'rm -rf "${stage}"; rm -f "${DEST}.tmp"' EXIT
+# backup-apps.sh runs this under the lock of the backups, so this one has its own.
+take_lock .settings || die "another backup of the settings is running (${POCKET_STATE_DIR}/.settings.lock), or the state folder can't be written — try again in a minute"
+stage=""
+trap 'rm -rf "${stage}"; rm -f "${DEST}.tmp"; drop_lock .settings' EXIT
 trap 'exit 130' INT TERM
+stage="$(mktemp -d)"
 rm -f "${DEST_DIR}"/settings-*.age.tmp      # from a run that Android killed
 
 # Only links are put together here. tar follows them.
