@@ -701,12 +701,15 @@ def _may_try(key):
         lifetime = _FAILS_LIFETIME.get(key, 0)
     return time.time() - t >= _lockout_s(c, lifetime)
 
+def _net_is_full(ip):
+    with _FAILS_LOCK:
+        around, last = _fails_around(ip)
+    return around >= _NET_MAX_FAILS and time.time() - last < _BASE_LOCKOUT_S
+
 def rate_limit_login(ip):
     if not _may_try(ip):
         return False
-    with _FAILS_LOCK:
-        around, last = _fails_around(ip)
-    if around < _NET_MAX_FAILS or time.time() - last >= _BASE_LOCKOUT_S:
+    if not _net_is_full(ip):
         return True
     browser = _browser_key()
     return bool(browser) and _may_try(browser)
@@ -2159,6 +2162,11 @@ def login():
         ip = _lockout_ip()
         if not rate_limit_login(ip):
             error = "too many failed attempts; try again in 15 min"
+            if _may_try(ip):         # not this visitor's: somebody else's in the same /48
+                error = ("too many failed attempts from your provider's network, perhaps not your own; try again in 15 min. "
+                         "If somebody goes on guessing there, sign in with a browser that has signed in since the password "
+                         "was last changed, from another network (mobile data instead of Wi-Fi, or the other way round), "
+                         "or through an SSH tunnel (docs/ADMIN.md)")
             log_audit("login-blocked-ratelimit", ip=ip)
         elif not csrf_ok():
             error = "CSRF mismatch"
@@ -2715,7 +2723,9 @@ def confirm_action(action_key):
 <pre>{e(shown)}</pre>
 <a href="/">← dashboard</a>
 </div>"""
-        return render(f"{action_key} — {BRAND} admin", body)
+        page = make_response(render(f"{action_key} — {BRAND} admin", body))
+        # The new password makes all browsers unknown again, except this one.
+        return _remember_browser(page) if action_key == "rotate-admin-pass" else page
 
     impact_html = "\n".join(f"<li>{e(x)}</li>" for x in meta["impact"])
     rev = "reversible" if meta.get("reversible") else "NOT reversible"

@@ -34,7 +34,11 @@ Two independent layers, both recommended:
    brute-force lockout: 15 minutes after five wrong passwords, longer after each
    further one. With IPv6 a whole `/64` counts as one visitor, and 20 wrong
    passwords from a `/48` make all of it wait 15 minutes, except browsers that
-   have signed in before. Optionally the panel **also** validates the Cloudflare
+   have signed in since the password was last changed. If somebody in your
+   provider's network goes on guessing and keeps a new browser of yours out, sign
+   in from another network, for example mobile data instead of Wi-Fi, or through
+   the SSH tunnel below: neither is counted with that `/48`.
+   Optionally the panel **also** validates the Cloudflare
    Access JWT itself (set `CF_ACCESS_TEAM_DOMAIN` + `CF_ACCESS_MODE=enforce`).
 
 A header-less request on loopback (e.g. an `ssh -L 9000:127.0.0.1:9000` tunnel)

@@ -185,6 +185,38 @@ def test_a_new_password_forgets_the_known_browsers():
         assert not A._browser_key()
 
 
+def test_an_owner_who_is_kept_out_by_a_neighbour_is_told_the_ways_in():
+    for i in range(20):
+        guess(f"2001:db8:1:{i:x}::1")
+    new = A.app.test_client()
+    said = login(new, PW, ip="2001:db8:1:aaaa::1").get_data(as_text=True)
+    assert "too many failed" in said and all(way in said for way in ("a browser that has signed in", "mobile data", "SSH tunnel"))
+    # Each of them works. Through the tunnel the request comes from the phone itself, without any address from Caddy.
+    assert guess("2001:db8:2:1::1", PW) == guess("198.51.100.7", PW) == "in"
+    new.get("/login")
+    with new.session_transaction() as s:
+        csrf = s["csrf"]
+    assert new.post("/login", data={"_csrf": csrf, "password": PW}).status_code == 302
+    # Whoever typed five wrong ones himself is not sent looking for a neighbour.
+    [guess("203.0.113.9") for _ in range(5)]
+    said = login(A.app.test_client(), PW, ip="203.0.113.9").get_data(as_text=True)
+    assert "too many failed" in said and "provider" not in said
+
+
+def test_the_browser_that_changes_the_password_stays_known(monkeypatch):
+    c, csrf = signed_in()
+    before = c.get_cookie("known_browser").value
+    rotate(c, csrf, monkeypatch)
+    assert c.get_cookie("known_browser").value != before
+    with c.session_transaction() as s:
+        csrf = s["csrf"]
+    c.post("/logout", data={"_csrf": csrf})
+    for i in range(20):
+        guess(f"2001:db8:1:{i:x}::1")
+    assert guess("2001:db8:1:aaaa::1", "brand new") == "wait"
+    assert guess("2001:db8:1:aaaa::1", "brand new", c) == "in"
+
+
 def test_the_tokens_page_counts_like_the_sign_in():
     c, csrf = signed_in()
     for i in range(5):
