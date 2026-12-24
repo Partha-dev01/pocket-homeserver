@@ -31,6 +31,7 @@ mkdir -p "${DEST_DIR}" "${POCKET_STATE_DIR}"
 # ── Single-backup lock ───────────────────────────────────────────────────────
 lock_backups
 trap 'release_service matrix; rm -f "${DEST_DIR}/${INFLIGHT}" "${DEST_DIR}/${INFLIGHT}.part"; drop_lock .backup' EXIT
+rm -f "${DEST_DIR}"/db-*.part      # from a backup that Android killed
 
 TS="$(date -u +%FT%H-%MZ)"
 DEST="${DEST_DIR}/db-${TS}.tar.zst"
@@ -75,12 +76,11 @@ ok "DB backup: ${DEST} (${SIZE} bytes, sha256:${HASH:0:12}…)"
 if [ -n "${BACKUP_AGE_RECIPIENT:-}" ]; then
   if command -v age >/dev/null 2>&1; then
     say "encrypting the archive to ${DEST}.age (age recipient set)"
-    if age -r "${BACKUP_AGE_RECIPIENT}" -o "${DEST}.age" "${DEST}"; then
+    if encrypt_archive "${DEST}"; then
       sha256sum "${DEST}.age" | awk '{print $1}' > "${DEST}.age.sha256"
       rm -f "${DEST}" "${DEST}.sha256"
       ok "encrypted backup: ${DEST}.age (plaintext removed)"
     else
-      rm -f "${DEST}.age"        # half a file, and restore would prefer it
       warn "age encryption failed — keeping the plaintext archive"
     fi
   else

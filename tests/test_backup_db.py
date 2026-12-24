@@ -6,6 +6,7 @@ then deleted an older, good one. The one-way Matrix update relies on this copy.
 import hashlib
 import os
 import shutil
+import subprocess
 
 import pytest
 
@@ -69,6 +70,29 @@ def test_a_failed_encryption_leaves_no_half_file(box):
     r = box.run("ops/backup-db.sh")
     assert r.returncode == 0 and "encryption failed" in r.stderr
     assert not [n for n in names(box) if ".age" in n]
+
+
+@pytest.mark.parametrize("script, folder, name", [("backup-db.sh", "db", "db"), ("backup-apps.sh", "apps", "memos"), ("backup-all.sh", "rootfs", "rootfs")])
+def test_a_backup_that_is_killed_while_it_encrypts_does_not_count(box, script, folder, name):
+    """Half an archive under its final name was the newest one: restored first, kept in place
+    of a good one, and sent off the phone."""
+    copies = box.data / "backups" / folder
+    copies.mkdir(exist_ok=True)
+    (box.home / ".pocket/memos").mkdir(parents=True)
+    (box.home / ".pocket/memos/memos_prod.db").write_text("notes")
+    box.dotenv("BACKUP_AGE_RECIPIENT=age1example\n")
+    stub = '#!/bin/bash\nwhile [ "$1" != -o ]; do shift; done\n'
+    box.stub("age", stub + 'echo half > "$2"\nkill -KILL 0\n')          # Android ends all of them at once
+    r = subprocess.run(["bash", str(box.repo / "scripts/ops" / script)], env=box.env, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, timeout=60)
+    assert r.returncode == -9
+    assert not [p.name for p in copies.glob("*.age") if p.read_bytes() == b"half\n"]
+    box.stub("age", stub + '{ echo age-encryption.org/v1; cat "${3:-/dev/stdin}"; } > "$2"\n')     # the settings come on stdin
+    r = box.run(f"ops/{script}")
+    assert r.returncode == 0, r.stderr
+    newest = box.lib(f'. "$POCKET_ROOT/scripts/lib/backup.sh"; latest_archive "{copies}" {name}-').stdout.strip()
+    assert newest.endswith(".age") and box.lib(f'. "$POCKET_ROOT/scripts/lib/backup.sh"; verify_sidecar "{newest}"').returncode == 0
+    assert not [p.name for p in copies.iterdir() if p.suffix in (".tmp", ".part")]
 
 
 def server(version):

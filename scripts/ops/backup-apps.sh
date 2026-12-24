@@ -87,7 +87,7 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
-rm -f "${DEST_DIR}"/*.tar.zst.tmp      # from a backup that Android killed
+rm -f "${DEST_DIR}"/*.tar.zst.tmp "${DEST_DIR}"/*.part      # from a backup that Android killed
 
 TS="$(date -u +%FT%H-%MZ)"
 failed=()
@@ -113,8 +113,8 @@ backup_one() {
 
   if [ "$encrypt" -eq 1 ]; then
     # Never fall back to plaintext once the operator has asked for encryption.
-    if ! age -r "${BACKUP_AGE_RECIPIENT}" -o "${dest}.age" "${TMP}"; then
-      rm -f "${TMP}" "${dest}.age"; TMP=""
+    if ! encrypt_archive "${TMP}" "${dest}.age"; then
+      rm -f "${TMP}"; TMP=""
       warn "age encryption failed for ${app}"
       return 1
     fi

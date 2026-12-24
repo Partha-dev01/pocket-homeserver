@@ -110,6 +110,17 @@ latest_archive() {
   if [ -f "${newest}.age" ]; then printf '%s\n' "${newest}.age"; else printf '%s\n' "${newest}"; fi
 }
 
+# encrypt_archive FILE [OUT] — encrypt FILE for BACKUP_AGE_RECIPIENT, into FILE.age or OUT. It
+# gets that name when it is complete. Android can end all of this at any moment, and half an
+# archive called .age would be the newest backup: for the restore, the rotation and the
+# off-device copy.
+encrypt_archive() {
+  local out="${2:-$1.age}"
+  if age -r "${BACKUP_AGE_RECIPIENT}" -o "${out}.part" "$1" && mv -f "${out}.part" "${out}"; then return 0; fi
+  rm -f "${out}.part"
+  return 1
+}
+
 # archive_complete FILE MEMBER — can the whole archive be read, and does it have MEMBER?
 # Also finds a card that lost what was written to it.
 archive_complete() {

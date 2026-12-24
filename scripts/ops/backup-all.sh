@@ -20,6 +20,7 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/backup.sh"
 
 load_env
 require_var DATA_DIR "folder on your large volume / SD card"
@@ -41,7 +42,7 @@ mkdir -p "${DEST_DIR}" "${POCKET_STATE_DIR}"
 # ── Single-backup lock (shared with backup-db) ───────────────────────────────
 lock_backups
 trap 'release_service matrix; rm -f "${REPORT}" "${DEST}.tmp"; drop_lock .backup' EXIT
-rm -f "${DEST_DIR}"/rootfs-*.tmp      # from a backup that Android killed
+rm -f "${DEST_DIR}"/rootfs-*.tmp "${DEST_DIR}"/rootfs-*.part      # from a backup that Android killed
 
 # ── Stop the homeserver for a consistent DB inside the rootfs ─────────────────
 say "stopping the homeserver for a consistent rootfs snapshot"
@@ -108,12 +109,11 @@ ok "rootfs backup: ${DEST} (${SIZE} bytes, sha256:${HASH:0:12}…)"
 if [ -n "${BACKUP_AGE_RECIPIENT:-}" ]; then
   if command -v age >/dev/null 2>&1; then
     say "encrypting the archive to ${DEST}.age (age recipient set)"
-    if age -r "${BACKUP_AGE_RECIPIENT}" -o "${DEST}.age" "${DEST}"; then
+    if encrypt_archive "${DEST}"; then
       sha256sum "${DEST}.age" | awk '{print $1}' > "${DEST}.age.sha256"
       rm -f "${DEST}" "${DEST}.sha256"
       ok "encrypted backup: ${DEST}.age (plaintext removed)"
     else
-      rm -f "${DEST}.age"        # half a file, and restore would prefer it
       warn "age encryption failed — keeping the plaintext archive"
     fi
   else
