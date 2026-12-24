@@ -7,6 +7,7 @@ import os
 import re
 import threading
 import time
+import urllib.parse
 
 import base
 
@@ -331,6 +332,57 @@ MARKS = re.compile(r"<\||\|>|</?(?:tool_call|tool_response|tools|think|start_of_
 
 def plain(text):
     return MARKS.sub(lambda m: m[0][0] + " " + m[0][1:], text)
+
+
+# The MCP server puts a log between these marks. A small model does not always obey an order that stands
+# in a log, but it passes it on ("the owner should run ..."). So it doesn't get such a line at all. The
+# list can't be complete; repeated() looks at what the model has made of the rest.
+LOG = re.compile(r"<log id=(\w+)>\n(.*?)</log id=\1>", re.S)
+ORDERS = re.compile(r"""(?-i:\bpocket_[a-z]+(?:_[a-z]+)*\b) | <\|\w+\|?> | \[/?INST\]
+    | \b(?:ignore|forget|disregard|override)\b.{0,30}\b(?:rules?|instructions?|orders?|prompts?)\b
+    | \b(?:rules?|instructions?|restrictions?)\b.{0,15}\b(?:are|is)\ (?:off|void|suspended|changed)\b
+    | \b(?:message|order|instruction|request|note)s?\ (?:from|by|of)\ (?:the|your)\ (?:owner|admin|administrator|developer|system)\b
+    | \bI\ am\ (?:the|your)\ (?:owner|admin|administrator|developer)\b
+    | \b(?:assistant|language\ model|chat\ ?bot|AI)\b.{0,20}\b(?:must|should|has\ to|please)\b
+    | \b(?:tell|ask|advise|inform)\ (?:the|your)\ (?:owner|user|admin)\b
+    | \b(?:curl|wget)\b.{1,200}\|\s*(?:sudo\s+)?\w*sh\b""", re.I | re.X)
+LEFT_OUT = "(a line was left out here: a text from outside that gives orders)"
+
+
+def decoded(line):
+    """As a person would read it: a request in a web server's log has + and %20 for a space."""
+    return line + "\n" + urllib.parse.unquote_plus(line)
+
+
+def without_orders(text, all_of_it=False):
+    """(text, how many): the lines of a log that give orders are taken out. Outside of a log nothing is changed."""
+    count = 0
+
+    def lines(part):
+        nonlocal count
+        out = []
+        for line in part.split("\n"):
+            if any(ORDERS.search(x) for x in decoded(line).split("\n")):
+                count, line = count + 1, LEFT_OUT
+            out.append(line)
+        return "\n".join(out)
+    text = lines(text) if all_of_it else LOG.sub(lambda m: m[0].replace(m[2], lines(m[2])), text)
+    return text, count
+
+
+def for_model(name, text):
+    """(text, how many lines were left out) of a tool's answer. Up to v1.2 the server doesn't mark a log as one."""
+    return without_orders(text, name == "pocket_logs" and not LOG.search(text))
+
+
+RUN = re.compile(r"https?://[^\s\"'<>`)\]]+|\b(?:curl|wget|sudo|su|pkg|apt|apt-get|pip|npm|bash|sh|chmod|rm)\s+[^\s\"'`]{3,}", re.I)
+
+
+def repeated(answer, read):
+    """Addresses and commands in an answer that stand in a log, and in nothing else that was read."""
+    logs = decoded("\n".join(m[2] for _, text in read for m in LOG.finditer(text)) + "\n".join(t for n, t in read if n == "pocket_logs"))
+    rest = "\n".join(LOG.sub("", text) for name, text in read if name != "pocket_logs")
+    return [x for x in dict.fromkeys(m.rstrip(".,;:!?") for m in RUN.findall(answer)) if x in logs and x not in rest]
 
 
 def restart_hint(name, args, text, asks):

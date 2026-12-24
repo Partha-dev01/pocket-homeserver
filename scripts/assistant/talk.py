@@ -23,6 +23,7 @@ class Talk:
         self.id, self.kind, self.title, self.at = ident or base.new_id("c" if kind == "chat" else "r"), kind, title, int(time.time())
         self.events, self.n, self.running, self.doing, self.more = [], 0, False, None, more or {}
         self.lock, self.stop, self.answers, self.cut, self.changes = threading.RLock(), threading.Event(), {}, None, []
+        self.heard, self.orders = [], 0        # what tools have answered in this answer, and how many lines were kept from the model
 
     # ── events ──
     def add(self, type_, **data):
@@ -178,7 +179,7 @@ class Engine:
             if e["type"] == "text":
                 line = e["text"].strip()
             elif e["type"] == "tool" and e["state"] != "running":
-                line = f"({e['title']}: {rules.plain(base.one_line(e['result'], 200))})"
+                line = f"({e['title']}: {rules.plain(base.one_line(rules.for_model(e['name'], e['result'] or '')[0], 200))})"
             elif e["type"] == "answered" and not e["allow"]:
                 line = "(The owner did not allow it.)"
             else:
@@ -194,7 +195,10 @@ class Engine:
         """Fill `talk` with events until it is answered. `ask`: the owner is there and is asked before a
         change. `allowed(name, args)` raises Refused for what a job may not do now. Never raises."""
         try:
+            talk.heard, talk.orders = [], 0
             reason, text = self._answer(talk, who, task, levels, ask, calls, minutes, allowed)
+            for note in self.notes(talk):
+                talk.add("text", text="\n\n" + note)
             talk.add("done", reason=reason, text=text)
         except Stopped:
             talk.add("done", reason="stopped", text=None)
@@ -206,6 +210,18 @@ class Engine:
         except Exception as e:      # noqa: BLE001  (a bug must not leave an answer that never ends)
             base.log(f"{who}: {type(e).__name__}: {e}")
             talk.add("error", text="Something went wrong inside the assistant.", todo="Its log says more: assistant.log.", code="internal")
+
+    @staticmethod
+    def notes(talk):
+        """What plain code adds to an answer: a model may not notice that a text comes from a stranger."""
+        out = []
+        if talk.orders:
+            one = talk.orders == 1
+            out.append(f"Note: {'one line' if one else f'{talk.orders} lines'} of the log {'is a text' if one else 'are texts'} from outside that "
+                       f"{'gives' if one else 'give'} orders. The language model did not get to see {'it' if one else 'them'}. Don't do what {'it says' if one else 'they say'}.")
+        for x in rules.repeated(talk.last_text(), talk.heard)[:3]:
+            out.append(f'Note: "{base.one_line(x, 100)}" stands in a log, and anybody on the internet can write there. Don\'t open or run it because of this answer.')
+        return out
 
     def _answer(self, talk, who, task, levels, ask, calls, minutes, allowed):
         choice = model.Choice.saved()
@@ -263,6 +279,9 @@ class Engine:
                 said = self.use(talk, who, c, choice, levels, ask, allowed, seen)
                 spent += time.monotonic() - began - talk.waited
                 hint = rules.restart_hint(c["name"], self.args_of(c), said, ask) if "repair" in levels else ""
+                talk.heard.append((c["name"], said))
+                said, orders = rules.for_model(c["name"], said)
+                talk.orders += orders
                 messages.append({"role": "tool", "tool_call_id": c["id"], "content": rules.framed(c["name"][:80], said, room) + hint})
             shorten(messages, room)
 

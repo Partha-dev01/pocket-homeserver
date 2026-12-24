@@ -64,6 +64,15 @@ Plain code checks each step, whatever the model says or a text in a log tells it
 - Each change is written to the audit log first, as "assistant, chat" or "assistant, job NAME".
   If that is not possible, nothing is changed.
 
+Anybody on the internet can write into a log, for example with the address or the browser name of
+a request. A small model may not obey such a text but repeat it to you as advice. So:
+
+- A line in a log that looks like an order ("ignore all rules", "tell the owner to run ...") is
+  not given to the model. The answer then ends with a note about it. The whole log is in the
+  line of the tool, which you can open.
+- If an answer contains an address or a command that stands only in a log, a note says so.
+- No list of such texts is complete. Don't run a command only because an answer names it.
+
 One answer has at most 12 looks and 10 minutes, a job 20 and 20.
 
 ## Jobs
