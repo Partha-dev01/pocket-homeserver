@@ -165,7 +165,7 @@ require_var CF_TUNNEL_TOKEN "the Cloudflare Tunnel token"
 require_var ADMIN_PASSWORD  "the admin panel password"
 
 run_step() {   # run_step label relpath
-  local label="$1" rel="$2" path="$HERE/$2" key
+  local label="$1" rel="$2" path="$HERE/$2" key rc
   key="$(step_key "$label")"
   if [ ! -f "$path" ]; then
     warn "step not present yet: $label ($rel) — skipping"
@@ -182,7 +182,7 @@ run_step() {   # run_step label relpath
     return 0
   fi
   say "=== $label ==="
-  bash "$path"
+  bash "$path" || { rc=$?; warn "the step $label stopped, the reason is above. This goes on from there: bash $HERE/install.sh"; exit "$rc"; }
   is_always "$label" || mark_done "$key"   # only reached if the step succeeded (set -e)
 }
 

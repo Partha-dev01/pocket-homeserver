@@ -1,10 +1,13 @@
 """tests/test_update_from_v110.py — what an update must replace on a phone with v1.1.0."""
+import http.server
 import os
+import re
 import subprocess
+import threading
 
 import pytest
 
-from fake_userland import Userland
+from fake_userland import REPO_ROOT, Userland
 
 LAUNCHER = """#!/data/data/com.termux/files/usr/bin/bash
 termux-wake-lock 2>/dev/null || true
@@ -90,6 +93,48 @@ def test_an_interrupted_update_goes_on_where_it_stopped(installed):
     pids = service_pids(installed)
     assert ran(installed) == ([], True) and service_pids(installed) == pids
     assert not says_interrupted(installed)
+
+
+@pytest.fixture()
+def refusing():
+    """A publisher's server that answers 403 without a word."""
+    class Refuse(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(403)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Refuse)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"127.0.0.1:{server.server_port}"
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.mark.parametrize("mode", ["update", "first install", "unreachable"])
+def test_a_download_that_fails_says_who_and_how_to_go_on(installed, refusing, mode):
+    """The chat server's step is the real one here, with the real curl."""
+    step, program = installed.repo / "scripts/steps/40-install-matrix.sh", installed.root / "opt/conduwuit/conduwuit"
+    note = step.read_text()
+    step.write_text((REPO_ROOT / "scripts/steps/40-install-matrix.sh").read_text())
+    program.parent.mkdir(parents=True)
+    program.write_text("the old one")
+    if mode == "first install":
+        assert installed.run("install.sh", "--reset").returncode == 0
+    host = "127.0.0.1:1" if mode == "unreachable" else refusing
+    pids = service_pids(installed)
+    r = installed.run("install.sh", *([] if mode == "first install" else ["--force"]),
+                      CW_URL=f"http://{host}/v9.9.9/chat-server", CW_URL2="", CW_VER="9.9.9", CW_SHA256="0" * 64)
+    assert r.returncode != 0 and f"from {host}" in r.stderr
+    assert ("HTTP 403" in r.stderr) == (mode != "unreachable")
+    assert "The chat server was not changed" in r.stderr
+    assert re.search(r"step matrix.*goes on from there: bash \S+/scripts/install\.sh$", r.stderr, re.M)
+    assert program.read_text() == "the old one" and service_pids(installed) == pids
+    step.write_text(note)
+    rest, ok = ran(installed)
+    assert ok and rest[0] == "40"
 
 
 def test_reset_also_forgets_what_a_step_did_only_once(installed):

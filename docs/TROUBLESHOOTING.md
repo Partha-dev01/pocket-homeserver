@@ -60,6 +60,9 @@ bash scripts/start-stack.sh
 
 - **At one app:** set that app's switch in `.env` to `false`, run the installer again, and
   look at the app later. Finished steps are not repeated.
+- **`download failed`:** the site that publishes this program doesn't answer, or your
+  connection is down. Run the installer again later; it goes on with the same step. The chat
+  server has a second source, the release page of this project.
 - **`sha256 MISMATCH`:** the download is damaged, or not the file we expect. Run the installer
   again. If it happens again, don't work around it: open an issue.
 - **It hangs at "registering the watchdog":** that was a fault up to v1.1.0 if the

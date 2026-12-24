@@ -123,6 +123,9 @@ The steps are under [Update from 1.1.0](#update-from-110), in the right order.
 - **The first chat account and invites work.** `scripts/bootstrap/create-admin.sh` makes the
   first account, `scripts/ops/user-invite.sh` makes invites. Neither worked before, and on
   a new install the chat server did not even start.
+- **A publisher's site is away:** the installer says which site did not answer and how to go
+  on. The chat server has a second source for such a day, the release page of this project,
+  with the same checksum. In December 2026 its publisher's site refused everybody.
 - **These can be installed:** AdGuard Home, Audiobookshelf, Dufs, FileBrowser, Kavita on
   Debian 13, Linkding, Radicale, Syncthing, Tailscale, Trilium, Wallabag. Before, their installers stopped with
   an error or the app never ran. If one of them stopped you, run the installer again.

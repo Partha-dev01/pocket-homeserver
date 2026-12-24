@@ -47,6 +47,10 @@ in_debian() { proot-distro login debian -- bash -lc "$1"; }
 CW_VER="${CW_VER:-26.11.1}"
 CW_SHA256="${CW_SHA256:-1f2180cde998b5413bc645056935dcc1f15b21ee79a645b3c3ac124edb05e8c8}"
 CW_URL="${CW_URL:-https://forgejo.ellis.link/continuwuation/continuwuity/releases/download/v${CW_VER}/conduwuit-linux-static-arm64}"
+# Only asked if the publisher doesn't answer or sends another file: a copy of this version on
+# this project's release page. The hash above decides for it too. Empty = no second source.
+# A new CW_VER needs a new copy there.
+CW_URL2="${CW_URL2-https://github.com/Partha-dev01/pocket-homeserver/releases/download/v1.1.1/conduwuit-v${CW_VER}-linux-static-arm64}"
 
 CACHE_DIR="${DATA_DIR}/binaries"
 CW_LOCAL="${CACHE_DIR}/conduwuit-linux-static-arm64"
@@ -55,7 +59,7 @@ mkdir -p "${CACHE_DIR}"
 # ── 1. Download to the cache, sha256-verified fail-closed ────────────────────
 # fetch_verified (from common.sh) reuses a cached copy that already matches the
 # pin, and deletes + aborts on any mismatch.
-fetch_verified "${CW_URL}" "${CW_LOCAL}" "${CW_SHA256}"
+(fetch_verified "${CW_URL}" "${CW_LOCAL}" "${CW_SHA256}" "${CW_URL2}") || die "The chat server was not changed"
 chmod +x "${CW_LOCAL}"
 ok "continuwuity v${CW_VER} ready at ${CW_LOCAL} ($(wc -c < "${CW_LOCAL}") bytes)"
 
