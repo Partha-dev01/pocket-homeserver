@@ -5849,7 +5849,7 @@ _PAGES_CSS_PARTS.append(r"""
 .ku,.kd { width:5px; height:11px; border-radius:1px; background:color-mix(in srgb,var(--mark) 72%,var(--surface)) } .kd { background:var(--danger); height:7px }
 /* the chosen part, on every strip */
 .chosen .tl .track::before { content:""; position:absolute; z-index:0; top:0; bottom:0; left:calc(14px + (100% - 28px)*(1 - var(--a)/var(--span))); width:max(3px,calc((100% - 28px)*(var(--a) - var(--b))/var(--span))); border-inline:1px solid var(--accent-bright); background:color-mix(in srgb,var(--accent) 15%,transparent) } .pulling,.pulling * { cursor:col-resize!important }
-#lg-strips.past .tk.is,#lg-strips.past .nowl { opacity:.25!important } #lg-strips.past .who { opacity:1 } #lg-strips a.tk:hover { color:var(--accent-bright) } #lg-strips .beam { top:30px } .cell { z-index:1; top:0; bottom:0; border-radius:2px; background:color-mix(in srgb,var(--text) 11%,transparent); pointer-events:none }
+#lg-strips.past .tk.is,#lg-strips.past .nowl { opacity:.25!important } #lg-strips.past .who { opacity:1 } #lg-strips a.tk:not(.is) { visibility:hidden } #lg-strips a.tk:hover { color:var(--accent-bright) } #lg-strips .beam { top:30px } .cell { z-index:1; top:0; bottom:0; border-radius:2px; background:color-mix(in srgb,var(--text) 11%,transparent); pointer-events:none }
 /* a log that has just been written to */
 .wr { right:3px; top:50%; width:8px; height:8px; margin-top:-4px; border-radius:50%; background:var(--accent-bright); opacity:0 } .wrote .wr { animation:wrote 1.8s var(--ease) } @keyframes wrote { 0% { opacity:1; transform:scale(.5); box-shadow:0 0 0 0 color-mix(in srgb,var(--accent) 60%,transparent) } 40% { opacity:1; transform:none } 100% { opacity:0; box-shadow:0 0 0 13px transparent } }
 .begin .bars3 { animation:sweep .95s var(--ease-in-out) both } @keyframes sweep { from { clip-path:inset(-4px 100% -4px 0) } to { clip-path:inset(-4px -2px) } } .begin .track>.rs { animation:popin .4s .75s var(--ease) both }
@@ -5890,10 +5890,10 @@ function short(a, b) { return when(new Date(a * 1000)) + " to " + clock(new Date
 
 /* ---- hours and days of this place, not UTC ---- */
 function dress() {
-  var s = strips(), span = parseFloat(s.style.getPropertyValue("--span")), every = {6: 3600, 24: 10800, 168: 86400}[span] || 10800;
+  var s = strips(), span = parseFloat(s.style.getPropertyValue("--span")), every = {6: 3600, 24: 10800, 168: 86400}[span] || 10800, had = {};
   $$("a.tk", s).forEach(function (a) {
     var t = +a.dataset.t, off = -new Date(t * 1000).getTimezoneOffset() * 60; t = Math.floor((t + off) / every) * every - off; if (t < s.dataset.t0) t += Math.ceil((s.dataset.t0 - t) / every) * every;
-    var x = (s.dataset.t1 - t) / 3600; a.style.setProperty("--x", x); a.classList.toggle("is", x > .05 * span && x < .965 * span); a.textContent = every === 86400 ? day(new Date(t * 1000)) : clock(new Date(t * 1000)); a.href = link({from: t, to: t + every});
+    var x = (s.dataset.t1 - t) / 3600; a.style.setProperty("--x", x); a.classList.toggle("is", x > .05 * span && x < .965 * span && !had[t]); had[t] = 1; a.textContent = every === 86400 ? day(new Date(t * 1000)) : clock(new Date(t * 1000)); a.href = link({from: t, to: t + every});
   });
   $$(".track", s).forEach(function (t) { var c = $(".cur", t); if (!c) return; c.tabIndex = 0; c.setAttribute("role", "slider"); c.setAttribute("aria-valuemin", 0); c.setAttribute("aria-valuemax", count() - 1); point(t, count() - 1, true); });
   var list = $("#lg-list"), last = ""; list.toggleAttribute("data-one", !$(".ls", list) && !!$(".ln", list));
@@ -6790,7 +6790,7 @@ def sites_new():
 
 _PAGES_CSS_PARTS.append(r"""
 /* ----- Sites: visitors as bars, versions as points on the line below them ----- */
-#st-lines .tl { min-height:72px } #st-lines .tl .track { min-height:58px } #st-lines :is(.bp,.seg) { top:46px } #st-lines .tl .track::after { display:none } #st-lines .early { top:46px } #st-lines .bp::after { inset:-2px -6px -16px } #st-lines.live .track::after,#st-lines .tl.live .track::after { display:block; left:auto; background:linear-gradient(90deg,transparent,var(--accent-bright)) no-repeat; background-size:32% 100%; top:46px; height:2px } #st-lines .tl.live .track::before { top:46px }
+#st-lines .tl { min-height:72px } #st-lines .tl .track { min-height:58px } #st-lines :is(.bp,.seg) { top:46px } #st-lines .tl .track::after { display:none } #st-lines .early { top:13px } #st-lines .bp { translate:var(--dx,0) } #st-lines .bp::after { inset:-2px -3px -16px } #st-lines.live .track::after,#st-lines .tl.live .track::after { display:block; left:auto; background:linear-gradient(90deg,transparent,var(--accent-bright)) no-repeat; background-size:32% 100%; top:46px; height:2px } #st-lines .tl.live .track::before { top:46px }
 #st-lines .who { color:inherit } #st-lines .who:hover { text-decoration:none } #st-lines .who:hover b { color:var(--accent-bright) } #st-lines .tl[data-b=down] .say b { color:var(--danger) } #st-lines .tl[data-b=ok] .say b { color:var(--text-dim) } .go2 { width:36px; height:36px; min-height:0; padding:0; border-color:transparent; background:none; color:var(--text-dim) }
 .vb { bottom:calc(100% - 36px); left:calc(14px + (100% - 28px)*(1 - var(--x)/var(--span))); width:calc((100% - 28px)*var(--w)/var(--span) - 2px); height:calc(34px*var(--h)); min-height:3px; border-radius:3px 3px 0 0; background:color-mix(in srgb,var(--mark) 45%,var(--surface)); transform-origin:50% 100%; transition:background-color var(--dur-fast) } .vb::after { content:""; position:absolute; inset:auto -1px 0; height:36px } .vb:hover,.vb.at { background:var(--mark) } .vb.out { visibility:hidden } .tl .vb { max-width:none }
 #st-lines .unread { left:14px; top:0; bottom:auto; height:36px; width:calc((100% - 28px)*max(0,1 - var(--x)/var(--span))) } .begin .vb { animation:upgrow .6s var(--ease) both; animation-delay:calc(.15s + .5s*(1 - var(--x)/var(--span))) } @keyframes upgrow { from { transform:scaleY(0) } }
@@ -6829,7 +6829,9 @@ function dress() {
   $$(".tk", b).forEach(function (t) { var u = new Date(t.dateTime), l = new Date(u.getUTCFullYear(), u.getUTCMonth(), u.getUTCDate()), x = (b.dataset.now * 1000 - l) / 36e5; t.textContent = day(l); t.style.setProperty("--x", x); t.classList.toggle("is", t.dataset.r === b.dataset.days && x > .06 * span() && x < .97 * span()); });
   $$(".tl", b).forEach(function (row) {
     var ps = $$(".bp", row), stop = $(".bp.on", row) || ps[ps.length - 1], n = 0, a = $(".early", row);
-    ps.forEach(function (p) { var out = hours(p) > span(); n += out; p.classList.toggle("out", out); p.tabIndex = p === stop && !out ? 0 : -1; }); if (a) { a.hidden = !n; a.lastChild.data = n + " older"; }
+    ps.forEach(function (p) { var out = hours(p) > span(); n += out; p.classList.toggle("out", out); p.tabIndex = p === stop && !out ? 0 : -1; });
+    var w = $(".track", row).clientWidth - 28, edge = Infinity; ps.slice().reverse().forEach(function (p) { var x = w * (1 - hours(p) / span()), wide = p.dataset.s ? 13 : 9, to = Math.min(x, edge - wide); p.style.setProperty("--dx", Math.round(to - x) + "px"); edge = to - wide; });
+    if (a) { a.hidden = !n; a.lastChild.data = n + " older"; }
     $$(".vb", row).forEach(function (v) { v.classList.toggle("out", hours(v) > span() + .01); });
   });
   copies(b); $$(".qr", b).forEach(function (q) { q.onerror = function () { q.remove(); }; });
@@ -6928,7 +6930,7 @@ nameEl.addEventListener("input", named); fileEl.addEventListener("change", funct
 ["dragleave", "drop"].forEach(function (k) { D.addEventListener(k, function (e) { if (k === "dragleave" && e.relatedTarget) return; zone.classList.remove("drag"); if (k === "drop" && e.dataTransfer && e.dataTransfer.files[0]) { e.preventDefault(); fileEl.required = false; pick(e.dataTransfer.files[0]); } }); });
 function done(text, bad) { sending = null; bar.hidden = true; $$("input,button.primary", up).forEach(function (x) { x.disabled = false; }); if (text) say(text, bad, $("#st-new")); }
 up.addEventListener("submit", function (e) {
-  e.preventDefault(); $$(".flash.err").forEach(function (f) { f.hidden = true; }); if (sending || !file || !named()) { if (!file) { $("#st-what").classList.add("bad"); fileEl.focus(); } return; }
+  e.preventDefault(); $$(".flash.err").forEach(function (f) { f.hidden = true; }); if (sending || !file || !named()) { if (!file) { $("#st-what").classList.add("bad"); $("#st-what b").textContent = "Choose a zip file first"; fileEl.focus(); } return; }
   var x = sending = new XMLHttpRequest(), name = nameEl.value.trim(), pw = pwEl.value, began = Date.now(), line = $("p", bar); pwEl.value = ""; bar.hidden = false; $(".bar span", bar).style.width = "0"; line.textContent = "Sending " + size(file.size); $$("input,button.primary", up).forEach(function (i) { i.disabled = true; });
   x.open("POST", "/sites/upload?name=" + encodeURIComponent(name)); x.setRequestHeader("Content-Type", "application/octet-stream"); x.setRequestHeader("X-CSRF-Token", up.dataset.csrf); x.setRequestHeader("X-Password-Encoded", "1"); x.setRequestHeader("X-Admin-Password", encodeURIComponent(pw)); pw = "";
   x.upload.onprogress = function (v) { if (!v.lengthComputable) return; var part = v.loaded / v.total, left = (Date.now() - began) / part * (1 - part) / 1000; $(".bar span", bar).style.width = 100 * part + "%"; line.textContent = part < 1 ? size(v.loaded) + " of " + size(v.total) + (Date.now() - began > 1500 ? ", about " + (left > 90 ? Math.round(left / 60) + " min" : Math.ceil(left) + " s") + " left" : "") : "It has arrived"; };
@@ -6945,6 +6947,7 @@ $("button", bar).onclick = function () { if (sending) sending.abort(); };
 named(); dress(); if (fileEl.files[0]) pick(fileEl.files[0]);
 if ($("#st-job").dataset.state === "running") poll = setTimeout(follow, 800);
 var first = true; try { first = !sessionStorage.st; sessionStorage.st = 1; } catch (_) {}
+var wide = 0; addEventListener("resize", function () { clearTimeout(wide); wide = setTimeout(dress, 150); });
 if (first && box() && !still()) { box().classList.add("begin"); setTimeout(function () { if (box()) box().classList.remove("begin"); }, 1500); }
 if (box()) ask();
 })();
