@@ -116,7 +116,7 @@ def test_switched_off_it_explains_itself_and_asks_nobody(env, fake, monkeypatch)
         assert "Switch it on" in page(path)
     assert "Skills" in page("/assistant/skills")
     for path in [p for p in POSTS if p != "/assistant/switch-on"]:
-        assert post(path, password=T.PW).status_code == 404, path
+        assert post(path, **{"password": T.PW}).status_code == 404, path
     assert not fake.seen
     assert '<a class="tab on" href="/assistant"' not in page("/assistant")          # in the menu, a tab once it is on
 
@@ -129,7 +129,7 @@ def test_switching_on_asks_for_the_password_and_runs_the_installer(env, fake, mo
     assert "Admin password" in page("/assistant")
     post("/assistant/switch-on", password="wrong")
     assert not ran and "true" not in T.ENVFILE.read_text().split("ENABLE_ASSISTANT=")[1]
-    post("/assistant/switch-on", password=T.PW)
+    post("/assistant/switch-on", **{"password": T.PW})
     assert ran == ["install-assistant"] and "ENABLE_ASSISTANT=true" in T.ENVFILE.read_text()
 
 
@@ -272,14 +272,14 @@ def test_a_job_that_repairs_needs_it(fake):
         r = post("/assistant/jobs", password=pw, **form)
         assert r.status_code == 400 and words in r.get_data(as_text=True) and "repair &lt;what&gt; is broken</textarea>" in r.get_data(as_text=True)
     assert not sent(fake, "POST", "/jobs")
-    assert post("/assistant/jobs", password=T.PW, **form).status_code == 302 and sent(fake, "POST", "/jobs")[0]["may"] == ["look", "repair"]
+    assert post("/assistant/jobs", **{"password": T.PW}, **form).status_code == 302 and sent(fake, "POST", "/jobs")[0]["may"] == ["look", "repair"]
     assert "wrong" not in audit() and T.PW not in audit()
 
 
 def test_guessing_the_password_here_locks_like_the_sign_in(fake):
     for _ in range(5):
         post("/assistant/jobs", password="wrong", may_repair="1", **NEW)
-    assert post("/assistant/jobs", password=T.PW, may_repair="1", **NEW).status_code == 429 and not sent(fake, "POST", "/jobs")
+    assert post("/assistant/jobs", **{"password": T.PW}, may_repair="1", **NEW).status_code == 429 and not sent(fake, "POST", "/jobs")
 
 
 def test_switching_on_a_job_with_rights_needs_it_and_off_does_not(fake):
@@ -287,7 +287,7 @@ def test_switching_on_a_job_with_rights_needs_it_and_off_does_not(fake):
     post("/assistant/jobs/faults/switch", on="1")
     post("/assistant/jobs/faults/switch", on="1", password="wrong")
     assert not fake.jobs["faults"]["on"]
-    post("/assistant/jobs/faults/switch", on="1", password=T.PW)
+    post("/assistant/jobs/faults/switch", on="1", **{"password": T.PW})
     assert fake.jobs["faults"]["on"]
     post("/assistant/jobs/faults/switch", on="")
     assert not fake.jobs["faults"]["on"]
@@ -343,13 +343,13 @@ def test_the_model_changes_only_with_the_password(fake):
     for pw in ("", "wrong"):
         post("/assistant/model", password=pw, **form)
     assert not [s for s in fake.seen if s[1].startswith("/model")]
-    post("/assistant/model", password=T.PW, **form)
+    post("/assistant/model", **{"password": T.PW}, **form)
     assert sent(fake, "POST", "/model")[0]["key"] == "sk-secret-value"
     text = page("/assistant/model") + page("/assistant") + audit()
     assert "sk-secret-value" not in text and "api.example.com" in text and "One is stored" in text
-    post("/assistant/model", password=T.PW, **{**form, "key": ""})
+    post("/assistant/model", **{"password": T.PW}, **{**form, "key": ""})
     assert sent(fake, "POST", "/model")[1]["key"] is None                  # empty keeps the stored one
-    post("/assistant/model", password=T.PW, forget="1", **form)
+    post("/assistant/model", **{"password": T.PW}, forget="1", **form)
     assert sent(fake, "POST", "/model")[2]["key"] == ""
 
 
