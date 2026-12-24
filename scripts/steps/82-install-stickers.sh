@@ -43,6 +43,7 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/edge.sh"
 
 load_env
 
@@ -252,7 +253,7 @@ ok "wrote /etc/caddy/apps/stickers.caddy"
 # Validate the FULL Caddyfile inside the userland (fail closed). We do NOT restart
 # Caddy here — print the restart hint instead.
 say "validating the Caddyfile inside the userland"
-in_debian 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile' \
+check_caddy /etc/caddy/Caddyfile \
   || die "caddy validate FAILED — refusing to leave a broken vhost in place (fix /etc/caddy/apps/stickers.caddy)"
 ok "Caddyfile still valid with the stickers vhost added"
 

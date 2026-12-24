@@ -14,6 +14,31 @@ restart_caddy_if_running() {
     || warn "Caddy was not restarted — the new vhost goes live with: bash ${POCKET_ROOT}/scripts/ops/restart.sh caddy"
 }
 
+# Caddy's check of its whole configuration, for `bash -lc` in the userland. An exit code of
+# 128 and more means that a signal ended Caddy: that says nothing about the configuration,
+# so it is asked once more. The code is Caddy's own.
+CADDY_CHECK='caddy_check() {
+  local said rc try
+  for try in 1 2; do
+    rc=0; said="$(caddy validate --config "$1" --adapter caddyfile 2>&1)" || rc=$?
+    [ "$rc" != 0 ] || return 0
+    [ -z "$said" ] || printf "%s\n" "$said" >&2
+    [ "$rc" -ge 128 ] || return "$rc"
+    echo "Caddy crashed while it checked its configuration (exit code $rc, try $try of 2)" >&2
+  done
+  return "$rc"
+}'
+CADDY_CRASHED="Caddy could not check its configuration, which says nothing about the configuration itself"
+
+# check_caddy FILE — the same from Termux. Fails if Caddy rejects the file; two crashes end
+# the installer.
+check_caddy() {
+  local rc=0
+  proot-distro login debian -- bash -lc "${CADDY_CHECK}"'; caddy_check "$1"' _ "$1" </dev/null || rc=$?
+  [ "$rc" -lt 128 ] || die "${CADDY_CRASHED} (exit code ${rc}) — run this again"
+  return "$rc"
+}
+
 # ── An app's address: /etc/caddy/apps/NAME.caddy ─────────────────────────────
 # Installers pipe their site block to `install_vhost NAME`. The line
 #     # @gate [/public/path ...]
@@ -139,7 +164,7 @@ _vhost_state() {
 # install_vhost NAME < SITE-BLOCK — write the file, check the whole Caddy configuration,
 # and let a running Caddy load it. The app is reachable from here on.
 install_vhost() {
-  local name="$1" new text old kind="" list was="" gate=off f="/etc/caddy/apps/$1.caddy"
+  local name="$1" new text old kind="" list was="" gate=off rc=0 f="/etc/caddy/apps/$1.caddy"
   new="$(cat)"
   list="$(gated_apps)" || exit 1
   # The file in use, or the one put aside: by unpublish_vhost, or with the module off.
@@ -178,16 +203,17 @@ install_vhost() {
     warn "The sign-in gateway is off (ENABLE_AUTH_GATEWAY in .env), so nobody can open ${name}."
   fi
   if [ "$kind" = file ] && [ "$old" = "$text" ]; then ok "${f} is up to date"; return 0; fi
-  proot-distro login debian -- bash -lc '
+  proot-distro login debian -- bash -lc "${CADDY_CHECK}"'
     set -e
     mkdir -p "${1%/*}"; cat > "$1.tmp"
     [ ! -f "$1" ] || cp -p "$1" "$1.before"
     had="$(ls "$1" 2>/dev/null || true)"; mv -f "$1.tmp" "$1"
-    if said="$(caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1)"; then rm -f "$1.held"; exit 0; fi
-    printf "%s\n" "$said" >&2
+    rc=0; caddy_check /etc/caddy/Caddyfile || rc=$?
+    if [ "$rc" = 0 ]; then rm -f "$1.held"; exit 0; fi
     if [ -n "$had" ]; then mv -f "$1.before" "$1"; else rm -f "$1"; fi
-    exit 1' _ "$f" <<<"$text" \
-    || die "Caddy rejects its configuration with the new address of ${name} — ${f} is as it was before"
+    exit "$rc"' _ "$f" <<<"$text" || rc=$?
+  [ "$rc" -lt 128 ] || die "${CADDY_CRASHED} (exit code ${rc}). ${name} did not get its new address — run this again"
+  [ "$rc" = 0 ] || die "Caddy rejects its configuration with the new address of ${name} — ${f} is as it was before"
   ok "wrote ${f}"
   restart_caddy_if_running
 }

@@ -39,6 +39,7 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/edge.sh"
 
 # Only .env decides what is on: the panel and the MCP server can pass on old switches.
 unset ${!ENABLE_@} EXOBOT_UI MCP_TRANSPORT
@@ -84,7 +85,7 @@ CADDY_DIR="$(debian_rootfs)/etc/caddy"
 # is on again. Files are renamed, never deleted, because owners edit them: Caddy only
 # reads *.caddy, and only when it starts. Files that no installer wrote are left alone.
 sync_vhosts() {
-  local f name reason route back=()
+  local f name reason route rc=0 back=()
   shopt -s nullglob
   for f in "${CADDY_DIR}"/apps/*.caddy; do
     name="$(basename "$f" .caddy)"
@@ -107,10 +108,14 @@ sync_vhosts() {
   done
   shopt -u nullglob
   [ "${#back[@]}" -gt 0 ] || return 0
-  if ! proot-distro login debian -- bash -lc 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile' >/dev/null 2>&1; then
+  proot-distro login debian -- bash -lc "${CADDY_CHECK}"'; caddy_check /etc/caddy/Caddyfile' >/dev/null 2>&1 || rc=$?
+  [ "$rc" != 0 ] || return 0
+  if [ "$rc" -ge 128 ]; then
+    warn "${CADDY_CRASHED} (exit code ${rc}). These addresses stay off until the next --restart: ${back[*]##*/}"
+  else
     warn "Caddy rejects its configuration with these addresses, so they stay off: ${back[*]##*/} — run their installers again"
-    for f in "${back[@]}"; do mv -f "$f" "$f.off" || true; done
   fi
+  for f in "${back[@]}"; do mv -f "$f" "$f.off" || true; done
 }
 
 # Acquire a wake-lock so Android doesn't doze the long-running stack (best effort).

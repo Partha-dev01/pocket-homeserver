@@ -153,6 +153,56 @@ def test_a_config_that_caddy_rejects_is_taken_back(box):
     assert box.write().returncode != 0 and not box.file.exists()
 
 
+def ask_caddy(box, last, crashes=0):
+    """A Caddy that dies from a signal `crashes` times, without a word, and then does `last`."""
+    box.asked = box.tmp / "asked"
+    box.asked.write_text("")
+    box.stub("caddy", f'#!/bin/bash\necho "$*" >> "{box.asked}"\n'
+                      f'[ "$(wc -l < "{box.asked}")" -gt {crashes} ] || kill -SEGV $$\n{last}\n')
+
+
+def test_a_check_that_crashes_once_is_done_again(box):
+    ask_caddy(box, "exit 0", crashes=1)
+    r = box.write()
+    assert r.returncode == 0 and "written again by" in box.file.read_text(), r.stderr
+    assert "exit code 139" in r.stderr and len(box.asked.read_text().splitlines()) == 2
+
+
+def test_two_crashes_are_not_a_rejection(box):
+    box.file.write_text(OLD)
+    ask_caddy(box, "exit 0", crashes=9)
+    r = box.write()
+    assert r.returncode != 0 and box.file.read_text() == OLD
+    assert "exit code 139" in r.stderr and "run this again" in r.stderr and "rejects" not in r.stderr
+    assert len(box.asked.read_text().splitlines()) == 2
+
+
+@pytest.mark.parametrize("crashes", [0, 1])
+def test_a_rejection_is_final(box, crashes):
+    box.file.write_text(OLD)
+    ask_caddy(box, "echo 'line 7: nonsense' >&2; exit 1", crashes)
+    r = box.write()
+    assert r.returncode != 0 and box.file.read_text() == OLD
+    assert "nonsense" in r.stderr and "Caddy rejects its configuration" in r.stderr
+    assert len(box.asked.read_text().splitlines()) == crashes + 1
+
+
+def test_the_installers_check_in_the_same_way(box):
+    check = '. "$POCKET_ROOT/scripts/lib/edge.sh"; check_caddy /etc/caddy/Caddyfile || die "Caddy says no"; echo went on'
+    ask_caddy(box, "exit 0", crashes=1)
+    r = box.lib(check)
+    assert "went on" in r.stdout and "exit code 139" in r.stderr
+    ask_caddy(box, "exit 0", crashes=9)
+    r = box.lib(check)
+    assert r.returncode != 0 and "run this again" in r.stderr and "Caddy says no" not in r.stderr
+    ask_caddy(box, "echo 'line 7: nonsense' >&2; exit 1")
+    r = box.lib(check)
+    assert r.returncode != 0 and "nonsense" in r.stderr and "Caddy says no" in r.stderr
+    alone = [f"{f.name}:{n}" for f in (REPO_ROOT / "scripts").rglob("*.sh") if f.name != "edge.sh"
+             for n, line in enumerate(f.read_text().splitlines(), 1) if re.search(r"^[^#]*caddy validate --", line)]
+    assert not alone, "these ask Caddy without check_caddy"
+
+
 def test_a_running_caddy_loads_only_what_changed(box):
     box.lib('supervise caddy -- proot-distro login debian -- caddy run; sleep 1')
     pid = (box.state / "caddy.pid").read_text()

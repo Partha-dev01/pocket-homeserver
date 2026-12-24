@@ -27,6 +27,7 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/edge.sh"
 
 load_env
 require_var DOMAIN "your apex domain (DNS on Cloudflare)"
@@ -157,7 +158,7 @@ ok "wrote /etc/caddy/apps/sites.caddy"
 
 # ── 3. Validate the FULL Caddyfile (fail closed; do NOT restart) ──────────────
 say "validating the Caddyfile inside the userland"
-in_debian 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile' \
+check_caddy /etc/caddy/Caddyfile \
   || die "caddy validate FAILED — refusing to leave a broken vhost in place (fix /etc/caddy/apps/sites.caddy)"
 ok "Caddyfile still valid with the sites wildcard vhost added"
 

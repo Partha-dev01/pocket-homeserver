@@ -33,6 +33,7 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/edge.sh"
 
 load_env
 
@@ -108,7 +109,7 @@ ok "wrote /etc/caddy/apps/landing.caddy (apex http://${DOMAIN}:${CADDY_PORT})"
 # We do NOT restart Caddy here — print the restart hint instead so an already
 # running stack picks up the new apex vhost on the operator's schedule.
 say "validating the Caddyfile inside the userland"
-in_debian 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile' \
+check_caddy /etc/caddy/Caddyfile \
   || die "caddy validate FAILED — refusing to leave a broken vhost in place (fix /etc/caddy/apps/landing.caddy)"
 ok "Caddyfile still valid with the landing vhost added"
 

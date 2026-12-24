@@ -20,6 +20,7 @@
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
+. "${POCKET_ROOT}/scripts/lib/edge.sh"
 
 load_env
 require_cmd proot-distro
@@ -93,7 +94,7 @@ say "checking the rendered Caddyfile inside the userland"
 in_debian 'mkdir -p /etc/caddy'
 proot-distro login debian -- bash -lc 'cat > /etc/caddy/Caddyfile.new' < "${RENDERED}" \
   || die "failed to copy the Caddyfile into the userland"
-in_debian 'caddy validate --config /etc/caddy/Caddyfile.new --adapter caddyfile' \
+check_caddy /etc/caddy/Caddyfile.new \
   || die "Caddy rejects the new configuration (see above) — the old one stays in use"
 
 # ── 4. Put it in place ───────────────────────────────────────────────────────

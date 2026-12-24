@@ -5,7 +5,7 @@ a bot or a honeypot came back with every restart and reboot after its owner had
 set ENABLE_X=false, and its address stayed published.
 
 The real scripts run as subprocesses. `proot-distro` is a stub: services become
-`sleep`, and `caddy validate` fails while the file `broken` exists.
+`sleep`, and `caddy validate` does what the file `broken` says, if there is one.
 """
 import functools
 import os
@@ -20,7 +20,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 CORE = {"matrix", "caddy", "cloudflared"}
 STUB = """#!/bin/bash
 case "$*" in
-  *"caddy validate"*) [ ! -e "{broken}" ]; exit ;;
+  *"caddy validate"*) shift 5; exec bash -c "$@" ;;
   *"bash -lc"*) cat >/dev/null 2>&1; exit 0 ;;
 esac
 exec sleep 300
@@ -36,8 +36,10 @@ class Stack:
         for d in (self.state, self.apps, tmp / "home", tmp / "bin"):
             d.mkdir(parents=True)
         (self.caddy / "Caddyfile").write_text("import /etc/caddy/apps/*.caddy\n")
-        (tmp / "bin/proot-distro").write_text(STUB.replace("{broken}", str(self.broken)))
-        (tmp / "bin/proot-distro").chmod(0o755)
+        (tmp / "bin/proot-distro").write_text(STUB)
+        (tmp / "bin/caddy").write_text(f'#!/bin/bash\n[ ! -e "{self.broken}" ] || . "{self.broken}"\n')
+        for name in ("proot-distro", "caddy"):
+            (tmp / "bin" / name).chmod(0o755)
         self.tmp = tmp
         self.config()
         keep = {k: v for k, v in os.environ.items() if not k.startswith(("POCKET_", "ENABLE_"))}
@@ -212,12 +214,25 @@ def test_a_stale_address_cannot_break_caddy(stack):
     stack.config("ENABLE_DUFS=false")
     stack.run()
     stack.config("ENABLE_DUFS=true")
-    stack.broken.touch()
+    stack.broken.write_text("exit 1\n")
     out = stack.run("--restart")
-    assert not (stack.apps / "dufs.caddy").exists() and "dufs" in out
+    assert not (stack.apps / "dufs.caddy").exists() and re.search("Caddy rejects.*dufs", out)
     stack.broken.unlink()
     stack.run("--restart")
     assert (stack.apps / "dufs.caddy").exists()
+
+
+@pytest.mark.parametrize("crashes", [1, 2])
+def test_a_crash_of_caddy_is_no_verdict_about_an_address(stack, crashes):
+    (stack.apps / "dufs.caddy.off").write_text(VHOST)
+    stack.config("ENABLE_DUFS=true")
+    stack.broken.write_text(f'echo x >> "{stack.tmp}/asked"; [ "$(wc -l < "{stack.tmp}/asked")" -gt {crashes} ] || kill -SEGV $$\n')
+    out = stack.run()
+    assert (stack.apps / "dufs.caddy").exists() == (crashes == 1) and "rejects" not in out
+    if crashes == 2:
+        assert re.search("exit code 139.*dufs", out)
+        stack.run("--restart")                   # it asks again, without the installer
+        assert (stack.apps / "dufs.caddy").exists()
 
 
 # ── the mapping ──────────────────────────────────────────────────────────────

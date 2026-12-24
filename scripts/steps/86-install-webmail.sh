@@ -403,7 +403,7 @@ ok "wrote /etc/caddy/apps/webmail.caddy"
 
 # Validate the FULL Caddyfile inside the userland (fail closed).
 say "validating the Caddyfile inside the userland"
-in_debian 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile' \
+check_caddy /etc/caddy/Caddyfile \
   || die "caddy validate FAILED — refusing to leave a broken vhost in place (fix /etc/caddy/apps/webmail.caddy)"
 ok "Caddyfile still valid with the webmail vhost added"
 
@@ -584,7 +584,7 @@ if [ "${ENABLE_WEBMAIL_ADMIN:-false}" = "true" ] && in_debian_data "[ -f '${SM_D
       "${ASSET_DIR}/webmail-admin.caddy.tmpl" \
     | proot-distro login debian -- bash -lc 'mkdir -p /etc/caddy/apps && cat > /etc/caddy/apps/webmail-admin.caddy' \
     || die "failed to write /etc/caddy/apps/webmail-admin.caddy"
-  in_debian 'caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile' \
+  check_caddy /etc/caddy/Caddyfile \
     || die "caddy validate FAILED after adding the webmail-admin vhost (fix /etc/caddy/apps/webmail-admin.caddy)"
   _enable_admin_panel || die "admin panel enable failed — inspect ${SM_DDEF}/configs/application.ini"
   in_debian_data "rm -rf '${SM_DDEF}/cache/'* 2>/dev/null; true"
