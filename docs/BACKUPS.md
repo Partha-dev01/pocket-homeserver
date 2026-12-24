@@ -165,7 +165,7 @@ private key.
 1. **If the old phone still runs,** stop its server: `bash scripts/ops/panic-hard.sh` there.
    Two phones with the same tunnel token would share your visitors between them.
 2. **Prepare the new one:** Termux as in [SETUP.md](SETUP.md), steps 1 and 2, this repository,
-   and `pkg install age`.
+   and `pkg install age python`.
 3. **Make the data folder** on the new card and copy your saved `backups` folder into it. The
    card has another name than the old one: `ls /storage` shows it. Or move the old card itself.
 4. **Copy the private key file** into Termux's home folder.
@@ -198,14 +198,19 @@ private key.
    ```
 
 9. **The rest:** copy music, books and the other large folders, and sign in to Tailscale again.
-10. **When everything works,** delete the key file and what the restores set aside
-    (`*.before-restore-*`).
+10. **When everything works,** delete the key file and what the restores set aside: everything
+    called `*.before-restore-*` in `~/.pocket` and in the data folder, and the Debian system
+    that step 6 installed, more than 1 GB. This shows its folder; delete it with `rm -rf`:
+
+    ```sh
+    find "$PREFIX/var/lib/proot-distro" -maxdepth 3 -name '*.broken-*'
+    ```
 
 Without a key, put your saved `.env` into the `pocket-homeserver` folder in step 5, correct
 `DATA_DIR` in it, and copy `secrets` and `auth-gw` into the data folder.
 
-Each of these steps is tested on its own. A complete move to another phone is not, so erase
-nothing on the old one until the new one works.
+Steps 1 to 8 were tried in Termux inside containers, with the chat and four apps, but not with
+two real phones. So erase nothing on the old one until the new one works.
 
 ## Scheduled backups (the daemon)
 

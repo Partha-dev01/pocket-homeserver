@@ -32,7 +32,7 @@ Rebuilds the Debian userland rootfs and the conduwuit DB from the snapshots that
   readable copy that is made for the restore is removed at its end.
 - It needs **one full backup and one chat backup** and stops if either is missing. It does
   not restore the apps' data; `restore-app.sh` does, see below.
-- The existing rootfs is **renamed aside** as `debian.broken-<UTC>` (never
+- The existing rootfs is **renamed aside**, to its old name plus `.broken-<UTC>` (never
   deleted), so a bad restore is one `mv` back. The script prints the rollback
   command when it finishes.
 - If a restore fails, the script puts the system from before back and starts it. If Android

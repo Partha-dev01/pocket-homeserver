@@ -311,3 +311,11 @@ def test_webmail_data_goes_back_onto_a_card(old):
     assert contacts.read_text() == "friends"
     (aside,) = old.data.glob("snappymail.before-restore-*")
     assert (aside / "_data_/_default_/storage/contacts.sqlite").read_text() == "damaged"
+
+
+def test_the_guide_names_every_package_the_new_phone_needs():
+    """It runs before the installer: a new Termux has zstd and tar, but no age and no python3."""
+    needs = set(re.findall(r"Run: pkg install (\S+?)\"", (REPO_ROOT / "scripts/ops/restore-settings.sh").read_text()))
+    guide = (REPO_ROOT / "docs/BACKUPS.md").read_text().split("### On a new phone")[1].split("```")[0]
+    assert needs == {"age", "python"}
+    assert needs <= set(re.search(r"`pkg install ([^`]+)`", guide).group(1).split())
