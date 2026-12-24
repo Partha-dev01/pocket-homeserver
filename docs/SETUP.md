@@ -283,8 +283,7 @@ Three layers keep the stack up, all installed for you when `ENABLE_BOOT=true`
 3. **Self-heal watchdog** — [`scripts/watchdog.sh`](../scripts/watchdog.sh) is
    registered with Android's **JobScheduler** (~15 min, persisted), re-running the
    same idempotent bring-up so a service the low-memory killer reaps is revived
-   without waiting for a reboot. Needs the **Termux:API** addon +
-   `pkg install termux-api`.
+   without waiting for a reboot. Needs the **Termux:API** app.
 
 The install step is **fail-soft**: if an addon isn't present yet it tells you what
 to install and carries on — reboot survival works without the watchdog. To add it

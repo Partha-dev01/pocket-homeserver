@@ -8,8 +8,6 @@ For the per-release detail (dates, commits, fixes), see the
 
 ## Planned
 
-**v1.1.1** is a security and repair release; see the [CHANGELOG](../CHANGELOG.md).
-
 **v1.2: you know when it's broken, and you can get your data back**
 
 - messages when the phone is unplugged, hot or low on battery, when the storage is nearly
@@ -37,12 +35,14 @@ For the per-release detail (dates, commits, fixes), see the
 - Optional-app install scripts + the app-auth model (Cloudflare Access)
 - Optional Matrix-SSO auth gateway (advanced, single sign-on)
 - Web admin panel (health, controls, backups, danger zone)
-- Backups & recovery: chat, each app's data, and the whole Debian system; retention, restore
+- Backups & recovery: the chat, each app's data, the settings and keys, and the whole Debian
+  system; retention, restore, the way to a new phone
 - Guided `setup.sh` wizard + zero-to-running setup guide
 - Interactive control panel (`pocket.sh`) + resumable, status-aware installs
 - Platform foundation: a central pinned-version manifest (`config/versions.env`), safe component updates with snapshot + verify-healthy + auto-rollback (`scripts/ops/update.sh`), a read-only `doctor` preflight, and CI gates (shellcheck / py_compile / leak-scan / install --check) ([docs/UPDATING.md](UPDATING.md))
 - Reboot survival + self-heal watchdog as install steps (Termux:Boot + JobScheduler)
-- A scheduled backup daemon (optional; daily DB + monthly rootfs, auto-pruned)
+- A scheduled backup daemon (optional). Daily: the chat, the apps' data and the settings.
+  Monthly: the whole Debian system. Old ones are deleted
 - Optional honeypot / scanner-detection surface (alert-only; admin Security console)
 - Optional privacy & media filters (hide accounts from search; fix media content-type)
 - Scripted restore + credential rotation (dry-run restore; rotate tunnel/OIDC/admin-bot keys)

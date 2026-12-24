@@ -56,10 +56,10 @@ The tool is **dry-run unless you pass `--confirm`**:
 ```sh
 # preview the plan (changes nothing)
 scripts/ops/update.sh memos
-scripts/ops/update.sh memos --to 0.30.0 --sha256 <hash>
+scripts/ops/update.sh memos --to <version> --sha256 <hash>
 
 # apply it
-scripts/ops/update.sh memos --to 0.30.0 --sha256 <hash> --confirm
+scripts/ops/update.sh memos --to <version> --sha256 <hash> --confirm
 ```
 
 On `--confirm` it:
