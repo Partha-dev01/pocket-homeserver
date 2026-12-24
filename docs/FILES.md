@@ -249,7 +249,7 @@ only reach its GUI over the SSH tunnel.
   off-argv as a pre-hashed bcrypt import, never on the process command line), so
   there is no "random password printed once to the log" lockout trap — log in with
   your `.env` admin password and change it. Re-running the installer never resets a
-  password you have changed.
+  password you have changed, nor another sign-in type or sign-up that you turned on.
 - **Not tested by us on a phone:** the WebDAV mount, FileBrowser's memory use with very
   large folders, and Syncthing after a reboot. Try them before you rely on them.
 

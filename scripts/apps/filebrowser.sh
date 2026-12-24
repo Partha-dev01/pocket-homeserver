@@ -135,14 +135,14 @@ in_debian "[ -x ${BIN} ]" || die "File Browser binary missing after extract at $
 ver="$(userland_version "${BIN} version")" || die "File Browser does not run inside the userland — see the line above"
 ok "File Browser: ${ver}"
 
-# ── 3. Initialise the BoltDB + apply non-secret config (idempotent) ──────────
+# ── 3. Initialise the BoltDB ─────────────────────────────────────────────────
 # The BoltDB is bind-mounted from ext4. `config init` bootstraps a fresh db; we
 # only run it if the db file is absent (re-running it on an existing db would reset
-# config). `config set` is idempotent (only the named keys change), so it is safe
-# to re-apply on every run to keep config drift-free:
+# config). Until there is an account, step 4 also sets:
 #   --auth.method=json        → File Browser's own login (the default front door)
 #   --signup=false            → NO public self-registration (admin creates accounts)
 #   --branding.disableExternal→ hide outbound GitHub/docs links in the UI
+# After that they belong to the owner, who may have chosen another sign-in type.
 # Flag names verified against File Browser v2 `config set` docs (filebrowser.org/cli).
 # ${DB_FILE} is only visible in the userland while the --bind mount below is active.
 # A running File Browser holds the db, and these commands would end with "timeout".
@@ -154,12 +154,7 @@ proot-distro login debian \
     if [ ! -f '${DB_FILE}' ]; then
       '${BIN}' -d '${DB_FILE}' config init
     fi
-    '${BIN}' -d '${DB_FILE}' config set \
-      --auth.method=json \
-      --signup=false \
-      --branding.disableExternal
-  " 2>&1 | { grep -v 'proot warning' || true; } || die "File Browser config init/set failed inside the userland"
-ok "File Browser config applied (auth.method=json, signup off, external links off)"
+  " 2>&1 | { grep -v 'proot warning' || true; } || die "File Browser config init failed inside the userland"
 
 # ── 4. Deterministic admin seed — SECURITY-LOAD-BEARING ──────────────────────
 # A fresh File Browser db otherwise prints a ONE-TIME random admin password to the
@@ -184,8 +179,12 @@ users="$(proot-distro login debian --bind "${DB_BACKING}:${DB_MOUNT}" \
   -- bash -lc "'${BIN}' -d '${DB_FILE}' users ls 2>/dev/null")" \
   || die "could not list the File Browser users — not touching ${DB_BACKING}/filebrowser.db"
 if grep -qE '^[0-9]+[[:space:]]' <<<"${users}"; then
-  ok "File Browser already has users — NOT seeding the admin (idempotent)"
+  ok "File Browser already has users — accounts, sign-in type and sign-up stay as they are"
 else
+  proot-distro login debian --bind "${DB_BACKING}:${DB_MOUNT}" \
+    -- bash -lc "'${BIN}' -d '${DB_FILE}' config set --auth.method=json --signup=false --branding.disableExternal" \
+    2>&1 | { grep -v 'proot warning' || true; } || die "File Browser config set failed inside the userland"
+  ok "File Browser config applied (auth.method=json, signup off, external links off)"
   FB_ADMIN_USER="${ADMIN_USER:-admin}"
   SEED_JSON="${DB_MOUNT}/.users-seed.json"   # written inside the bind-mounted ext4 db dir
   run_once filebrowser-apt -- in_debian \

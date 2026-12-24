@@ -117,6 +117,7 @@ FILEBROWSER = """#!/bin/sh
 [ ! -e "$FAKE_ROOT/server" ] || { echo "Error: timeout"; exit 1; }
 case "$*" in
   *"config init") : > "$2" ;;
+  *"config set"*) echo "$*" >> "$FAKE_ROOT/settings" ;;
   *"users ls") echo "ID  Username  Scope"; cat "$2" ;;
   *"users import"*) cp "$5" "$FAKE_ROOT/imported"; echo "1   seeded    /" >> "$2" ;;
 esac
@@ -136,6 +137,7 @@ def test_filebrowser(files):
     run(files, "filebrowser")
     user = json.loads(files.imported.read_text())[0]
     assert (user["username"], user["password"]) == ("jo smith", "HASHED:" + PASSWORD)
+    assert "--signup=false" in (files.root / "settings").read_text()
 
 
 def test_filebrowser_gets_its_admin_after_the_install_of_v110(files):
@@ -144,6 +146,7 @@ def test_filebrowser_gets_its_admin_after_the_install_of_v110(files):
     files.db.write_text("")
     run(files, "filebrowser")
     assert json.loads(files.imported.read_text())[0]["username"] == "jo smith"
+    assert "--signup=false" in (files.root / "settings").read_text()
 
 
 def test_a_filebrowser_with_accounts_is_left_alone(files):
@@ -151,6 +154,7 @@ def test_a_filebrowser_with_accounts_is_left_alone(files):
     files.db.write_text("1   somebody  /\n")
     run(files, "filebrowser")
     assert files.db.read_text() == "1   somebody  /\n" and not files.imported.exists()
+    assert not (files.root / "settings").exists()                   # the owner's sign-in type and sign-up
 
 
 def test_filebrowser_can_be_installed_again_while_it_runs(files):
