@@ -28,6 +28,7 @@ import hashlib
 import hmac
 import html
 import http.client
+import ipaddress
 import json
 import os
 import queue
@@ -51,6 +52,7 @@ except Exception:
     pass
 
 from flask import Flask, request, session, redirect, url_for, abort, make_response
+from itsdangerous import BadData, URLSafeTimedSerializer
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 
@@ -561,8 +563,8 @@ def csrf_ok():
             request.form.get("_csrf") == session.get("csrf"))
 
 
-_FAILS = {}            # ip -> (count, last_ts); thread-safe via _FAILS_LOCK
-_FAILS_LIFETIME = {}   # ip -> lifetime fail count (exponential backoff)
+_FAILS = {}            # visitor or browser -> (count, last_ts); thread-safe via _FAILS_LOCK
+_FAILS_LIFETIME = {}   # the same -> lifetime fail count (exponential backoff)
 _FAILS_LOCK = threading.Lock()
 
 # Persist _FAILS to disk so an adminweb restart doesn't reset the brute-force
@@ -635,8 +637,53 @@ def _lockout_ip():
     loopback (a direct-to-origin request with an attacker-controlled XFF), ignore
     the spoofable XFF and key on the real socket peer instead."""
     if _socket_peer_trusted():
-        return request.remote_addr or "?"
-    return f"untrusted:{_socket_peer()}"
+        return _one_visitor(request.remote_addr or "?")
+    return f"untrusted:{_one_visitor(_socket_peer())}"
+
+
+def _one_visitor(address):
+    """An IPv4 address, or the /64 of an IPv6 address: a line never has less than that,
+    and each of its devices picks new addresses in it as often as it likes."""
+    try:
+        a = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    if a.version == 4 or a.ipv4_mapped:
+        return str(a if a.version == 4 else a.ipv4_mapped)
+    return a.exploded[:19] + "::/64"            # written out, so that a /48 is the same first 14 characters
+
+
+# Many customers get a /56 or a whole /48, and could change the /64 after every five guesses. So the
+# /48 has a limit as well. It is higher, one /64 can't fill it alone, and the wait doesn't grow,
+# because other customers of the same provider can be in it.
+_NET_MAX_FAILS = 20
+
+def _fails_around(ip):
+    """Wrong passwords from the /48 around this /64, and the time of the last one. Caller holds _FAILS_LOCK."""
+    if not ip.endswith("::/64"):
+        return 0, 0
+    near = [f for k, f in _FAILS.items() if k.endswith("::/64") and k[:-9] == ip[:-9]]
+    return sum(min(c, 5) for c, _ in near), max((t for _, t in near), default=0)
+
+
+# A neighbour who goes on guessing would keep the owner out as well. A browser in which the right
+# password was given once has a signed cookie, and the limit of the /48 doesn't count for it. Its own
+# five wrong passwords do, so a stolen cookie helps nobody.
+_KNOWN_COOKIE, _KNOWN_S = "known_browser", 365 * 24 * 3600
+_KNOWN = URLSafeTimedSerializer(app.secret_key, salt="known-browser")
+
+def _browser_key():
+    """The name of this browser in _FAILS, or None if nobody has signed in with it since the password changed."""
+    try:
+        name, pw_id = _KNOWN.loads(request.cookies.get(_KNOWN_COOKIE, ""), max_age=_KNOWN_S)
+    except (BadData, TypeError, ValueError):
+        return None
+    return f"browser:{name}" if pw_id == _password_id() else None
+
+def _remember_browser(resp):
+    resp.set_cookie(_KNOWN_COOKIE, _KNOWN.dumps([secrets.token_hex(8), _password_id()]), max_age=_KNOWN_S,
+                    httponly=True, samesite="Lax", secure=_SECURE_COOKIE)
+    return resp
 
 
 def _lockout_s(count, lifetime):
@@ -647,28 +694,42 @@ def _lockout_s(count, lifetime):
     return min(_MAX_LOCKOUT_S, _BASE_LOCKOUT_S * 2 ** min(max(0, lifetime - 5), 10))
 
 
-def rate_limit_login(ip):
+def _may_try(key):
     with _FAILS_LOCK:
-        c, t = _FAILS.get(ip, (0, 0))
-        lifetime = _FAILS_LIFETIME.get(ip, 0)
+        c, t = _FAILS.get(key, (0, 0))
+        lifetime = _FAILS_LIFETIME.get(key, 0)
     return time.time() - t >= _lockout_s(c, lifetime)
+
+def rate_limit_login(ip):
+    if not _may_try(ip):
+        return False
+    with _FAILS_LOCK:
+        around, last = _fails_around(ip)
+    if around < _NET_MAX_FAILS or time.time() - last >= _BASE_LOCKOUT_S:
+        return True
+    browser = _browser_key()
+    return bool(browser) and _may_try(browser)
 
 def record_fail(ip):
     now = time.time()
+    browser = _browser_key()
     with _FAILS_LOCK:
         # Forget addresses that have been quiet for longer than any lockout lasts.
         for old in [k for k, (_, t) in _FAILS.items() if now - t > _MAX_LOCKOUT_S]:
             _FAILS.pop(old, None)
             _FAILS_LIFETIME.pop(old, None)
-        c, _ = _FAILS.get(ip, (0, 0))
-        _FAILS[ip] = (c + 1, now)
-        _FAILS_LIFETIME[ip] = _FAILS_LIFETIME.get(ip, 0) + 1
+        for key in filter(None, (ip, browser)):
+            c, _ = _FAILS.get(key, (0, 0))
+            _FAILS[key] = (c + 1, now)
+            _FAILS_LIFETIME[key] = _FAILS_LIFETIME.get(key, 0) + 1
         _save_fails_unlocked()
 
 def clear_fail(ip):
+    browser = _browser_key()
     with _FAILS_LOCK:
-        _FAILS.pop(ip, None)
-        _FAILS_LIFETIME.pop(ip, None)
+        for key in (ip, browser):
+            _FAILS.pop(key, None)
+            _FAILS_LIFETIME.pop(key, None)
         _save_fails_unlocked()
 
 
@@ -2041,7 +2102,7 @@ def login():
                 session["boot_nonce"] = BOOT_NONCE; session["pw_id"] = _password_id()
                 session.pop("csrf", None); new_csrf(); clear_fail(ip)
                 log_audit("login", ok=True)
-                return redirect(url_for("dashboard"))
+                return _remember_browser(redirect(url_for("dashboard")))
             record_fail(ip); log_audit("login", ok=False)
             error = "wrong password"
     err_html = f'<div class="flash err">{e(error)}</div>' if error else ''
@@ -2808,7 +2869,7 @@ def tokens_page():
     msg_html = ""
     if request.method == "POST":
         if not csrf_ok(): abort(403)
-        ip = request.remote_addr or "?"
+        ip = _lockout_ip()
         if not rate_limit_login(ip):
             log_audit("tokens-reveal", ok=False, reason="ratelimit", ip=ip)
             msg_html = '<div class="flash err">too many recent failed reveals — try again later.</div>'

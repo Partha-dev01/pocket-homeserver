@@ -115,6 +115,84 @@ def test_only_a_loopback_peer_may_say_who_the_visitor_is(peer, key):
     assert list(A._FAILS) == [key]
 
 
+def guess(address, pw="guess", client=None):
+    """What /login says to one visitor: "wrong", "wait" or "in"."""
+    r = login(client or A.app.test_client(), pw, ip=address)
+    return "in" if r.status_code == 302 else "wait" if b"too many failed" in r.data else "wrong"
+
+
+def test_one_ipv6_line_counts_as_one_visitor():
+    """Every device of a line has 2^64 addresses to choose from: each was a visitor of its own."""
+    assert [guess(f"2001:db8:1:1::{i:x}") for i in range(1, 7)] == ["wrong"] * 5 + ["wait"]
+    assert guess("2001:db8:1:1:ffff::1", PW) == "wait"
+    assert guess("2001:db8:1:2::1", PW) == "in", "the neighbour's line"
+
+
+def test_an_ipv4_address_written_as_ipv6_is_that_ipv4_address():
+    assert [guess("::ffff:198.51.100.7") for _ in range(5)] == ["wrong"] * 5
+    assert guess("198.51.100.7") == "wait" and guess("::ffff:198.51.100.8") == "wrong"
+
+
+def test_changing_the_line_inside_a_48_does_not_help():
+    """Many providers give each customer a /56 or a /48, so 256 or 65536 lines to guess from."""
+    assert [guess(f"2001:db8:1:{i:x}::1") for i in range(20)] == ["wrong"] * 20
+    assert guess("2001:db8:1:ffff::1", PW) == "wait"
+    assert guess("2001:db8:2:1::1", PW) == "in", "another customer"
+
+
+def test_one_bad_neighbour_does_not_lock_out_the_others():
+    for i in range(5):
+        guess("2001:db8:1:1::1")
+    A._FAILS["2001:0db8:0001:0001::/64"] = (500, time.time())
+    assert guess("2001:db8:1:1::1") == "wait"
+    assert guess("2001:db8:1:2::1", PW) == "in"
+
+
+def test_the_wait_for_a_whole_48_never_grows():
+    for i in range(20):
+        guess(f"2001:db8:1:{i:x}::1")
+    A._FAILS.update({k: (c, t - 14 * 60) for k, (c, t) in A._FAILS.items()})
+    assert guess("2001:db8:1:ffff::1") == "wait"
+    A._FAILS.update({k: (c, t - 2 * 60) for k, (c, t) in A._FAILS.items()})
+    assert guess("2001:db8:1:ffff::1") == "wrong"
+    assert guess("2001:db8:1:fffe::1", PW) == "wait"                         # one more try, then 15 minutes again
+    A._FAILS.update({k: (c, t - 16 * 60) for k, (c, t) in A._FAILS.items()})
+    assert guess("2001:db8:1:fffe::1", PW) == "in"
+
+
+def test_neighbours_cannot_keep_the_owner_out():
+    """Whoever goes on guessing keeps the /48 locked. The owner's browser has signed in before."""
+    owner, copy = A.app.test_client(), A.app.test_client()
+    assert guess("2001:db8:1:aaaa::1", PW, owner) == "in"
+    with owner.session_transaction() as s:
+        csrf = s["csrf"]
+    owner.post("/logout", data={"_csrf": csrf})
+    copy.set_cookie("known_browser", owner.get_cookie("known_browser").value)
+    for i in range(20):
+        guess(f"2001:db8:1:{i:x}::1")
+    assert guess("2001:db8:1:bbbb::1", PW) == "wait"
+    assert guess("2001:db8:1:bbbb::1", PW, owner) == "in"
+    # A stolen cookie is no way around the limit: five wrong ones and it counts for nothing.
+    assert [guess(f"2001:db8:1:cc{i:x}0::1", "guess", copy) for i in range(6)] == ["wrong"] * 5 + ["wait"]
+
+
+def test_a_new_password_forgets_the_known_browsers():
+    c = A.app.test_client()
+    guess("198.51.100.7", PW, c)
+    with A.app.test_request_context(headers={"Cookie": "known_browser=" + c.get_cookie("known_browser").value}):
+        assert A._browser_key()
+        _write_password(_HASH, PW)
+        assert not A._browser_key()
+
+
+def test_the_tokens_page_counts_like_the_sign_in():
+    c, csrf = signed_in()
+    for i in range(5):
+        c.post("/tokens", data={"_csrf": csrf, "password": "guess"}, headers={"X-Forwarded-For": f"2001:db8:1:1::{i + 1:x}"})
+    r = c.post("/tokens", data={"_csrf": csrf, "password": PW}, headers={"X-Forwarded-For": "2001:db8:1:1::ff"})
+    assert b"too many recent failed" in r.data
+
+
 def test_vhost_sends_the_real_client_address():
     text = (REPO_ROOT / "scripts/steps/70-install-admin.sh").read_text(encoding="utf-8")
     assert "header_up X-Forwarded-For {client_ip}" in text

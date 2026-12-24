@@ -31,7 +31,10 @@ Two independent layers, both recommended:
    reach the panel. (Not configured by the script — see [APP_AUTH.md](APP_AUTH.md).)
 2. **The panel's own login.** A scrypt-hashed password (from `ADMIN_PASSWORD`),
    a signed session cookie with an idle timeout, CSRF on every POST, and a per-IP
-   brute-force lockout. Optionally the panel **also** validates the Cloudflare
+   brute-force lockout: 15 minutes after five wrong passwords, longer after each
+   further one. With IPv6 a whole `/64` counts as one visitor, and 20 wrong
+   passwords from a `/48` make all of it wait 15 minutes, except browsers that
+   have signed in before. Optionally the panel **also** validates the Cloudflare
    Access JWT itself (set `CF_ACCESS_TEAM_DOMAIN` + `CF_ACCESS_MODE=enforce`).
 
 A header-less request on loopback (e.g. an `ssh -L 9000:127.0.0.1:9000` tunnel)
