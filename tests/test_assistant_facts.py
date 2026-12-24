@@ -142,7 +142,7 @@ def test_what_is_not_understood_goes_to_the_model(facts, question, what):
     ("When did I last restore a backup?", "backup ..."), ("Where are my backups?", "backup ..."), ("What is a backup?", None), ("Which backup is the oldest?", "backup ..."),
     ("Is my last backup any good?", "proof"), ("is the backup running", "working"), ("Is a backup running right now?", "working"), ("Can my sister see my passwords?", None),
     ("hows the server doing", "problems"), ("whats wrong", "problems"), ("isnt memos running?", "app:memos"), ("is my rss thing ok?", "app:freshrss"), ("What did you change today?", "changes"),
-    ("What have you done?", "changes"), ("Why is the internet slow?", "slow"), ("Is there an update for FreshRSS?", "updates:freshrss"), ("Update all apps.", "updates"), ("stop vaultwarden", "say"),
+    ("What have you done?", "changes"), ("Which apps did you update last week?", "changes"), ("Did you restart Memos?", "changes"), ("Have you backed up the chat today?", "changes"), ("Why is the internet slow?", "slow"), ("Is there an update for FreshRSS?", "updates:freshrss"), ("Update all apps.", "updates"), ("stop vaultwarden", "say"),
 ])
 def test_never_taken_for_something_else(facts, question, what):
     assert seen(facts.understand(question, HERE)) == what
@@ -244,6 +244,20 @@ def test_who_signed_in(facts):
     said = facts.logins(json.dumps([row(30, "pocket_status"), row(20, "login", ok=False, ip="203.0.113.9"), row(10, "login", ok=True, ip="198.51.100.7")]))
     assert "1 time since" in said and "from 198.51.100.7" in said and "1 time the password was wrong" in said and "to an app, I can't see" in said
     assert facts.logins(json.dumps([row(3, "pocket_status")])).startswith("Nobody signed in to this panel since ") and "what I can read begins there" in facts.logins(json.dumps([row(3, "x")]))
+    assert "No wrong password was entered in that time." in facts.logins(json.dumps([row(3, "x")])) and "No wrong password" not in said
+
+
+def test_what_the_check_of_the_backups_found(facts):
+    """Every backup that exists was good, and the answer said: not every backup passed the check."""
+    def said(state, *lines):
+        return json.dumps({"work": [{"what": "the check of all backups", "state": state}]}) + "\n\n" + framed(*lines)
+    good = ("[*] chat: /x/db.tar.zst", "[+] chat: proven: all 7 data files", "[*] memos: /x/memos.tar.zst", "[+] memos: proven: 1 file")
+    none = ("[*] navidrome: no backup", "[!] navidrome: NOT proven (missing): there is no backup", "[x] not every backup could be proven, see above")
+    assert facts.proof("failed", said("failed", *good, *none), None) == "The newest backups of the chat and Memos can be read back. There is none of Navidrome."
+    bad = facts.proof("failed", said("failed", *good, "[!] kavita: NOT proven (failed): the archive is damaged", *none), None)
+    assert bad == "Not every backup passed the check. Kavita: the archive is damaged. The newest backups of the chat and Memos can be read back. There is none of Navidrome."
+    assert facts.proof("done", said("done", *good), None).startswith("The newest backups can all be read back.")
+    assert facts.proof("failed", said("failed"), None) == "Not every backup passed the check. The line above has all of it when you open it."
 
 
 def framed(*lines):
@@ -440,7 +454,7 @@ def test_is_the_last_backup_good(alone):
     (alone.home / ".pocket/memos").mkdir(parents=True)
     (alone.home / ".pocket/memos/memos.db").write_text("x")
     events = alone.answer("Is my last backup any good?")
-    assert [t["name"] for t in tools(events) if t["state"] != "running"] == ["pocket_backup_check"] and text(events).startswith("Not every backup passed the check. Memos: ") and "There is none of the chat" in text(events), text(events)
+    assert [t["name"] for t in tools(events) if t["state"] != "running"] == ["pocket_backup_check"] and text(events).startswith("Not every backup passed the check. Memos: ") and "There is none of" in text(events) and "can be read back" not in text(events), text(events)
 
 
 def test_an_old_backup_says_nothing_about_running(alone):

@@ -54,7 +54,7 @@ FILL = S("""a an the my our your this that these those it its i me we us you the
 WORDS = {
     "backup": S("backup last latest newest recent most made make done taken ran run old age list exist exists existing created time long ago everything data big large size"),
     "working": S("backup running finished done still already yet progress background anything something"),
-    "changes": S("change changed changes done repair repaired restart restarted yesterday last night week lately recently"),
+    "changes": S("change changed changes done repair repaired restart restarted yesterday last night week lately recently update backup app apps service services"),
     "missing": S("backup no without not missing lack lacks lacking never none nothing anything something everything app apps data yet ever made make has why"),
     "proof": S("backup backups last latest newest ok okay fine good work works working valid intact damaged broken usable readable read back prove test tested verify verified really restored"),
     "updates": S("update new available app apps need needs needed install installed pending ready out waiting everything dangerous safe risky risk harmful"),
@@ -343,7 +343,8 @@ def understand(question, here=()):
         return Known("say", text=text)
     if "backup" in words and LARGE.search(flat) and not any(re.search(rf"\b{re.escape(rules.app_name(a))}\b", q, re.I) for a in apps):
         return Known("say", text=NOT_COPIED)
-    if re.search(r"\bwhat (?:did|have) you (?:changed?|do|done|repair(?:ed)?|restart(?:ed)?)\b", flat, re.I) and not words - FILL - WORDS["changes"]:
+    if re.search(r"\b(?:did|have) you\b.*\b(?:changed?|do|done|repair(?:ed)?|restart(?:ed)?|updated?|back(?:ed)?[- ]?up)\b", flat, re.I) and not words - FILL - WORDS["changes"] and not (
+            "backup" in words and re.match(r"\W*when\b", flat, re.I)):
         return Known("look", kinds=["changes"])
     known = order(flat, words, apps) or orders(flat, here)
     if known:
@@ -622,6 +623,8 @@ def logins(text, app=None):
         out = f"Nobody signed in to this panel since {since}; what I can read begins there."
     if bad:
         out += f" {len(bad)} {'time' if len(bad) == 1 else 'times'} the password was wrong, the last time {when(at(bad[-1]))}."
+    else:
+        out += " No wrong password was entered in that time."
     return out + " Who signed in to the chat or to an app, I can't see; the apps keep their own lists."
 
 
@@ -933,6 +936,10 @@ def proof(how, said, app):
         return f"The check ended without a result: {done.get('state')}."
     if of and none:
         return f"There is no backup of {of}, so there is nothing to check."
+    good = [label(m[1]) for ln in lines_of(said) for m in [re.match(r"\[\+\] ([\w-]+): proven", ln)] if m]
+    if good and not of and "older lines left out" not in said:
+        return (("Not every backup passed the check. " + " ".join(failed) + " " if failed else "") + f"The newest backup{'' if len(good) == 1 else 's'} of {listed(good)} can be read back."
+                + (f" There is none of {listed(none)}." if none else ""))
     return (("Not every backup passed the check." if not of else f"The newest backup of {of} did not pass the check.") + (" " + " ".join(failed) if failed else "")
             + (f" There is none of {listed(none)}." if none else "") + ("" if of and failed else " The line above has all of it when you open it."))
 

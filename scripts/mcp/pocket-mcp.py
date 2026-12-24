@@ -1764,7 +1764,8 @@ async def pocket_work(wait: int = 0) -> str:
         if w["state"] == "failed":
             row["exit_code"] = w["exit_code"]
         rows.append(row)
-    out, said = _rows({"work": rows}), _work_output(works[0])
+    # The check of all backups prints three lines for each app, and each of them counts.
+    out, said = _rows({"work": rows}), _work_output(works[0], 80 if works[0]["what"].startswith("the check") else 15)
     return out + ("\n\n" + _untrusted(f"the output of {works[0]['what']}", said) if said else "")
 
 

@@ -178,6 +178,20 @@ def test_only_apps_with_data_can_be_backed_up(app, name):
     assert not list(app.state.glob("mcp-work-*"))
 
 
+def test_the_check_of_many_backups_is_shown_whole(box, monkeypatch):
+    """Three lines for each app: of twenty apps only the last five could be seen."""
+    lines = [f"[+] app{i}: proven" for i in range(60)]
+    monkeypatch.setattr(M, "_works", lambda: [{"id": "x", "what": "the check of all backups", "state": "done", "started": 1, "from": 0}])
+    monkeypatch.setattr(M, "_running_work", lambda: None)
+    monkeypatch.setattr(M, "LOGS", str(box.backups.parent))
+    (box.backups.parent / M._MCP_ASYNC_LOG).write_text("\n".join(lines))
+    text = asyncio.run(M.pocket_work())
+    assert "app0:" in text and "app59:" in text
+    monkeypatch.setattr(M, "_works", lambda: [{"id": "x", "what": "the update of memos", "state": "done", "started": 1, "from": 0}])
+    text = asyncio.run(M.pocket_work())
+    assert "app44:" not in text and "app45:" in text
+
+
 def test_the_time_is_that_of_the_owners_clock(box, monkeypatch):
     """The name of the file is in UTC. A model took its date for the owner's: yesterday, although it was made this morning."""
     (box.backups / "db").mkdir(parents=True)
