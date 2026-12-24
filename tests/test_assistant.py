@@ -291,6 +291,7 @@ def test_a_question_about_an_update_is_not_answered_from_the_state(a):
     assert "says nothing about updates" not in fake_model.Handler.seen[-1]["body"]["messages"][-1]["content"]
 
 
+@pytest.mark.skipif(not (REPO_ROOT / "scripts/ops/verify-backup.sh").exists(), reason="needs scripts/ops/verify-backup.sh (v1.2)")
 def test_before_a_check_of_backups_it_looks_at_the_list(a):
     """Asked for the last backup, a small model unpacked all of them. On a phone that takes minutes."""
     events = a.answer("When was the last backup made?\n!call pocket_backup_check {}\n!say That was it.")
