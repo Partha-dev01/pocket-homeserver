@@ -40,10 +40,16 @@ def seen(known):
     """What was understood, in short."""
     if not known:
         return None
+    def order(k):
+        return k.name.removeprefix("pocket_") + "".join(" " + v for v in k.args.values())
     if known.what == "look":
-        return "+".join(known.kinds) + (":" + known.app if known.app else "") + ("" if known.whole else " ...")
+        return "+".join(known.kinds) + (":" + known.app if known.app else "") + ("" if known.whole else " ...") + (" past" if known.past else "") + (" each" if known.each else "")
     if known.what == "do":
-        return ("how " if known.how else "") + known.name.removeprefix("pocket_") + "".join(" " + v for v in known.args.values())
+        return ("how " if known.how else "") + order(known)
+    if known.what == "one":
+        return "one " + ", ".join(map(order, known.orders))
+    if known.what == "unknown":
+        return "unknown " + known.name
     return known.what + (":" + known.app if known.app else "")
 
 
@@ -104,18 +110,52 @@ def test_bringing_back_is_never_an_order(facts):
 
 
 @pytest.mark.parametrize("question,what", [
-    ("Is Memos better than Trilium?", None), ("Does Navidrome work with my speaker?", "app:navidrome ..."), ("What happened last night?", "problems ..."), ("Why is my server so slow since the last storm?", "slow ..."),
-    ("Restart Navidrome if it hangs", None), ("Restart Memos and Navidrome", None), ("Was the backup made before the update of Memos?", "backup+updates:memos ..."),
+    ("Is Memos better than Trilium?", None), ("Does Navidrome work with my speaker?", "app:navidrome ..."), ("What happened last night?", "problems ... past"), ("Why is my server so slow since the last storm?", "slow ..."),
+    ("Restart Navidrome if it hangs", "plain"), ("Was the backup made before the update of Memos?", "backup+updates:memos ..."),
     ("How do I upload songs to Navidrome?", None), ("Write a poem about the moon", None), ("Wie geht es meinem Server?", None), ("The last backup is 9 days old: is that a problem?", "backup ..."),
-    ("Don't restart Navidrome", None), ("Do not delete anything", None),  ("Is the update of Memos dangerous for my notes on the tablet at work?", "updates:memos ..."),
+    ("Don't restart Navidrome", "say"), ("Do not delete anything", "say"),  ("Is the update of Memos dangerous for my notes on the tablet at work?", "updates:memos ..."),
 ])
 def test_what_is_not_understood_goes_to_the_model(facts, question, what):
     assert seen(facts.understand(question, HERE)) == what
 
 
+# ── What must never be taken for the plain request ────────────────────────────
+@pytest.mark.parametrize("question,what", [
+    # not, except, if, only, later: the order is not given
+    ("Don't restart FreshRSS, just tell me what is wrong with it.", "app:freshrss"), ("dont restart memos", "say"), ("Please do not make a backup now", "say"), ("Never update Memos", "say"),
+    ("Restart everything except the chat.", "plain"), ("Restart everything but the chat", "plain"), ("Restart Memos if it is down.", "app:memos ..."), ("Back up everything except Memos", "missing:memos ..."),
+    ("Update Memos tonight", "updates:memos ..."), ("Restart Memos tomorrow at 5", "plain"), ("Restart only the broken apps", "problems ..."), ("Restart Memos at 5", "plain"),
+    # two things at once
+    ("restart fresh rss and memos", "one restart_service freshrss, restart_service memos"), ("Make a backup and then update Memos.", "one backup_app memos, update_app memos"),
+    ("Update Memos and restart Navidrome", "one update_app memos, restart_service navidrome"), ("Back up Memos and the chat", "one backup_app memos, backup_db"),
+    # what is not here
+    ("Is Nextcloud running?", "unknown nextcloud"), ("Restart Nextcloud", "unknown nextcloud"), ("Why is Jellyfin down?", "unknown jellyfin"), ("Update Home Assistant", "unknown homeassistant"),
+    ("Is Jellyfin installed?", "unknown jellyfin"), ("back up my photos", "say"), ("Back up Immich", "unknown immich"),
+    # words that sound like an order
+    ("Start a new chat", "plain"), ("Update my settings", "updates ..."), ("start over", "unknown over"),
+    # one app is not the whole phone
+    ("How much storage does Memos use?", "storage:memos each"), ("Which app uses the most memory?", "memory+storage each"), ("How much memory does each app need?", "memory+storage each"),
+    # it was, it is not
+    ("Was the phone too hot yesterday?", "battery ... past"), ("Did Memos crash last night?", "app:memos ... past"), ("Was everything ok?", "problems ... past"), ("When did Memos stop?", "app:memos ... past"),
+    ("How full was the disk last week?", "storage ... past"), ("When was the last backup made?", "backup"), ("How long has the phone been running?", "uptime"), ("Did anybody sign in yesterday?", "logins"),
+    # other questions about the same thing
+    ("When did I last restore a backup?", "backup ..."), ("Where are my backups?", "backup ..."), ("What is a backup?", None), ("Which backup is the oldest?", "backup ..."),
+    ("Is my last backup any good?", "proof"), ("is the backup running", "working"), ("Is a backup running right now?", "working"), ("Can my sister see my passwords?", None),
+    ("hows the server doing", "problems"), ("whats wrong", "problems"), ("isnt memos running?", "app:memos"), ("is my rss thing ok?", "app:freshrss"), ("What did you change today?", "changes"),
+    ("What have you done?", "changes"), ("Why is the internet slow?", "slow"), ("Is there an update for FreshRSS?", "updates:freshrss"), ("Update all apps.", "updates"), ("stop vaultwarden", "say"),
+])
+def test_never_taken_for_something_else(facts, question, what):
+    assert seen(facts.understand(question, HERE)) == what
+
+
+def test_the_phone_itself(facts):
+    for question in ("turn off the phone", "Shut the phone down", "power off my phone"):
+        assert "I can't switch the phone off" in facts.understand(question, HERE).text, question
+
+
 def test_a_word_for_two_apps(facts):
     assert seen(facts.understand("Restart my notes", ("memos",))) == "restart_service memos"
-    assert facts.understand("Restart my notes", ("memos", "trilium")) is None
+    assert seen(facts.understand("Restart my notes", ("memos", "trilium"))) == "plain"
     assert seen(facts.understand("Restart my notes (Trilium)", ("memos", "trilium"))) == "restart_service trilium"
 
 
@@ -320,6 +360,100 @@ def test_why_there_is_no_backup(alone):
     assert "Backups are not made on a schedule here (ENABLE_BACKUP_DAEMON in .env, docs/BACKUPS.md)" in text(alone.answer("Why was there no backup?"))
     alone.service("backup-daemon")
     assert "The backup service is running." in text(alone.answer("Why was there no backup?"))
+
+
+def ends(a, question, *yes):  # noqa: F811
+    """The answer, with a yes to these questions and a no to all others. Returns (text, what it asked)."""
+    chat, asked, end = a.ask(question), [], time.time() + 90
+    while time.time() < end:
+        c = a.ok("GET", f"/chats/{chat}")
+        answered = {e["id"] for e in c["events"] if e["type"] == "answered"}
+        for e in c["events"]:
+            if e["type"] == "ask" and e["id"] not in answered:
+                asked.append(e["title"])
+                a.ok("POST", "/chat/answer", {"chat": chat, "id": e["id"], "allow": e["title"] in yes})
+        if not c["running"]:
+            return text(c["events"]), asked
+        time.sleep(0.1)
+    raise AssertionError("no end")
+
+
+def test_what_it_did_not_understand_is_named(alone):
+    """An answer to another question than the one that was asked must not look like the answer."""
+    said, asked = ends(alone, "When did I last restore a backup?")
+    assert said.startswith('I did not understand "restore", so this may not be what you asked.') and not asked
+    said, _ = ends(alone, "Was the phone too hot yesterday?")
+    assert said.startswith("How it was before, I can't see. Now: ")
+    said, _ = ends(alone, "How much storage does Memos use?")
+    assert said.startswith("How much one app uses, I can't see. Of all: On the phone itself")
+    assert ends(alone, "Is Memos running?") == ("Memos is not installed here.", [])
+    alone.service("memos")
+    said, asked = ends(alone, "Restart Memos if it is down.")
+    assert said.startswith("I have changed nothing: without a language model I take only simple orders") and not asked
+    said, _ = ends(alone, "Is Nextcloud running?")
+    assert said == 'I know no app called "nextcloud" here. Installed are: FreshRSS and Memos.'
+    said, asked = ends(alone, "Restart Nextcloud")
+    assert "I know no app called" in said and not asked
+
+
+def test_two_orders_are_two_questions(alone):
+    """Of "make a backup and then update it" only the backup was made, and nobody heard of the rest."""
+    alone.service("memos")
+    before = alone.pid("freshrss"), alone.pid("memos")
+    said, asked = ends(alone, "restart fresh rss and memos")
+    assert said == 'All right, nothing was changed. So I did not go on with "Restart Memos".' and asked == ["Restart FreshRSS?"] and (alone.pid("freshrss"), alone.pid("memos")) == before
+    said, asked = ends(alone, "restart fresh rss and memos", "Restart FreshRSS?", "Restart Memos?")
+    assert asked == ["Restart FreshRSS?", "Restart Memos?"] and "FreshRSS is running." in said and "Memos is running." in said
+    assert alone.pid("freshrss") != before[0] and alone.pid("memos") != before[1]
+
+
+def test_no_is_no(alone):
+    before = alone.pid("freshrss")
+    said, asked = ends(alone, "Don't restart FreshRSS, just tell me what is wrong with it.")
+    assert "FreshRSS is running." in said and not asked and "needs a language model" not in said
+    said, asked = ends(alone, "dont restart memos")
+    assert said == "All right. I change nothing without asking you first." and not asked
+    alone.lib("unsupervise freshrss")
+    (alone.state / "freshrss.cmd").write_text("sleep\n300\n")
+    (alone.logs / "freshrss.log").write_text("ERROR: out of memory\n")
+    said, asked = ends(alone, "Don't restart FreshRSS, just tell me what is wrong with it.", "Restart FreshRSS?")
+    assert said.startswith("FreshRSS is not running. Its log says that the memory ran out.") and not asked and not alone.pid("freshrss") and before
+
+
+def test_what_it_has_changed(alone):
+    assert text(alone.answer("What did you change today?")).startswith("I have changed nothing since ")
+    ends(alone, "Restart FreshRSS", "Restart FreshRSS?")
+    said = text(alone.answer("What did you change today?"))
+    assert "Restarted FreshRSS (today at " in said and "in the chat" in said
+
+
+def test_is_a_backup_running(alone):
+    assert text(alone.answer("is the backup running")).startswith("No backup is running now. ")
+
+
+@pytest.mark.skipif(not (REPO_ROOT / "scripts/ops/verify-backup.sh").exists(), reason="needs scripts/ops/verify-backup.sh")
+def test_is_the_last_backup_good(alone):
+    """The question has the word "last", and the list came instead of the check: "The check goes on in the background", although none was started."""
+    d = alone.tmp / "data/backups/apps"
+    d.mkdir(parents=True)
+    (d / archive("memos", 9)).write_bytes(b"not an archive")
+    (alone.home / ".pocket/memos").mkdir(parents=True)
+    (alone.home / ".pocket/memos/memos.db").write_text("x")
+    events = alone.answer("Is my last backup any good?")
+    assert [t["name"] for t in tools(events) if t["state"] != "running"] == ["pocket_backup_check"] and text(events).startswith("Not every backup passed the check. Memos: ") and "There is none of the chat" in text(events), text(events)
+
+
+def test_an_old_backup_says_nothing_about_running(alone):
+    """The watchdog's sentence about the backup stood there instead of the state, and a restart waited a minute for it to go away."""
+    health(alone, [])
+    f = alone.home / ".pocket/health/health.json"
+    f.write_text(json.dumps({**json.loads(f.read_text()), "problems": [{"id": "backup:freshrss", "kind": "backup", "name": "freshrss", "since": "2026-12-20T00:00:00Z", "muted": False,
+                                                                       "text": "No new backup for too long: freshrss. The last one is from 2026-12-12."}]}))
+    said = text(alone.answer("Is FreshRSS running?"))
+    assert said.startswith("FreshRSS is running.") and "No new backup for too long: FreshRSS." in said and "restart" not in said
+    began = time.time()
+    said, _ = ends(alone, "Restart FreshRSS", "Restart FreshRSS?")
+    assert said.startswith("It was restarted. FreshRSS is running.") and time.time() - began < 20
 
 
 def test_what_it_does_not_understand_needs_a_model(alone):

@@ -158,6 +158,11 @@ class Watch:
 NO_ANSWER = ("nothing listens there", "no answer within", "it answers with an error", "Caddy gets no answer", "the app itself answers")
 
 
+def own_sentence(text):
+    """From the watchdog's file, complete as it is. What the MCP server finds itself is only the end of a sentence."""
+    return text[:1].isupper() and text.endswith((".", ".sh"))
+
+
 def named(text, name):
     """The sentences of the watchdog end with names: "No new backup for too long: freshrss." """
     return re.sub(rf"(?<=[:,] ){re.escape(name)}(?=[,.]|$)", lambda m: rules.app_name(name), text) if name else text
@@ -173,7 +178,7 @@ def read_problems(d):
         since = re.search(r"since[ =](\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)", text)
         if text.startswith(("crash-looping", "service=")):
             text = " keeps crashing" + (f" since {clock(since[1])}." if since else ".")
-        elif named(text, where) != text or f": {where}" in text or text[:1].isupper() and text.endswith("."):            # from the watchdog's file, a sentence of its own
+        elif named(text, where) != text or f": {where}" in text or own_sentence(text):
             name, text = "", named(text, where)
         elif text.startswith(NO_ANSWER):
             text = f" does not answer: {text.rstrip('.')}."

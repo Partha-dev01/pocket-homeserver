@@ -245,6 +245,8 @@ class Engine:
         """What facts.py can say without a model. Returns (that was all, something for the model)."""
         here = rules.services()
         known = facts.understand(question, here)
+        if known and known.what == "plain" and choice.where:
+            known = None                 # a model can make something of it, and each change is asked for
         other = not known and facts.foreign(question) and not facts.words_of(question, here)[1]
         if not known and not other:
             return False, ""
@@ -252,6 +254,8 @@ class Engine:
         self.mcp.learn()
 
         def use(name, args):
+            if name.startswith("pocket_backup") and name != "pocket_backups_list":
+                seen.setdefault('["pocket_backups_list", {}]', 1)          # the look at the old ones first is for a model that mixes them up
             began = talk.n
             said = self.use(talk, who, {"name": name, "arguments": json.dumps(args)}, choice, levels, True, None, seen)
             talk.heard.append((name, said))
