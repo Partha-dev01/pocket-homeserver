@@ -39,8 +39,9 @@ sign-in (`GATED_APPS` in `.env`). Open self-registration is
 
 On a fresh database the install runs `wallabag:install`, then seeds the admin from
 `ADMIN_USER`/`ADMIN_PASSWORD` with the **password fed on stdin** (never on a command
-line). If `ADMIN_USER` is not `wallabag`, it also **deactivates** the default
-`wallabag` account so its well-known default password can't log in.
+line). If `ADMIN_USER` is not `wallabag`, it also closes the default `wallabag` account: it
+gets a password that nobody knows and loses its administrator rights. If that fails, Wallabag
+stays off.
 
 ## Storage (SQLite on ext4 — load-bearing)
 

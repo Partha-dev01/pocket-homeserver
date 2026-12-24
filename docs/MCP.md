@@ -141,7 +141,7 @@ claude.ai custom connector). It publishes a hostname, so it is fail-closed behin
    returned by any tool.
 
 4. **claude.ai connector.** Add a custom connector pointing at
-   `https://mcp.${DOMAIN}/` and supply the bearer value above. You will also pass
+   `https://mcp.${DOMAIN}/mcp` and supply the bearer value above. You will also pass
    the Cloudflare Access service-token / login the same way you reach any other
    Access-protected app.
 

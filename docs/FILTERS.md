@@ -66,8 +66,9 @@ Caddy → 127.0.0.1:8450 (media-filter) → 127.0.0.1:8448 (homeserver)
 Some homeserver builds leave `Content-Type` empty on og:image fetches and some
 downloads. Browsers sniff and render fine; some native mobile clients don't and
 fail to show the thumbnail. The proxy peeks the first bytes, sets a
-`Content-Type` from a magic-bytes lookup (JPEG/PNG/WEBP/GIF/AVIF/HEIC/MP4/SVG/
-PDF/BMP) when upstream omits it, and streams the body through unchanged. The
+`Content-Type` from a magic-bytes lookup (JPEG/PNG/WEBP/GIF/AVIF/HEIC/MP4/PDF/BMP)
+when upstream omits it, and streams the body through unchanged. SVG is left out on
+purpose: it can hold scripts, and this address is also the chat page's. The
 caller's `Authorization` header is passed through verbatim.
 
 Routes intercepted (everything else 404s):

@@ -77,9 +77,12 @@ proot-distro login debian -- sed -i 's/^SIGNUPS_ALLOWED=false/SIGNUPS_ALLOWED=tr
 bash scripts/ops/restart.sh vaultwarden
 ```
 
-Create your account at once, then close signup again: run `bash scripts/apps/vaultwarden.sh`,
-which writes the file anew with `false`, and restart it with the second command. Do this
-before you share the address, and check that signup is refused.
+Create your account at once, then close signup again: `bash scripts/apps/vaultwarden.sh`
+sets the line back to `false` and restarts Vaultwarden. Do this before you share the
+address, and check that signup is refused.
+
+What you add to that file yourself, such as mail settings, stays when the script runs again.
+It moves your lines below the mark "Your own settings".
 
 ## Storage (everything on ext4 — load-bearing)
 
@@ -108,7 +111,7 @@ rootfs rebuild.
    `config/versions.env` (`VAULTWARDEN_TAG`, `VAULTWARDEN_MANIFEST_ARM64`,
    `VAULTWARDEN_BIN_SHA256`, `VAULTWARDEN_WEBVAULT_VERSION`) — a stale web-vault
    yields a blank/broken UI.
-3. Run `bash scripts/apps/vaultwarden.sh`, then `bash scripts/ops/restart.sh vaultwarden`.
+3. Run `bash scripts/apps/vaultwarden.sh`. It restarts Vaultwarden with the new version.
    `update.sh` can't do this one, because four pins change at once.
 
 ## Resource & Risk
