@@ -584,9 +584,32 @@ def test_backups_list_looks_inside_the_kind_folders(tmp_path, monkeypatch):
         "rootfs/rootfs-2026-01-01T04-00Z.tar.zst"]
 
 
-@pytest.mark.parametrize("piece", ["a", "a-", "token", "TOKEN_", "password", "secret ", "_key", "key-", "bearer ", "a://b", "a:b@", "=", "eyJ."])
+# The first and the last line of a private key, in pieces: tools/leak-scan.sh looks for whole ones.
+FIRST, LAST = (f"-----{word} PRIVATE KEY-----" for word in ("BEGIN", "END"))
+
+
+@pytest.mark.parametrize("piece", ["a", "a-", "token", "TOKEN_", "password", "secret ", "_key", "key-", "bearer ", "a://b", "a:b@", "=", "eyJ.",
+                                   FIRST, FIRST + '\\"', "-----BEGIN A", "-----"])
 def test_a_long_word_in_a_log_does_not_hold_up_the_server(piece):
     line = "GET /" + (piece * 60000)[:60000] + " https://someone:leaked-value@example.org/ MY_TOKEN=leaked-value"
     begun = time.process_time()
     masked = mcpmod._redact(line)
     assert time.process_time() - begun < 1 and "leaked-value" not in masked
+
+
+KEY = FIRST.replace("PRIVATE", "RSA PRIVATE") + "\n" + "MIIEowIBAAKCAQEA7\n" * 20 + LAST.replace("PRIVATE", "RSA PRIVATE")
+
+
+@pytest.mark.parametrize("text", [KEY, KEY.replace("\n", "\\n"), KEY.replace("\n", "\n[12:00] "), KEY[:200]],
+                         ids=["whole", "in-json", "with-times", "cut-off"])
+def test_private_keys_are_masked(text):
+    masked = mcpmod._redact(f"before\n{text}\n{{after}} {text} {{end}}")
+    assert "MIIE" not in masked and "before" in masked and "{after}" in masked and "{end}" in masked
+
+
+def test_a_visitor_cannot_hide_other_lines_behind_the_first_line_of_a_key():
+    line = '{"status":200,"agent":"%s"}\n'
+    log = line % FIRST + (line % "Mozilla/5.0") * 1000 + line % LAST
+    assert mcpmod._redact(log).count("Mozilla/5.0") == 1000
+    log = FIRST + "\\n2026-12-25 the tunnel is connected again, 4 of 4 connections" * 400
+    assert mcpmod._redact(log).count("the tunnel is connected again") == 400

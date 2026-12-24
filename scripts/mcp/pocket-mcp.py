@@ -306,13 +306,30 @@ _RE_KV_GENERIC  = re.compile(
     r'|\w+[_-](?:key|pass|cred|credential|credentials))(\s*[:=]\s*)\S+')
 # Bare Matrix access/refresh tokens (syt_…/syr_…); the underscores break _RE_LONG_B64.
 _RE_MATRIX_TOK  = re.compile(r'(?i)\bsy[tr]_[A-Za-z0-9._~+/\-]{10,}=*')
-# PEM private-key blocks (any internal line length, multiline).
-_RE_PEM_KEY     = re.compile(
-    r'(?s)-----BEGIN[^-]*PRIVATE KEY-----.*?-----END[^-]*PRIVATE KEY-----')
+# A private key: from its first line to its last, with any lines between them. A key is at most
+# KEY_MAX long. After a first line without a last one only lines of a key are masked, which have no
+# spaces in them: a visitor can write such a first line into a log, and must not hide the rest of it.
+_RE_KEY_BEGIN   = re.compile(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----')
+_RE_KEY_END     = re.compile(r'-----END [A-Z0-9 ]*PRIVATE KEY-----')
+_RE_KEY_BODY    = re.compile(
+    r'(?:(?:(?:\s|\\[nr])*[A-Za-z0-9+/=]{16,}){1,400}(?:(?:\s|\\[nr])+[A-Za-z0-9+/=]{1,15})?)?')
+KEY_MAX         = 20000
 # Credentials embedded in a URL: scheme://user:pass@host.
 _RE_BASIC_AUTH  = re.compile(r'([A-Za-z][A-Za-z0-9+.\-]{0,30}://)[^/\s:@]+:[^/\s@]+@')
 _RE_LONG_HEX    = re.compile(r'\b[A-Fa-f0-9]{32,}\b')
 _RE_LONG_B64    = re.compile(r'[A-Za-z0-9+/]{40,}={0,2}')
+
+
+def _mask_private_keys(text):
+    """One way through the text: the next last line is looked for once, not from each first line again."""
+    out, pos, last = [], 0, _RE_KEY_END.search(text)
+    for begin in iter(lambda: _RE_KEY_BEGIN.search(text, pos), None):
+        while last and last.start() < begin.end():
+            last = _RE_KEY_END.search(text, last.end())
+        end = last if last and last.start() - begin.end() < KEY_MAX else _RE_KEY_BODY.match(text, begin.end())
+        out += [text[pos:begin.start()], '<redacted-private-key>']
+        pos = end.end()
+    return ''.join(out) + text[pos:]
 
 
 def _redact(text):
@@ -325,7 +342,7 @@ def _redact(text):
         return text
     if not MCP_LOG_REDACT:
         return text
-    out = _RE_PEM_KEY.sub('<redacted-private-key>', text)
+    out = _mask_private_keys(text)
     out = _RE_BASIC_AUTH.sub(r'\1<redacted>@', out)
     out = _RE_AUTH_HEADER.sub(r'\1<redacted>', out)
     out = _RE_BEARER.sub(r'\1 <redacted>', out)
