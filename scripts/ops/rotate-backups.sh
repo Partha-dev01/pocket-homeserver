@@ -47,6 +47,7 @@ rotate() {
   done
 }
 
+drop_old_decrypted
 rotate "${BACKUP_DIR}/db"     "${BACKUP_KEEP_DB:-3}"     "db"
 rotate "${BACKUP_DIR}/rootfs" "${BACKUP_KEEP_ROOTFS:-4}" "rootfs"
 for app in "${POCKET_DATA_APPS[@]}" settings; do    # each has its own history

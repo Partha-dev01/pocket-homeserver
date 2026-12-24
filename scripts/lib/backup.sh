@@ -165,6 +165,18 @@ assert_tar_safe() {
   return 0
 }
 
+# drop_old_decrypted — remove the readable copies of restores that Android killed. The name
+# has the PID of the restore, so that one that is still running keeps its copy.
+drop_old_decrypted() {
+  local f pid
+  for f in "${POCKET_STATE_DIR}"/.restore-decrypt-*; do
+    [ -f "$f" ] || continue
+    pid="${f##*.pid}"; pid="${pid%.plain}"
+    case "$pid" in ''|*[!0-9]*) ;; *) ! _shows "$pid" restore || continue ;; esac
+    rm -f "$f" && say "removed the readable copy that an interrupted restore left"
+  done
+}
+
 # Print a path to the plaintext of an archive: the input itself, or for .age a
 # temporary decrypted copy under POCKET_STATE_DIR that the caller must remove.
 # The age PRIVATE key comes from BACKUP_AGE_IDENTITY and is kept off the backup
@@ -179,8 +191,9 @@ maybe_decrypt() {
   command -v age >/dev/null 2>&1 || die "archive $in is age-encrypted but 'age' is not installed"
   [ -n "$idf" ] && [ -s "$idf" ] \
     || die "archive $in is encrypted — pass --key=<your age PRIVATE key file>, or set BACKUP_AGE_IDENTITY in .env to it (kept OFF the backup volume), then re-run"
-  out="${POCKET_STATE_DIR}/.restore-decrypt-$(basename "$in" | tr -dc 'A-Za-z0-9._-').plain"
+  out="${POCKET_STATE_DIR}/.restore-decrypt-$(basename "$in" | tr -dc 'A-Za-z0-9._-').pid$$.plain"
   mkdir -p "${POCKET_STATE_DIR}"
+  drop_old_decrypted
   say "decrypting $(basename "$in") (age, identity off-volume)"
   ( umask 077; age -d -i "$idf" -o "$out" "$in" 2>/dev/null ) \
     || { rm -f "$out"; die "age decrypt failed for $in — is it the right key (--key or BACKUP_AGE_IDENTITY)?"; }

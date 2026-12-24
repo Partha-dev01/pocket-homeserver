@@ -8,6 +8,7 @@ import hashlib
 import os
 import re
 import shutil
+import signal
 import subprocess
 import time
 from pathlib import Path
@@ -237,3 +238,31 @@ def test_full_restore_with_wrong_key_leaves_the_server_alone(box, tmp_path):
     assert r.returncode != 0 and "decrypt failed" in r.stderr
     assert (rootfs / "live").exists()
     assert not list(rootfs.parent.glob("rootfs.broken-*"))
+
+
+@needs_zstd
+@needs_age
+def test_the_readable_copy_of_a_killed_restore_is_removed(box, tmp_path):
+    """It lay in the state folder, on the card, and nothing ever deleted it."""
+    key = tmp_path / "key.txt"
+    subprocess.run(["age-keygen", "-o", str(key)], check=True, capture_output=True)
+    box.seed("memos", db="secret")
+    box.conf(BACKUP_AGE_RECIPIENT=re.search(r"public key: (\S+)", key.read_text()).group(1), BACKUP_AGE_IDENTITY=key)
+    assert box.ops("backup-apps.sh").returncode == 0
+    (tmp_path / "bin").mkdir()
+    stub = tmp_path / "bin/tar"
+    stub.write_text(f'#!/bin/bash\ntouch "{tmp_path}/begun"\nexec sleep 60\n')
+    stub.chmod(0o755)
+    (box.state / ".restore-decrypt-memos.tar.zst.age.plain").write_text("from v1.1.0")
+    p = subprocess.Popen(["bash", str(OPS / "restore-app.sh"), "memos"], env={**box.env(), "PATH": f"{tmp_path}/bin:{os.environ['PATH']}"},
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    while not (tmp_path / "begun").exists():
+        assert p.poll() is None
+        time.sleep(0.05)
+    copies = lambda: list(box.state.glob(".restore-decrypt-*"))
+    assert len(copies()) == 1
+    assert box.ops("rotate-backups.sh").returncode == 0 and len(copies()) == 1, "the restore still needs it"
+    os.killpg(p.pid, signal.SIGKILL)
+    p.wait()
+    assert len(copies()) == 1
+    assert box.ops("rotate-backups.sh").returncode == 0 and not copies()
