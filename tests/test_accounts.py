@@ -221,6 +221,15 @@ def test_an_invite_starts_nothing_during_a_panic(phone):
     assert not phone.running("matrix") and phone.setting() == "closed"
 
 
+def test_an_invite_waits_for_a_server_that_was_just_started(phone):
+    """As it is right after a backup."""
+    phone.lib("unsupervise matrix")
+    phone.env["FAKE_SERVICE"] = "sleep 4; " + phone.env["FAKE_SERVICE"]
+    phone.ok("start-stack.sh")
+    assert phone.register()[0] == 0
+    assert len(phone.invite()) == 1
+
+
 def test_a_server_that_missed_the_new_config_is_told_again(phone):
     phone.lib('. "$POCKET_ROOT/scripts/lib/registration.sh"; set_registration invites')
     token, = phone.invite()

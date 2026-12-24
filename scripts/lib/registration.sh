@@ -55,6 +55,16 @@ register_answer() {
     -d '{}' "${MATRIX_HS_API:-http://127.0.0.1:8448}/_matrix/client/v3/register" || true
 }
 
+# matrix_answers SECONDS — wait for a server that was started a moment ago, for example by a
+# backup. rc 1 if it does not answer in time, and at once if it is not running.
+matrix_answers() {
+  local end=$((SECONDS + $1))
+  while [ "$(register_answer)" = "000" ]; do
+    _service_group matrix >/dev/null && [ "$SECONDS" -lt "$end" ] || return 1
+    sleep 1
+  done
+}
+
 # first_account_token [SECONDS] — print the token that makes the first account, or fail
 # if there is an account already. The server writes a new one into its log at every
 # start, shortly after it begins to answer, and accepts no other until it was used.

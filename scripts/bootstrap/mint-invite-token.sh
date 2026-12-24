@@ -39,7 +39,7 @@ SECRETS_DIR="${DATA_DIR}/secrets"
 OUT="${SECRETS_DIR}/invite-tokens.txt"
 [ -s "${SECRETS_DIR}/admin-credentials.env" ] \
   || die "the administrator's chat account is not set up here yet. Do that once: bash scripts/bootstrap/create-admin.sh"
-[ "$(register_answer)" != "000" ] || die "the homeserver is not running, so it can't make an invite"
+matrix_answers 60 || die "the homeserver is not running, so it can't make an invite"
 
 reload() {
   local answer
