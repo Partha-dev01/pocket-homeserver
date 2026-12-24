@@ -302,7 +302,7 @@ _RE_KV_SECRET   = re.compile(
 # The leading-`\b` + separator-before-key/pass/cred avoids matching words like
 # "monkey"/"keyboard" while still catching real *_KEY=/_PASS= env dumps.
 _RE_KV_GENERIC  = re.compile(
-    r'(?i)\b(\w*(?:secret|token|passwd|password)\w*'
+    r'(?i)\b((?=\w*(?:secret|token|passwd|password))\w+'        # looked for once per word, however long
     r'|\w+[_-](?:key|pass|cred|credential|credentials))(\s*[:=]\s*)\S+')
 # Bare Matrix access/refresh tokens (syt_…/syr_…); the underscores break _RE_LONG_B64.
 _RE_MATRIX_TOK  = re.compile(r'(?i)\bsy[tr]_[A-Za-z0-9._~+/\-]{10,}=*')
