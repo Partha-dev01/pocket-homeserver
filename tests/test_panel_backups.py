@@ -205,6 +205,8 @@ def starts(store, monkeypatch):
         return True, logname
     monkeypatch.setattr(A, "run_script_detached_argv", go)
     monkeypatch.setitem(A.ENABLE, "offsite", False)
+    signed_in()                                             # its line in the audit log belongs to no test
+    (LOGS / "admin-audit.log").unlink(missing_ok=True)
     return ran
 
 

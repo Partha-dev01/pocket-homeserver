@@ -4540,8 +4540,8 @@ def _backup_ticks(days, ranges):
         for i in range(0, int(r / step) + 1):
             ts = (day - i * step) * 86400
             x = (time.time() - ts) / 3600
-            if .06 * r * 24 < x < r * 24:
-                out += f'<time class="tk{" is" if r == days else ""}" data-r={r} datetime="{_iso(ts)}" style="--x:{x:.2f}">{time.strftime("%d %b", time.gmtime(ts)).lstrip("0")}</time>'
+            if .03 * r * 24 < x < 1.03 * r * 24:           # the script moves them to the local midnight and hides what doesn't fit
+                out += f'<time class="tk{" is" if r == days and .06 * r * 24 < x < .97 * r * 24 else ""}" data-r={r} datetime="{_iso(ts)}" style="--x:{x:.2f}">{time.strftime("%d %b", time.gmtime(ts)).lstrip("0")}</time>'
     return out
 
 
@@ -4884,7 +4884,8 @@ function dress(root) {                     // tab stops, ranges and local days f
 function ticks() {
   $$(".tk", box).forEach(function (t) {
     var u = new Date(t.dateTime), l = new Date(u.getUTCFullYear(), u.getUTCMonth(), u.getUTCDate());
-    t.textContent = day(l); t.style.setProperty("--x", (box.dataset.now * 1000 - l) / 36e5); t.classList.toggle("is", t.dataset.r === box.dataset.days);
+    var x = (box.dataset.now * 1000 - l) / 36e5; t.textContent = day(l); t.style.setProperty("--x", x);
+    t.classList.toggle("is", t.dataset.r === box.dataset.days && x > .06 * span() && x < .97 * span());       // whole words only, at both ends
   });
 }
 function range(d) {
