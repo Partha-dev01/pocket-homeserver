@@ -115,7 +115,7 @@ the converted database is kept next to it as `db.before-restore-<UTC>`.
 | Tier | Components | Rollback behaviour |
 |---|---|---|
 | binary | cloudflared, maddy, dufs, tailscale | reinstalls the previous version + restarts |
-| app | memos, vikunja, freshrss, forgejo, adguard, … | same. The app's data is **snapshotted first**; if the old version can't read it any more, use `scripts/ops/restore-app.sh` |
+| app | memos, vikunja, freshrss, forgejo, adguard, … | same. The app's data is **snapshotted first**; if the old version can't read it any more, use `bash scripts/ops/restore-app.sh` |
 | source | pingvin, searxng | the new version is built while the old one keeps running, which needs room for a second copy. A rollback puts the old build back, with its database, in seconds |
 | source | linkding, gatus | rebuilt in place, and rebuilt again on a rollback |
 | static | element, it-tools, hugo | files re-deployed; no service to restart |

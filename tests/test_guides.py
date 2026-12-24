@@ -23,6 +23,8 @@ def direct_calls(text):
         if line.lstrip().startswith("```"):
             block = not block
             continue
+        # "run" with nothing but a name behind it is a command too.
+        yield from ((number, m) for m in re.findall(r"\b(?:run|use) `((?:scripts|ops|steps|apps|sites|tools)/[\w./-]+\.(?:sh|py))`", line))
         for command in [line.strip()] if block else re.findall(r"`([^`]+)`", line):
             m = CALL.match(command)
             if m and (block or m[2]):
@@ -35,8 +37,8 @@ def test_commands_have_bash_in_front(guide):
 
 
 def test_the_check_finds_such_a_call():
-    text = "Run `scripts/a.sh --now`, see `scripts/b.sh`.\n```sh\nscripts/c.sh\nbash scripts/d.sh\n```\n"
-    assert list(direct_calls(text)) == [(1, "scripts/a.sh"), (3, "scripts/c.sh")]
+    text = "Run `scripts/a.sh --now`, see `scripts/b.sh`, then run `scripts/e.sh`.\n```sh\nscripts/c.sh\nbash scripts/d.sh\n```\n"
+    assert list(direct_calls(text)) == [(1, "scripts/e.sh"), (1, "scripts/a.sh"), (3, "scripts/c.sh")]
 
 
 @pytest.mark.skipif(not (REPO_ROOT / ".git").exists(), reason="not a git checkout, so the stored modes can't be read")

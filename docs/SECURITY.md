@@ -65,8 +65,8 @@ panel**.
 ### Matrix homeserver
 - `allow_federation = false` — the single most important setting.
 - `allow_registration = false` until you open it with
-  `scripts/ops/rotate-registration-token.sh`. Then anyone who has the token can
-  create an account, until you run `scripts/ops/close-registration.sh`.
+  `bash scripts/ops/rotate-registration-token.sh`. Then anyone who has the token can
+  create an account, until you run `bash scripts/ops/close-registration.sh`.
 - Strangers can't list rooms or look up people: Caddy refuses the room list without a
   sign-in, and the server asks for one before it shows a profile.
 - An upload size cap of 50 MB. The shipped config sets no rate limits of its own.

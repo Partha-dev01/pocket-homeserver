@@ -82,7 +82,7 @@ audit-logged (timestamp + IP + user-agent) to `${DATA_DIR}/logs/admin-audit.log`
   still works) — fully reversible with `start-stack.sh`.
 - **Hard panic** stops the whole stack *except the panel itself*, so you can
   recover from the loopback PWA.
-- Both panics hold until you end them: run `scripts/start-stack.sh` without options,
+- Both panics hold until you end them: run `bash scripts/start-stack.sh` without options,
   or use **End the panic**, which appears on this page during one. The watchdog, a
   reboot, a restart button, the admin bot and MCP clients cannot end a panic.
 - During a panic the dashboard, health and problems pages say so and link to the way

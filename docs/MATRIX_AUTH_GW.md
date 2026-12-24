@@ -63,7 +63,7 @@ Enabling the gateway **does not gate anything by itself**: name the apps (next s
 
 ## Gating an app with forward_auth
 
-Name the apps in `GATED_APPS` in `.env` and run `scripts/steps/60-install-auth-gw.sh`
+Name the apps in `GATED_APPS` in `.env` and run `bash scripts/steps/60-install-auth-gw.sh`
 again; [APP_AUTH.md](APP_AUTH.md) has the details. Each of them then gets this in its
 `/etc/caddy/apps/<app>.caddy`:
 

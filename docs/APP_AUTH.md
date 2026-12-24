@@ -137,7 +137,7 @@ that app to the gateway through OIDC (step 3). It is **not installed by default*
 [MATRIX_AUTH_GW.md](MATRIX_AUTH_GW.md); the short version:
 
 1. **Enable + install it**: set `ENABLE_AUTH_GATEWAY=true` in `.env` (optionally
-   `AUTHGW_ADMINS=<localpart>`), then run `scripts/steps/60-install-auth-gw.sh`.
+   `AUTHGW_ADMINS=<localpart>`), then run `bash scripts/steps/60-install-auth-gw.sh`.
    It runs on loopback `127.0.0.1:${AUTHGW_PORT}` (default `9095`).
 2. **Name the apps** that should ask for the sign-in, in `.env`:
 

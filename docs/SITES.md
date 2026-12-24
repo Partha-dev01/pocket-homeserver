@@ -156,7 +156,7 @@ Notes:
   302-to-login.
 - **If you installed Forgejo before v1.1.0:** its own webhook SSRF guard
   (`[webhook] ALLOWED_HOST_LIST`) defaults to `external` and silently refuses
-  loopback targets. Re-run `scripts/apps/forgejo.sh` once — it appends
+  loopback targets. Re-run `bash scripts/apps/forgejo.sh` once — it appends
   `ALLOWED_HOST_LIST = loopback` to an existing `app.ini` (an operator-set
   value is respected, never overridden). Then run
   `bash scripts/ops/restart.sh forgejo`.
