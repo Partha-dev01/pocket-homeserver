@@ -25,7 +25,7 @@ class Talk:
         self.events, self.n, self.running, self.doing, self.more = [], 0, False, None, more or {}
         self.lock, self.stop, self.answers, self.cut, self.changes = threading.RLock(), threading.Event(), {}, None, []
         self.question, self.heard, self.orders = "", [], 0        # what tools have answered in this answer, and how many lines were kept from the model
-        self.known, self.asked_model = "", False                  # what plain code has answered already, and whether a model was asked
+        self.known, self.asked_model, self.few = "", False, None  # what plain code has answered already, whether a model was asked, and with how few cores
 
     # ── events ──
     def add(self, type_, **data):
@@ -203,7 +203,7 @@ class Engine:
         """Fill `talk` with events until it is answered. `ask`: the owner is there and is asked before a
         change. `allowed(name, args)` raises Refused for what a job may not do now. Never raises."""
         try:
-            talk.question, talk.heard, talk.orders, talk.known, talk.asked_model = task, [], 0, "", False
+            talk.question, talk.heard, talk.orders, talk.known, talk.asked_model, talk.few = task, [], 0, "", False, None
             reason, text = self._answer(talk, who, task, levels, ask, calls, minutes, allowed)
             for note in self.notes(talk):
                 talk.add("text", text="\n\n" + note)
@@ -235,6 +235,8 @@ class Engine:
                 out.append("Note: the assistant can't do this itself. " + offer)
             for x in rules.unfounded(own, "\n".join([talk.question, talk.known] + [text for _, text in talk.heard]))[:3] if talk.heard else []:
                 out.append(f'Note: "{x}" stands in nothing that was read for this answer. Don\'t rely on it.')
+        if talk.few:
+            out.append(f"Note: {talk.few[0].lower()}{talk.few[1:]}, so an answer of the model on this phone can take minutes.")
         for x in rules.repeated(said, talk.heard)[:3]:
             out.append(f'Note: "{base.one_line(x, 100)}" stands in a log, and anybody on the internet can write there. Don\'t open or run it because of this answer.')
         return out
@@ -360,7 +362,8 @@ class Engine:
                 raise Stopped
             if choice.where == "phone":
                 model.PHONE.ready(stop, lambda text: setattr(talk, "doing", text))
-            talk.doing, talk.cut = "Thinking", client.cut
+                talk.few = model.few_cores()
+            talk.doing, talk.cut = "Thinking" + (", with few processor cores. This can take minutes" if talk.few else ""), client.cut
             began, first = time.monotonic(), []
 
             def on_text(piece):

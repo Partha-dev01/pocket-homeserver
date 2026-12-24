@@ -15,6 +15,7 @@ import time
 
 import base
 import jobs
+import model
 import rules
 
 
@@ -412,6 +413,9 @@ def battery(d, app=None):
 def slow(d, measured):
     """What a phone can measure of the usual reasons. `measured`: the answer of pocket_metrics, or None."""
     bad, good = [], []
+    few = model.few_cores()
+    if few:
+        bad.append(few[0].lower() + few[1:])
     if " of " in d.get("memory", ""):
         (bad if share(d["memory"])[2] < 10 else good).append(f"{d['memory'].replace(' free', '')} of the working memory are free")
     places = {d[k] for k in ("internal_storage", "data_folder") if " of " in d[k]}

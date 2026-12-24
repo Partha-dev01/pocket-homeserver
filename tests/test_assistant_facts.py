@@ -174,6 +174,21 @@ def test_what_makes_it_slow(facts):
     assert "processor" not in facts.slow(calm, None)
 
 
+def test_how_many_cores_are_left(facts, tmp_path, monkeypatch):
+    """Android gives programs in the background fewer cores. This reads what the system says; nobody has seen it on a phone here."""
+    import model as engine_model
+    status, there = tmp_path / "status", tmp_path / "present"
+    there.write_text("0-7\n")
+    for allowed, few in (("0-7", None), ("0-4", None), ("0-1", "2 of 8"), ("0,2-3", "3 of 8"), ("5", "1 of 8")):
+        status.write_text(f"Name:\tpython3\nCpus_allowed:\tff\nCpus_allowed_list:\t{allowed}\nMems_allowed:\t1\n")
+        said = engine_model.few_cores(str(status), str(there))
+        assert (few in said and "processor cores" in said) if few else said is None, allowed
+    assert engine_model.few_cores(str(tmp_path / "none"), str(there)) is None
+    monkeypatch.setattr(engine_model, "few_cores", lambda: "The system lets this program use only 2 of 8 processor cores now")
+    said = facts.slow({"memory": "5.0 GB of 15.4 GB free", "internal_storage": "?", "data_folder": "?"}, None)
+    assert said.startswith("This can make it slow: the system lets this program use only 2 of 8 processor cores now.")
+
+
 def test_what_strangers_see(facts):
     said = ("chat.example.org (chat): meant for everybody\nadmin.example.org (admin): asks for a password\nstatus.example.org (gatus): OPEN: everybody can use it, it has no login\n"
             "x.example.org (memos): no answer (no connection)\n\nPut Cloudflare Access in front of status.example.org: docs/APP_AUTH.md shows how.")
@@ -312,6 +327,14 @@ def test_what_it_does_not_understand_needs_a_model(alone):
     assert end["code"] == "no_model" and "Is everything all right?" in end["todo"]
     said = text(alone.answer("What happened last night?"))
     assert "wrong" in said and said.endswith("More than that needs a language model. You can choose one on this page, under Model.")
+
+
+def test_the_running_service_sees_that_cores_were_taken_away(alone):
+    if len(os.sched_getaffinity(0)) < 4:
+        pytest.skip("this computer has too few cores")
+    assert "processor cores" not in text(alone.answer("Why is my server slow?"))
+    os.sched_setaffinity(alone.proc.pid, set(sorted(os.sched_getaffinity(0))[:1]))
+    assert "the system lets this program use only 1 of " in text(alone.answer("Why is my server slow?"))
 
 
 # ── With a model ─────────────────────────────────────────────────────────────

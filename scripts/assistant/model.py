@@ -301,6 +301,20 @@ def refusal(c, status, said):
     return base.Problem("model_failed", f"The model answered with error {status}.", "Try again. If it happens again, look into the log of the model's program.")
 
 
+def few_cores(status="/proc/self/status", present="/sys/devices/system/cpu/present"):
+    """A sentence without its full stop if the system leaves this program half of the processor cores or fewer, as Android does with programs in the background. Otherwise None."""
+    def count(text):
+        return sum(int(b or a) - int(a) + 1 for a, b in re.findall(r"(\d+)(?:-(\d+))?", text))
+    try:
+        with open(status, encoding="utf-8", errors="replace") as f:
+            allowed = count(re.search(r"(?m)^Cpus_allowed_list:\s*(\S+)", f.read())[1])
+        with open(present, encoding="utf-8") as f:
+            there = count(f.read())
+    except (OSError, TypeError, ValueError):
+        return None
+    return f"The system lets this program use only {allowed} of {there} processor cores now" if 0 < allowed <= there // 2 else None
+
+
 # ── A model on this phone ────────────────────────────────────────────────────
 def descendants(pid):
     parents = {}
