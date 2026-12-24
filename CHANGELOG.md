@@ -73,7 +73,9 @@ The steps are under [Update from 1.1.0](#update-from-110), in the right order.
   page in circles, and the next run of the installer removed it. Now `GATED_APPS` in `.env`
   names the apps, and it stays. *What to do:* see [docs/APP_AUTH.md](docs/APP_AUTH.md). A block
   you had uncommented is recognised and works now. If you changed an app's Caddy file in
-  another way, yours stays, and ours is next to it as `.caddy.new`.
+  another way, yours stays, and ours is next to it as `.caddy.new`. The same goes for the
+  panel and the start page, and `landing` in `GATED_APPS` puts the sign-in in front of the
+  start page. The files of stickers, webmail, sites and MCP are still written new on every run.
 - **Vaultwarden:** visitors could get around the limit on wrong passwords.
 - **Pocket Pages forms:** the limit on submissions could be bypassed.
 - **Passwords** of several installers, and access tokens of the chat server, were visible to
@@ -116,6 +118,9 @@ The steps are under [Update from 1.1.0](#update-from-110), in the right order.
   a file it left behind stopped every backup after it, and nobody was told.
 - **A chat backup that is cut off, for example by a full card, is thrown away** and doesn't
   push out good ones.
+- **An encrypted backup counts only when it is complete.** If Android ended one while it was
+  being encrypted, half a file had the name of a good one: a restore took it first, and the
+  clean-up deleted a good one for it.
 - **A restore that fails puts the old system back** and starts it.
 
 ### Fixed
@@ -125,7 +130,8 @@ The steps are under [Update from 1.1.0](#update-from-110), in the right order.
   a new install the chat server did not even start.
 - **A publisher's site is away:** the installer says which site did not answer and how to go
   on. The chat server has a second source for such a day, the release page of this project,
-  with the same checksum. In December 2026 its publisher's site refused everybody.
+  with the same checksum. On 24 December 2026 its publisher's site refused everybody for
+  hours.
 - **These can be installed:** AdGuard Home, Audiobookshelf, Dufs, FileBrowser, Kavita on
   Debian 13, Linkding, Radicale, Syncthing, Tailscale, Trilium, Wallabag. Before, their installers stopped with
   an error or the app never ran. If one of them stopped you, run the installer again.
@@ -139,6 +145,9 @@ The steps are under [Update from 1.1.0](#update-from-110), in the right order.
   works for an old card in a new phone.
 - **The installer no longer waits for ever** at "registering the watchdog" when the
   Termux:API app is missing. If yours hangs there, press Ctrl-C and update.
+- **A crash of Caddy is not called a wrong configuration.** If Caddy crashes while an
+  installer checks its configuration, the check is done once more, and a second crash is
+  named as what it is.
 - **Switching an app off works.** `ENABLE_X=false` and a stack restart stop it and take its
   address away. Before, it came back with every restart.
 - **Panel:** the buttons in the danger zone work (each ended with an error). Tunnel, crashed
@@ -163,6 +172,7 @@ The steps are under [Update from 1.1.0](#update-from-110), in the right order.
 - **MCP over HTTP** answers clients on the internet, such as claude.ai. It refused every one
   of them. The address ends in `/mcp`: `https://mcp.DOMAIN/mcp`.
 - The admin bot's `!restart-stack` runs to its end. It could leave the server half stopped.
+- The guides' commands also start on a fresh clone. Many ended with "Permission denied".
 - MCP finds the backups, and no longer calls a switched-off app "down".
 
 ### Changed
