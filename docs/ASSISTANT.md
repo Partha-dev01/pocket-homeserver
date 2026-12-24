@@ -34,15 +34,17 @@ from what the tools say, also when a model is chosen:
 - When was the last backup made? Which of my apps have no backup? Can the backup of Memos be read back?
 - Are there updates for my apps? Which apps are installed? What does the log of the web server say?
 - How much storage is left? How full is the battery? Can strangers see any of my pages?
-- Who signed in to the panel?
+- Who signed in to the panel? What did you change today?
 
 And clear orders: "Restart Navidrome", "Make a backup of all apps", "Update Memos". It asks you
 first, as always. For what it never does, such as deleting or restoring, it tells you where you
 can do it.
 
 It answers by itself only if it knows every word of the question. If some words are left, it
-says the facts first, and the model gets them and answers the rest. In another language than
-English you get the facts in English, and the model says them in your language.
+says the facts first, and the model gets them and answers the rest. Without a model it tells you
+which words it did not understand. An order with "not", "except", "if" or "tomorrow" is not
+carried out without a model. In another language than English you get the facts in English, and
+the model says them in your language.
 
 ## Choose a model
 
