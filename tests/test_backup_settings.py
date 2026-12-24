@@ -346,3 +346,12 @@ def test_a_second_one_at_the_same_time_is_refused(old):
     r = old.ops("restore-settings.sh", archive, f"--key={key}")
     assert r.returncode == 0 and "complete" in r.stderr, r.stderr
     assert old.ops("backup-settings.sh").returncode == 0, "the lock is gone again"
+
+
+def test_no_copy_of_env_can_be_committed(tmp_path):
+    """restore-settings.sh and rotate-tunnel-token.sh leave one next to .env, in the folder of the repository."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    shutil.copy(REPO_ROOT / ".gitignore", tmp_path)
+    copies = [".env", ".env.before-restore-20261224T120000Z", ".env.restoring", ".env.bak-tunnel", ".env.bak-20261224T120000Z", ".env.tmp.42", ".env.x7ab.tmp"]
+    ignored = subprocess.run(["git", "-C", str(tmp_path), "check-ignore", "--no-index", ".env.example", "config/versions.env", *copies], capture_output=True, text=True)
+    assert ignored.stdout.split() == copies

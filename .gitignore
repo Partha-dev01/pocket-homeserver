@@ -4,12 +4,11 @@
 # config/versions.env is the central VERSION/CHECKSUM manifest (public pins +
 # sha256s, no secrets) — it is meant to ship, so un-ignore it from the *.env rule.
 !config/versions.env
-# setup.sh writes a timestamped backup (.env.bak-<ts>) and an atomic temp
-# (.env.tmp.<pid>) of .env — both are byte-for-byte CLEARTEXT copies of every
-# secret. The "*.env" glob above does NOT match those suffixes, so name them
-# explicitly: they must NEVER be committed to this public repo.
-.env.bak*
-.env.tmp*
+# setup.sh, restore-settings.sh and rotate-tunnel-token.sh put copies next to .env
+# (.env.bak-<ts>, .env.tmp.<pid>, .env.before-restore-<ts>, .env.bak-tunnel) — CLEARTEXT
+# copies of every secret. The "*.env" glob above does NOT match those suffixes.
+.env.*
+!.env.example
 # local-only leak-scan deny-list (deployment-specific strings; see tools/leak-scan.sh)
 .leak-deny
 *.key
