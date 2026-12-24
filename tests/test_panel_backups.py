@@ -1,0 +1,295 @@
+"""tests/test_panel_backups.py: the panel's page Backups. The job behind its buttons is in test_backup_job.py.
+
+The panel runs against a throwaway tree and starts nothing. The rotation it is compared with is the real script.
+"""
+import json
+import os
+import re
+import subprocess
+import time
+
+import pytest
+
+from test_panel_security import PW, signed_in as signed_in_with_csrf
+from test_panel_status import A, LOGS, REPO_ROOT, STATE, page, panel, signed_in  # noqa: F401
+
+NOW = int(time.time())
+
+
+def utc(ts, form="%Y-%m-%dT%H-%MZ"):
+    return time.strftime(form, time.gmtime(ts))
+
+
+@pytest.fixture()
+def store(tmp_path, monkeypatch):
+    """store.add("chat", days_ago) makes an archive; store.health(name=result) says what the last test found."""
+    monkeypatch.setattr(A, "BACKUP_DIR", str(tmp_path / "backups"))
+    monkeypatch.setattr(A, "HEALTH_FILE", str(tmp_path / "health.json"))
+    monkeypatch.setattr(A, "ENV_FILE", str(tmp_path / "env"))
+    monkeypatch.setattr(A, "refresh_switches", lambda: None)
+    have = set()
+    monkeypatch.setattr(A, "_app_has_data", lambda a: a in have)
+
+    class Store:
+        env, data, dir = tmp_path / "env", have, tmp_path / "backups"
+
+        def add(self, name, days, end=".tar.zst"):
+            bucket, pre = {"chat": ("db", "db"), "system": ("rootfs", "rootfs")}.get(name, ("apps", name))
+            f = self.dir / bucket / f"{pre}-{utc(NOW - days * 86400)}{end}"
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text("x" * 100)
+            return f.name
+
+        def health(self, **tests):
+            (tmp_path / "health.json").write_text(json.dumps({"version": 1, "checked": utc(NOW, "%Y-%m-%dT%H:%M:%SZ"), "problems": [], "restore_test": {"items": {
+                k.replace("_", "-"): {"result": r, "archive": a, "detail": "", "checked": "2026-12-20T04:00:00Z", **({"proven": "2026-12-20T04:00:00Z"} if r == "proven" else {})} for k, (r, a) in tests.items()}}}))
+    (tmp_path / "env").write_text("DOMAIN=ci.example.org\nBACKUP_AGE_RECIPIENT=age1example\n")
+    return Store()
+
+
+def answer():
+    m = re.search(r"<p class=ans>(.*?)</p>(?:<p>(.*?)</p>)?", page("/backups"))
+    return m[1], m[2] or ""
+
+
+# ── The answer on top ────────────────────────────────────────────────────────
+def test_without_a_backup_the_answer_is_no(store):
+    assert answer()[0] == "No."
+
+
+def test_yes_only_if_everything_was_read_back(store):
+    store.data.add("memos")
+    chat, memos, keys = store.add("chat", 1), store.add("memos", 1), store.add("settings", 1, ".tar.zst.age")
+    assert answer()[0] == "Probably."
+    store.health(chat=("proven", chat), memos=("proven", memos))
+    assert answer() == ("Probably.", "2 of 3 were read back as a test.")
+    store.health(chat=("proven", chat), memos=("proven", memos), settings=("proven", keys))
+    assert answer()[0] == "Yes."
+    store.data.add("vaultwarden")                           # it has data and no backup
+    assert answer()[0] == "Not everything." and "Vaultwarden" in page("/backups")
+
+
+def test_a_proof_belongs_to_one_archive(store):
+    """After the next backup the panel must not say that the newest one was tested."""
+    old = store.add("chat", 2)
+    store.add("settings", 1, ".tar.zst.age")
+    store.health(chat=("proven", old), settings=("checksum only", "x"))
+    assert "an older one was, " not in page("/backups")
+    new = store.add("chat", 1)
+    text = page("/backups")
+    assert "an older one was, " in text
+    state = dict(re.findall(r'data-s="(\w*)"[^>]*href="/backups\?at=db%2F([^"#]+)', text))
+    assert {v: k for k, v in state.items()} == {old: "ok", new: ""}
+    store.health(chat=("failed", old), settings=("checksum only", "x"))
+    assert "can&#39;t be read back" not in answer()[1] and answer()[0] == "Probably."
+
+
+def test_settings_without_a_key_are_named(store):
+    store.env.write_text("DOMAIN=ci.example.org\n")
+    store.add("chat", 0)
+    assert answer()[0] == "Almost everything." and "only saved encrypted" in page("/backups")
+
+
+def test_an_old_backup_is_not_called_fine(store):
+    store.env.write_text("BACKUP_AGE_RECIPIENT=age1x\nALERT_BACKUP_DAYS=3\n")
+    store.health(chat=("proven", store.add("chat", 5)), settings=("proven", store.add("settings", 1, ".tar.zst.age")))
+    assert answer()[0] == "Not the last days." and "5 days old" in page("/backups")
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read every folder")
+def test_a_folder_that_cannot_be_read_is_not_an_empty_one(store):
+    store.dir.mkdir()
+    store.dir.chmod(0)
+    try:
+        assert answer()[0] == "Not now."
+    finally:
+        store.dir.chmod(0o755)
+
+
+# ── The list ─────────────────────────────────────────────────────────────────
+def test_the_panel_foretells_what_the_real_rotation_deletes(store, tmp_path):
+    for i in range(9):
+        store.add("chat", i, ".tar.zst.age" if i % 2 else ".tar.zst")
+        store.add("memos", i)
+        store.add("settings", i, ".tar.zst.age")
+    for i in range(3):
+        store.add("system", i * 30)
+    twin = store.add("chat", 0, ".tar.zst.age")             # readable and encrypted: one backup
+    store.add("somebody-elses", 40)
+    env = tmp_path / "real-env"
+    env.write_text(f"DOMAIN=ci.example.org\nDATA_DIR={tmp_path}\nBACKUP_DIR={store.dir}\nPOCKET_STATE_DIR={tmp_path}/state\nPOCKET_LOG_DIR={tmp_path}/logs\n"
+                   "BACKUP_KEEP_DB=4\nBACKUP_KEEP_APPS=0\n")
+    store.env.write_text(env.read_text())
+    cfg, before = A._backup_settings(), A._backup_files()
+    now, after = A._backup_rotation(before, cfg["keep"])
+    subprocess.run(["bash", str(REPO_ROOT / "scripts/ops/rotate-backups.sh")], check=True, capture_output=True,
+                   env={"PATH": os.environ["PATH"], "HOME": str(tmp_path), "POCKET_ENV": str(env)})
+    left = {f["id"] for f in A._backup_files()}
+    assert {f["id"] for f in before} - left == now and now < after
+    assert f"db/{twin}" in left and any("somebody-elses" in f for f in left)
+
+
+def test_the_settings_never_hand_out_the_key(store):
+    cfg = A._backup_settings()
+    assert cfg["key"] is True and "age1" not in json.dumps(cfg) and "age1example" not in page("/backups")
+
+
+def test_the_details_of_one_archive(store):
+    name = store.add("memos", 1)
+    store.data.add("memos")
+    c = signed_in()
+    r = c.get(f"/backups?part=more&at=apps%2F{name}")
+    assert r.status_code == 200 and "<html" not in r.text
+    assert f"restore-app.sh memos --from={store.dir}/apps/{name}</pre>" in r.text and "--confirm=RESTORE-APP" in r.text
+    for bad in ("apps%2Fnothing-here.tar.zst", "..%2F..%2Fetc%2Fpasswd", ""):
+        assert c.get(f"/backups?part=more&at={bad}").status_code == 404
+    assert name in page(f"/backups?at=apps%2F{name}")       # and without the script
+
+
+def test_two_hundred_backups_and_strange_names(store):
+    for i in range(200):
+        store.add("chat", i)
+    (store.dir / "apps").mkdir()
+    (store.dir / "apps/<img src=x>.tar.zst").write_text("")
+    (store.dir / "apps/hand+made:copy.tar.zst").write_text("")
+    began, text = time.time(), page("/backups")
+    assert text.count('class="bp') == 201 and "<img" not in text and "hand+made:copy.tar.zst" in text
+    assert time.time() - began < 3
+
+
+# ── Deleting ─────────────────────────────────────────────────────────────────
+def delete_pages(store, bucket, name):
+    c, _ = signed_in_with_csrf()
+    return [c.get("/backups/delete", query_string={"bucket": bucket, "file": name, "stage": s}).text for s in (1, 2)]
+
+
+def test_the_last_good_backup_is_not_deleted_without_a_warning(store, monkeypatch):
+    import test_panel_security as S
+    monkeypatch.setattr(S.A, "BACKUP_DIR", str(store.dir))
+    monkeypatch.setattr(S.A, "HEALTH_FILE", A.HEALTH_FILE)
+    old = store.add("chat", 2)
+    assert all("This is the only backup of Chat." in t for t in delete_pages(store, "db", old))
+    new = store.add("chat", 1)
+    assert not any("the only backup" in t for t in delete_pages(store, "db", new))
+    store.health(chat=("proven", new))
+    assert all("the only backup of Chat that was read back" in t for t in delete_pages(store, "db", new))
+    store.health(chat=("failed", new))
+    assert all("may be the last good one" in t for t in delete_pages(store, "db", old))
+
+
+def test_deleting_still_asks_three_questions(store, monkeypatch):
+    import test_panel_security as S
+    monkeypatch.setattr(S.A, "BACKUP_DIR", str(store.dir))
+    f = store.dir / "db" / store.add("chat", 1)
+    (f.parent / (f.name + ".sha256")).write_text("0")
+    c, csrf = signed_in_with_csrf()
+    form = {"_csrf": csrf, "bucket": "db", "file": f.name, "phrase": "delete backup", "yes": "yes", "password": PW}
+    for wrong in ({"phrase": "delete"}, {"yes": "no"}, {"password": "guess"}):
+        assert c.post("/backups/delete", data={**form, **wrong}).status_code == 302 and f.exists()
+    assert c.post("/backups/delete", data={**form, "_csrf": "x"}).status_code == 403 and f.exists()
+    c.post("/backups/delete", data=form)
+    assert not f.exists() and not (f.parent / (f.name + ".sha256")).exists()
+    S.A._FAILS.clear()
+
+
+# ── Starting a job from the page ─────────────────────────────────────────────
+@pytest.fixture()
+def starts(store, monkeypatch):
+    """What the panel starts. The stand-in writes the state file as the script does in its first moment."""
+    ran = []
+
+    def go(script, argv, logname):
+        ran.append((script, argv[1:]))
+        (STATE / "backup-job.json").write_text(json.dumps({"job": argv[0][6:], "pid": 1, "state": "done", "step": "", "started": "2026-12-24T04:00:00Z", "ended": "2026-12-24T04:00:09Z",
+                                                           "steps": [{"step": s, "rc": 0} for s in argv[1:]]}))
+        return True, logname
+    monkeypatch.setattr(A, "run_script_detached_argv", go)
+    monkeypatch.setitem(A.ENABLE, "offsite", False)
+    return ran
+
+
+def ask(cmd, target="", csrf=None, **headers):
+    c = signed_in()
+    with c.session_transaction() as s:
+        token = s["csrf"]
+    return c.post("/backups/run", data={"_csrf": token if csrf is None else csrf, "cmd": cmd, "target": target}, headers=headers)
+
+
+def audit():
+    return [json.loads(x) for x in (LOGS / "admin-audit.log").read_text().splitlines()]
+
+
+@pytest.mark.parametrize("cmd, target, steps", [("backup-everything", "", ["chat", "apps"]), ("backup-now", "", ["chat"]), ("backup-apps", "", ["apps"]), ("backup-apps", "memos", ["app:memos"]),
+                                                ("backup-apps", "settings", ["settings"]), ("full-backup", "", ["system"]), ("verify-backups", "", ["prove"]), ("verify-backups", "chat", ["prove:chat"])])
+def test_each_button_starts_its_steps(starts, cmd, target, steps):
+    r = ask(cmd, target)
+    assert r.status_code == 302 and r.headers["Location"] == "/backups#bk-job"
+    assert starts == [("ops/backup-job.sh", steps)]
+    assert [(x["action"], x["cmd"], x["target"], x["ok"]) for x in audit()] == [("backup-job", cmd, target, True)]
+
+
+@pytest.mark.parametrize("cmd, target", [("restore", ""), ("", ""), ("rotate-backups", ""), ("backup-apps", "../x"), ("backup-apps", "memos;id"), ("backup-apps", "chat"), ("backup-now", "memos"), ("offsite-push", "")])
+def test_nothing_else_can_be_started(starts, cmd, target):
+    assert ask(cmd, target).status_code == 400 and starts == []
+
+
+def test_a_job_needs_the_session_and_its_token(starts):
+    assert ask("backup-now", csrf="wrong").status_code == 403
+    r = A.app.test_client().post("/backups/run", data={"cmd": "backup-now"})
+    assert r.status_code == 302 and "/login" in r.headers["Location"] and starts == []
+
+
+@pytest.mark.parametrize("mode", ["soft", "hard", ""])
+def test_no_job_during_an_emergency_stop(starts, mode):
+    (STATE / "panic").write_text(mode)
+    r = ask("backup-now", Accept="application/json")
+    assert r.status_code == 409 and "emergency stop" in r.get_json()["error"] and starts == []
+    assert audit()[-1]["ok"] is False
+    assert 'disabled title="Not during an emergency stop"' in page("/backups")
+
+
+@pytest.fixture()
+def process():
+    """process("name") runs a program with this name in its command line."""
+    some = []
+
+    def run(name):
+        some.append(subprocess.Popen(["bash", "-c", "sleep 60; true", name]))
+        return some[-1].pid
+    yield run
+    for p in some:
+        p.kill()
+        p.wait()
+
+
+def test_one_job_at_a_time(starts, process):
+    state = {"job": "a", "pid": process("backup-job.sh"), "state": "running", "step": "chat", "started": "2026-12-24T04:00:00Z", "ended": "", "steps": [{"step": "chat", "rc": None}]}
+    (STATE / "backup-job.json").write_text(json.dumps(state))
+    r = ask("backup-now", Accept="application/json")
+    assert r.status_code == 409 and "running" in r.get_json()["error"] and starts == []
+    assert signed_in().get("/backups/job.json").get_json()["state"] == "running"
+
+
+def test_not_beside_a_backup_that_was_started_elsewhere(starts, process):
+    (STATE / ".backup.lock").write_text(f"{process('backup-db.sh')} backup-db.sh\n")
+    r = ask("backup-apps", Accept="application/json")
+    assert r.status_code == 409 and "backup-db.sh" in r.get_json()["error"] and starts == []
+    (STATE / ".backup.lock").write_text("1 backup-db.sh\n")                      # left behind, Android killed its owner
+    assert ask("backup-apps").status_code == 302 and len(starts) == 1
+
+
+def test_a_job_that_android_killed_is_not_shown_as_running(store):
+    state = {"job": "a", "pid": 1, "state": "running", "step": "chat", "started": "2026-12-24T04:00:00Z", "ended": "", "steps": [{"step": "chat", "rc": None}]}
+    (STATE / "backup-job.json").write_text(json.dumps(state))
+    assert "Cut off before the end" in page("/backups")
+    for junk in ("", "[]", "{", '{"job": 1}', '{"job":"a","pid":"x","state":"running","step":"","started":"","ended":"","steps":[]}'):
+        (STATE / "backup-job.json").write_text(junk)
+        assert "data-state=\"\" hidden" in page("/backups")
+
+
+def test_the_log_of_a_job_is_short_masked_and_only_text(store, monkeypatch):
+    monkeypatch.setattr(A, "_secret_values", lambda: ["hunter2secret"])
+    (STATE / "backup-job.json").write_text(json.dumps({"job": "a", "pid": 1, "state": "failed", "step": "", "started": "2026-12-24T04:00:00Z", "ended": "2026-12-24T04:00:09Z", "steps": [{"step": "chat", "rc": 1}]}))
+    (LOGS / "backup-job.log").write_text("old line\n" * 300000 + "<script>x()</script>\nkey hunter2secret end\n[x] no room\n")
+    j = signed_in().get("/backups/job.json").get_json()
+    assert len(j["log"]) <= 6000 and j["log"].endswith("[x] no room") and "hunter2" not in json.dumps(j) and "<script>" not in j["html"]

@@ -52,7 +52,7 @@ break-glass path if the edge is misbehaving.
 | **dashboard** (`/`) | the way from the internet to your apps, live numbers with their last 24 hours, every service with its address, state and restart button — see below |
 | **health** (`/health`) | HTTP endpoint probes, cloudflared's live connections to Cloudflare, process liveness; refreshed every 30 s. Nothing here tests your public addresses from outside |
 | **stats** (`/stats`) | device / CPU / memory / thermal / network detail |
-| **backups** (`/backups`) | list + delete backups; back up the chat, the apps' data or the whole Debian system; push encrypted backups off-device (when `ENABLE_OFFSITE_BACKUP`) |
+| **backups** (`/backups`) | whether you could get everything back today; every backup on a line through time; make one, test that it can be read back, delete it; what the rotation removes next; push encrypted backups off-device (when `ENABLE_OFFSITE_BACKUP`): see below |
 | **tokens** (`/tokens`) | reveal (password-gated) the Matrix registration token |
 | **logs** (`/logs`) | tail any service log, with a case-insensitive filter + line count |
 | **metrics** (`/metrics`) | sparklines + a 24h health strip (when `ENABLE_METRICS`) — see [OBSERVABILITY.md](OBSERVABILITY.md) |
@@ -92,11 +92,27 @@ user input ever reaches a shell. The backing scripts live in
   exact command the supervisor recorded at start time; `start-stack.sh --restart`
   cycles the core stack and every app (the panel itself keeps running).
 - **backups** — `ops/backup-db.sh`, `ops/backup-apps.sh`, `ops/backup-all.sh`,
-  `ops/rotate-backups.sh`
+  `ops/rotate-backups.sh`; the page starts them through `ops/backup-job.sh`
   (see [BACKUPS.md](BACKUPS.md)).
 - **danger** — `ops/rotate-registration-token.sh`, `ops/close-registration.sh`,
   `ops/rotate-admin-password.sh`,
   `ops/panic-soft.sh`, `ops/panic-hard.sh`.
+
+### The backups page
+
+Each thing that is saved has its own line, and each backup is a point on it. A check mark
+means that this archive was read back as a test. A dashed line is a time without a new
+backup. Move the pointer over the lines, and each one shows the backup you could go back to
+at that moment. Choose a point for its size, its age, and the commands that restore it.
+
+- **The restore itself runs in Termux,** never from the panel. See [BACKUPS.md](BACKUPS.md#restore).
+- The buttons start one job at a time, and none while a panic is active or another backup
+  runs. The page shows its steps and its log (`${POCKET_LOG_DIR}/backup-job.log`). You can
+  leave the page, the job goes on.
+- *Yes* on top needs a test of every thing that has data. *Prove the newest backups* runs that
+  test. The whole system and large files such as music are not part of it.
+- Before you delete the only backup of something, or the only one that was tested, the page
+  says so.
 
 ### The danger zone
 

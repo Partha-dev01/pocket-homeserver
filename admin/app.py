@@ -35,6 +35,8 @@ import os
 import queue
 import re
 import secrets
+import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -4113,6 +4115,116 @@ def confirm_action(action_key):
     return render(f"confirm step 2 — {meta['title']}", body)
 
 
+# ---------- the pages Backups, Logs and Sites: what they share ----------
+# Their styles and their script are files of their own (/pages.css, /pages.js), loaded only by them.
+_ICONS.update({
+    "drive": '<rect x="3" y="9.5" width="12" height="4.8" rx="1.2"/><path d="M3.3 10 5 4.6a1 1 0 0 1 1-.7h6a1 1 0 0 1 1 .7L14.7 10M12.2 12h.01"/>',
+    "plus": '<path d="M9 4v10M4 9h10"/>',
+    "copy": '<rect x="6.5" y="6.5" width="8" height="8" rx="1.3"/><path d="M11.5 6.5V4.6a1 1 0 0 0-1-1H4.6a1 1 0 0 0-1 1v5.9a1 1 0 0 0 1 1h1.9"/>',
+    "open": '<path d="M8 4.5H5a1 1 0 0 0-1 1V13a1 1 0 0 0 1 1h7.5a1 1 0 0 0 1-1v-3M10.5 3.8h3.7v3.7M14 4 8.5 9.5"/>',
+    "branch": '<circle cx="5.5" cy="4.8" r="1.6"/><circle cx="5.5" cy="13.2" r="1.6"/><circle cx="12.5" cy="6.4" r="1.6"/><path d="M5.5 6.4v5.2M12.5 8c0 2.6-3.4 2.4-6.2 3.9"/>',
+    "qr": '<rect x="3.5" y="3.5" width="4.4" height="4.4" rx=".8"/><rect x="10.1" y="3.5" width="4.4" height="4.4" rx=".8"/><rect x="3.5" y="10.1" width="4.4" height="4.4" rx=".8"/><path d="M10.3 10.4h1.6v1.6M14.4 10.4v1.4M10.4 14.4h1.5M14.4 13.6v.8h-1"/>',
+    "back": '<path d="M6.5 4.5 3.5 7.5l3 3"/><path d="M3.8 7.5h6.4a3.6 3.6 0 0 1 0 7.2H7"/>',
+})
+
+
+def _tail(path, size):
+    """The last `size` bytes of a file as text, from the first whole line on. "" if it can't be read."""
+    try:
+        with open(path, "rb") as f:
+            end = f.seek(0, os.SEEK_END)
+            f.seek(max(0, end - size))
+            raw = f.read(size)
+    except OSError:
+        return ""
+    if end > size:
+        raw = raw.partition(b"\n")[2]
+    return raw.decode("utf-8", "replace")
+
+
+_PAGES_CSS_PARTS, _PAGES_JS_PARTS = [r"""
+/* ===== Backups, Logs, Sites ===== */
+.quietbad { background:none; border-color:transparent; color:var(--text-dim) } .quietbad:hover { color:var(--danger); border-color:color-mix(in srgb,var(--danger) 40%,transparent); background:color-mix(in srgb,var(--danger) 8%,transparent) } button.small.quietbad:hover { color:var(--danger) }
+button[disabled]:hover { transform:none; border-color:var(--glass-border); color:inherit } button.primary[disabled]:hover { color:var(--on-accent); border-color:transparent }
+.fold { padding:0 } .fold>summary { display:flex; align-items:center; gap:var(--s-3); padding:var(--s-4) var(--s-5); font-weight:600; cursor:pointer; list-style:none } .fold>summary::-webkit-details-marker { display:none } .fold>summary small { margin-left:auto; color:var(--text-muted); font-weight:400 }
+.fold>summary .chev { width:16px; height:16px; color:var(--text-dim); transition:transform var(--dur) var(--ease) } .fold[open]>summary .chev { transform:rotate(180deg) } .fold>:not(summary) { margin:0 var(--s-5) var(--s-4) }
+.segs { display:inline-flex; gap:2px; padding:3px; border:1px solid var(--border); border-radius:var(--r-pill); background:var(--bg-elev) } .segs a { padding:.4em .95em; border-radius:var(--r-pill); color:var(--text-dim); font-size:var(--fs-xs); font-weight:600; line-height:1.3; white-space:nowrap; transition:color var(--dur-fast),background-color var(--dur) var(--ease) }
+.segs a:hover { color:var(--text); text-decoration:none } .segs a[aria-current] { color:var(--accent-bright); background:color-mix(in srgb,var(--accent) 14%,transparent); box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 30%,transparent) }
+.ptip { position:absolute; z-index:60; left:0; top:0; max-width:min(300px,calc(100vw - 24px)); padding:var(--s-2) var(--s-3); border:1px solid color-mix(in srgb,var(--accent-dim) 80%,transparent); border-radius:var(--r-md); background:color-mix(in srgb,var(--bg-elev) 96%,transparent); box-shadow:0 12px 32px -8px rgba(0,0,0,.55); color:var(--text-dim); font-size:var(--fs-xs); line-height:1.4; pointer-events:none; opacity:0; transition:opacity var(--dur-fast) }
+.ptip b { display:block; color:var(--text); font-weight:600 } .ptip.show { opacity:1 }
+.cmd { position:relative; margin:var(--s-2) 0 } .cmd pre { margin:0; padding:var(--s-3) var(--s-4); font-size:var(--fs-xs); white-space:pre-wrap; overflow-wrap:anywhere } .cmd pre:has(+button) { padding-right:52px } .cmd button { position:absolute; right:6px; top:6px; width:34px; height:34px; min-height:0; padding:0 } .cmd button.did { color:var(--accent-bright); border-color:var(--accent-dim) }
+"""], [r"""
+var D = document, H = D.documentElement, calm = matchMedia("(prefers-reduced-motion: reduce)");
+function $(s, r) { return (r || D).querySelector(s); }
+function $$(s, r) { return Array.prototype.slice.call((r || D).querySelectorAll(s)); }
+function still() { return calm.matches || D.hidden || !H.animate; }
+function make(tag, cls, text) { var n = D.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
+function clock(d, s) { return d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: s ? "2-digit" : undefined, hourCycle: "h23"}); }
+function day(d) { return d.toLocaleDateString([], {day: "numeric", month: "short"}); }
+function when(d, s) { return (d.toDateString() === new Date().toDateString() ? "today, " : day(d) + ", ") + clock(d, s); }
+function localTimes(root) { $$("time[datetime]", root).forEach(function (t) { var d = new Date(t.dateTime); if (!isNaN(d)) t.textContent = when(d); }); }
+function get(url, json) { return fetch(url, {credentials: "same-origin", redirect: "manual", headers: json ? {Accept: "application/json"} : {}}).then(function (r) { if (!r.ok) throw r; return json ? r.json() : r.text(); }); }
+function parse(html) { return new DOMParser().parseFromString(html, "text/html"); }
+function icon(d) { var s = D.createElementNS("http://www.w3.org/2000/svg", "svg"); s.setAttribute("class", "ic"); s.setAttribute("viewBox", "0 0 18 18"); s.setAttribute("aria-hidden", "true"); var p = s.appendChild(D.createElementNS("http://www.w3.org/2000/svg", "path")); p.setAttribute("d", d); return s; }
+var CHECK = "M4.2 9.5 7.5 12.8 13.8 5.6", COPY = "M7.5 6.5h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1ZM11.5 6.5V4.6a1 1 0 0 0-1-1H4.6a1 1 0 0 0-1 1v5.9a1 1 0 0 0 1 1h1.9";
+/* one note beside a mark, for the pointer and for the keyboard */
+var tip = null;
+function note(at, title, text) {
+  if (!tip) { tip = D.body.appendChild(make("div", "ptip")); tip.setAttribute("aria-hidden", "true"); }
+  tip.textContent = ""; tip.appendChild(make("b", "", title)); if (text) tip.appendChild(D.createTextNode(text));
+  var r = at.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight, x = Math.max(8, Math.min(H.clientWidth - w - 8, r.left + r.width / 2 - w / 2)), y = r.top - h - 10;
+  if (y < 70) y = r.bottom + 10;
+  tip.style.transform = "translate(" + Math.round(x + scrollX) + "px," + Math.round(y + scrollY) + "px)"; tip.classList.add("show");
+}
+function unnote() { if (tip) tip.classList.remove("show"); }
+addEventListener("scroll", unnote, {passive: true});
+function copies(root) {
+  if (!navigator.clipboard) return;
+  $$(".cmd", root).forEach(function (c) {
+    if ($("button", c)) return;
+    var b = c.appendChild(make("button")); b.type = "button"; b.title = "Copy"; b.setAttribute("aria-label", "Copy the command"); b.appendChild(icon(COPY));
+    b.onclick = function () { navigator.clipboard.writeText($("pre", c).textContent).then(function () { b.className = "did"; b.replaceChild(icon(CHECK), b.firstChild); setTimeout(function () { b.className = ""; b.replaceChild(icon(COPY), b.firstChild); }, 1600); }); };
+  });
+}
+function say(text, bad, where) { var f = make("div", "flash " + (bad ? "err" : "ok"), text); f.setAttribute("role", "status"); where.insertAdjacentElement("beforebegin", f); setTimeout(function () { f.remove(); }, 9000); }
+copies();
+"""]
+
+
+def _page_assets():
+    v = _pages_version()
+    return f'<link rel=stylesheet href="/pages.css?v={v}"><script defer src="/pages.js?v={v}"></script>'
+
+
+def _pages_version():
+    return hashlib.sha256((_pages_css() + _pages_js()).encode("utf-8")).hexdigest()[:12]
+
+
+def _pages_css():
+    return "".join(_PAGES_CSS_PARTS)
+
+
+def _pages_js():
+    return '(function () {\n"use strict";' + "".join(_PAGES_JS_PARTS) + "})();\n"
+
+
+def _asset(text, kind):
+    r = make_response(text)
+    r.headers["Content-Type"] = kind + "; charset=utf-8"
+    r.headers["Cache-Control"] = "public,max-age=31536000,immutable"
+    return r
+
+
+@app.route("/pages.css")
+def pages_css():
+    return _asset(_pages_css(), "text/css")
+
+
+@app.route("/pages.js")
+def pages_js():
+    return _asset(_pages_js(), "text/javascript")
+
+
 # ---------- backups ----------
 _SAFE_BKP_NAME = re.compile(r"^[\w.:\-+]+\.tar\.zst(\.age)?$")
 BACKUP_BUCKETS = ("db", "apps", "rootfs")
@@ -4120,83 +4232,790 @@ _SAFE_BUCKET = re.compile(r"^(%s)$" % "|".join(BACKUP_BUCKETS))
 
 
 _BACKUP_NAMES = {"chat": "Chat", "settings": "Settings and keys", "system": "Whole system", "snappymail": "Webmail", "sites-forms": "Messages from site forms"}
+_BACKUP_ICONS = {"chat": "chat", "settings": "key", "system": "phone", "snappymail": "mail", "sites-forms": "mail"}
+_BACKUP_MAX = 400                               # archives per folder that the page shows
+
+# What /backups/run may start: its name -> the step of ops/backup-job.sh. With a target the step is about one app only.
+_BACKUP_JOBS = {"backup-everything": ("chat", "apps"), "backup-now": ("chat",), "backup-apps": ("apps",), "full-backup": ("system",),
+                "verify-backups": ("prove",), "offsite-push": ("offsite",)}
+_BACKUP_JOB_LOCK = threading.Lock()
+BACKUP_JOB_SCRIPT = "ops/backup-job.sh"
+BACKUP_JOB_LOG = "backup-job"
 
 
-def _proof_html():
-    """Which backup was read back, and when: the last results of ops/verify-backup.sh."""
-    watch, rows = _watch(), ""
-    for name in sorted({*watch["backups"], *watch["tests"]}):
-        made, test = watch["backups"].get(name, {}), watch["tests"].get(name)
-        detail, last = e(test.get("detail") or "") if test else "", _when(str(test.get("proven"))) if test else ""
-        cls, word, more = {
-            "proven": ("ok", "can be read back", last),
-            "failed": ("down", "can't be read back", detail + (f". It last worked on {last}" if last else ". It never worked")),
-            "checksum only": ("warn", "not proven", "It is encrypted, so only its checksum was compared"),
-        }.get(test.get("result") if test else None, ("warn", "not proven", detail)) if test else ("", "never proven", "")
-        newest = _when(str(made.get("time"))) or ("no backup yet" if made.get("missing_since") else "")
-        label = _BACKUP_NAMES.get(name) or (SERVICES[name][0] if name in SERVICES else name)
-        rows += (f'<li><p><b>{e(label)}</b><small>{f"newest: {newest}" if newest else "in no backup list yet"}{f"<br>{more}" if more else ""}</small></p>'
-                 f'<span class="pill {cls}">{word}</span></li>')
-    if not _script_present("verify-backups"):
+_WAIT = "Wait until the running job is done"
+
+
+def _backup_settings():
+    """What the backup scripts read from .env, as it is now. Of the key for encryption only whether there is one."""
+    names = ("BACKUP_KEEP_DB", "BACKUP_KEEP_ROOTFS", "BACKUP_KEEP_APPS", "BACKUP_APPS_SKIP", "BACKUP_DB_CADENCE", "ALERT_BACKUP_DAYS", "BACKUP_AGE_RECIPIENT")
+    found = {n: _ENV_AT_START.get(n, "") for n in names}
+    for line in read_file(ENV_FILE).splitlines():
+        m = re.match(r"""\s*(?:export\s+)?([A-Z_]+)=(?:"([^"]*)"|'([^']*)'|([^\s#]*))""", line)
+        if m and m[1] in found:
+            found[m[1]] = m[2] or m[3] or m[4] or ""
+
+    def number(name, default):
+        return max(1, int(found[name])) if re.fullmatch(r"\d{1,5}", found[name]) else default
+    days = {"weekly": 8, "monthly": 32}.get(found["BACKUP_DB_CADENCE"], 2) if ENABLE.get("backup-daemon") else 8     # as in ops/alerts.py
+    return {"keep": {"db": number("BACKUP_KEEP_DB", 3), "rootfs": number("BACKUP_KEEP_ROOTFS", 4), "apps": number("BACKUP_KEEP_APPS", 7)},
+            "skip": found["BACKUP_APPS_SKIP"].split(), "days": number("ALERT_BACKUP_DAYS", days), "key": found["BACKUP_AGE_RECIPIENT"].startswith("age1")}
+
+
+def _data_apps():
+    """The apps whose data ops/backup-apps.sh saves: the list in scripts/lib/backup.sh."""
+    m = re.search(r"^POCKET_DATA_APPS=\(([^)]*)\)", read_file(os.path.join(SCRIPTS, "lib", "backup.sh")), re.M)
+    return m[1].split() if m else []
+
+
+def _app_has_data(app_):
+    """As app_has_data in scripts/lib/backup.sh."""
+    if app_ == "sites-forms":
+        return os.path.isfile(SITES_FORMS_DB) and os.path.getsize(SITES_FORMS_DB) > 0
+    path = {"snappymail": os.path.join(DATA_DIR, "snappymail"), "syncthing": _env("POCKET_SYNCTHING_HOME")}.get(app_) or os.path.expanduser(f"~/.pocket/{app_}")
+    try:
+        with os.scandir(path) as it:
+            return next(it, None) is not None
+    except OSError:
+        return False
+
+
+def _backup_label(kind):
+    return _BACKUP_NAMES.get(kind) or (SERVICES[kind][0] if kind in SERVICES else kind)
+
+
+def _backup_files():
+    """Every archive in BACKUP_DIR, newest first, or None if the folder can't be read. The time is the one in the name
+    that the scripts give; a file with another name counts with the time of its last change."""
+    out = []
+    try:
+        os.listdir(BACKUP_DIR)
+    except FileNotFoundError:
+        return []
+    except OSError:
+        return None
+    for bucket in BACKUP_BUCKETS:
+        d, some = os.path.join(BACKUP_DIR, bucket), []
+        for fn in _listdir(d):
+            if not _SAFE_BKP_NAME.fullmatch(fn):
+                continue
+            try:
+                st = os.stat(os.path.join(d, fn))
+            except OSError:
+                continue
+            m = re.search(r"-?(\d{4}-\d\d-\d\dT\d\d-\d\dZ)\.tar\.zst", fn)
+            try:
+                ts = calendar.timegm(time.strptime(m[1], "%Y-%m-%dT%H-%MZ")) if m else int(st.st_mtime)
+            except ValueError:
+                ts = int(st.st_mtime)
+            prefix = fn[:m.start()] if m else re.split(r"-?\d|\.", fn)[0]
+            some.append({"bucket": bucket, "file": fn, "id": f"{bucket}/{fn}", "kind": {"db": "chat", "rootfs": "system"}.get(bucket) or prefix or fn, "ts": ts,
+                         "size": st.st_size, "locked": fn.endswith(".age"), "open": "inflight" in fn, "sum": os.path.isfile(os.path.join(d, fn + ".sha256"))})
+        out += sorted(some, key=lambda f: -f["ts"])[:_BACKUP_MAX]
+    return sorted(out, key=lambda f: -f["ts"])
+
+
+def _backup_rotation(files, keep):
+    """What ops/rotate-backups.sh deletes: (now, at the end of the next backup of the same thing), as sets of ids. It keeps
+    the newest by name, and an encrypted archive counts as one with its readable twin."""
+    known, groups = {*_data_apps(), "settings"}, {}
+    for f in files:
+        if f["bucket"] != "apps" or f["kind"] in known:
+            groups.setdefault((f["bucket"], f["kind"]), {}).setdefault(f["file"].removesuffix(".age"), []).append(f["id"])
+    now, after = set(), set()
+    for (bucket, _), bases in groups.items():
+        names = sorted(bases)
+        for i, name in enumerate(names):
+            if i < len(names) - keep[bucket]:
+                now.update(bases[name])
+            if i < len(names) + 1 - keep[bucket]:
+                after.update(bases[name])
+    return now, after
+
+
+def _backup_things(files, cfg):
+    """One row for each thing that has a backup or should have one: its archives, what the last test said, what is wrong.
+    `bad` is no (fine), warn or down; `say` the words for it."""
+    watch, rows = _watch(), []
+    apps = _data_apps()
+    have = {f["kind"] for f in files}
+    kinds = ["chat"] + [k for k in SERVICES if k in apps] + [k for k in apps if k not in SERVICES] + ["settings", "system"]
+    kinds += sorted((have | set(watch["backups"]) | set(watch["tests"])) - set(kinds))
+    for kind in kinds:
+        mine = [f for f in files if f["kind"] == kind and not f["open"]]
+        made, test = watch["backups"].get(kind, {}), watch["tests"].get(kind)
+        needed = kind in ("chat", "settings") or (kind in apps and _app_has_data(kind))
+        if not (mine or needed or made or test or kind == "system"):
+            continue
+        skipped = kind in cfg["skip"]
+        newest = mine[0]["ts"] if mine else None
+        last = _when(str(test.get("proven"))) if test else ""
+        detail = e(test.get("detail") or "") if test else ""
+        result = test.get("result") if test else None
+        tested = test.get("archive") if test else None
+        for f in mine:
+            f["test"] = result if tested == f["file"] else None
+        row = {"kind": kind, "label": _backup_label(kind), "icon": _BACKUP_ICONS.get(kind) or SERVICES.get(kind, ("", "archive"))[1], "files": mine, "needed": needed and not skipped,
+               "newest": newest, "seen": "" if mine else _when(str(made.get("time"))), "days": 35 if kind == "system" else cfg["days"], "proven": result == "proven",
+               # a proof is about one archive; a newer one has its own to come
+               "older": bool(result in ("proven", "failed") and tested and mine and tested != mine[0]["file"]), "sealed": result == "checksum only", "last": last}
+        row["late"] = bool(newest and time.time() - newest > row["days"] * 86400)
+        if kind == "settings" and not cfg["key"] and not mine:
+            row.update(bad="warn", say="in no backup", more="only saved encrypted, and there is no key yet")
+        elif skipped and not mine:
+            row.update(bad="no", say="left out", more="BACKUP_APPS_SKIP in .env")
+        elif result == "failed" and row["older"]:
+            row.update(bad="warn", say="not proven", more="an older one could not be read back. Prove the newest")
+        elif result == "failed":
+            row.update(bad="down", say="can't be read back", more=detail + (f". It last worked on {last}" if last else ". It never worked"))
+        elif not mine and not row["seen"]:
+            row.update(bad="no" if kind == "system" or not needed else "down", say="no backup yet", more="")
+        elif row["late"]:
+            row.update(bad="warn", say=f'{int((time.time() - newest) // 86400)} days old', more="newest: " + _when_ts(newest))
+        elif result == "proven":
+            row.update(bad="no", say="can be read back", more=("an older one was, " if row["older"] else "tested ") + last if last else "")
+        elif result == "checksum only":
+            row.update(bad="no", say="not proven", more="It is encrypted, so only its checksum was compared")
+        elif result:
+            row.update(bad="warn", say="not proven", more=detail)
+        else:
+            row.update(bad="no", say="never proven", more="only its age is watched" if kind == "system" else "")
+        rows.append(row)
+    return rows
+
+
+def _iso(ts):
+    return time.strftime("%Y-%m-%dT%H:%M:00Z", time.gmtime(ts))
+
+
+def _when_ts(ts):
+    return _when(_iso(ts))
+
+
+def _ago(ts):
+    s = max(0, time.time() - ts)
+    return (f"{int(s // 60)} min ago" if s < 5400 else f"{round(s / 3600)} hours ago" if s < 48 * 3600 else f"{int(s // 86400)} days ago") if s >= 60 else "just now"
+
+
+def _backup_answer(files, rows, cfg):
+    """"Could I get everything back today?" as (state, answer, what it rests on, points with a link to their row)."""
+    if files is None:
+        return "down", "Not now.", f"The folder with the backups can't be read: {e(BACKUP_DIR)}. Is the memory card loose?", []
+    want = [r for r in rows if r["needed"]]
+    points = []
+
+    def names(some):
+        out = [f'<a href="#bk-{e(r["kind"])}">{e(r["label"])}</a>' for r in some[:4]]
+        return ", ".join(out) + (f" and {len(some) - 4} more" if len(some) > 4 else "")
+    broken = [r for r in want if r["say"] == "can't be read back"]
+    locked = [r for r in want if r["kind"] == "settings" and r["say"] == "in no backup"]
+    missing = [r for r in want if not r["files"] and not r["seen"] and r not in locked and r not in broken]
+    late = [r for r in want if r["late"] and r not in broken]
+    sealed = [r for r in want if r["files"] and r["sealed"]]
+    open_ = [r for r in want if r["files"] and not r["proven"] and r not in broken + sealed]
+    if broken:
+        points.append(("down", f"{names(broken)}: the last test failed, so the newest backup is worth nothing."))
+    if missing:
+        points.append(("down", f"{names(missing)}: there is no backup yet."))
+    if locked:
+        points.append(("warn", f'{names(locked)}: in no backup, because they are only saved encrypted. <a href="#bk-key">Make a key, once</a>.'))
+    if late:
+        points.append(("warn", f"{names(late)}: the newest backup is older than {cfg['days']} days. What came later would be lost."))
+    if open_:
+        points.append(("no", f"{names(open_)}: saved, but nobody has read {'it' if len(open_) == 1 else 'them'} back yet."))
+    if sealed:
+        points.append(("no", f"{names(sealed)}: encrypted, so here only the checksum could be compared. To read them back you need your private key: docs/BACKUPS.md."))
+    saved = [r for r in want if r["files"]]
+    if not saved and not any(r["seen"] for r in want):
+        return "down", "No.", "There is no backup yet. Make the first one now.", [p for p in points if "no backup yet" not in p[1]]
+    proven, before = sum(r["proven"] for r in saved), sum(r["proven"] and r["older"] for r in saved)
+    if broken or missing:
+        return "down", "Not everything.", "", points
+    if locked:
+        return "warn", "Almost everything.", "", points
+    if late:
+        return "warn", "Not the last days.", "", points
+    if open_:
+        return "warn", "Probably.", f"{proven} of {len(want)} were read back as a test.", points
+    if sealed:
+        return "warn", "Probably, with your key.", "", points
+    return "ok", "Yes.", f"All {len(want)} were read back as a test, without a fault." + (f" For {before} of them that was the one before the newest." if before else ""), points
+
+
+# -- the job that runs: state and log of ops/backup-job.sh --
+_JOB_WORDS = {"chat": "Chat", "apps": "Apps, settings and keys", "settings": "Settings and keys", "system": "Whole system", "prove": "Reading backups back", "offsite": "Sending copies off the phone"}
+
+
+def _job_word(step):
+    what, _, target = step.partition(":")
+    return (f"Reading back: {_backup_label(target)}" if what == "prove" else _backup_label(target)) if target else _JOB_WORDS.get(what, step)
+
+
+def _backup_job(lines=40):
+    """The last job as the page needs it. `state`: running, done, failed, stopped (ended from outside, or Android killed it), or "" if there never was one."""
+    try:
+        with open(os.path.join(STATE, "backup-job.json")) as f:
+            raw = json.load(f)
+        job = {k: raw[k] for k in ("job", "state", "step", "started", "ended")}
+        steps = [(str(s["step"]), s["rc"]) for s in raw["steps"]]
+        pid = int(raw["pid"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"state": "", "job": "", "steps": [], "log": "", "now": "", "kinds": [], "prove": False}
+    if job["state"] == "running" and b"backup-job" not in b" ".join(_argv(pid)):
+        job["state"] = "stopped"
+    text = _tail(os.path.join(LOGS, BACKUP_JOB_LOG + ".log"), 1 << 16)
+    text = redact_secrets(re.sub(r"\x1b\[[0-9;]*m", "", text))
+    now, kinds = "", []                         # what it is busy with, and what it has finished: from its own messages
+    for m in re.finditer(r"^\[(.)\] (?:step (\S+)|backing up ([\w-]+) \(|([\w-]+): )", text, re.M):
+        mark, step, app_, name = m.groups()
+        if step:
+            now = {"chat": "chat", "system": "system", "settings": "settings"}.get(step, step.partition(":")[2])
+        elif app_ or (mark == "*" and name):
+            now = app_ or name
+        elif mark in "+!" and name and name not in kinds:
+            kinds.append(name)
+    age = _age(job["started"])
+    job.update(steps=[{"word": _job_word(s), "state": ("wait" if s != job["step"] else "run") if rc is None else "ok" if rc == 0 else "bad"} for s, rc in steps],
+               log="\n".join(text.strip().splitlines()[-lines:])[-6000:], now=now if job["state"] == "running" else "", kinds=kinds,
+               prove=any(s.startswith("prove") for s, _ in steps), seconds=int(age) if age is not None else 0)
+    return job
+
+
+def _other_backup():
+    """The script that holds the lock of all backups, if it was not started here: the daemon, the bot, somebody in Termux."""
+    pid, _, name = read_file(os.path.join(STATE, ".backup.lock")).strip().partition(" ")
+    return name if pid.isdigit() and name and name.encode() in b" ".join(_argv(int(pid))) else ""
+
+
+def _job_html(job):
+    if not job["state"]:
+        return '<div id=bk-job data-state="" hidden></div>'
+    run = job["state"] == "running"
+    word = {"running": "Running", "done": "Done", "failed": "Not everything worked", "stopped": "Cut off before the end"}[job["state"]]
+    cls = {"running": "", "done": "ok", "failed": "down", "stopped": "warn"}[job["state"]]
+    steps = "".join(f'<li data-s={s["state"]}><i class=sm></i>{e(s["word"])}</li>' for s in job["steps"])
+    when = f'<span class=jt data-from="{e(job["started"])}">{human_seconds(job["seconds"])}</span>' if run else _when(str(job["ended"] or job["started"]))
+    more = ("" if job["state"] != "stopped" else "<p class=small>Android or a restart ended it. What was finished before is kept. Start it again.</p>")
+    return (f'<div id=bk-job class=jobbox data-state={job["state"]} data-now="{e(job["now"])}" data-kinds="{e(" ".join(job["kinds"]))}" data-prove={int(job["prove"])}>'
+            f'<header><b class=jw>{word}</b><span class="pill {cls}">{when}</span><ol>{steps}</ol></header>{more}'
+            f'<details class=jlog{" open" if run or job["state"] == "failed" else ""}><summary>What it wrote</summary><pre tabindex=0>{e(job["log"]) or "nothing yet"}</pre></details>'
+            + ('<noscript><meta http-equiv=refresh content=5></noscript>' if run else "") + "</div>")
+
+
+def _run_btn(cmd, label, target="", cls="", icon="", off="", title=""):
+    """A button that starts a backup job. Works without the script too."""
+    return (f'<form method=post action=/backups/run class=run><input type=hidden name=_csrf value="{e(new_csrf())}"><input type=hidden name=cmd value="{e(cmd)}">'
+            + (f'<input type=hidden name=target value="{e(target)}">' if target else "")
+            + f'<button type=submit class="{cls}"{f" disabled title={chr(34)}{e(off)}{chr(34)}{' data-held=1' if off == _WAIT else ''}" if off else f" title={chr(34)}{e(title)}{chr(34)}" if title else ""}>{_ico(icon) if icon else ""}<span>{e(label)}</span></button></form>')
+
+
+def _backup_point(f, chosen, gone, days):
+    """One archive on its line. Words for everybody, positions as hours before now."""
+    state = {"proven": "ok", "failed": "bad", "checksum only": "sum"}.get(f.get("test"), "")
+    words = {"ok": "read back, no fault", "bad": "can't be read back", "sum": "only the checksum compared", "": "not tested"}[state]
+    say = f'{human_bytes(f["size"])}{", encrypted" if f["locked"] else ""}, {words}{", goes with the next backup" if f["id"] in gone else ""}'
+    ic, x = {"ok": "check", "bad": "cross"}.get(state), (time.time() - f["ts"]) / 3600
+    return (f'<a class="bp{" on" if f["id"] == chosen else ""}{" go" if f["id"] in gone else ""}{" out" if x > days * 24 else ""}" data-s="{state}" style="--x:{x:.2f}" data-t={f["ts"]} data-w="{e(say)}" '
+            f'href="/backups?at={urllib.parse.quote(f["id"], safe="")}#bk-more" aria-label="{e(_iso(f["ts"])[:16].replace("T", " "))} UTC, {e(say)}">{_ico(ic) if ic else ""}</a>')
+
+
+def _backup_ranges(files):
+    """The ranges to choose from, as days, and the one to begin with: the shortest that shows most of the archives."""
+    ages = sorted((time.time() - f["ts"]) / 86400 for f in files if not f["open"])
+    if not ages:
+        return [7], 7
+    whole = int(ages[-1] * 1.04) + 1
+    out = [d for d in (7, 30, 90) if whole > d * 1.2]
+    out.append(max(7, whole))
+    return out, next(d for d in out if sum(a <= d for a in ages) >= .8 * len(ages))
+
+
+def _backup_ticks(days, ranges):
+    out = ""
+    for r in ranges:
+        step = next(s for s in (1, 2, 3, 7, 14, 30, 60, 90, 180, 365, 9999) if r / s <= 7.5)
+        day = int(time.time() // 86400)
+        for i in range(0, int(r / step) + 1):
+            ts = (day - i * step) * 86400
+            x = (time.time() - ts) / 3600
+            if .06 * r * 24 < x < r * 24:
+                out += f'<time class="tk{" is" if r == days else ""}" data-r={r} datetime="{_iso(ts)}" style="--x:{x:.2f}">{time.strftime("%d %b", time.gmtime(ts)).lstrip("0")}</time>'
+    return out
+
+
+def _backup_lines_html(files, rows, cfg, chosen, days, job, busy):
+    """The showpiece: one line per thing, time from left to right, a point for each archive."""
+    ranges, first = _backup_ranges(files)
+    days = days if days in ranges else first
+    pick = next((f for f in files if f["id"] == chosen), None)
+    if pick and (time.time() - pick["ts"]) / 86400 > days:
+        days = next(d for d in ranges if (time.time() - pick["ts"]) / 86400 <= d)
+    _, gone = _backup_rotation(files, cfg["keep"])
+    out = ""
+    for r in rows:
+        mine, line = r["files"], ""
+        for new, old in zip(mine, mine[1:]):
+            hole = new["ts"] - old["ts"] > r["days"] * 86400 * 1.25
+            line += f'<i class="seg{" hole" if hole else ""}" style="--x:{(time.time() - old["ts"]) / 3600:.2f};--w:{(new["ts"] - old["ts"]) / 3600:.2f}"></i>'
+        if mine:
+            line += f'<i class="seg tail{" hole" if r["late"] else ""}" style="--x:{(time.time() - r["newest"]) / 3600:.2f};--w:{(time.time() - r["newest"]) / 3600:.2f}"></i>'
+        dense = " dense" if len(mine) > 40 else ""
+        early = [f for f in mine if time.time() - f["ts"] > days * 86400]
+        if early:
+            line += f'<a class=early href="/backups?days={ranges[-1]}#bk-{e(r["kind"])}">{_ico("chevron")}{len(early)} older</a>'
+        small = f'{human_bytes(mine[0]["size"])}, {_ago(r["newest"])}' if mine else f'newest seen: {r["seen"]}' if r["seen"] else ""
+        what = {"chat": ("backup-now", ""), "settings": ("backup-apps", "settings"), "system": ("full-backup", "")}.get(r["kind"], ("backup-apps", r["kind"]))
+        can = r["kind"] in ("chat", "system") or (r["kind"] == "settings" and cfg["key"]) or (r["needed"] and r["kind"] != "settings")
+        btn = _run_btn(*what[:1], "Back up", what[1], "quiet", "archive", busy, f"Back up now: {r['label']}") if can else "<span></span>"
+        points = "".join(_backup_point(f, chosen, gone, days) for f in reversed(mine))
+        out += (f'<li class="tl{dense}{" live" if job["now"] == r["kind"] else ""}" id="bk-{e(r["kind"])}" data-k="{e(r["kind"])}" data-b={r["bad"]}>'
+                f'<span class=who>{_mark(r["icon"], {"down": "bad", "warn": "warn"}.get(r["bad"], ""))}<span><b>{e(r["label"])}</b><small>{small}</small></span></span>'
+                f'<div class=track><span class=edge></span>{line}{points}</div>'
+                f'<span class=say><b>{r["say"]}</b><small>{r["more"]}</small></span>{btn}</li>')
+        if pick and pick["kind"] == r["kind"]:
+            out += f"<li class=morebox>{_backup_more_html(pick, files, r, cfg, busy)}</li>"
+    names = {7: "1 week", 30: "1 month", 90: "3 months"}
+    seg = "" if len(ranges) < 2 else "<nav class=segs aria-label='How far back'>" + "".join(
+        f'<a href="/backups?days={d}" data-d={d}{" aria-current=true" if d == days else ""}>{"all" if d == ranges[-1] else names[d]}</a>' for d in ranges) + "</nav>"
+    return f"""<section class="box tlbox" id=bk-lines style="--span:{days * 24}" data-days={days} data-now={int(time.time())}>
+<header><h2><span class=chip>{_ico("clock")}</span>Every backup, through time</h2>{seg}</header>
+<ul class=tls><li class=axis aria-hidden=true><span class=asof></span><div class=track>{_backup_ticks(days, ranges)}<b class=nowl>now</b></div></li>{out}</ul>
+<p class="small hint">Choose a point to see what it is and what you can do with it.</p></section>"""
+
+
+def _restore_words(f):
+    """(what a restore replaces, the command that only looks, the command that does it). As in docs/BACKUPS.md."""
+    path = shlex.quote(os.path.join(BACKUP_DIR, f["bucket"], f["file"]))
+    key = ' --key="$HOME/pocket-backup-key.txt"' if f["locked"] else ""
+    go = f"cd {shlex.quote(POCKET_ROOT)}\n"
+    if f["kind"] == "settings":
+        cmd = f"{go}bash scripts/ops/restore-settings.sh {path}{key}"
+        return "Your .env, the folder secrets and the keys of the sign-in. You only need this on a new phone. What is there is renamed, not deleted.", cmd, f"{cmd} --confirm=RESTORE-SETTINGS"
+    if f["bucket"] == "db":
+        cmd = f"{go}bash scripts/ops/restore.sh --db-only --db={path}{key}"
+        return "The whole chat: every room, message and uploaded file goes back to that moment. What was written later is no longer there. The present database is renamed, not deleted, and the chat is down meanwhile.", cmd, f"{cmd} --confirm=ERASE-AND-RESTORE"
+    if f["bucket"] == "rootfs":
+        cmd = f"{go}bash scripts/ops/restore.sh --rootfs={path}{key}"
+        return ("The whole Debian system with every installed program, and the chat from its newest backup. Everything stops meanwhile, this panel too. The present system is renamed, not deleted. "
+                "The data of the apps is not touched."), cmd, f"{cmd} --confirm=ERASE-AND-RESTORE"
+    if f["kind"] not in _data_apps():
+        return "", "", ""
+    cmd = f"{go}bash scripts/ops/restore-app.sh {shlex.quote(f['kind'])} --from={path}{key}"
+    return f"The data of {_backup_label(f['kind'])}: it goes back to that moment, and what came later is no longer there. The present data is renamed, not deleted. The app stops meanwhile.", cmd, f"{cmd} --confirm=RESTORE-APP"
+
+
+def _last_good(f, files):
+    """A warning if this is the last archive of its kind, or the one that is known to work."""
+    if f["open"]:
         return ""
-    return f"""<div class=box>
-<h2><span class=chip>{_ico("shield")}</span>Can they be read back?</h2>
-{f"<ul class=doing>{rows}</ul>" if rows else "<p>No backup was ever read back.</p>"}
-<hr>
-{action_btn("verify-backups", "Prove the newest backups")}
-<p class=small>It unpacks the newest backup of the chat and of each app into a scratch folder, checks the databases and deletes the folder. Nothing is stopped, and your data is not touched. What it finds appears here. See docs/ALERTS.md.</p>
-</div>"""
+    others = [x for x in files if x["kind"] == f["kind"] and x["id"] != f["id"] and not x["open"]]
+    label = _backup_label(f["kind"])
+    test = _watch()["tests"].get(f["kind"], {})
+    if not others:
+        return f"This is the only backup of {label}. Without it there is no way back."
+    if test.get("result") == "proven" and test.get("archive") == f["file"]:
+        return f"This is the only backup of {label} that was read back as a test. The {len(others)} other{'s' if len(others) > 1 else ''} may be fine, but nobody has looked."
+    if test.get("result") == "failed" and all(x["file"] == test.get("archive") for x in others):
+        return f"The other backup of {label} can't be read back. This may be the last good one."
+    return ""
+
+
+def _backup_more_html(f, files, row, cfg, busy):
+    """The details of one archive: what it is, and what can be done with it."""
+    _, gone = _backup_rotation(files, cfg["keep"])
+    mine = [x for x in files if x["kind"] == f["kind"] and not x["open"]]
+    i = next((n for n, x in enumerate(mine) if x["id"] == f["id"]), 0)
+    test = _watch()["tests"].get(f["kind"], {})
+    checked = _when(str(test.get("checked")))
+    proof = {"proven": f"Read back without a fault{', ' + checked if checked else ''}", "failed": f"Can't be read back: {e(test.get('detail') or 'no reason given')}",
+             "checksum only": "Encrypted, and the key is not on this phone, as it should be. Only the checksum was compared"}.get(f.get("test"))
+    if not proof:
+        proof = ("Not tested. The test covers the chat, the apps and the settings, not this" if f["bucket"] == "rootfs" else
+                 "Not tested yet" if i == 0 else "Not tested. The test always takes the newest one")
+    after = len(mine) - i                       # how many new ones until it goes
+    left = cfg["keep"][f["bucket"]] - i
+    stays = ("" if f["bucket"] == "apps" and f["kind"] not in {*_data_apps(), "settings"} else
+             "Goes when the next one is made" if f["id"] in gone and after else f"Kept until {_n(left, 'newer one')} {'is' if left == 1 else 'are'} there")
+    step = "".join(f'<a class="btn small st" href="/backups?at={urllib.parse.quote(mine[n]["id"], safe="")}#bk-more" data-id="{e(mine[n]["id"])}" aria-label="{w}">{_ico("chevron", c)}</a>' if 0 <= n < len(mine) else
+                   f'<span class="btn small st" aria-hidden=true>{_ico("chevron", c)}</span>' for n, w, c in ((i + 1, "the one before", "l"), (i - 1, "the one after", "r")))
+    what, look, do = _restore_words(f)
+    warn = _last_good(f, files)
+    prove = ""
+    if i == 0 and f["bucket"] != "rootfs" and _script_present("verify-backups") and (f["kind"] in ("chat", "settings") or f["kind"] in _data_apps()):
+        prove = _run_btn("verify-backups", "Prove it now", f["kind"], "primary small", "shield", busy, "Unpacks it into a scratch folder and checks the databases in it")
+    restore = f"""<h3>If you want it back</h3><p>{e(what)}</p>
+<p class=small>A restore runs in Termux, not here. The first command only looks, the second one does it.</p>
+<div class=cmd><pre>{e(look)}</pre></div><div class=cmd><pre>{e(do)}</pre></div>
+{'<p class=small>It is encrypted: copy the file with your private key to the phone first, and delete it there afterwards.</p>' if f["locked"] else ""}""" if look else ""
+    return f"""<article id=bk-more class=more-in data-id="{e(f["id"])}" data-kind="{e(f["kind"])}" tabindex=-1>
+<header><h3 class=tt>{e(row["label"])}, {_when_ts(f["ts"])}</h3><span class=steps>{step}<a class="btn small st shutb" href="/backups#bk-lines" aria-label="Close">{_ico("cross")}</a></span></header>
+<div class=mcols><div><dl class=facts>
+<div><dt>Size</dt><dd>{human_bytes(f["size"])}</dd></div>
+<div><dt>Encrypted</dt><dd>{"yes, only your private key opens it" if f["locked"] else "no, whoever has the file can read it"}</dd></div>
+<div><dt>Tested</dt><dd class="{'err' if f.get('test') == 'failed' else ''}">{proof}</dd></div>
+<div><dt>Checksum</dt><dd>{"there" if f["sum"] else "missing"}</dd></div>
+{f"<div><dt>How long</dt><dd>{stays}</dd></div>" if stays else ""}
+<div><dt>File</dt><dd class=mono>{e(f["file"])}</dd></div></dl>
+{f'<p class="small keepit">{_ico("shield")}{e(warn)}</p>' if warn else ""}
+<div class=does>{prove}<form method=get action="/backups/delete"><input type=hidden name=bucket value="{e(f["bucket"])}"><input type=hidden name=file value="{e(f["file"])}"><button class="small quietbad" type=submit>Delete…</button></form></div></div>
+<div class=back>{restore}</div></div></article>"""
+
+
+def _backup_space_html(files, rows, cfg):
+    total = sum(f["size"] for f in files)
+    now, gone = _backup_rotation(files, cfg["keep"])
+    parts = sorted(((sum(f["size"] for f in r["files"]), len(r["files"]), r) for r in rows if r["files"]), key=lambda x: -x[0])
+    top = parts[0][0] if parts else 1
+    bars = "".join(f'<li><span>{e(r["label"])}<small>{_n(n, "archive")}</small></span><b>{human_bytes(size)}</b><i class=sb><i style="width:{max(1, 100 * size / (top or 1)):.1f}%"></i></i></li>'
+                   for size, n, r in parts[:5])
+    if len(parts) > 5:
+        bars += f'<li><span>{len(parts) - 5} more</span><b>{human_bytes(sum(p[0] for p in parts[5:]))}</b></li>'
+    try:
+        disk = shutil.disk_usage(BACKUP_DIR)
+        room = f"{human_bytes(disk.free)} free where they are kept"
+    except OSError:
+        room = ""
+    leave = sorted((f for f in files if f["id"] in gone), key=lambda f: f["ts"])
+    size = human_bytes(sum(f["size"] for f in leave))
+    keep = cfg["keep"]
+    rest = (f'<p>With the next round of backups {_n(len(leave), "old archive")} will go, {size}: '
+            + ", ".join(f'{e(_backup_label(f["kind"]))} of {_when_ts(f["ts"])}' for f in leave[:3]) + (f" and {len(leave) - 3} more" if len(leave) > 3 else "") + ".</p>"
+            if leave else "<p>The next backups delete nothing yet.</p>")
+    return f"""<section class=box id=bk-space><h2><span class=chip>{_ico("drive")}</span>Space</h2>
+<p class=big>{human_bytes(total)}<small>{room}</small></p>
+{f"<ul class=bars2>{bars}</ul>" if bars else ""}
+<h3>What goes next</h3>{rest}
+<p class=small>Kept are the newest {keep["db"]} of the chat, {keep["apps"]} of each app and of the settings, {keep["rootfs"]} of the whole system. Change it in <code>.env</code>: <code>BACKUP_KEEP_DB</code>, <code>BACKUP_KEEP_APPS</code>, <code>BACKUP_KEEP_ROOTFS</code>.</p>
+{f'<p class=small>{_n(len(now), "archive")} could go right now.</p>' if now else ""}{action_btn("rotate-backups", "Delete the old ones now", "small")}
+</section>"""
+
+
+def _backup_care_html(cfg, busy):
+    key = ('<li id=bk-key><p><b>A key is set</b><small>Every new backup is encrypted. The private half belongs somewhere else than on this phone.</small></p></li>' if cfg["key"] else
+           '<li id=bk-key><p><b>Make a key, once</b><small>Your settings, passwords and keys are only saved encrypted, and there is no key yet. In Termux: <code>pkg install age</code>, then '
+           '<code>age-keygen -o ~/pocket-backup-key.txt</code>. Write the public key it prints into <code>.env</code> as <code>BACKUP_AGE_RECIPIENT=age1…</code>, and move the file off the phone. See docs/BACKUPS.md.</small></p></li>')
+    off = (f'<li><p><b>Copies off the phone</b><small>Sends the encrypted archives to your storage. The addresses and keys are in <code>{e(os.path.join(SECRETS, "offsite.env"))}</code>.</small></p>{_run_btn("offsite-push", "Send now", cls="small", off=busy)}</li>'
+           if ENABLE.get("offsite") else
+           f'<li><p><b>Copies off the phone</b><small>All of this is on the phone itself, in <code>{e(BACKUP_DIR)}</code>. If the phone or its card is lost, the backups are too. Copy the folder now and then, or let the phone send '
+           'encrypted copies to online storage: docs/BACKUPS.md.</small></p></li>')
+    daemon = ('<li><p><b>Every day by itself</b><small>The chat, the apps and the settings, on the first of the month the whole system too.</small></p><span class="pill ok">on</span></li>' if ENABLE.get("backup-daemon") else
+              '<li><p><b>Every day by itself</b><small>Off. Set <code>ENABLE_BACKUP_DAEMON=true</code> in <code>.env</code> and run <code>bash scripts/start-stack.sh</code>.</small></p><span class=pill>off</span></li>')
+    return f"""<section class=box id=bk-care><h2><span class=chip>{_ico("shield")}</span>So that they help you one day</h2>
+<ul class=doing>{daemon}{key}{off}
+<li><p><b>The whole system</b><small>Every installed program with its settings, about 1 GB. The chat stops meanwhile. Your sites and Pingvin are only in this one.</small></p>{_run_btn("full-backup", "Back it up", cls="small", off=busy)}</li>
+<li><p><b>In no backup</b><small>Music, books, audiobooks and shared files. They are large and stay where they are: copy them yourself.</small></p></li></ul></section>"""
+
+
+def _backup_files_html(files):
+    now = time.time()
+    rows = "".join(
+        f'<tr><td>{e(f["bucket"])}</td><td><a href="/backups?at={urllib.parse.quote(f["id"], safe="")}#bk-more">{e(f["file"])}</a></td><td>{f["size"] / 1048576:.1f} MB</td><td>{(now - f["ts"]) / 3600:.1f} h</td>'
+        f'<td><form method=get action="/backups/delete"><input type=hidden name=bucket value="{e(f["bucket"])}"><input type=hidden name=file value="{e(f["file"])}">'
+        f'<button class="small quietbad" type=submit>Delete…</button></form></td></tr>' for f in files) or "<tr><td colspan=5>no backups yet</td></tr>"
+    return f"""<details class="box fold" id=bk-files><summary>{_ico("chevron", "chev")}All files as a table<small>{_n(len(files), "archive")}</small></summary>
+<div class=tablewrap><table><thead><tr><th>folder</th><th>file</th><th>size</th><th>age</th><th></th></tr></thead><tbody>{rows}</tbody></table></div>
+<p class=small>In <code>{e(BACKUP_DIR)}</code>.</p></details>"""
+
+
+def _backup_busy(job):
+    """Why no backup can start now, or ""."""
+    if os.path.exists(os.path.join(STATE, "panic")):       # an empty file counts too, as in scripts/lib/common.sh
+        return "Not during an emergency stop"
+    if job["state"] == "running":
+        return _WAIT
+    other = _other_backup()
+    return f"A backup is running already: {other}" if other else ""
 
 
 @app.route("/backups")
 @login_required
 def backups():
-    rows_html = []
-    for bucket in BACKUP_BUCKETS:
-        d = os.path.join(BACKUP_DIR, bucket)
-        if os.path.isdir(d):
-            files = sorted(
-                (f for f in os.listdir(d) if _SAFE_BKP_NAME.fullmatch(f)),
-                key=lambda f: os.path.getmtime(os.path.join(d, f)),
-                reverse=True,
-            )
-            for fn in files[:30]:
-                path = os.path.join(d, fn)
-                age_h = (time.time() - os.path.getmtime(path)) / 3600
-                del_form = (
-                    '<form method=get action="/backups/delete" style="display:inline">'
-                    f'<input type=hidden name=bucket value="{e(bucket)}">'
-                    f'<input type=hidden name=file value="{e(fn)}">'
-                    '<button class="danger small" type=submit>delete…</button></form>'
-                )
-                rows_html.append(
-                    f'<tr><td>{e(bucket)}</td><td>{e(fn)}</td>'
-                    f'<td>{os.path.getsize(path)/1024/1024:.1f} MB</td>'
-                    f'<td>{age_h:.1f} h</td><td>{del_form}</td></tr>'
-                )
-    table = "\n".join(rows_html) or '<tr><td colspan=5>no backups yet</td></tr>'
-    body = f"""
-<div class=box>
-<h2><span class=chip>{_ico("archive")}</span>Backups</h2>
-<div class=tablewrap><table>
-<thead><tr><th>bucket</th><th>file</th><th>size</th><th>age</th><th>actions</th></tr></thead>
-<tbody>{table}</tbody>
-</table></div>
-<p class=small>Stored under <code>{e(BACKUP_DIR)}</code>. Copy them off-device for real durability. Retention keeps the newest few per bucket when <em>prune old</em> runs (see docs/BACKUPS.md).</p>
-</div>
-{_proof_html()}
-<div class=box>
-<h2><span class=chip>{_ico("restart")}</span>Trigger backup</h2>
-{action_btn("full-backup", "FULL backup (whole userland rootfs)", "primary")}
-<p class=small><strong>full-backup</strong> tars the entire Debian rootfs (~1 GB) and runs in the background — new files appear above as it finishes. The homeserver stops briefly during the tar.</p>
-<hr>
-{action_btn("backup-now", "backup the homeserver DB")}
-{action_btn("backup-apps", "backup app data")}
-{action_btn("rotate-backups", "prune old (apply retention)")}
-<p class=small><strong>backup-now</strong> stops the homeserver for tens of seconds for a consistent DB snapshot. <strong>backup app data</strong> archives each app's own database and keys (passwords, git, notes, bookmarks, …), stopping one app at a time; the full backup does not include these. Bulk files (music, books, uploads) stay on the large volume — copy that yourself.</p>
-{('<hr>' + action_btn("offsite-push", "push encrypted backups off-device", "primary") + '<p class=small><strong>offsite push</strong> uploads the age-encrypted archives to your S3 bucket and runs in the background. Configure <code>' + e(os.path.join(SECRETS, "offsite.env")) + '</code> (0600). See docs/BACKUPS.md.</p>') if ENABLE.get("offsite") else ''}
-</div>"""
+    chosen = request.args.get("at", "")
+    try:
+        days = int(request.args.get("days", 0))
+    except ValueError:
+        days = 0
+    cfg, found, job = _backup_settings(), _backup_files(), _backup_job()
+    files, busy = found or [], _backup_busy(job)
+    rows = _backup_things(files, cfg)
+    if request.args.get("part") == "more":      # the page's own script asks for the details of one archive
+        pick = next((f for f in files if f["id"] == chosen), None)
+        row = next((r for r in rows if pick and r["kind"] == pick["kind"]), None)
+        return _backup_more_html(pick, files, row, cfg, busy) if row and not pick["open"] else ("", 404)
+    cls, answer, why, points = _backup_answer(found, rows, cfg)
+    newest = max((f["ts"] for f in files if not f["open"]), default=None)
+    facts = (f'<div><dt>Newest</dt><dd>{_ago(newest)}</dd></div>' if newest else "") + f'<div><dt>Archives</dt><dd>{len(files)}</dd></div><div><dt>In total</dt><dd>{human_bytes(sum(f["size"] for f in files))}</dd></div>'
+    marks, kind = {"down": "cross", "warn": "alert", "no": "dots"}, {"ok": "", "warn": "warn", "down": "bad"}[cls]
+    list_ = "".join(f"<li data-s={s}>{_ico(marks[s])}<span>{t}</span></li>" for s, t in points)
+    other = f'<p class="flash warn">{e(busy)}.</p>' if busy and job["state"] != "running" else ""
+    body = f"""{_page_assets()}
+<section class="box answer" id=bk-answer data-s={cls}><div class=q><span class="chip big {kind}">{_ico("shield")}</span>
+<div><h2>Could you get everything back today?</h2><p class=ans>{answer}</p>{f"<p>{why}</p>" if why else ""}</div></div>
+{f"<ul class=pts>{list_}</ul>" if list_ else ""}<dl class=nums>{facts}</dl>
+<div class=does>{_run_btn("backup-everything", "Back up now", cls="primary", icon="archive", off=busy, title="The chat, every app, your settings and keys")}{_run_btn("verify-backups", "Prove the newest backups", icon="shield", off=busy, title="Unpacks the newest of each into a scratch folder and checks the databases") if _script_present("verify-backups") else ""}
+<p class=small>A backup stops the chat for less than a minute, then one app after the other. A test stops nothing and touches none of your data.</p></div>
+{other}{_job_html(job)}</section>
+{_backup_lines_html(files, rows, cfg, chosen, days, job, busy)}
+<div class=grid2>{_backup_space_html(files, rows, cfg)}{_backup_care_html(cfg, busy)}</div>
+{_backup_files_html(files)}"""
     return render(f"backups — {BRAND} admin", body)
+
+
+@app.route("/backups/job.json")
+@login_required
+def backups_job():
+    """What the page asks for every two seconds while a job runs."""
+    job = _backup_job()
+    return json_response({**job, "html": _job_html(job)})
+
+
+@app.route("/backups/run", methods=["POST"])
+@login_required
+def backups_run():
+    """Start one job of ops/backup-job.sh. One at a time, never during a panic, always in the audit log."""
+    if not csrf_ok():
+        abort(403)
+    cmd, target = request.form.get("cmd", ""), request.form.get("target", "")
+    steps = _BACKUP_JOBS.get(cmd)
+    if not steps or (target and (cmd not in ("backup-apps", "verify-backups") or target not in {*_data_apps(), "settings", *(["chat"] if cmd == "verify-backups" else [])})):
+        abort(400, description="unknown backup")
+    if cmd == "offsite-push" and not ENABLE.get("offsite"):
+        log_audit("backup-job", cmd=cmd, ok=False, reason="feature-disabled")
+        abort(400, description="that feature is not enabled")
+    if target:
+        steps = ("settings",) if cmd == "backup-apps" and target == "settings" else (f"{'prove' if cmd == 'verify-backups' else 'app'}:{target}",)
+    asked = request.headers.get("Accept") == "application/json"
+    with _BACKUP_JOB_LOCK:
+        why = _backup_busy(_backup_job(0))
+        job = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + "-" + secrets.token_hex(2)
+        ok = False
+        if not why:
+            ok, _ = run_script_detached_argv(BACKUP_JOB_SCRIPT, [f"--job={job}", *steps], BACKUP_JOB_LOG)
+            why = "" if ok else "It could not be started"
+            for _ in range(30 if ok else 0):    # its state file says that it has begun, so that a second click finds it
+                if _backup_job(0)["job"] == job:
+                    break
+                time.sleep(.1)
+            else:
+                if ok:
+                    ok, why = False, "It did not begin. The reason is at the end of the log adminweb-async"
+    log_audit("backup-job", cmd=cmd, target=target, job=job if ok else "", ok=ok, **({"reason": why} if why else {}))
+    if asked:
+        return json_response({"ok": ok, "error": why}, 200 if ok else 409)
+    if not ok:
+        flash_msg(f"Nothing was started. {why}.", "err")
+    return redirect(url_for("backups") + "#bk-job")
+
+
+_PAGES_CSS_PARTS.append(r"""
+/* ----- Backups: the answer ----- */
+.answer { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:var(--s-3) var(--s-6); align-items:start } .answer>* { margin:0 }
+.answer .q { display:flex; gap:var(--s-4); align-items:flex-start } .answer h2 { margin:2px 0 var(--s-1); color:var(--text-dim); font-size:var(--fs-sm); font-weight:500; letter-spacing:0 } .answer .chip.big { width:52px; height:52px; border-radius:var(--r-lg) } .answer .chip.big .ic { width:27px; height:27px }
+.answer .ans { margin:0; font-size:clamp(1.7rem,1.3rem + 1.4vw,2.3rem); font-weight:700; line-height:1.15; letter-spacing:var(--tracking-tight) } .answer .ans+p { margin:var(--s-1) 0 0; color:var(--text-dim) }
+.nums { grid-area:1/2; display:flex; gap:var(--s-5) } .nums div { text-align:right } .nums dt { color:var(--text-muted); font-size:var(--fs-xs) } .nums dd { margin:0; font-size:var(--fs-md); font-weight:600; line-height:1.35; white-space:nowrap }
+.pts { grid-column:1/-1; display:grid; gap:var(--s-2); padding:0; list-style:none } .pts li { display:flex; gap:var(--s-3); align-items:flex-start; line-height:1.5 } .pts .ic { width:17px; height:17px; margin-top:3px; color:var(--text-muted) } .pts [data-s=down] .ic { color:var(--danger) } .pts [data-s=warn] .ic { color:var(--warning) }
+.answer>.does { grid-column:1/-1; display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2) var(--s-3) } .answer>.does p { flex:1 1 18rem; margin:0 } .answer>.flash,.answer>.jobbox { grid-column:1/-1 }
+/* the job */
+.jobbox { padding:var(--s-3) var(--s-4); border:1px solid var(--border); border-radius:var(--r-md); background:color-mix(in srgb,var(--surface) 70%,transparent); animation:settle var(--dur) var(--ease) } .jobbox[data-state=running] { border-color:var(--accent-dim) }
+.jobbox header { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2) var(--s-3) } .jobbox ol { display:flex; flex-wrap:wrap; gap:var(--s-1) var(--s-4); margin:0; padding:0; list-style:none } .jobbox li { display:flex; align-items:center; gap:.55em; color:var(--text-dim); font-size:var(--fs-xs) }
+.sm { width:12px; height:12px; flex:none; border-radius:50%; border:2px solid var(--text-muted) } [data-s=ok]>.sm { border:0; background:var(--accent) } [data-s=bad]>.sm { border:0; border-radius:2px; transform:rotate(45deg) scale(.8); background:var(--danger) } [data-s=run]>.sm { border-color:color-mix(in srgb,var(--accent) 30%,transparent); border-top-color:var(--accent-bright); animation:turn .9s linear infinite } .jobbox [data-s=run] { color:var(--text) }
+.jlog { margin-top:var(--s-2) } .jlog summary { color:var(--text-dim); font-size:var(--fs-xs); cursor:pointer } .jlog pre { max-height:13.5em; margin:var(--s-2) 0 0; padding:var(--s-3) var(--s-4); overflow:auto; font-size:var(--fs-xs); overscroll-behavior:contain } .jobbox .jt { font-variant-numeric:tabular-nums }
+/* ----- the lines through time. --x: hours before now, --span: hours from the left edge to now. ----- */
+@property --span { syntax:"<number>"; inherits:true; initial-value:336 }
+.tlbox { transition:--span .75s var(--ease-in-out) } .tlbox>header { display:flex; align-items:center; justify-content:space-between; gap:var(--s-3); flex-wrap:wrap } .tlbox>header h2 { margin:0 } .tlbox .hint { margin-top:var(--s-3) }
+.tls { margin:var(--s-3) 0 0; padding:0; list-style:none } .tl,.axis { display:grid; grid-template-columns:minmax(9.5rem,12.5rem) minmax(0,1fr) minmax(8.5rem,11.5rem) 36px; align-items:center; gap:0 var(--s-4) } .tl { position:relative; min-height:54px; margin-inline:calc(-1*var(--s-2)); padding:4px var(--s-2); border-top:1px solid color-mix(in srgb,var(--border) 70%,transparent); transition:background-color var(--dur) var(--ease) }
+.tl:hover,.tl:has(.bp.on) { background:color-mix(in srgb,var(--surface-2) 45%,transparent) } .tl:target { background:color-mix(in srgb,var(--accent) 8%,transparent) } .axis .track { grid-column:2; height:30px } .axis .asof { grid-column:1; align-self:end; padding-bottom:3px; color:var(--accent-bright); font-size:var(--fs-xs); font-weight:600; line-height:1.3 }
+.early { z-index:2; top:50%; left:0; display:inline-flex; align-items:center; gap:2px; padding:4px 9px 4px 4px; transform:translateY(-50%); border-radius:var(--r-pill); background:var(--surface-2); color:var(--text-dim); font-size:var(--fs-xs); line-height:1.2 } .early .ic { width:13px; height:13px; transform:rotate(90deg) }
+/* go back in time: the pointer's moment runs through all lines, and in each one lights up what would come back */
+.tls { position:relative } .beam { position:absolute; z-index:5; top:30px; bottom:0; left:0; width:1px; pointer-events:none; opacity:0; transition:opacity var(--dur-fast); background:linear-gradient(var(--accent-bright),color-mix(in srgb,var(--accent) 30%,transparent)); box-shadow:0 0 14px 1px color-mix(in srgb,var(--accent) 55%,transparent) } .beam b { font-style:normal; position:absolute; top:-27px; left:0; transform:translateX(-50%); padding:3px 9px; border-radius:var(--r-pill); background:var(--accent); color:var(--on-accent); font-size:var(--fs-xs); font-weight:600; line-height:1.3; white-space:nowrap }
+.past .beam { opacity:1 } .past .tk,.past .nowl { opacity:0!important } .past .bp:not(.back):not(.on) { opacity:.28 } .past .bp.back { transform:scale(1.3); box-shadow:0 0 0 2px var(--surface),0 0 16px 4px color-mix(in srgb,var(--accent) 50%,transparent) } .past .bp[data-s=bad].back { box-shadow:0 0 0 2px var(--surface),0 0 16px 4px color-mix(in srgb,var(--danger) 50%,transparent) } .past .tl:not(.has) .who { opacity:.45 } .tl .who { transition:opacity var(--dur) }
+.tl .who { display:flex; align-items:center; gap:var(--s-3); min-width:0 } .tl .who>span:last-child { min-width:0 } .tl .who b,.tl .who small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap } .tl .who b { font-weight:600; letter-spacing:var(--tracking-tight); line-height:1.3 } .tl .who small,.tl .say small { color:var(--text-muted); font-size:var(--fs-xs); line-height:1.35 }
+.tl .say { min-width:0; line-height:1.3 } .tl .say b { display:block; color:var(--text-dim); font-size:var(--fs-xs); font-weight:600 } .tl .say small { display:block } .tl[data-b=down] .say b { color:var(--danger) } .tl[data-b=warn] .say b { color:var(--warning) }
+.tl .run button { width:36px; height:36px; min-height:0; padding:0; border-radius:var(--r-md) } .tl .run span { position:absolute; clip-path:inset(50%) }
+.track { position:relative; align-self:stretch; min-height:44px; overflow-x:clip; overflow-y:visible } .track>* { position:absolute } .tk,.nowl { bottom:2px; left:calc(14px + (100% - 28px)*(1 - var(--x)/var(--span))); transform:translateX(-50%); color:var(--text-muted); font-size:var(--fs-xs); font-style:normal; font-variant-numeric:tabular-nums; white-space:nowrap; opacity:0; transition:opacity var(--dur) }
+.nowl { --x:0; left:auto; right:0; transform:none; opacity:1; color:var(--text-dim); font-weight:600 } .tlbox .tk.is { opacity:1 }
+.seg { top:50%; height:2px; margin-top:-1px; border-radius:2px; background:color-mix(in srgb,var(--accent) 42%,var(--border)); left:calc(14px + (100% - 28px)*(1 - var(--x)/var(--span))); width:calc((100% - 28px)*var(--w)/var(--span)); transform-origin:0 50% } .seg.tail { background:linear-gradient(90deg,color-mix(in srgb,var(--accent) 42%,var(--border)),var(--border)) }
+.seg.hole { background:repeating-linear-gradient(90deg,color-mix(in srgb,var(--warning) 85%,transparent) 0 5px,transparent 5px 10px) }
+.bp { top:50%; left:calc(14px + (100% - 28px)*(1 - var(--x)/var(--span))); display:grid; place-items:center; width:12px; height:12px; margin:-6px 0 0 -6px; border-radius:50%; color:var(--on-accent); background:var(--accent); box-shadow:0 0 0 2px var(--surface); transition:transform var(--dur) var(--ease),box-shadow var(--dur) var(--ease),opacity var(--dur) var(--ease) }
+.bp::after { content:""; position:absolute; inset:-16px -5px } .bp:hover { transform:scale(1.35); text-decoration:none; z-index:3 } .bp:focus-visible { border-radius:50%; outline-offset:3px } .bp.out { visibility:hidden }
+.bp[data-s=ok],.bp[data-s=bad] { width:22px; height:22px; margin:-11px 0 0 -11px; z-index:1 } .bp[data-s=bad] { color:var(--on-danger); background:var(--danger) } .bp .ic { width:14px; height:14px; stroke-width:2.4 } .bp.go { background:color-mix(in srgb,var(--accent) 22%,var(--surface)); box-shadow:0 0 0 2px var(--surface),inset 0 0 0 1.5px var(--accent-dim); color:var(--accent-bright) }
+.bp.on { z-index:4; box-shadow:0 0 0 3px var(--surface),0 0 0 5px var(--accent-bright),0 0 22px 6px color-mix(in srgb,var(--accent) 45%,transparent) } .bp[data-s=bad].on { box-shadow:0 0 0 3px var(--surface),0 0 0 5px var(--danger),0 0 22px 6px color-mix(in srgb,var(--danger) 45%,transparent) }
+.dense .bp:not([data-s=ok],[data-s=bad]) { width:4px; height:16px; margin:-8px 0 0 -2px; border-radius:2px; box-shadow:0 0 0 1px var(--surface) } .dense .bp::after { inset:-14px 0 }
+/* something is happening on this line: a light runs along it, towards now for a backup, back to the newest point for a test */
+.live .track::after { content:""; position:absolute; top:50%; right:14px; width:calc(100% - 28px); height:2px; margin-top:-1px; background:linear-gradient(90deg,transparent,var(--accent-bright)) no-repeat; background-size:32% 100%; animation:lightrun 1.5s var(--ease-in-out) infinite } @keyframes lightrun { from { background-position:-50% 0 } to { background-position:150% 0 } }
+.live .track::before { content:""; position:absolute; z-index:2; top:50%; right:4px; width:20px; height:20px; margin-top:-10px; border-radius:50%; border:2.5px solid color-mix(in srgb,var(--accent) 25%,transparent); border-top-color:var(--accent-bright); background:var(--surface); animation:turn .9s linear infinite } .live .say b { color:var(--accent-bright) }
+.bp.new { animation:land .8s var(--ease) both } @keyframes land { 0% { transform:translateX(60px) scale(.2); opacity:0 } 60% { transform:scale(1.5) } 100% { transform:none } } .bp.new::before { content:""; position:absolute; inset:-3px; border-radius:50%; border:2px solid var(--accent-bright); animation:ripple 1.1s .35s var(--ease) both } @keyframes ripple { from { transform:scale(.6); opacity:1 } to { transform:scale(3); opacity:0 } }
+.bp.passed { animation:grow .6s var(--ease) both } @keyframes grow { from { transform:scale(.4) } 55% { transform:scale(1.35) } } .bp.passed .ic path { stroke-dasharray:16; animation:draw .5s .25s var(--ease-in-out) both }
+.begin .seg { animation:unroll .9s var(--ease) both } @keyframes unroll { from { transform:scaleX(0); opacity:0 } } .begin .bp { animation:popin .45s var(--ease) both; animation-delay:calc(.25s + .55s*(1 - var(--x)/var(--span))) } @keyframes popin { from { transform:scale(0) } 70% { transform:scale(1.25) } }
+/* the details of a point */
+.morebox { position:relative; z-index:6; display:grid; grid-template-rows:1fr; margin-inline:calc(-1*var(--s-2)) } .morebox.anim { transition:grid-template-rows .38s var(--ease) } .morebox.shut { grid-template-rows:0fr } .morebox>* { min-height:0; overflow:hidden } .more-in { position:relative; padding:0 var(--s-4); border-block:1px solid color-mix(in srgb,var(--accent-dim) 55%,transparent); background:color-mix(in srgb,var(--accent) 4%,var(--surface)); outline:0 }
+.more-in>header { display:flex; align-items:center; justify-content:space-between; gap:var(--s-3); padding-top:var(--s-3) } .more-in h3.tt { margin:0; color:var(--text); font-size:var(--fs-base); letter-spacing:var(--tracking-tight); text-transform:none } .more-in .steps { display:flex; gap:var(--s-1) } .more-in .st { width:36px; height:36px; min-height:0; padding:0; border-radius:var(--r-md) } span.st { opacity:.3 } .more-in .l { transform:rotate(90deg) } .more-in .r { transform:rotate(-90deg) }
+.mcols { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.15fr); gap:var(--s-5); padding-block:var(--s-2) var(--s-4) } .mcols h3 { margin:var(--s-2) 0 } .mcols p { margin:0 0 var(--s-2) } .mcols .does { display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2); margin-top:var(--s-3) } .mcols .flash { margin:var(--s-3) 0 0; animation:none }
+.facts { margin:0 } .facts>div { display:grid; grid-template-columns:6.4rem minmax(0,1fr); gap:var(--s-3); padding:7px 0; border-bottom:1px solid color-mix(in srgb,var(--border) 70%,transparent) } .facts dt { color:var(--text-muted) } .facts dd { margin:0; overflow-wrap:anywhere }
+.keepit { display:flex; gap:var(--s-2); margin:var(--s-3) 0 0!important } .keepit .ic { color:var(--accent-bright) }
+.wait .more-in>* { opacity:.45 }
+/* space */
+.box p.big { margin:0 0 var(--s-3); font-size:var(--fs-lg); font-weight:700; letter-spacing:var(--tracking-tight); line-height:1.2 } .box p.big small { margin-left:.7em; color:var(--text-dim); font-size:var(--fs-sm); font-weight:400; letter-spacing:0 }
+.bars2 { display:grid; gap:var(--s-3); margin:0; padding:0; list-style:none } .bars2 li { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px var(--s-3) } .bars2 small { margin-left:.6em; color:var(--text-muted); font-size:var(--fs-xs) } .bars2 b { font-weight:500; font-variant-numeric:tabular-nums } .sb { grid-column:1/-1; height:6px; border-radius:var(--r-pill); background:var(--surface-2) } .sb i { display:block; height:100%; border-radius:inherit; background:var(--accent) }
+#bk-care .doing li { align-items:flex-start } #bk-care .doing li>:last-child:not(p) { flex:none } #bk-care .doing p { max-width:46ch } #bk-care .doing li+li { padding-top:var(--s-3); border-top:1px solid color-mix(in srgb,var(--border) 70%,transparent) }
+@media (max-width:980px) { .tl,.axis { grid-template-columns:minmax(0,1fr) auto 44px; gap:0 var(--s-3) } .tl .track { grid-area:2/1/3/-1 } .axis .track { grid-column:1/-1 } .tl { padding-top:var(--s-3) } .tl .say { text-align:right; max-width:11.5rem } .mcols { grid-template-columns:minmax(0,1fr); gap:var(--s-2) } }
+@media (max-width:720px) { .answer { grid-template-columns:minmax(0,1fr) } .nums { justify-content:space-between; gap:var(--s-3); padding:var(--s-3) 0 0; border-top:1px solid var(--border) } .nums div { text-align:left } .nums { grid-area:auto } .answer .chip.big { width:44px; height:44px } .answer>.does form,.answer>.does button { width:100% } .answer>.does p { flex-basis:100% }
+  .tl .run button,.more-in .st { width:44px; height:44px } .segs a { padding:.75em 1em } .fold>summary { min-height:52px; padding:var(--s-3) var(--s-4) } .fold>:not(summary) { margin-inline:var(--s-4) } .jlog summary { min-height:44px; line-height:44px } .cmd button { width:44px; height:44px } .cmd pre:has(+button) { padding-right:60px } .more-in { padding-inline:var(--s-3) } .facts>div { grid-template-columns:5.4rem minmax(0,1fr) } .bp::after { inset:-18px -4px } }
+@media (max-width:480px) { .tl .say { max-width:8.2rem } }
+""")
+_PAGES_JS_PARTS.append(r"""
+/* ===== Backups ===== */
+(function () {
+var box = $("#bk-lines"); if (!box) return;
+var job = $("#bk-job"), poll = 0, turn = 0, fresh = 0, seen = "";
+function hours(p) { return parseFloat(p.style.getPropertyValue("--x")); }
+function span() { return +box.dataset.days * 24; }
+function dress(root) {                     // tab stops, ranges and local days for new marks
+  $$(".tl", root).forEach(function (row) {
+    var ps = $$(".bp", row), stop = $(".bp.on", row) || ps.filter(function (p) { return hours(p) <= span(); }).pop();
+    ps.forEach(function (p) { p.classList.toggle("out", hours(p) > span()); p.tabIndex = p === stop ? 0 : -1; });
+  });
+  early();
+}
+function ticks() {
+  $$(".tk", box).forEach(function (t) {
+    var u = new Date(t.dateTime), l = new Date(u.getUTCFullYear(), u.getUTCMonth(), u.getUTCDate());
+    t.textContent = day(l); t.style.setProperty("--x", (box.dataset.now * 1000 - l) / 36e5); t.classList.toggle("is", t.dataset.r === box.dataset.days);
+  });
+}
+function range(d) {
+  if (box.dataset.days === String(d)) return;
+  box.dataset.days = d; box.style.setProperty("--span", d * 24);
+  $$(".segs a", box).forEach(function (a) { if (+a.dataset.d === +d) a.setAttribute("aria-current", "true"); else a.removeAttribute("aria-current"); });
+  $$(".bp", box).forEach(function (p) { if (hours(p) <= span()) p.classList.remove("out"); });
+  $$(".early", box).forEach(function (a) { a.hidden = true; }); ticks(); setTimeout(function () { dress(box); }, still() ? 0 : 760);
+}
+function early() {                         // how many are left of the edge
+  $$(".tl", box).forEach(function (row) { var n = $$(".bp", row).filter(function (p) { return hours(p) > span(); }).length, a = $(".early", row); if (a) { a.hidden = !n; a.lastChild.data = n + " older"; } });
+}
+function tell(p) { note(p, when(new Date(p.dataset.t * 1000)), p.dataset.w); }
+box.addEventListener("pointerover", function (e) { var p = e.target.closest(".bp"); if (p && e.pointerType !== "touch") tell(p); });
+box.addEventListener("pointerout", unnote); box.addEventListener("focusin", function (e) { if (e.target.matches(".bp:focus-visible")) tell(e.target); }); box.addEventListener("focusout", unnote);
+
+/* ---- back in time: for the moment under the pointer, the backup of each line that would come back ---- */
+var list = $(".tls", box), beam = list.appendChild(make("i", "beam")), chip = beam.appendChild(make("b")), asof = $(".asof", box), at = 0, asked = 0;
+function past(e) {
+  var tr = $(".tl .track", box); if (!tr || box.classList.contains("begin")) return;
+  var r = tr.getBoundingClientRect(), x = e.clientX - r.left - 14, w = r.width - 28, inside = x >= -6 && x <= w + 6 && !e.target.closest(".morebox,.run");
+  if (!inside) return leave();
+  at = span() * (1 - Math.max(0, Math.min(1, x / w)));
+  if (asked) return; asked = requestAnimationFrame(function () {
+    asked = 0; if (at === null) return;
+    var n = 0, all = 0; beam.style.left = r.left - list.getBoundingClientRect().left + 14 + w * (1 - at / span()) + "px"; chip.textContent = when(new Date(box.dataset.now * 1000 - at * 36e5));
+    $$(".tl", box).forEach(function (row) { var hit = null, ps = $$(".bp", row); all++; ps.forEach(function (p) { p.classList.remove("back"); if (hours(p) >= at - .02) hit = p; }); row.classList.toggle("has", !!hit); if (hit) { hit.classList.add("back"); n++; } });
+    box.classList.add("past"); asof.textContent = n + " of " + all + " could go back to then";
+  });
+}
+function leave() { at = null; box.classList.remove("past"); asof.textContent = ""; $$(".bp.back", box).forEach(function (p) { p.classList.remove("back"); }); }
+list.addEventListener("pointermove", function (e) { if (e.pointerType !== "touch" || e.target.closest(".axis")) past(e); }); list.addEventListener("pointerleave", leave);
+
+/* ---- the details open under their line ---- */
+function shut(back) {
+  var m = $(".morebox", box), on = $(".bp.on", box); turn++;
+  if (on) on.classList.remove("on");
+  if (m) { m.classList.add("anim"); void m.offsetHeight; m.classList.add("shut"); setTimeout(function () { m.remove(); }, still() ? 0 : 380); }
+  if (back && on) on.focus({preventScroll: true});
+  history.replaceState(null, "", "/backups");
+}
+function choose(p, focus) {
+  var id = decodeURIComponent(p.href.split("at=")[1].split("#")[0]), row = p.closest(".tl"), m = $(".morebox", box), mine = ++turn;
+  $$(".bp.on", box).forEach(function (x) { x.classList.remove("on"); }); p.classList.add("on");
+  if (hours(p) > span()) range($$(".segs a", box).map(function (a) { return +a.dataset.d; }).filter(function (d) { return d * 24 >= hours(p); })[0]);
+  dress(box); unnote();
+  if (m && m.previousElementSibling !== row) { m.remove(); m = null; }
+  if (m) m.classList.add("wait");
+  get("/backups?part=more&at=" + encodeURIComponent(id)).then(function (html) {
+    if (mine !== turn) return;
+    var n = parse(html).body.firstElementChild, had = !!m; if (!had) { m = make("li", "morebox shut"); row.insertAdjacentElement("afterend", m); }
+    m.textContent = ""; m.appendChild(D.importNode(n, true)); m.classList.remove("wait"); localTimes(m); copies(m); busy();
+    if (!had) { void m.offsetHeight; m.classList.add("anim"); m.classList.remove("shut"); }
+    history.replaceState(null, "", "/backups?at=" + encodeURIComponent(id));
+    if (focus) $("#bk-more").focus({preventScroll: true});
+    setTimeout(function () { var r = m.getBoundingClientRect(); if (r.bottom > innerHeight || r.top < 70) m.scrollIntoView({block: "nearest", behavior: still() ? "auto" : "smooth"}); }, had ? 0 : 400);
+  }).catch(function () { if (mine === turn) location.href = p.href; });
+}
+box.addEventListener("click", function (e) {
+  var p = e.target.closest(".bp"), s = e.target.closest(".st"), r = e.target.closest(".segs a");
+  if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+  var older = e.target.closest(".early");
+  if (older) { e.preventDefault(); range(Math.max.apply(null, $$(".segs a", box).map(function (a) { return +a.dataset.d; }))); }
+  else if (r) { e.preventDefault(); range(r.dataset.d); }
+  else if (p) { e.preventDefault(); if (p.classList.contains("on") && $(".morebox", box)) shut(true); else choose(p); }
+  else if (s && s.classList.contains("shutb")) { e.preventDefault(); shut(true); }
+  else if (s && s.dataset.id) { e.preventDefault(); var to = $$(".bp", box).filter(function (x) { return x.href.indexOf("at=" + encodeURIComponent(s.dataset.id) + "#") > 0; })[0]; if (to) choose(to, true); else location.href = s.href; }
+});
+box.addEventListener("keydown", function (e) {
+  var p = e.target.closest(".bp"), step = {ArrowLeft: -1, ArrowRight: 1, ArrowUp: -2, ArrowDown: 2}[e.key];
+  if (e.key === "Escape" && $(".morebox", box)) return shut(true);
+  if (!p || !step) return;
+  e.preventDefault();
+  var row = p.closest(".tl"), to, ps = $$(".bp:not(.out)", row);
+  if (Math.abs(step) === 1) to = ps[ps.indexOf(p) + step];
+  else {
+    var rows = $$(".tl", box).filter(function (r) { return $(".bp:not(.out)", r); }), next = rows[rows.indexOf(row) + step / 2];
+    if (next) to = $$(".bp:not(.out)", next).sort(function (a, b) { return Math.abs(hours(a) - hours(p)) - Math.abs(hours(b) - hours(p)); })[0];
+  }
+  if (to) { p.tabIndex = -1; to.tabIndex = 0; to.focus(); }
+});
+
+/* ---- a job: started here or found running ---- */
+function busy() { var on = job.dataset.state === "running"; $$(".run button").forEach(function (b) { if (on) { if (!b.disabled) { b.disabled = true; b.dataset.held = 1; } } else if (b.dataset.held) { b.disabled = false; delete b.dataset.held; if (/^Wait/.test(b.title)) b.title = ""; } }); }
+function live() { $$(".tl.live", box).forEach(function (r) { if (r.dataset.k !== job.dataset.now) r.classList.remove("live"); }); var r = job.dataset.now && D.getElementById("bk-" + job.dataset.now); if (r) r.classList.add("live"); }
+function sig(row) { return $$(".bp", row).map(function (p) { return p.href + p.dataset.s + p.classList.contains("go"); }).join() + $(".say", row).textContent; }
+function renew() {                         // the page again, and only what is new in it
+  fresh = Date.now();
+  return get("/backups?days=" + box.dataset.days).then(function (html) {
+    var d = parse(html);
+    ["#bk-answer .q", "#bk-answer .pts", "#bk-answer .nums", "#bk-space", "#bk-care", "#bk-files>.tablewrap", "#bk-files>summary"].forEach(function (s) {
+      var a = $(s), b = $(s, d); if (a && b) { if (a.innerHTML !== b.innerHTML) { b = D.importNode(b, true); a.replaceWith(b); localTimes(b); } } else if (a) a.remove(); else if (b) $(".q").insertAdjacentElement("afterend", D.importNode(b, true));
+    });
+    if ($("#bk-answer", d)) $("#bk-answer").dataset.s = $("#bk-answer", d).dataset.s;
+    box.dataset.now = $("#bk-lines", d).dataset.now;
+    $$(".tl", d).forEach(function (n) {
+      var o = D.getElementById(n.id); if (!o) return;
+      if (sig(o) === sig(n)) { $$(".bp", n).forEach(function (p, i) { $$(".bp", o)[i].style.cssText = p.style.cssText; }); return; }
+      var was = {}; $$(".bp", o).forEach(function (p) { was[p.href] = p; });
+      n = D.importNode(n, true); localTimes(n);
+      $$(".bp", n).forEach(function (p) { var b = was[p.href]; if (b && b.classList.contains("on")) p.classList.add("on"); if (still()) return; if (!b) p.classList.add("new"); else if (b.dataset.s !== p.dataset.s) p.classList.add("passed"); });
+      if (o.classList.contains("live")) n.classList.add("live");
+      o.replaceWith(n);
+    });
+    ticks(); dress(box); live(); busy();
+    var on = $(".bp.on", box); if (on && $(".morebox", box)) choose(on);
+  }).catch(function () {});
+}
+function show(j) {
+  var pre = $("pre", job), end = !pre || pre.scrollTop + pre.clientHeight > pre.scrollHeight - 30, top = pre ? pre.scrollTop : 0, open = $("details", job), was = job.dataset.state, n = D.importNode(parse(j.html).body.firstElementChild, true);
+  if (open && $("details", n)) $("details", n).open = open.open;
+  if (was === "running") n.style.animation = "none";
+  job.replaceWith(n); job = n; localTimes(n); pre = $("pre", n); if (pre) pre.scrollTop = end ? 1e6 : top;
+  live(); busy();
+  var kinds = j.kinds.join();
+  if (j.state !== "running" && was === "running") renew(); else if (kinds !== seen && Date.now() - fresh > 4000) renew();
+  seen = kinds; clearTimeout(poll); if (j.state === "running") poll = setTimeout(ask, 2000);
+}
+function ask() { if (D.hidden) { poll = setTimeout(ask, 2000); return; } get("/backups/job.json", true).then(show).catch(function (r) { if (r && r.type === "opaqueredirect") location.reload(); else poll = setTimeout(ask, 5000); }); }
+D.addEventListener("submit", function (e) {
+  var f = e.target; if (!f.matches("form.run")) return;
+  e.preventDefault(); var b = $("button", f), body = new URLSearchParams(new FormData(f)); b.disabled = true; b.dataset.held = 1;
+  fetch("/backups/run", {method: "POST", body: body, credentials: "same-origin", redirect: "manual", headers: {Accept: "application/json"}}).then(function (r) { if (r.type === "opaqueredirect") { location.reload(); return null; } return r.json(); }).then(function (j) {
+    if (!j) return; if (!j.ok) { say("Nothing was started. " + j.error + ".", true, $("#bk-answer")); busy(); return; }
+    seen = ""; job.dataset.state = "running"; ask(); $("#bk-answer").scrollIntoView({block: "nearest", behavior: still() ? "auto" : "smooth"});
+  }).catch(function () { say("The panel didn't answer. Reload the page to see whether it was started.", true, $("#bk-answer")); });
+});
+setInterval(function () { var t = $(".jt", job); if (!t || D.hidden) return; var s = Math.max(0, Math.round((Date.now() - new Date(t.dataset.from)) / 1000)), m = Math.floor(s / 60); t.textContent = m >= 60 ? Math.floor(m / 60) + "h " + m % 60 + "m" : m ? m + " min " + s % 60 + " s" : s + " s"; }, 1000);
+ticks(); dress(box); live(); busy(); localTimes();
+var log = $("pre", job); if (log) log.scrollTop = 1e6;
+if (job.dataset.state === "running") { seen = job.dataset.kinds.split(" ").join(); poll = setTimeout(ask, 1200); }
+var first = true; try { first = !sessionStorage.bk; sessionStorage.bk = 1; } catch (_) {}
+if (first && !still()) { box.classList.add("begin"); setTimeout(function () { box.classList.remove("begin"); }, 1500); }
+})();
+""")
 
 
 @app.route("/backups/delete", methods=["GET", "POST"])
@@ -4248,11 +5067,15 @@ def backups_delete():
     age_h = (time.time() - os.path.getmtime(real)) / 3600
     impact_html = "\n".join(f"<li>{e(x)}</li>" for x in meta["impact"])
     stage = request.args.get("stage", "1")
+    files = _backup_files() or []
+    last = next((_last_good(f, files) for f in files if f["id"] == f"{bucket}/{fn}"), "")
+    last = f'<div class="flash err" role=alert><strong>{e(last)}</strong></div>' if last else ""
 
     if stage == "1":
         body = f"""
 <div class="box danger-zone">
 <h2>{_mark("alert", "warn")}Delete backup — review</h2>
+{last}
 <div class=warn-box>
 <p><strong>File:</strong> <code>{e(bucket)}/{e(fn)}</code> — {size_mb:.1f} MB, {age_h:.1f} h old</p>
 <strong>Impact:</strong>
@@ -4273,6 +5096,7 @@ def backups_delete():
     body = f"""
 <div class="box danger-zone">
 <h2>{_mark("alert", "warn")}Delete backup — final confirm</h2>
+{last}
 <div class=warn-box>
 <p><strong>File:</strong> <code>{e(bucket)}/{e(fn)}</code> — {size_mb:.1f} MB, {age_h:.1f} h old</p>
 <p class=small><a href="{url_for('backups_delete', bucket=bucket, file=fn)}">← back to impact summary</a></p>
