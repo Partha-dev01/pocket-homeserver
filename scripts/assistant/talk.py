@@ -265,7 +265,7 @@ class Engine:
         if other:
             found = facts.overview(hand)
             say(found + ("\n\n" if choice.where else "\n\nWithout a language model I understand only questions in English."))
-            return not choice.where, (f"\n[Plain code has looked already, and the owner has read this in English:\n{rules.plain(found)}\nIt is certain. Answer the question from it, in the language of the "
+            return not choice.where, (f"\n[Plain code has looked already, and the owner has read this in English:\n{rules.plain(facts.for_model(found))}\nIt is certain. Answer the question from it, in the language of the "
                                       "question. Name everything that is wrong, change no number and no name, and add nothing.]")
         whole, found = facts.answer(known, hand)
         if whole:
@@ -276,7 +276,7 @@ class Engine:
         if not found:
             return False, ""
         talk.add("text", text="\n\n")
-        more = f"\n[Plain code has looked already, and the owner has read this:\n{rules.plain(found)}\nIt is certain. Don't repeat it. Say in one to three sentences what is still open.]"
+        more = f"\n[Plain code has looked already, and the owner has read this:\n{rules.plain(facts.for_model(found))}\nIt is certain. Don't repeat it. Say in one to three sentences what is still open.]"
         if last[0] in ("pocket_app", "pocket_logs"):
             text = rules.for_model(last[0], last[2])[0]
             more += "\n" + rules.framed(last[0], text, RESULT) + rules.hint(last[0], last[1], last[2], True, question)

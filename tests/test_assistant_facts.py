@@ -63,7 +63,8 @@ def seen(known):
     ("Is the phone too hot, and how full is the battery?", "battery"), ("Is the battery charging?", "battery"), ("What temperature does the phone have?", "battery"),
     ("Can strangers see any of my pages without a password?", "open"), ("Is anything open to everybody?", "open"), ("Can strangers open Memos?", "open:memos"),
     ("Is my music backed up?", "say"), ("Make a backup of my files", "say"), ("When was the last backup of Navidrome?", "backup:navidrome"), ("The tunnel is not connected: why?", "app:cloudflared"),
-    ("Who logged in to my server last night?", "logins"), ("Did anybody sign in yesterday?", "logins"), ("What does the log of the web server say?", "log:caddy"),
+    ("Why is my server slow?", "slow"), ("My phone is very slow", "slow"), ("Is the update of Memos dangerous?", "updates:memos"), ("Is it safe to update Memos?", "updates:memos"),
+    ("Why is there no backup of Navidrome?", "missing:navidrome"), ("Why was there no backup?", "missing"), ("Who logged in to my server last night?", "logins"), ("Did anybody sign in yesterday?", "logins"), ("What does the log of the web server say?", "log:caddy"),
     ("Show me the log of Memos", "log:memos"), ("Which apps are installed?", "apps"), ("Is Memos installed?", "apps:memos"), ("What is running on my server?", "apps"),
     ("How long has the phone been running?", "uptime"), ("Is everything all right, and when was the last backup made?", "problems+backup"),
     ("Which version is Memos?", "app:memos"),
@@ -103,10 +104,10 @@ def test_bringing_back_is_never_an_order(facts):
 
 
 @pytest.mark.parametrize("question,what", [
-    ("Why is my server slow?", "problems ..."), ("Is Memos better than Trilium?", None), ("Does Navidrome work with my speaker?", "app:navidrome ..."), ("What happened last night?", "problems ..."),
+    ("Is Memos better than Trilium?", None), ("Does Navidrome work with my speaker?", "app:navidrome ..."), ("What happened last night?", "problems ..."), ("Why is my server so slow since the last storm?", "slow ..."),
     ("Restart Navidrome if it hangs", None), ("Restart Memos and Navidrome", None), ("Was the backup made before the update of Memos?", "backup+updates:memos ..."),
     ("How do I upload songs to Navidrome?", None), ("Write a poem about the moon", None), ("Wie geht es meinem Server?", None), ("The last backup is 9 days old: is that a problem?", "backup ..."),
-    ("Don't restart Navidrome", None), ("Do not delete anything", None), ("Why was there no backup?", "missing ..."), ("Is the update of Memos dangerous for my notes on the tablet at work?", "updates:memos ..."),
+    ("Don't restart Navidrome", None), ("Do not delete anything", None),  ("Is the update of Memos dangerous for my notes on the tablet at work?", "updates:memos ..."),
 ])
 def test_what_is_not_understood_goes_to_the_model(facts, question, what):
     assert seen(facts.understand(question, HERE)) == what
@@ -161,6 +162,16 @@ def test_storage_battery_updates(facts):
     said = facts.updates(d)
     assert 'Write "Update Memos", and I ask you' in said and "The chat: the owner, by hand" in said and "pocket-homeserver itself, 1.2.0; you have 1.1.1" in said
     assert facts.updates({"updates": []}, "memos") == "There is no update for Memos."
+
+
+def test_what_makes_it_slow(facts):
+    calm = {"memory": "5.0 GB of 15.4 GB free", "internal_storage": "936.0 GB of 1006.9 GB free", "data_folder": "936.0 GB of 1006.9 GB free", "temperature": "31.4 °C", "battery": "78 %"}
+    now = {"now": ["processor: 17 % busy", "memory: 62.0 % used"]}
+    said = facts.slow(calm, now)
+    assert said.startswith("Nothing that I can measure explains it: ") and "the processor is 17 % busy" in said and "5.0 GB of 15.4 GB of the working memory are free" in said
+    said = facts.slow({**calm, "memory": "0.3 GB of 3.6 GB free", "temperature": "47 °C", "in_the_background": "the backup of the chat, started 3 minutes ago"}, {"now": ["processor: 97 % busy"]})
+    assert said.startswith("This can make it slow: ") and all(x in said for x in ("0.3 GB of 3.6 GB", "47 °C", "97 %", "the backup of the chat, started 3 minutes ago"))
+    assert "processor" not in facts.slow(calm, None)
 
 
 def test_what_strangers_see(facts):
@@ -290,10 +301,16 @@ def test_how_to_bring_a_backup_back(alone):
     assert "There is no backup of Vaultwarden." in text(alone.answer("Restore Vaultwarden"))
 
 
+def test_why_there_is_no_backup(alone):
+    assert "Backups are not made on a schedule here (ENABLE_BACKUP_DAEMON in .env, docs/BACKUPS.md)" in text(alone.answer("Why was there no backup?"))
+    alone.service("backup-daemon")
+    assert "The backup service is running." in text(alone.answer("Why was there no backup?"))
+
+
 def test_what_it_does_not_understand_needs_a_model(alone):
     end = alone.answer("Write a poem about the moon")[-1]
     assert end["code"] == "no_model" and "Is everything all right?" in end["todo"]
-    said = text(alone.answer("Why is my server slow?"))
+    said = text(alone.answer("What happened last night?"))
     assert "wrong" in said and said.endswith("More than that needs a language model. You can choose one on this page, under Model.")
 
 
@@ -310,6 +327,15 @@ def test_the_model_explains_only_the_rest(a):  # noqa: F811
     assert first.startswith("FreshRSS is running.") and rest and fake_model.Handler.seen
     asked = [m["content"] for m in fake_model.Handler.seen[0]["body"]["messages"] if m["role"] == "user"]
     assert len(asked) == 1 and "It is certain. Don't repeat it." in asked[0] and "FreshRSS is running." in asked[0]
+
+
+def test_the_model_does_not_get_the_hints_for_the_owner(a):  # noqa: F811
+    """Granite answered "How is my server?" in French with the hint: Why is FreshRSS down?"""
+    a.service("memos", run=False)
+    fake_model.Handler.seen.clear()
+    assert 'Write "Why is Memos down?"' in text(a.answer("Comment va mon serveur ?"))
+    asked = fake_model.Handler.seen[0]["body"]["messages"][-1]["content"]
+    assert "Memos is not running." in asked and 'Write "' not in asked and "I look at it" not in asked and "I ask you" not in asked
 
 
 def test_another_language_gets_the_facts(a):  # noqa: F811

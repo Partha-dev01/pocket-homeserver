@@ -50,9 +50,10 @@ FILL = S("""a an the my our your this that these those it its i me we us you the
  at's sure really exactly present moment then also""")
 WORDS = {
     "backup": S("backup last latest newest recent most made make done taken ran run old age list exist exists existing created happen happened time long ago everything data big large size"),
-    "missing": S("backup no without not missing lack lacks lacking never none nothing anything something everything app apps data yet ever made make has"),
+    "missing": S("backup no without not missing lack lacks lacking never none nothing anything something everything app apps data yet ever made make has why"),
     "proof": S("backup backups last latest newest ok okay fine good work works working valid intact damaged broken usable readable read back prove test tested verify verified really restored"),
-    "updates": S("update new available app apps need needs needed install installed pending ready out waiting everything"),
+    "updates": S("update new available app apps need needs needed install installed pending ready out waiting everything dangerous safe risky risk harmful"),
+    "slow": S("slow slowly sluggish why very as take takes long load loading loads open opening page pages everything apps app website websites"),
     "storage": S("storage space disk card free left full available used use remaining room enough big gb gigabytes percent internal running run out low almost memory data"),
     "memory": S("memory ram free used available left full enough gb percent running run out low use"),
     "battery": S("battery hot warm cool cold too full empty charge charged charging charger percent level state temperature overheating overheated degrees high low heat ok okay fine left plugged getting"),
@@ -75,8 +76,10 @@ WRONG = S("wrong broken problem problems trouble troubles issue issues error err
 STATE = S("fine ok okay good well healthy health state status alive attention overview summary report working works work") | WRONG
 NOT_THERE = S("no without not missing lack lacks lacking never")
 PROOF = S("read ok okay fine good work works working valid intact damaged broken usable readable restored prove test verify tested verified")
-# These are about the server, but why, what was, or how slow is more than a look at it can say.
-HARD = S("slow slowly happened")
+# These are about the server, but what was is more than a look at it can say.
+SLOW = S("slow slowly sluggish")
+RISK = S("dangerous safe risky risk harmful")
+HARD = S("happened")
 ENGLISH = S("the is are my what how when which who why does do did can you please of and has have there it i a not with restart make delete write tell show say explain hello thanks")
 
 
@@ -165,7 +168,7 @@ NOT_ME = {"adminweb": "admin", "snappymail-fpm": "webmail"}
 class Known:
     """What a question is: `say` a fixed text, `do` an order, `look` at `kinds`. `whole`: every word was understood."""
     def __init__(self, what, whole=True, **more):
-        self.what, self.whole, self.text, self.name, self.args, self.kinds, self.app, self.how = what, whole, "", "", {}, [], None, False
+        self.what, self.whole, self.text, self.name, self.args, self.kinds, self.app, self.how, self.why, self.risk = what, whole, "", "", {}, [], None, False, False, False
         self.__dict__.update(more)
 
 
@@ -221,6 +224,8 @@ def kinds_of(words, app):
         out.append("log")
     if out:
         return out
+    if words & SLOW:
+        return (["app"] if app else []) + ["slow"]
     if app:
         return ["apps"] if "installed" in words else ["app"] if words & WORDS["app"] - S("no not doing keep keeps") else []
     if words & S("uptime since rebooted") or ("long" in words and words & S("running on up")):
@@ -259,11 +264,11 @@ def understand(question, here=()):
     if not kinds:
         return None
     left = words - FILL - frozenset().union(*(WORDS[k] for k in kinds))
-    if "why" in words and kinds != ["app"]:
+    if "why" in words and not {"app", "slow", "missing"} & set(kinds):
         left |= {"why"}
     if len(left) > 3:
         return None          # mostly about something else
-    return Known("look", whole=not left and len(apps) < 2, kinds=kinds, app=app)
+    return Known("look", whole=not left and len(apps) < 2, kinds=kinds, app=app, why="why" in words, risk=bool(words & RISK))
 
 
 def foreign(question):
@@ -399,12 +404,37 @@ def battery(d, app=None):
     text = f"The battery is at {d['battery']}" + ({True: " and is charging", False: " and is not charging"}.get(d.get("charging"), "")) + "."
     heat = re.match(r"-?[\d.]+", str(d.get("temperature", "")))
     if heat:
-        try:
-            limit = float(base.env("ALERT_BATTERY_HOT", "45"))
-        except ValueError:
-            limit = 45.0
+        limit = hot()
         text += f" It has {heat[0]} °C, which is " + (f"too hot: the limit is {limit:.0f} °C. Give the phone air and shade." if float(heat[0]) >= limit else f"not too hot: that begins at {limit:.0f} °C.")
     return text
+
+
+def slow(d, measured):
+    """What a phone can measure of the usual reasons. `measured`: the answer of pocket_metrics, or None."""
+    bad, good = [], []
+    if " of " in d.get("memory", ""):
+        (bad if share(d["memory"])[2] < 10 else good).append(f"{d['memory'].replace(' free', '')} of the working memory are free")
+    places = {d[k] for k in ("internal_storage", "data_folder") if " of " in d[k]}
+    for text in sorted(places):
+        if share(text)[0] < 1 or share(text)[2] < 5:
+            bad.append(f"only {text.replace(' free', '')} of the storage are free")
+    busy = re.search(r"processor: (\d+(?:\.\d+)?) % busy", " ".join((measured or {}).get("now", [])))
+    if busy:
+        (bad if float(busy[1]) >= 80 else good).append(f"the processor is {busy[1]} % busy")
+    heat = re.match(r"[\d.]+", str(d.get("temperature", "")))
+    if heat:
+        (bad if float(heat[0]) >= hot() else good).append(f"the battery has {heat[0]} °C" + (", and a hot phone slows itself down" if float(heat[0]) >= hot() else ""))
+    if d.get("in_the_background"):
+        bad.append(f"in the background runs {d['in_the_background']}")
+    text = f"This can make it slow: {'; '.join(bad)}." if bad else "Nothing that I can measure explains it" + (f": {'; '.join(good)}." if good else ".")
+    return text + " The way through the internet I can't measure from here."
+
+
+def hot():
+    try:
+        return float(base.env("ALERT_BATTERY_HOT", "45"))
+    except ValueError:
+        return 45.0
 
 
 def uptime(d, app=None):
@@ -550,7 +580,7 @@ def more(said):
 
 
 LOOK = {"problems": "pocket_problems", "backup": "pocket_backups_list", "missing": "pocket_backups_list", "updates": "pocket_updates", "storage": "pocket_status", "memory": "pocket_status",
-        "battery": "pocket_status", "uptime": "pocket_status", "open": "pocket_exposure", "apps": "pocket_apps", "logins": "pocket_audit_recent", "log": "pocket_logs", "app": "pocket_app",
+        "battery": "pocket_status", "slow": "pocket_status", "uptime": "pocket_status", "open": "pocket_exposure", "apps": "pocket_apps", "logins": "pocket_audit_recent", "log": "pocket_logs", "app": "pocket_app",
         "proof": "pocket_backup_check"}
 SENTENCES = {"problems": problems, "backup": backup, "missing": missing, "updates": updates, "storage": storage, "memory": memory, "battery": battery, "uptime": uptime, "open": open_,
              "apps": apps, "logins": logins}
@@ -593,12 +623,19 @@ def answer(known, hand):
                 line, done = (upper(base.one_line(text, 300)) if how == "refused" else f"{rules.title(name, args)}: this did not work. The line above says more when you open it."), False
             elif kind == "app":
                 done, line = why(known, hand, text, whole)
-                if done:
-                    return True, None
+                if known.kinds == ["app"]:
+                    return done, None if done else line
             elif kind == "log":
                 line, done = log(text, known.app)
+            elif kind == "slow":
+                how, more_ = hand.use("pocket_metrics", {})
+                line, done = slow(json.loads(text), json.loads(more_) if how == "done" else None), True
             else:
                 line, done = SENTENCES[kind](text if kind in AS_TEXT else json.loads(text), known.app), True
+                if kind == "missing" and known.why:
+                    line += schedule(hand)
+                if kind == "updates" and known.risk and "There is an update" in line:
+                    line += " " + rules.what("pocket_update_app", {"app": NOT_ME.get(known.app, known.app)} if known.app else {}).replace("All apps", "The app")
         except (ValueError, KeyError, TypeError, AttributeError, IndexError, StopIteration) as e:
             base.log(f"facts, {kind}: {type(e).__name__}: {e}")
             return False, None
@@ -607,6 +644,24 @@ def answer(known, hand):
         if kind != "app":
             hand.say(("\n\n" if len(found) > 1 else "") + upper(line))
     return whole, None if whole else "\n".join(found)
+
+
+def schedule(hand):
+    """Why there may be no backup: does anything make them by itself?"""
+    how, text = hand.use("pocket_apps", {})
+    state_ = next((a.get("process") for a in json.loads(text)["apps"] if a["app"] == "backup-daemon"), None) if how == "done" else "?"
+    if state_ == "?":
+        return ""
+    return (" Backups are not made on a schedule here (ENABLE_BACKUP_DAEMON in .env, docs/BACKUPS.md), so there is one only of what somebody has backed up." if not state_ else
+            f" The backup service is {state_}. It makes one of each app on its days; an app that is new has none before that. Its log is on the page Logs.")
+
+
+# "Write ..., and I ask you before I start." is for the owner. A small model repeats it as its answer.
+HINT = re.compile(r'\s*Write "[^"\n]*", and I [^.\n]*\.')
+
+
+def for_model(text):
+    return HINT.sub("", text)
 
 
 def why(known, hand, text, whole):
