@@ -3997,7 +3997,11 @@ on the <a href="/backups">backups page</a> as they finish.</p>
         finally:
             _ALERTS_LOCK.release()
         log_audit("action", cmd=cmd, rc=rc)
-        flash_msg(redact_secrets(out).strip()[-600:] or ("Checked." if rc == 0 else f"The check failed with exit code {rc}."), "ok" if rc == 0 else "err")
+        said = redact_secrets(out).strip()[-600:]
+        if cmd == "alerts-check" and rc == 0:            # what it found is on the page
+            unsent = re.search(r"NOT sent: (.+)", said)
+            said, rc = (f"Checked. The message was not sent: {unsent[1]}", 1) if unsent else ("Checked.", 0)
+        flash_msg(said or f"It ended with exit code {rc}.", "ok" if rc == 0 else "err")
         return redirect(url_for("problems_page"))
     log_audit("action-start", cmd=cmd, kind=spec["kind"])
     rc, out = run_script(cmd)

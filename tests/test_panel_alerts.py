@@ -170,6 +170,16 @@ def test_check_now_runs_one_round_at_a_time(health, monkeypatch):
     assert ran == [] and "already" in words("/problems")
 
 
+@pytest.mark.parametrize("out, want, kind", [
+    ("exposure: found no address in Caddy's configuration\nalerts: 2 new, 0 over, sent\n", "Checked.", "ok"),
+    ("alerts: 1 new, 0 over, NOT sent: the alert command failed with exit code 22\n", "Checked. The message was not sent: the alert command failed with exit code 22", "err")])
+def test_check_now_speaks_to_people(health, monkeypatch, out, want, kind):
+    health()
+    click("alerts-check", monkeypatch, (0, out))
+    text = page("/problems")
+    assert re.search(rf'class="flash {kind}"[^>]*>{want}</div>', text) and "0 over" not in text and "exposure:" not in text
+
+
 def test_the_buttons_run_scripts_that_exist():
     for cmd, args in (("alerts-check", ["ops/alerts.sh", "check"]), ("alerts-test", ["ops/alerts.sh", "test"]), ("verify-backups", ["ops/verify-backup.sh"])):
         assert A.SCRIPTS_OK[cmd]["argv"] == args and (REPO_ROOT / "scripts" / args[0]).is_file()
