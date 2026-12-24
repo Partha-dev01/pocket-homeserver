@@ -67,6 +67,19 @@ The steps are under [Update from 1.1.0](#update-from-110), in the right order.
   the password now signs out all other sessions, and signing out also ends copies of the
   session. Every page that asks for the password has the same limit on wrong tries as the
   sign-in; before, somebody with a stolen session could guess without end.
+- **Wrong passwords have a limit over IPv6 too**, in the panel and at the sign-in gateway. A
+  whole line (`/64`) counts as one visitor, and the `/48` around it has a higher limit of its
+  own. A browser that has signed in before isn't kept out by somebody else's guesses.
+- **Readable copies of your passwords may be on your card.** Changing the tunnel token, the
+  admin bot's token or the registration token left the old settings in `backups/config`, also
+  if you have a backup key, and nothing deleted them. *What to do:* look into that folder.
+  `env-pre-tunnel-rotate-*` holds every password from `.env`, `adminbot.env-pre-rotate-*` the
+  admin bot's, `conduwuit.toml-pre-rotate-*` an old registration token. Nothing uses them:
+  delete them. If somebody else could read the card, change those passwords.
+- **Strangers could stop the panel:** by sending a form of one of your sites very slowly, with
+  very large messages to the address for webhooks, or with a very long address, once you
+  opened the log that it was in. All three have limits now.
+- **MCP:** crafted lines in a log could hold up the MCP server or hide other lines from it.
 - **Chat bots** acted on old messages after a restart, commands included.
 - **Apps behind the sign-in gateway:** a visitor could send an app the name that only the
   gateway may send. The commented block that puts the sign-in in front of an app sent its own
@@ -122,7 +135,10 @@ The steps are under [Update from 1.1.0](#update-from-110), in the right order.
   being encrypted, half a file had the name of a good one: a restore took it first, and the
   clean-up deleted a good one for it. One that was ended while its checksum was counted
   was later called damaged, although it was good.
-- **A restore that fails puts the old system back** and starts it.
+- **A restore that fails puts the old system back** and starts it. The readable copy that an
+  interrupted restore of an encrypted backup left is deleted.
+- Two backups of the settings at the same time no longer spoil each other, and the watchdog
+  leaves the chat server alone during every backup.
 
 ### Fixed
 
@@ -173,7 +189,9 @@ The steps are under [Update from 1.1.0](#update-from-110), in the right order.
   running.
 - **MCP over HTTP** answers clients on the internet, such as claude.ai. It refused every one
   of them. The address ends in `/mcp`: `https://mcp.DOMAIN/mcp`.
-- The admin bot's `!restart-stack` runs to its end. It could leave the server half stopped.
+- The admin bot's `!restart-stack` and the MCP tool `pocket_restart_stack` run to their end.
+  They could leave the server half stopped. The MCP tool answers at once, and the result is
+  at the end of `mcp-async.log`.
 - The guides' commands also start on a fresh clone. Many ended with "Permission denied".
 - MCP finds the backups, and no longer calls a switched-off app "down".
 
