@@ -219,8 +219,12 @@ again, and the chat is offline for a while. Keep the phone on its charger.
 
    If it is interrupted, run `bash scripts/install.sh`: it goes on with the step that was not
    finished. If an app is in use but switched off in `.env`, the installer names it and waits
-   for your decision. If one app can't be installed, set it to `false`, run
-   `bash scripts/install.sh`, and look at it later.
+   for your decision. If one app can't be installed, set it to `false`, and look at it later:
+
+   ```sh
+   bash scripts/start-stack.sh --restart     # stops the app, starts everything else
+   bash scripts/install.sh                   # goes on with the rest
+   ```
 
    **The chat server can't go back** to the old version after this. The installer copies its
    database first; [docs/UPDATING.md](docs/UPDATING.md#matrix-is-one-way) says how to use it.
