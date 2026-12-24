@@ -133,7 +133,8 @@ RESTART = {
 
 def fill(text, args):
     out = {k: app_name(v) if k in ("app", "service", "log") else base.one_line(v, 60) for k, v in args.items()}
-    return re.sub(r"\{(\w+)\}", lambda m: out.get(m[1], "all apps"), text)
+    # A call that was refused can have no arguments.
+    return re.sub(r"\{(\w+)\}", lambda m: out.get(m[1], {"service": "a service", "log": "an app", "name": ""}.get(m[1], "all apps")), text).strip()
 
 
 def title(name, args, past=False):

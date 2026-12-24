@@ -280,6 +280,11 @@ def test_a_no_changes_nothing(a):
     assert "The owner said no" in text(events) and not tools(events) and a.pid("freshrss") == before
 
 
+def test_what_failed_is_not_called_done(a):
+    events = a.answer('!call pocket_app {"app": "nothing"}\n!call pocket_restart_service {"service": "nothing"}')
+    assert [t["title"] for t in tools(events, "failed")] == ["Look at nothing", "Restart a service"]
+
+
 def test_stopping_is_not_a_yes(a):
     before = a.pid("freshrss")
     chat = a.ask(RESTART)

@@ -75,7 +75,8 @@ class Talk:
             tool, ended = rules.TOOLS.get(e["name"]), None
             if tool and tool.minutes and AFTER_START:
                 ended = AFTER_START(e["t"])          # a backup or restart that went on without us
-            self.add("tool", **data | {"state": "done" if ended and ended[0] else "failed", "title": rules.title(e["name"], e["args"], True),
+            good = bool(ended and ended[0])
+            self.add("tool", **data | {"state": "done" if good else "failed", "title": rules.title(e["name"], e["args"], good),
                                        "result": ended[1] if ended else "The assistant was restarted meanwhile. Look whether it was done."})
         self.running = False
         self.add("error", text="The assistant was restarted in the middle of this answer.", todo="Ask again.", code="interrupted")
@@ -320,7 +321,7 @@ class Engine:
         args, began = {}, time.monotonic()
 
         def show(state, result, **more):
-            talk.add("tool", id=number, name=base.one_line(name, 80), title=rules.title(name, args, state != "running"), args=args, state=state,
+            talk.add("tool", id=number, name=base.one_line(name, 80), title=rules.title(name, args, state == "done"), args=args, state=state,
                      result=None if result is None else cut_middle(result, RESULT),
                      ms=None if state == "running" else int((time.monotonic() - began) * 1000), **more)
             return result
