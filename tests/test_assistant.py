@@ -746,6 +746,8 @@ def test_killed_in_the_middle(a):
     a.start()
     events = wait(lambda: (lambda c: c["events"] if not c["running"] and c["events"][-1]["type"] == "error" else None)(a.ok("GET", f"/chats/{chat}")))
     assert events[-1]["code"] == "interrupted" and [(e["allow"], e["by"]) for e in events if e["type"] == "answered"] == [(False, "stop")]
+    # The chats get their end first, then the runs: a moment in between, or longer on a busy computer.
+    wait(lambda: a.ok("GET", f"/runs/{run}")["state"] != "running")
     assert a.ok("GET", f"/runs/{run}")["state"] == "failed" and len(a.ok("GET", f"/jobs/{job}/runs")) == 1
     assert a.pid("freshrss") == before
     assert text(a.answer("!say hello", chat)) == "hello"
