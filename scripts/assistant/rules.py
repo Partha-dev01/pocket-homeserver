@@ -71,8 +71,11 @@ TOOLS = {
     "pocket_updates": Tool("look", "Look for updates", "Look for updates", "Looked for updates", "Which apps can be updated."),
     "pocket_doctor": Tool("look", "Run the self-test", "Run the self-test", "Ran the self-test",
                           "Checks storage, Android settings and services. Takes up to a minute."),
+    "pocket_status": Tool("look", "Read the status report", "Read the status report", "Read the status report",
+                          "The phone now: free storage and free memory in GB, battery, temperature, how many services run."),
+    # Long, and its numbers have no units: a small model made "7.1 GB free" of 7.1 % used.
     "pocket_metrics": Tool("look", "Read the phone's measurements", "Read the phone's measurements", "Read the phone's measurements",
-                           "Memory, storage, battery and temperature of the last time."),
+                           "Load, memory (% used), storage (% used), temperature (°C) and battery (%) over the last hour.", rare=True),
     "pocket_skill": Tool("look", "Read a skill", "Read the skill {name}", "Read the skill {name}",
                          "The full text of one skill from the list: how to do this on this server, step by step.",
                          {"name": {**TEXT, "description": "name from the list of skills"}}, ("name",)),
@@ -82,8 +85,6 @@ TOOLS = {
                         "How the last backups, updates and restarts ended.", rare=True),
     "pocket_health": Tool("look", "See which services run", "Look which services run", "Looked which services run",
                           "Which services run and which do not.", rare=True),
-    "pocket_status": Tool("look", "Read the status report", "Read the status report", "Read the status report",
-                          "The status report of the whole server.", rare=True),
     "pocket_list_services": Tool("look", "List the services", "List the services", "Listed the services", "All services.", rare=True),
     "pocket_config": Tool("look", "See what is switched on", "Look what is switched on", "Looked what is switched on",
                           "Which parts are switched on. No secrets.", rare=True),
@@ -385,9 +386,35 @@ def repeated(answer, read):
     return [x for x in dict.fromkeys(m.rstrip(".,;:!?") for m in RUN.findall(answer)) if x in logs and x not in rest]
 
 
-def restart_hint(name, args, text, asks):
+# Small models offer what they have no tool for: "tell me which backup, and I delete it".
+OFFER = re.compile(r"\b(?:I can(?!not|['\u2019]t| not|\W+only)|I could|I will(?! not)|I['\u2019]ll|shall I|should I|(?:want|like) me to)\b[^.?!\n]{0,100}?"
+                   r"\b(delet|remov|eras|restor|bring(?:ing)? back|(?:creat|add)\w* (?:an? |the |your )?(?:new )?(?:chat |user )?(?:account|user))", re.I)
+
+
+def offer(answer):
+    """If an answer offers something that the assistant never does: where the owner can do it. Otherwise None."""
+    m = OFFER.search(answer)
+    if not m:
+        return None
+    word = m[1].lower()
+    if word.startswith(("restor", "bring")):
+        return "Restoring a backup: docs/RESTORE_AND_ROTATION.md."
+    if word.startswith(("creat", "add")):
+        return "Accounts: the page Users of the panel."
+    if "backup" in answer.lower():
+        return "Old backups go by themselves after each new one: the BACKUP_KEEP_ numbers in .env say how many stay."
+    return "Only you can delete something."
+
+
+def hint(name, args, text, asks):
     """The server that only looks says "the owner can restart it with restart.sh NAME", because it has no tool
-    for that. We have one, so say so, outside the frame. Only for what the question was about."""
+    for that. We have one, so say so, outside the frame. Only for what the question was about. The same for updates."""
+    apps = re.findall(r"scripts/mcp/update-app\.sh ([\w-]+)", text) if name == "pocket_updates" else []
+    if apps:
+        return (f"\nIf an update is wanted, don't tell the owner how to do it: call pocket_update_app with app {' or '.join(dict.fromkeys(apps))}."
+                + (" The owner is asked first." if asks else ""))
+    if name == "pocket_status" and "temperature" in text:
+        return f"\nThe battery counts as hot from {base.env('ALERT_BATTERY_HOT', '45')} °C on. Below that its temperature is normal."
     if name not in ("pocket_problems", "pocket_app"):
         return ""
     known = services()

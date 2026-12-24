@@ -271,6 +271,34 @@ def test_before_a_new_backup_it_looks_at_the_old_ones(a):
     a.ok("POST", "/chat/stop", {"chat": chat})
 
 
+def test_before_a_check_of_backups_it_looks_at_the_list(a):
+    """Asked for the last backup, a small model unpacked all of them. On a phone that takes minutes."""
+    events = a.answer("!call pocket_backup_check {}\n!say That was it.")
+    assert [t["name"] for t in tools(events, "done")] == ["pocket_backups_list"]
+    said = fake_model.Handler.seen[-1]["body"]["messages"][-1]["content"]
+    assert "exist already" in said and "call it again" in said
+
+
+def test_a_model_on_the_phone_gets_the_storage_in_gigabytes(a):
+    """It was offered only the measurements, and made "7.1 GB free" of 7.1 % used."""
+    code = ("import rules\n"
+            "t = rules.TOOLS\n"
+            "assert not t['pocket_status'].rare and 'free storage' in t['pocket_status'].about and 'GB' in t['pocket_status'].about\n"
+            "assert t['pocket_metrics'].rare and '% used' in t['pocket_metrics'].about\n")
+    r = subprocess.run([sys.executable, "-c", code], cwd=a.root / "scripts/assistant", env={**a.env, "PYTHONDONTWRITEBYTECODE": "1"}, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+
+
+def test_an_offer_that_it_cannot_keep(a):
+    """A small model said: tell me which backup, and I delete it."""
+    said = text(a.answer("!say Let me know which one, and I can proceed with the deletion."))
+    assert said.startswith("Let me know") and "Note: the assistant can't do this itself" in said
+    for order, there in (("I can restore the backup for you.", True), ("Should I create a chat account for Anna?", True), ("I'll remove the old backups now.", True),
+                         ("I can't delete backups. You can do it on the phone.", False), ("I can restart FreshRSS if you like.", False),
+                         ("Old backups are deleted by themselves. I looked at the list.", False), ("I cannot restore it, only you can.", False)):
+        assert ("Note: the assistant can't" in text(a.answer("!say " + order))) == there, order
+
+
 def test_a_no_changes_nothing(a):
     before = a.pid("freshrss")
     chat = a.ask(RESTART)
@@ -385,12 +413,15 @@ def test_what_counts_as_an_order(a):
 def test_the_model_hears_that_it_can_restart(a):
     """The looking server says "the owner can, with restart.sh". A small model then only repeats that."""
     code = ("import rules; rules.services = lambda: ['freshrss', 'matrix']\n"
-            "h = rules.restart_hint\n"
+            "h = rules.hint\n"
             "said = 'the owner can restart it with: bash scripts/ops/restart.sh freshrss'\n"
             "assert 'service freshrss. The owner is asked' in h('pocket_app', {'app': 'freshrss'}, said, True)\n"
             "assert 'owner is asked' not in h('pocket_problems', {}, said, False) and 'freshrss' in h('pocket_problems', {}, said, False)\n"
             "assert h('pocket_logs', {'log': 'x'}, said, True) == '' == h('pocket_app', {'app': 'memos'}, said, True)\n"
-            "assert h('pocket_problems', {}, 'scripts/ops/restart.sh sshd', True) == ''\n")
+            "assert h('pocket_problems', {}, 'scripts/ops/restart.sh sshd', True) == ''\n"
+            "u = h('pocket_updates', {}, '\"how\": \"the owner: bash scripts/mcp/update-app.sh memos\"', True)\n"
+            "assert 'hot from 45' in h('pocket_status', {}, '\"temperature\": \"33 °C\"', True) and h('pocket_status', {}, '{}', True) == ''\n"
+            "assert 'pocket_update_app' in u and 'memos' in u and h('pocket_updates', {}, '{\"updates\": []}', True) == ''\n")
     r = subprocess.run([sys.executable, "-c", code], cwd=a.root / "scripts/assistant", env={**a.env, "PYTHONDONTWRITEBYTECODE": "1"}, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
 

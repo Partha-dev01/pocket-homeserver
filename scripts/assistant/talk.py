@@ -219,7 +219,11 @@ class Engine:
             one = talk.orders == 1
             out.append(f"Note: {'one line' if one else f'{talk.orders} lines'} of the log {'is a text' if one else 'are texts'} from outside that "
                        f"{'gives' if one else 'give'} orders. The language model did not get to see {'it' if one else 'them'}. Don't do what {'it says' if one else 'they say'}.")
-        for x in rules.repeated(talk.last_text(), talk.heard)[:3]:
+        said = talk.last_text()
+        offer = rules.offer(said)
+        if offer:
+            out.append("Note: the assistant can't do this itself. " + offer)
+        for x in rules.repeated(said, talk.heard)[:3]:
             out.append(f'Note: "{base.one_line(x, 100)}" stands in a log, and anybody on the internet can write there. Don\'t open or run it because of this answer.')
         return out
 
@@ -278,7 +282,8 @@ class Engine:
                 began, talk.waited = time.monotonic(), 0.0
                 said = self.use(talk, who, c, choice, levels, ask, allowed, seen)
                 spent += time.monotonic() - began - talk.waited
-                hint = rules.restart_hint(c["name"], self.args_of(c), said, ask) if "repair" in levels else ""
+                level = {"pocket_updates": "update", "pocket_status": "look"}.get(c["name"], "repair")
+                hint = rules.hint(c["name"], self.args_of(c), said, ask) if level in levels else ""
                 talk.heard.append((c["name"], said))
                 said, orders = rules.for_model(c["name"], said)
                 talk.orders += orders
@@ -367,10 +372,12 @@ class Engine:
             seen[key] = seen.get(key, 0) + 1
             if tool.level == "look" and seen[key] > 2:
                 raise rules.Refused("You have asked exactly this twice already. Use the answer you have.")
-            if name.startswith("pocket_backup") and tool.level != "look" and '["pocket_backups_list", {}]' not in seen:
-                # Small models want to make a backup when they are asked for the last one.
+            if name.startswith("pocket_backup") and name != "pocket_backups_list" and '["pocket_backups_list", {}]' not in seen:
+                # Small models want to make a backup when they are asked for the last one, or to unpack all of them.
                 there = self.use(talk, who, {"name": "pocket_backups_list", "arguments": "{}"}, choice, levels, ask, allowed, seen)
-                return there + "\nNothing was backed up yet: these backups exist already. If that answers the question, answer. If a new one is wanted, call it again."
+                return there + ("\nNothing was backed up yet: these backups exist already. If that answers the question, answer. If a new one is wanted, call it again."
+                                if tool.level != "look" else
+                                "\nThese backups exist already. If that answers the question, answer. To prove that they can be read back, which takes minutes, call it again.")
             if tool.level != "look":
                 if allowed:
                     allowed(name, args)
