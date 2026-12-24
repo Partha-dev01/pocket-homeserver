@@ -8,9 +8,10 @@ It is **off** in a new install. The service, its tools, the jobs and the chats a
 phone. Only the language model can be somewhere else, if you want that.
 
 **Know this first:** a model small enough for a phone is slow and makes mistakes. It can
-overlook something or draw a wrong conclusion. So nothing important depends on it: noticing a
-fault, the permissions and all limits are plain code. On a phone, one answer can take several
-minutes. A model on a computer at home is faster and better.
+overlook something or draw a wrong conclusion. So nothing important depends on it: what the
+state of your server is, noticing a fault, the permissions and all limits are plain code. On a
+phone, one answer of a model can take several minutes. A model on a computer at home is faster
+and better.
 
 ## Switch it on
 
@@ -21,8 +22,27 @@ ENABLE_ASSISTANT=true
 bash scripts/steps/91-install-assistant.sh
 ```
 
-Then open the admin panel, page **Assistant**, and choose a model. Run the step again after
+Then open the admin panel, page **Assistant**, and ask something. Run the step again after
 every change to these settings. `ENABLE_MCP` can stay off: it is for other AI programs.
+
+## What it answers without a model
+
+Short questions in English about the state of your server. The answer takes seconds and is made
+from what the tools say, also when a model is chosen:
+
+- Is everything all right? Why is FreshRSS down? Is Navidrome running? Why is my server slow?
+- When was the last backup made? Which of my apps have no backup? Can the backup of Memos be read back?
+- Are there updates for my apps? Which apps are installed? What does the log of the web server say?
+- How much storage is left? How full is the battery? Can strangers see any of my pages?
+- Who signed in to the panel?
+
+And clear orders: "Restart Navidrome", "Make a backup of all apps", "Update Memos". It asks you
+first, as always. For what it never does, such as deleting or restoring, it tells you where you
+can do it.
+
+It answers by itself only if it knows every word of the question. If some words are left, it
+says the facts first, and the model gets them and answers the rest. In another language than
+English you get the facts in English, and the model says them in your language.
 
 ## Choose a model
 
@@ -71,6 +91,7 @@ a request. A small model may not obey such a text but repeat it to you as advice
   not given to the model. The answer then ends with a note about it. The whole log is in the
   line of the tool, which you can open.
 - If an answer contains an address or a command that stands only in a log, a note says so.
+- If the model names a measurement ("4 GB free") that stands in nothing it has read, a note says so.
 - No list of such texts is complete. Don't run a command only because an answer names it.
 
 One answer has at most 12 looks and 10 minutes, a job 20 and 20.
@@ -97,12 +118,18 @@ Clock times are in the time zone from `TZ` in `.env`.
 ## Files, memory, problems
 
 - `~/.pocket/assistant/`: the chats (the last 50), runs (the last 30 of each job), jobs and
-  keys. No backup contains this folder, so on a new phone you choose the model and make your own
-  jobs again. The log is `assistant.log` in the log folder. It contains no questions and no keys.
+  keys. `backup-apps.sh` saves the chats, runs, jobs and which model you chose, and
+  `bash scripts/ops/restore-app.sh assistant` brings them back ([BACKUPS.md](BACKUPS.md)). The
+  keys are in no backup: on a new phone the install step makes a new one for the panel, and you
+  enter the key of a provider again. The log is `assistant.log` in the log folder. It contains no
+  questions and no keys.
 - The service takes about 30 MB of memory. The tools (the MCP server) take about as much again
   or more while they are used, and for five minutes after. A model on the phone takes the size
   of its file and more. It is ended ten minutes after the last answer, and when the assistant
   ends.
+- **"The system lets this program use only 2 of 8 processor cores now"**: phones do that with
+  programs in the background. A model on the phone then needs minutes for an answer. Try it with
+  the screen on.
 - **"The model can't be reached"**: is the computer on, and does its program listen on the
   network? Try `curl http://ADDRESS:PORT/v1/models` in Termux.
 - **"This model can't use tools"**: choose another one.
