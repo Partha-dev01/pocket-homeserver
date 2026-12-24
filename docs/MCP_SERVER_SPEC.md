@@ -241,7 +241,7 @@ enabled, so a client never sees a tool it cannot call.
 | `pocket_backup_all` | `ops/backup-all.sh` | **detached**, no time limit; the result is at the end of `mcp-async.log`, see §8.5 |
 | `pocket_mint_invite_token` | `bootstrap/mint-invite-token.sh` | returns invites, each for one person (their purpose is to be shared); also the "invite" user-mgmt op; no separate `pocket_user_invite` exists (AD-6) |
 | `pocket_rotate_registration_token` | `ops/rotate-registration-token.sh` | returns **metadata only**, never the token |
-| `pocket_restart_stack` (v1.1.0) | `start-stack.sh --restart` | matrix, Caddy, cloudflared, then every app; refused during a panic; ends with everything running, hence OPERATE not DANGER |
+| `pocket_restart_stack` (v1.1.0) | `start-stack.sh --restart` | **detached**, no time limit; the result is at the end of `mcp-async.log`; matrix, Caddy, cloudflared, then every app; refused during a panic; ends with everything running, hence OPERATE not DANGER |
 | `pocket_rotate_backups` (v1.1.0) | `ops/rotate-backups.sh` | prune to retention; no-op when nothing is due |
 | `pocket_offsite_push` (v1.1.0) | `ops/offsite-push.sh` (only if `ENABLE_OFFSITE_BACKUP`) | **detached**, no time limit; the result is at the end of `mcp-async.log`; fail-closed if backups aren't age-encrypted |
 | `pocket_user_create` (v1.1.0) | `ops/user-create.sh` (only if `ENABLE_USER_ADMIN`) | the generated password **is** the return payload (same accepted trade-off as invite-mint) |
@@ -299,15 +299,20 @@ alone defaults to a 900 s budget), so:
 4. There is no push channel; the client polls (3–5 s recommended — well under the default
    `MCP_RATE_LIMIT` of 60/min for one in-flight deploy).
 
-`pocket_backup_db`, `pocket_backup_all` and `pocket_offsite_push` are detached too, but have
-no job id: the `scripts/ops/*` tree has no job-state files (see §14). Their answer only says
-that they have started. The output goes to `mcp-async.log`, which `pocket_logs` can always
+`pocket_backup_db`, `pocket_backup_all`, `pocket_offsite_push` and `pocket_restart_stack` are
+detached too, but have no job id: the `scripts/ops/*` tree has no job-state files (see §14).
+Their answer only says that they have started. The output goes to `mcp-async.log`, which `pocket_logs` can always
 read. Up to v1.1.0 they had a time limit. A full backup that took longer was killed half-way:
-no archive, the chat server left off, and a lock that stopped every later backup.
+no archive, the chat server left off, and a lock that stopped every later backup. A restart
+that took longer than two minutes left everything stopped.
+
+Over stdio the restart gets a session of its own, so that it goes on when the client leaves.
+Over HTTP it stays in the process group of the MCP server, by which `start-stack.sh` knows
+which service asked: it leaves that one running.
 
 Every other mutating tool waits for its script to end. The detached primitive has an
-allowlist: `sites/site-deploy.sh`, `ops/backup-db.sh`, `ops/backup-all.sh` and
-`ops/offsite-push.sh`.
+allowlist: `sites/site-deploy.sh`, `ops/backup-db.sh`, `ops/backup-all.sh`,
+`ops/offsite-push.sh` and `start-stack.sh`.
 
 ## 9. Resources and prompts
 

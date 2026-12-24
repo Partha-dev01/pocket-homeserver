@@ -445,22 +445,28 @@ def _run_ops(script_name, *args, timeout=OPS_TIMEOUT_DEFAULT):
 # reasonable tools/call timeout (SITES_BUILD_TIMEOUT defaults to 900s for the
 # node build tier), and the sites job-id + status-poll pattern requires
 # pocket_site_deploy to return almost immediately with a job id. Every other
-# mutating tool in this file stays synchronous via _run_ops, except the backups. A
-# full one takes longer than any time limit here, and killed half-way it leaves no
-# archive, the chat server switched off and a lock that stops the next backup.
+# mutating tool in this file stays synchronous via _run_ops, except the backups and the
+# restart of everything. A full backup takes longer than any time limit here, and killed
+# half-way it leaves no archive, the chat server switched off and a lock that stops the
+# next backup. A restart killed half-way leaves everything stopped.
 _DETACHED_ALLOWLIST = frozenset((
-    "sites/site-deploy.sh", "ops/backup-db.sh", "ops/backup-all.sh", "ops/offsite-push.sh"))
+    "sites/site-deploy.sh", "ops/backup-db.sh", "ops/backup-all.sh", "ops/offsite-push.sh", "start-stack.sh"))
 _MCP_ASYNC_LOG = "mcp-async.log"  # shared sink for every detached MCP-launched script
 
 
 def _run_ops_detached(script_name, *args):
+    """_launch_ops for callers that only want to know whether it started: True/False."""
+    return _launch_ops(script_name, *args) is not None
+
+
+def _launch_ops(script_name, *args, own_session=True):
     """Launch an ALLOWLISTED backing script DETACHED (subprocess.Popen, not
     run) — for the tools whose backing script can outlive a
     reasonable tools/call timeout. Output goes to LOGS/mcp-async.log (mirrors
     adminweb's single shared async sink, admin/app.py:2802) — per-JOB progress
     is read back separately from the job's OWN log file (site-deploy-<job>.log),
-    never from this shared sink. Returns True/False (launch succeeded), never
-    raises."""
+    never from this shared sink. Returns the process, or None if the launch
+    failed; never raises."""
     if script_name not in _DETACHED_ALLOWLIST:
         raise ValueError(f"refusing to detach-launch non-allowlisted script {script_name!r}")
     scripts_root = os.path.realpath(SCRIPTS)
@@ -474,11 +480,10 @@ def _run_ops_detached(script_name, *args):
     try:
         os.makedirs(LOGS, exist_ok=True)
         with open(sink, "ab", buffering=0) as lf:
-            subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=lf, stderr=lf,
-                              start_new_session=True, close_fds=True)
-        return True
+            return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=lf, stderr=lf,
+                                    start_new_session=own_session, close_fds=True)
     except Exception:
-        return False
+        return None
 
 
 def _start_backup(script_name, what):
@@ -486,6 +491,36 @@ def _start_backup(script_name, what):
         raise RuntimeError(f"could not start {script_name}")
     return (f"{what} was started and runs in the background, without a time limit. Whether it worked is at "
             f"the end of pocket_logs('{_MCP_ASYNC_LOG}'). pocket_backups_list shows the archives that are complete.")
+
+
+def _start_restart():
+    """Start `start-stack.sh --restart` and wait only until it stops the first service, or
+    says why it won't."""
+    sink = os.path.join(LOGS, _MCP_ASYNC_LOG)
+    start = os.path.getsize(sink) if os.path.exists(sink) else 0
+    # Over HTTP this server is one of the services. start-stack.sh leaves the one alone that
+    # started it, and knows it by the process group. In a session of its own it would stop
+    # this server before the answer is out. Over stdio nothing supervises this server, and the
+    # client can take it down at any moment: only a session of its own goes on then.
+    p = _launch_ops("start-stack.sh", "--restart", own_session=MCP_TRANSPORT == "stdio")
+    if not p:
+        raise RuntimeError("could not start start-stack.sh")
+    end = time.time() + 20
+    while time.time() < end:
+        rc = p.poll()
+        with open(sink, "rb") as f:
+            f.seek(start)
+            out = f.read().decode("utf-8", "replace")
+        if rc is not None or "== stopping the stack ==" in out:
+            break
+        time.sleep(0.1)
+    if p.poll():
+        raise RuntimeError(f"start-stack.sh --restart exited {p.returncode}: {_redact(out)[-400:]}")
+    return ("The restart was started and runs in the background, without a time limit. This answer doesn't say "
+            "whether it worked. Chat, apps and the public address are off for some minutes. When it is over, "
+            f"the end of pocket_logs('{_MCP_ASYNC_LOG}') says 'stack start complete' or what went wrong, and "
+            "pocket_status shows what runs."
+            + ("" if MCP_TRANSPORT == "stdio" else " This MCP server itself is not restarted."))
 
 
 # ---------- small read helpers (plumbing — no privileged logic) ----------
@@ -1282,13 +1317,12 @@ if MCP_ALLOW_OPERATE:
         is unreachable while it runs. Refused while a panic stop is active: only
         the owner can end one, from the panel or by running start-stack.sh.
 
-        Wraps start-stack.sh --restart. OPERATE rather than DANGER because it ends
-        with everything running again, like pocket_restart_service."""
+        Wraps start-stack.sh --restart, in the background. This does not say whether
+        it worked: read the end of pocket_logs("mcp-async.log"). OPERATE rather than
+        DANGER because it ends with everything running again, like
+        pocket_restart_service."""
         _audit("pocket_restart_stack")
-        rc, out = _run_ops("start-stack.sh", "--restart", timeout=120)
-        if rc != 0:
-            raise RuntimeError(f"start-stack.sh --restart exited {rc}: {_redact(out)[-400:]}")
-        return _redact(out) or "stack restart issued"
+        return _start_restart()
 
     @mcp.tool()
     def pocket_rotate_backups() -> str:

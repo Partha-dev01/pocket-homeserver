@@ -195,7 +195,7 @@ design).
 | Tool | What it does |
 |---|---|
 | `pocket_restart_service` | `bash scripts/ops/restart.sh <svc>` — `<svc>` validated against the supervised set; refused for anything a panic stopped |
-| `pocket_restart_stack` | `start-stack.sh --restart` — matrix, Caddy, cloudflared, then every app; refused while a panic is active |
+| `pocket_restart_stack` | starts `start-stack.sh --restart` in the background, without a time limit: matrix, Caddy, cloudflared, then every app. Over HTTP the MCP server itself keeps running. The answer only says that it has started. The result is at the end of `pocket_logs("mcp-async.log")`. Refused while a panic is active |
 | `pocket_backup_db` | starts `ops/backup-db.sh` in the background, without a time limit. The answer only says that it has started. Whether it worked is at the end of `pocket_logs("mcp-async.log")` |
 | `pocket_backup_all` | starts `ops/backup-all.sh` the same way. It can take an hour, and the chat server is off while it copies |
 | `pocket_rotate_backups` | `ops/rotate-backups.sh` — prune snapshots to the configured retention; no-op when nothing is due |
