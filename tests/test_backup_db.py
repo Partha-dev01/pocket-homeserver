@@ -7,6 +7,7 @@ import hashlib
 import os
 import shutil
 import subprocess
+import time
 
 import pytest
 
@@ -156,3 +157,28 @@ def test_a_second_run_does_not_restart_the_chat(box):
     pid = (box.state / "matrix.pid").read_text()
     assert install(box, "2.0.0").returncode == 0
     assert (box.state / "matrix.pid").read_text() == pid
+
+
+@pytest.mark.parametrize("folder,script", [(".", "scripts/ops/backup-db.sh"), ("scripts/ops", "backup-db.sh")])
+def test_nothing_starts_the_chat_server_during_the_copy(box, folder, script):
+    """The watchdog did when the backup had been started from inside scripts/ops."""
+    begun, go = box.tmp / "begun", box.tmp / "go"
+    box.stub("tar", f'#!/bin/bash\ncase "$*" in *inflight*) touch "{begun}"; while [ ! -e "{go}" ]; do sleep 0.05; done ;; esac\nexec {shutil.which("tar")} "$@"\n')
+    p = subprocess.Popen(["bash", script], cwd=box.repo / folder, env=box.env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    while not begun.exists():
+        assert p.poll() is None
+        time.sleep(0.05)
+    box.run("watchdog.sh")
+    during = box.running("matrix")
+    go.touch()
+    assert p.wait(timeout=60) == 0
+    assert not during and box.running("matrix")
+
+
+def test_a_number_that_belongs_to_somebody_else_now_holds_nothing(box):
+    """Android gives a PID away again. This one began at another time."""
+    held = lambda: box.lib("is_held memos").returncode == 0
+    assert box.lib("hold_service memos; is_held memos").returncode == 0
+    assert not held(), "the script has ended"
+    (box.state / "memos.held").write_text(f"{os.getpid()} 1\n")
+    assert not held()

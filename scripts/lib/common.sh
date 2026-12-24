@@ -503,14 +503,24 @@ PANIC_UNRECORDED="could not record the panic: ${STATE_UNWRITABLE}. The watchdog 
 # A backup or restore holds each service it stops, so that nothing starts it while
 # its files are being copied. "_everything" holds the whole stack. The hold names
 # the script's PID and ends with it, even if Android kills the script.
-hold_service()    { mkdir -p "$POCKET_STATE_DIR"; printf '%s\n' "$$" > "$POCKET_STATE_DIR/$1.held"; }
+hold_service()    { mkdir -p "$POCKET_STATE_DIR"; printf '%s %s\n' "$$" "$(_began "$$")" > "$POCKET_STATE_DIR/$1.held"; }
 release_service() { rm -f "$POCKET_STATE_DIR/$1.held"; }
 is_held() {
-  local pid
-  pid="$(cat "$POCKET_STATE_DIR/$1.held" 2>/dev/null || true)"
-  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || return 1
-  # The PID may have been reused since; only an ops script can hold a service.
+  local pid began
+  read -r pid began 2>/dev/null < "$POCKET_STATE_DIR/$1.held" || true
+  [ -n "${pid:-}" ] && kill -0 "$pid" 2>/dev/null || return 1
+  # The PID may have been reused since, by a process that began later. The command line
+  # says less: a backup started from inside scripts/ops is only "bash backup-db.sh".
+  if [ -n "$began" ]; then [ "$began" = "$(_began "$pid")" ]; return; fi
   [ ! -r "/proc/$pid/cmdline" ] || _shows "$pid" scripts/ops/
+}
+# _began PID — when that process started, in clock ticks since the phone did.
+# shellcheck disable=SC2086
+_began() {
+  local s
+  s="$(cat "/proc/$1/stat" 2>/dev/null)" || return 0
+  set -- ${s##*) }
+  printf '%s\n' "${20:-}"
 }
 
 # ── Modules that are switched off ────────────────────────────────────────────
