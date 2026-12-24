@@ -88,7 +88,8 @@ Clock times are in the time zone from `TZ` in `.env`.
 ## Files, memory, problems
 
 - `~/.pocket/assistant/`: the chats (the last 50), runs (the last 30 of each job), jobs and
-  keys. The log is `assistant.log` in the log folder. It contains no questions and no keys.
+  keys. No backup contains this folder, so on a new phone you choose the model and make your own
+  jobs again. The log is `assistant.log` in the log folder. It contains no questions and no keys.
 - The service takes about 30 MB of memory. The tools (the MCP server) take about as much again
   or more while they are used, and for five minutes after. A model on the phone takes the size
   of its file and more.

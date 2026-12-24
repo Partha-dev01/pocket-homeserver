@@ -78,7 +78,7 @@ def test_every_app_with_its_own_data_is_backed_up():
                 used.update(re.findall(r'=.*\$\{?HOME\}?/\.pocket/([a-z]+)', line))
     lib = (REPO_ROOT / "scripts/lib/backup.sh").read_text(encoding="utf-8")
     listed = set(re.search(r"POCKET_DATA_APPS=\(([^)]*)\)", lib).group(1).split())
-    not_app_data = {"health", "honeypot", "metrics", "tailscale"}
+    not_app_data = {"health", "honeypot", "metrics", "tailscale", "assistant"}      # docs/ASSISTANT.md says that its folder is in no backup
     assert used - not_app_data == listed - {"sites-forms", "snappymail"}      # these are in DATA_DIR
 
 
