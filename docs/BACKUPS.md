@@ -210,8 +210,9 @@ private key.
 Without a key, put your saved `.env` into the `pocket-homeserver` folder in step 5, correct
 `DATA_DIR` in it, and copy `secrets` and `auth-gw` into the data folder.
 
-Steps 1 to 8 were tried in Termux inside containers, with the chat and four apps, but not with
-two real phones. So erase nothing on the old one until the new one works.
+Steps 1 and 3 to 8 were tried in Termux inside containers, with the chat and four apps, and
+steps 2 to 5 in a Termux with nothing installed, but not with two real phones. So erase nothing
+on the old one until the new one works.
 
 ## Scheduled backups (the daemon)
 
