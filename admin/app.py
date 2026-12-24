@@ -642,6 +642,11 @@ def _lockout_ip():
     return f"untrusted:{_one_visitor(_socket_peer())}"
 
 
+def _visitor():
+    """The same person for the audit log, with the whole address."""
+    return (request.remote_addr or "?") if _socket_peer_trusted() else f"untrusted:{_socket_peer()}"
+
+
 def _one_visitor(address):
     """An IPv4 address, or the /64 of an IPv6 address: a line never has less than that,
     and each of its devices picks new addresses in it as often as it likes."""
@@ -2167,7 +2172,7 @@ def login():
                          "If somebody goes on guessing there, sign in with a browser that has signed in since the password "
                          "was last changed, from another network (mobile data instead of Wi-Fi, or the other way round), "
                          "or through an SSH tunnel (docs/ADMIN.md)")
-            log_audit("login-blocked-ratelimit", ip=ip)
+            log_audit("login-blocked-ratelimit", ip=_visitor())
         elif not csrf_ok():
             error = "CSRF mismatch"
         else:
@@ -2948,7 +2953,7 @@ def tokens_page():
         if not csrf_ok(): abort(403)
         ip = _lockout_ip()
         if not rate_limit_login(ip):
-            log_audit("tokens-reveal", ok=False, reason="ratelimit", ip=ip)
+            log_audit("tokens-reveal", ok=False, reason="ratelimit", ip=_visitor())
             msg_html = '<div class="flash err">too many recent failed reveals — try again later.</div>'
         else:
             pw = request.form.get("password", "")
@@ -2956,10 +2961,10 @@ def tokens_page():
                 revealed = True
                 reg_display = reg_full or "(no token set yet)"
                 clear_fail(ip)
-                log_audit("tokens-reveal", ok=True, ip=ip)
+                log_audit("tokens-reveal", ok=True, ip=_visitor())
             else:
                 record_fail(ip)
-                log_audit("tokens-reveal", ok=False, reason="bad-password", ip=ip)
+                log_audit("tokens-reveal", ok=False, reason="bad-password", ip=_visitor())
                 msg_html = '<div class="flash err">password incorrect — token still masked.</div>'
 
     if revealed:

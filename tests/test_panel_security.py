@@ -6,6 +6,7 @@ script is ever launched for real.
 import ast
 import hashlib
 import importlib.util
+import json
 import os
 import sys
 import tempfile
@@ -223,6 +224,18 @@ def test_the_tokens_page_counts_like_the_sign_in():
         c.post("/tokens", data={"_csrf": csrf, "password": "guess"}, headers={"X-Forwarded-For": f"2001:db8:1:1::{i + 1:x}"})
     r = c.post("/tokens", data={"_csrf": csrf, "password": PW}, headers={"X-Forwarded-For": "2001:db8:1:1::ff"})
     assert b"too many recent failed" in r.data
+
+
+def test_the_audit_log_has_the_whole_address(monkeypatch, tmp_path):
+    monkeypatch.setattr(A, "AUDIT_LOG", str(tmp_path / "audit.log"))
+    c, csrf = signed_in()
+    from_there = {"X-Forwarded-For": "2001:db8:1:1::77"}
+    for pw in ["guess"] * 4 + [PW] + ["guess"] * 6:
+        c.post("/tokens", data={"_csrf": csrf, "password": pw}, headers=from_there)
+    guess("2001:db8:1:1::77")
+    lines = [json.loads(line) for line in (tmp_path / "audit.log").read_text().splitlines()]
+    seen = {(x["action"], x.get("reason", x.get("ok"))): x["ip"] for x in lines if x["action"] in ("tokens-reveal", "login-blocked-ratelimit")}
+    assert len(seen) == 4 and set(seen.values()) == {"2001:db8:1:1::77"}, seen
 
 
 def test_vhost_sends_the_real_client_address():
