@@ -861,6 +861,7 @@ _APPS = {
     "backup-daemon":  ("makes backups on a schedule", ("backup-daemon",), None),
     "metrics":        ("records load, temperature and battery", ("metrics-sampler",), None),
     "mcp":            ("this MCP server over HTTP", ("mcp",), None),
+    "assistant":      ("the assistant in the admin panel", ("assistant",), None),
 }
 _OTHER_VHOSTS = {"webmail-admin": "webmail", "exobot-ui": "exobot"}      # a second address of an app
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")

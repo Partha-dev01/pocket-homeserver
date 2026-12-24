@@ -97,7 +97,7 @@ def test_every_service_that_an_installer_starts_belongs_to_an_app():
 
 
 def test_every_address_that_an_installer_publishes_belongs_to_an_app():
-    written = {n for _, text in _scripts() for n in re.findall(r"> /etc/caddy/apps/([a-z-]+)\.caddy'", text)}
+    written = {n for _, text in _scripts() for n in re.findall(r"(?:> /etc/caddy/apps/|^\s*install_vhost )([a-z-]+)(?:\.caddy'| <<)", text, re.M)}
     assert len(written) > 20 and written <= set(mcpmod._APPS) | set(mcpmod._OTHER_VHOSTS)
 
 
