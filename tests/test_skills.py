@@ -12,8 +12,6 @@ NAMES = {f.parent.name for f in FILES}
 MCP = (ROOT / "scripts/mcp/pocket-mcp.py").read_text(encoding="utf-8")
 TOOLS = {n.name: n.args for n in ast.walk(ast.parse(MCP)) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
          and n.name.startswith("pocket_")}
-# These come with the alerts. Without one, its tool isn't there either.
-LATER = {"scripts/ops/verify-backup.sh", "scripts/ops/exposure-check.sh", "scripts/ops/alerts.sh"}
 
 
 def test_there_are_skills():
@@ -46,7 +44,7 @@ def test_tools_exist_and_take_these_arguments(skill):
 
 def test_scripts_exist(skill):
     for path in set(re.findall(r"\bscripts/[\w/.-]+\.sh\b", skill[1])):
-        assert (ROOT / path).is_file() or path in LATER, path
+        assert (ROOT / path).is_file(), path
 
 
 def test_guides_exist(skill):
