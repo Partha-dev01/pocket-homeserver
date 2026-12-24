@@ -33,6 +33,9 @@ SITE_SUB_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 
 TOP_PATHS = 20
 
+# The panel asks each site whether it answers (_probe_http in admin/app.py). That is no visit.
+PANEL_AGENT = b"pocket-homeserver-admin-health/"
+
 
 def parse_line(line):
     """Byte-for-byte the field extraction scripts/honeypot/honeypot-watcher.py
@@ -114,6 +117,61 @@ def iter_log_lines(log_dir, retention_days):
             continue
 
 
+def daily(log_dir, domain, retention_days, zone_s, max_bytes, deadline):
+    """Requests and visitors for each day: {"days": {site: {day: [requests, visitors]}}, "since": the first moment that
+    was read, or None}. A day is a number, days since 1970 in the time zone zone_s seconds before UTC. The newest file is
+    read first and from its end, until max_bytes are read or time.monotonic() has reached the deadline: the page
+    needs the last days, not the first ones. The visitors' shortened addresses only live as long as this call."""
+    now, days, uniq, since = time.time(), {}, {}, None
+    suffix, left = "." + domain.lower(), max_bytes
+    paths = []
+    for p in glob.glob(os.path.join(log_dir, "sites-access*.log")) + glob.glob(os.path.join(log_dir, "sites-access*.log.gz")):
+        try:
+            paths.append((os.path.getmtime(p), p))
+        except OSError:
+            continue
+    for mtime, p in sorted(paths, reverse=True):
+        if mtime < now - retention_days * 86400 or left <= 0 or time.monotonic() > deadline:
+            break
+        try:
+            if p.endswith(".gz"):
+                with gzip.open(p, "rb") as f:
+                    raw = f.read(left + 1)
+                if len(raw) > left:                 # only its beginning fits, and that would leave a hole
+                    break
+            else:
+                with open(p, "rb") as f:
+                    size = f.seek(0, os.SEEK_END)
+                    f.seek(max(0, size - left))
+                    raw = f.read(left)
+                if size > left:
+                    raw = raw.partition(b"\n")[2]
+        except (OSError, EOFError):
+            continue
+        left -= len(raw)
+        for line in reversed(raw.split(b"\n")):
+            if time.monotonic() > deadline:
+                left = 0
+                break
+            if PANEL_AGENT in line:
+                continue
+            ev = parse_line(line)
+            if ev is None or not isinstance(ev["log_ts"], (int, float)) or not 0 < ev["log_ts"] < now + 86400:
+                continue
+            ts = ev["log_ts"]
+            since = ts if since is None else min(since, ts)
+            host = str(ev["host"] or "").lower().split(":", 1)[0]
+            label = host[:-len(suffix)]
+            if not host.endswith(suffix) or not SITE_SUB_RE.fullmatch(label):
+                continue
+            day = int((ts + zone_s) // 86400)
+            days.setdefault(label, {}).setdefault(day, [0, 0])[0] += 1
+            uniq.setdefault((label, day), set()).add(_truncate_ip(ev["ip"]))
+    for (label, day), some in uniq.items():
+        days[label][day][1] = len(some)
+    return {"days": days, "since": since}
+
+
 def aggregate(lines, domain, max_lines=200000):
     """Bucket parsed lines per site label. Returns
     {"sites": {label: {...}}, "truncated": bool, "lines_seen": int}."""
@@ -129,6 +187,8 @@ def aggregate(lines, domain, max_lines=200000):
             # marker instead of under-reporting quietly.
             truncated = True
             break
+        if PANEL_AGENT.decode() in line:
+            continue
         ev = parse_line(line)
         if ev is None:
             continue

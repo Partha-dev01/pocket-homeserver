@@ -59,7 +59,7 @@ break-glass path if the edge is misbehaving.
 | **users** (`/users`) | list / create / reset-password / suspend / deactivate (when `ENABLE_USER_ADMIN`): see [USERS.md](USERS.md) |
 | **problems** (`/problems`) | appears when a service is crash-looping or down: per-service detail + restart + a *run doctor* button |
 | **apps** (`/catalog`) | one-click enable + install of an optional module (when `ENABLE_APP_CATALOG`) — see below |
-| **sites** (`/sites`) | drag-drop static-site deploys, live deploy log, rollback, QR share, guarded delete (when `ENABLE_SITES`) — see below |
+| **sites** (`/sites`) | whether your pages are online; each site with its visitors and versions through time; publish a zip file, go back to an older version, QR code, delete (when `ENABLE_SITES`): see below |
 | **danger** (`/danger`) | rotations + panic kill-switches, behind a two-page typed confirmation |
 
 ### The dashboard
@@ -193,37 +193,43 @@ by design, a remote-install surface — so it is built fail-closed:
 ## Sites (Pocket Pages) section (optional)
 
 When `ENABLE_SITES=true`, the panel grows a **sites** page (`/sites`) — the
-browser front-end to the [Pocket Pages pipeline](SITES.md). One card per
-deployed site (live URL, active release, history, size, an async health pill),
-plus a drag-drop deploy zone. Like the catalog, it is a remote-change surface
-and is built fail-closed:
+browser front-end to the [Pocket Pages pipeline](SITES.md). On top it says whether
+your pages are online: the panel asks each site on the phone, and whether the tunnel
+to Cloudflare is connected. It can't look from outside, and says so.
+
+Below, each site has a line through time: bars for the visitors of each day (with
+`ENABLE_SITES_ANALYTICS`), and a point for each version that is kept. Choose a point to
+see which files it changed, and to put it online again. The panel's own questions don't
+count as visits.
+
+Like the catalog, the page is a remote-change surface and is built fail-closed:
 
 - **Deploying** = drop a `.zip` (pre-built sites only — build tiers stay
   CLI-only), enter the site name and **re-enter your admin password** (the
   catalog's re-auth bar). The body is streamed straight to a server-allocated
-  staging path in 1 MiB chunks with a hard cap (`SITES_MAX_UPLOAD_MB`) — never
-  buffered in memory, never multipart — then the real `site-deploy.sh` runs
-  **detached** while the page tails its log live (SSE, with a polling fallback;
-  the stream closes itself when the job finishes).
+  staging path in 1 MiB chunks with a hard cap (`SITES_MAX_UPLOAD_MB`), never
+  buffered in memory. Then the real `site-deploy.sh` runs **detached**, and the page
+  shows its steps and its log. You can leave the page, it goes on. One version of a site
+  at a time. Without JavaScript a plain form does the same, with the same limits.
 - **Names** are DNS-label-validated against the same regex + reserved list the
   pipeline enforces, before they ever touch a path or argv.
-- **Rollback** is a per-card release picker → one CSRF-checked POST → the
-  pipeline's instant pointer swap.
+- **Going back** to an older version is one CSRF-checked POST, then the pipeline's
+  instant pointer swap.
 - **Delete** mirrors the danger zone: impact review, then typed phrase
   (`delete site`) + `yes` + your password. Runs `site-delete.sh <name> --yes`
   and is audit-logged like every other mutation here.
 - **QR share** renders a QR of the site's public URL on demand — nothing
   secret is ever encoded.
-- **Per-site opt-in pages** (each behind its own flag, linked from the card
-  only when enabled): a **webhook setup** page (`ENABLE_SITES_WEBHOOKS`) that
+- **Per-site opt-in pages** (each behind its own flag, linked from the site's
+  details only when enabled): a **webhook setup** page (`ENABLE_SITES_WEBHOOKS`) that
   provisions/rotates the site's git-push-to-deploy secret — shown **once**,
   stored 0600 server-side; a **forms inbox** (`ENABLE_SITES_FORMS`) with
   spam/ham views and CSRF-checked delete; and an **analytics** page
   (`ENABLE_SITES_ANALYTICS`) aggregated on demand from the shared access log
   (no daemon, no client JS). How each feature works end-to-end is in
   [SITES.md](SITES.md).
-- **Maintenance buttons**: *rebuild registry* (re-derives the registry from the
-  on-disk release tree if they ever disagree) and *reapply sites config*
+- **If something doesn't fit together**: *Read it again* (re-derives the registry from the
+  on-disk release tree if they ever disagree) and *Set it up again*
   (re-renders + validates the wildcard vhost — how you pick up a
   `SITES_SPA_MODE` change from the browser).
 

@@ -59,10 +59,9 @@ half-updated site, and there is no downtime window.
 ### From the admin panel
 
 With the panel enabled, the **Sites** page gives you the same pipeline without
-a shell: drag a `.zip` onto the drop zone (name + admin password re-auth, the
-same bar the app catalog uses), watch the deploy log stream live, then roll
-back, share a QR of the live URL, or delete from the site's card. Panel
-uploads accept **pre-built** zips only — `--build hugo|node` source deploys
+a shell: *New site*, a name, a `.zip` and your admin password (the same bar the
+app catalog uses). Watch its steps, then go back to an older version, share a QR
+code of the address, or delete the site from its details. Panel uploads accept **pre-built** zips only — `--build hugo|node` source deploys
 stay CLI-only. See [ADMIN.md](ADMIN.md#sites-pocket-pages-section-optional).
 
 > **Upload speed**: a panel upload travels over the Cloudflare Tunnel — fine
@@ -138,8 +137,8 @@ With the bundled git forge installed ([FORGEJO.md](FORGEJO.md)) and
 `ENABLE_SITES_WEBHOOKS=true`, a `git push` deploys a site end to end — no
 zip, no panel click:
 
-1. In the admin panel, open the site's card → **git-push-to-deploy →** and
-   generate the webhook secret (shown once).
+1. In the admin panel, open **Sites**, choose the site, then **Publish with git
+   push**, and make the secret (shown once).
 2. In Forgejo: your repo → Settings → Webhooks → Add Webhook → Forgejo, and
    paste the target URL + secret the panel shows (POST, `application/json`,
    push events).
@@ -218,8 +217,8 @@ deployed site working HTML forms with **zero client-side JavaScript**:
 - `contact` in the action URL is the form's name (letters/digits/`._-`);
   the path prefix `/__pocket-forms__/` is **reserved** — a deployed file
   there is never served.
-- Submissions land in a SQLite inbox in the admin panel (site card → **form
-  submissions →**): body capped at `SITES_FORMS_MAX_BODY_KB`, field
+- Submissions land in a SQLite inbox in the admin panel (Sites, the site, then
+  **Messages from forms**): body capped at `SITES_FORMS_MAX_BODY_KB`, field
   count/length capped, and rate-limited per (site, form, visitor-prefix).
   Caddy takes in the whole form before it asks the panel, so slow visitors
   don't keep the panel busy.

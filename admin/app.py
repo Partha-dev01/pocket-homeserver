@@ -24,6 +24,7 @@ Generalized from a working deployment; review before running on a fresh phone.
 """
 import base64
 import calendar
+import filecmp
 import hashlib
 import hmac
 import html
@@ -60,6 +61,8 @@ except Exception:
 
 from flask import Flask, request, session, redirect, url_for, abort, make_response
 from itsdangerous import BadData, URLSafeTimedSerializer
+from werkzeug.exceptions import RequestEntityTooLarge
+from werkzeug.formparser import parse_form_data
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 
@@ -435,9 +438,9 @@ DANGER_META = {
         "title": "Delete site",
         "phrase": "delete site",
         "impact": [
-            "Permanently removes ALL releases for this site — not just the live one.",
-            f"The site's <name>.{DOMAIN} URL starts 404ing immediately.",
-            "If this is the only copy of the source outside your own backup, it cannot be recovered.",
+            "Every version of the site is removed, not only the one that is online.",
+            "Its address answers with \"not found\" at once.",
+            "Without a copy of your own it is lost. The daily backups don't hold sites, only the backup of the whole system does.",
         ],
         "reversible": False,
     },
@@ -4150,7 +4153,7 @@ _PAGES_CSS_PARTS, _PAGES_JS_PARTS = [r"""
 .quietbad { background:none; border-color:transparent; color:var(--text-dim) } .quietbad:hover { color:var(--danger); border-color:color-mix(in srgb,var(--danger) 40%,transparent); background:color-mix(in srgb,var(--danger) 8%,transparent) } button.small.quietbad:hover { color:var(--danger) }
 button[disabled]:hover { transform:none; border-color:var(--glass-border); color:inherit } button.primary[disabled]:hover { color:var(--on-accent); border-color:transparent }
 .fold { padding:0 } .fold>summary { display:flex; align-items:center; gap:var(--s-3); padding:var(--s-4) var(--s-5); font-weight:600; cursor:pointer; list-style:none } .fold>summary::-webkit-details-marker { display:none } .fold>summary small { margin-left:auto; color:var(--text-muted); font-weight:400 }
-.fold>summary .chev { width:16px; height:16px; color:var(--text-dim); transition:transform var(--dur) var(--ease) } .fold[open]>summary .chev { transform:rotate(180deg) } .fold>:not(summary) { margin:0 var(--s-5) var(--s-4) }
+.fold>summary .chev { width:16px; height:16px; color:var(--text-dim); transition:transform var(--dur) var(--ease) } .fold[open]>summary .chev { transform:rotate(180deg) } .fold>:not(summary),.fold.fold>:last-child:not(summary) { margin:0 var(--s-5) var(--s-4) }
 .segs { display:inline-flex; gap:2px; padding:3px; border:1px solid var(--border); border-radius:var(--r-pill); background:var(--bg-elev) } .segs a { padding:.4em .95em; border-radius:var(--r-pill); color:var(--text-dim); font-size:var(--fs-xs); font-weight:600; line-height:1.3; white-space:nowrap; transition:color var(--dur-fast),background-color var(--dur) var(--ease) }
 .segs a:hover { color:var(--text); text-decoration:none } .segs a[aria-current] { color:var(--accent-bright); background:color-mix(in srgb,var(--accent) 14%,transparent); box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 30%,transparent) }
 .ptip { position:absolute; z-index:60; left:0; top:0; max-width:min(300px,calc(100vw - 24px)); padding:var(--s-2) var(--s-3); border:1px solid color-mix(in srgb,var(--accent-dim) 80%,transparent); border-radius:var(--r-md); background:color-mix(in srgb,var(--bg-elev) 96%,transparent); box-shadow:0 12px 32px -8px rgba(0,0,0,.55); color:var(--text-dim); font-size:var(--fs-xs); line-height:1.4; pointer-events:none; opacity:0; transition:opacity var(--dur-fast) }
@@ -4829,7 +4832,7 @@ _PAGES_CSS_PARTS.append(r"""
 .tlbox { transition:--span .75s var(--ease-in-out) } .tlbox>header { display:flex; align-items:center; justify-content:space-between; gap:var(--s-3); flex-wrap:wrap } .tlbox>header h2 { margin:0 } .tlbox .hint { margin-top:var(--s-3) }
 .tls { margin:var(--s-3) 0 0; padding:0; list-style:none } .tl,.axis { display:grid; grid-template-columns:minmax(9.5rem,12.5rem) minmax(0,1fr) minmax(8.5rem,11.5rem) 36px; align-items:center; gap:0 var(--s-4) } .tl { position:relative; min-height:54px; margin-inline:calc(-1*var(--s-2)); padding:4px var(--s-2); border-top:1px solid color-mix(in srgb,var(--border) 70%,transparent); transition:background-color var(--dur) var(--ease) }
 .tl:hover,.tl:has(.bp.on) { background:color-mix(in srgb,var(--surface-2) 45%,transparent) } .tl:target { background:color-mix(in srgb,var(--accent) 8%,transparent) } .axis .track { grid-column:2; height:30px } .axis .asof { grid-column:1; align-self:end; padding-bottom:3px; color:var(--accent-bright); font-size:var(--fs-xs); font-weight:600; line-height:1.3 }
-.early { z-index:2; top:50%; left:0; display:inline-flex; align-items:center; gap:2px; padding:4px 9px 4px 4px; transform:translateY(-50%); border-radius:var(--r-pill); background:var(--surface-2); color:var(--text-dim); font-size:var(--fs-xs); line-height:1.2 } .early .ic { width:13px; height:13px; transform:rotate(90deg) }
+.early { z-index:2; top:50%; left:0; display:inline-flex; align-items:center; gap:2px; padding:4px 9px 4px 4px; transform:translateY(-50%); border-radius:var(--r-pill); background:var(--surface-2); color:var(--text-dim); font-size:var(--fs-xs); line-height:1.2 } .early[hidden] { display:none } .early .ic { width:13px; height:13px; transform:rotate(90deg) }
 /* go back in time: the pointer's moment runs through all lines, and in each one lights up what would come back */
 .tls { position:relative } .beam { position:absolute; z-index:5; top:30px; bottom:0; left:0; width:1px; pointer-events:none; opacity:0; transition:opacity var(--dur-fast); background:linear-gradient(var(--accent-bright),color-mix(in srgb,var(--accent) 30%,transparent)); box-shadow:0 0 14px 1px color-mix(in srgb,var(--accent) 55%,transparent) } .beam b { font-style:normal; position:absolute; top:-27px; left:0; transform:translateX(-50%); padding:3px 9px; border-radius:var(--r-pill); background:var(--accent); color:var(--on-accent); font-size:var(--fs-xs); font-weight:600; line-height:1.3; white-space:nowrap }
 .past .beam { opacity:1 } .past .tk,.past .nowl { opacity:0!important } .past .bp:not(.back):not(.on) { opacity:.28 } .past .bp.back { transform:scale(1.3); box-shadow:0 0 0 2px var(--surface),0 0 16px 4px color-mix(in srgb,var(--accent) 50%,transparent) } .past .bp[data-s=bad].back { box-shadow:0 0 0 2px var(--surface),0 0 16px 4px color-mix(in srgb,var(--danger) 50%,transparent) } .past .tl:not(.has) .who { opacity:.45 } .tl .who { transition:opacity var(--dur) }
@@ -6282,62 +6285,335 @@ def _site_release_created(release_id):
         return release_id
 
 
-def _site_card_html(name, site):
-    releases = list(reversed(site.get("releases") or []))
-    active = site.get("active_release") or ""
-    url = site.get("url") or f"https://{name}.{DOMAIN}"
-    n_rel = len(releases)
+# -- what the page Sites shows --
+_SITE_TREES = {}                # (site, version, the one before) -> what changed; a version never changes
+_SITE_VISITS = {}               # zone -> (when, visits per day)
+_SITE_VISITS_LOCK = threading.Lock()
+SITES_VISITS_BYTES = 8 * 1024 * 1024        # of the web server's log for the visits per day
+SITES_LOOK_S = 2.0              # for that, and for comparing two versions
 
-    if n_rel > 1:
-        opts = "".join(
-            f'<option value="{e(r)}"{" selected" if r == active else ""}>'
-            f'{e(r)}{" — active" if r == active else ""}</option>'
-            for r in releases
-        )
-        rollback_html = f"""
-<form method=post action="/sites/{e(name)}/rollback" class=block>
-<input type=hidden name=_csrf value="{e(new_csrf())}">
-<select name=release style="max-width:100%">{opts}</select>
-<button class=small type=submit>rollback</button>
-</form>"""
+
+def _release_ts(rel):
+    """The moment a version was made, from its name, or None."""
+    m = re.match(r"(\d{8}T(\d{4}|\d{6}))Z-", rel)
+    try:
+        return calendar.timegm(time.strptime(m[1], "%Y%m%dT%H%M%S" if len(m[2]) == 6 else "%Y%m%dT%H%M")) if m else None
+    except ValueError:
+        return None
+
+
+def _sites_known():
+    """The registry in the shape the page needs. What doesn't look like a site is left out."""
+    reg, out = _read_sites_registry(), []
+    some = reg.get("sites") if isinstance(reg, dict) else None
+    for name, s in sorted(some.items()) if isinstance(some, dict) else ():
+        if not SITE_SUB_RE.fullmatch(name) or not isinstance(s, dict):
+            continue
+        url = str(s.get("url") or "")
+        active = str(s.get("active_release") or "")
+        versions = [{"id": r, "ts": _release_ts(r), "on": r == active} for r in map(str, s["releases"] if isinstance(s.get("releases"), list) else []) if _release_ts(r)]
+        out.append({"name": name, "url": url if re.fullmatch(r"https://[a-z0-9.:-]+/?", url) else f"https://{name}.{DOMAIN}", "active": active, "versions": sorted(versions, key=lambda v: (-v["ts"], v["id"])),
+                    "build": str(s.get("build") or "none"), "bytes": s["bytes"] if isinstance(s.get("bytes"), int) else 0})
+    return out
+
+
+def _site_jobs():
+    """{site: its newest job}, from the state files of the last days."""
+    out = {}
+    for fn in sorted((f for f in _listdir(STATE) if f.startswith("site-job-") and f.endswith(".json")), reverse=True)[:200]:
+        ident = fn[9:-5]
+        try:
+            with open(os.path.join(STATE, fn)) as f:
+                j = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(j, dict) and _SITE_JOB_RE.fullmatch(ident) and SITE_SUB_RE.fullmatch(str(j.get("site"))) and j["site"] not in out:
+            out[j["site"]] = _site_job(ident, j)
+    return out
+
+
+def _site_job(ident, j=None):
+    """One job in the words of the page. A job that says "running" without a program is one that Android or a restart ended."""
+    if j is None:
+        try:
+            with open(os.path.join(STATE, f"site-job-{ident}.json")) as f:
+                j = json.load(f)
+            assert isinstance(j, dict)
+        except (OSError, ValueError, AssertionError):
+            j = {"state": "running"}
+    state = j.get("state") if j.get("state") in ("running", "done", "failed") else "failed"
+    site = str(j.get("site") or "")
+    age = _age(j.get("started"))
+    if state == "running" and age is not None and age > 10 and not _proc_alive(rf"site-(deploy|rollback)\.sh {re.escape(site)}( |$)")[0]:
+        state = "stopped"
+    text = _LOG_CONTROL.sub(" ", _LOG_ANSI.sub("", _tail(os.path.join(LOGS, f"site-deploy-{ident}.log"), 1 << 16)).replace("\r", ""))
+    said = lambda *some: any(s in text for s in some)  # noqa: E731
+    steps = [("Unpacked", said("] build: ")), ("Built", said("sanity check passed")), ("Checked", said("sanity check passed")), ("Online", said("(site is live)")), ("Old versions tidied up", said("deploy done"))]
+    if not said("build: hugo", "build: node"):
+        del steps[1]
+    view, now = [], True
+    for word, done in steps:
+        done = done or state == "done"
+        view.append({"word": word, "state": "ok" if done else {"running": "run", "done": "ok"}.get(state, "bad") if now else "wait"})
+        now = now and done
+    error = str(j.get("error") or "")
+    error = ("There is no index.html at the top of the zip file. Pack the content of the folder, not the folder itself" if "has no index.html" in error else
+             "The zip file is damaged, too large when unpacked, or something in it isn't safe. The log says what" if "zip extraction failed" in error else error)
+    return {"id": ident, "site": site, "kind": str(j.get("kind") or "deploy"), "state": state, "error": redact_secrets(_LOG_CONTROL.sub(" ", error))[:300], "started": str(j.get("started") or ""),
+            "ended": str(j.get("ended") or ""), "release": str(j.get("release") or ""), "steps": view if j.get("kind", "deploy") == "deploy" else [], "seconds": int(age or 0), "text": text}
+
+
+def _site_job_html(job):
+    if not job:
+        return '<div id=st-job data-state="" hidden></div>'
+    run = job["state"] == "running"
+    what = {"rollback": "Going back"}.get(job["kind"], "Publishing")
+    word = {"running": what + (f' {job["site"]}' if job["site"] else ""), "done": f'{job["site"]} is online', "failed": f'{job["site"]} was not published' if job["kind"] == "deploy" else f'{job["site"]}: going back did not work', "stopped": f'{job["site"]}: cut off before the end'}[job["state"]]
+    cls = {"running": "", "done": "ok", "failed": "down", "stopped": "warn"}[job["state"]]
+    steps = "".join(f'<li data-s={s["state"]}><i class=sm></i>{e(s["word"])}</li>' for s in job["steps"])
+    when = f'<span class=jt data-from="{e(job["started"])}">{human_seconds(job["seconds"])}</span>' if run else _when(job["ended"] or job["started"]) or "ended"
+    more = (f'<p class="small err">{e(job["error"])}{"" if job["error"].endswith(".") else "."}</p><p class=small>Nothing that was online has changed.</p>' if job["state"] == "failed" else
+            "<p class=small>Android or a restart ended it. Nothing that was online has changed. Publish it again.</p>" if job["state"] == "stopped" else "")
+    log = redact_secrets("\n".join(job["text"].strip().splitlines()[-40:])[-6000:])
+    return (f'<div id=st-job class=jobbox data-state={job["state"]} data-job="{e(job["id"])}" data-site="{e(job["site"])}"><header><b class=jw>{e(word)}</b><span class="pill {cls}">{when}</span><ol>{steps}</ol></header>{more}'
+            f'<details class=jlog{" open" if job["state"] == "failed" else ""}><summary>What it wrote</summary><pre tabindex=0>{e(log) or "nothing yet"}</pre></details>'
+            + ('<noscript><meta http-equiv=refresh content=5></noscript>' if run else "") + "</div>")
+
+
+def _site_visits(zone):
+    """{"days": {site: {day: [requests, visitors]}}, "since": the first moment it knows about}. A day begins at midnight of
+    the browser (zone: minutes to add to UTC). Read from the end of the web server's log, with a limit for bytes and time."""
+    if not ENABLE.get("sites-analytics"):
+        return None
+    with _SITE_VISITS_LOCK:
+        had = _SITE_VISITS.get(zone)
+        if had and time.time() - had[0] < 60:
+            return had[1]
+        try:
+            found = _analytics_mod().daily(LOGS, DOMAIN, SITES_ANALYTICS_RETENTION_DAYS, zone * 60, SITES_VISITS_BYTES, time.monotonic() + SITES_LOOK_S)
+        except Exception:
+            log_audit("sites-analytics", ok=False, reason="daily-failed")
+            return None
+        if len(_SITE_VISITS) > 8:
+            _SITE_VISITS.clear()
+        _SITE_VISITS[zone] = time.time(), found
+        return found
+
+
+def _site_change(name, new, old):
+    """What is different in version `new` from version `old`: names of files that came, went and changed."""
+    if (name, new, old) in _SITE_TREES:
+        return _SITE_TREES[name, new, old]
+    until = time.monotonic() + SITES_LOOK_S
+
+    def tree(rel):
+        top, out = os.path.join(SITES_ROOT, name, "releases", rel), {}
+        for d, _, files in os.walk(top):
+            for fn in files:
+                p = os.path.join(d, fn)
+                try:
+                    st = os.lstat(p)
+                except OSError:
+                    continue
+                out[os.path.relpath(p, top)] = (st.st_size, st.st_ino, p)
+            if len(out) > 5000 or time.monotonic() > until:
+                return out, False
+        return out, True
+    if not all(_SITE_JOB_RE.fullmatch(r) for r in (new, old or new)):
+        return None
+    now, whole = tree(new)
+    if not now:
+        return None
+    was, all_ = tree(old) if old else ({}, True)
+    out = {"files": len(now), "size": sum(v[0] for v in now.values()), "whole": whole and all_, "first": not old, "new": sorted(set(now) - set(was)), "gone": sorted(set(was) - set(now)), "changed": [], "unsure": 0}
+    left = 24 << 20
+    for p in sorted(set(now) & set(was)):
+        a, b = now[p], was[p]
+        if a[1] == b[1]:                                    # the same file: site-deploy.sh links what didn't change
+            continue
+        if a[0] != b[0]:
+            out["changed"].append(p)
+        elif a[0] > left or time.monotonic() > until:
+            out["unsure"] += 1
+        else:
+            left -= a[0]
+            try:
+                same = filecmp.cmp(a[2], b[2], shallow=False)
+            except OSError:
+                out["unsure"] += 1
+                continue
+            if not same:
+                out["changed"].append(p)
+    if out["whole"] and not out["unsure"]:
+        if len(_SITE_TREES) > 60:
+            _SITE_TREES.clear()
+        _SITE_TREES[name, new, old] = out
+    return out
+
+
+def _site_answer(sites, probes, jobs):
+    """"Are your pages online?" as (state, answer, what it rests on, points). probes: None while nobody has asked them."""
+    points, mode = [], panic_mode()
+    row = lambda n: f'<a href="/sites?site={e(n)}#st-more">{e(n)}</a>'  # noqa: E731
+    for s in sites:
+        j = jobs.get(s["name"])
+        if j and j["state"] in ("failed", "stopped") and j["kind"] == "deploy":
+            why = e(j["error"]) if j["state"] == "failed" else "Android or a restart ended it"
+            points.append(("warn", f'{row(s["name"])}: the last new version was not published, {_when(j["ended"] or j["started"]) or "lately"}. {why}{"" if why.endswith(".") else "."} The one before is still online.'))
+    if not sites:
+        return "no", "Nothing is published yet.", "A site is a zip file with an index.html. You drop it here, and it gets an address of its own.", []
+    if mode == "hard":
+        return "warn", "No.", 'Everything is stopped on purpose. It stays that way until you <a href="/confirm/end-panic">end the emergency stop</a>.', points
+    if probes is None:
+        return "ask", "Asking them…", "", points
+    bad = [(s["name"], probes[s["name"]]) for s in sites if s["name"] in probes and not probes[s["name"]].get("ok")]
+    fine = len([s for s in sites if s["name"] in probes]) - len(bad)
+    for name, p in bad[:6]:
+        code = p.get("code") or 0
+        say = (e(p["error"]) + "." if p.get("error") and code else f"the web server doesn't answer: {e(p.get('error') or 'no reason given')}." if not code else
+               "there is no page at its address (404). Go back to a version that worked, or publish it again." if code == 404 else f"it answers with {code} instead of a page.")
+        points.insert(0, ("down", f"{row(name)}: {say}"))
+    if len(bad) > 6:
+        points.insert(6, ("down", f"and {len(bad) - 6} more."))
+    if len(sites) > _SITE_HEALTH_MAX:
+        points.append(("no", f"Only the first {_SITE_HEALTH_MAX} were asked."))
+    up, words = tunnel_status()
+    if bad:
+        return "down", "No." if not fine else f"Not all: {fine} of {fine + len(bad)}.", "Each one was asked just now, on this phone.", points
+    if not up:
+        why = "it was stopped on purpose" if mode == "soft" else f"it is {e(words)}"
+        return ("warn" if mode == "soft" or "doesn't say" in words else "down"), "Not from outside." if "doesn't say" not in words else "Probably.", f"They answer on this phone, but about the tunnel to Cloudflare: {why}.", points
+    return "ok", "Yes." if len(sites) == 1 else f"Yes, all {fine}.", "Asked just now on this phone, and the tunnel to Cloudflare is connected. Nobody has looked from outside.", points
+
+
+def _site_row_html(s, probes, visits, job, chosen, days, zone):
+    now, name = time.time(), s["name"]
+    hours = lambda ts: (now - ts) / 3600  # noqa: E731
+    out, week = "", None
+    if visits is not None:
+        mine = visits["days"].get(name, {})
+        top = max([v[1] for d in visits["days"].values() for v in d.values()] or [1])
+        today = int((now + zone * 60) // 86400)
+        week = sum(v[1] for d, v in mine.items() if d > today - 7)
+        if visits["since"] is None or hours(visits["since"]) > 0:
+            since = visits["since"] or now
+            out += f'<span class=unread style="--x:{hours(since):.2f}"></span>'
+        for d, (n, who) in sorted(mine.items()):
+            x = hours(d * 86400 - zone * 60)
+            out += f'<i class=vb style="--x:{x:.2f};--w:{min(24, x):.2f};--h:{max(.1, math.sqrt(who / top)):.3f}" data-d={d * 86400 - zone * 60} data-w="{_n(who, "visitor")}" data-m="{_n(n, "request")}"></i>'
+    vs = s["versions"]
+    for newer, older in zip(vs, vs[1:]):
+        out += f'<i class=seg style="--x:{hours(older["ts"]):.2f};--w:{hours(older["ts"]) - hours(newer["ts"]):.2f}"></i>'
+    if vs:
+        out += f'<i class="seg tail" style="--x:{hours(vs[0]["ts"]):.2f};--w:{hours(vs[0]["ts"]):.2f}"></i>'
+        early = [v for v in vs if hours(v["ts"]) > days * 24]
+        out += f'<a class=early href="/sites?days=3650#w-{e(name)}"{"" if early else " hidden"}>{_ico("chevron")}{len(early)} older</a>'
+    for v in reversed(vs):
+        word = "online now" if v["on"] else "an older version"
+        out += (f'<a class="bp{" on" if chosen == (name, v["id"]) else ""}{" out" if hours(v["ts"]) > days * 24 else ""}{"" if v["on"] else " go"}" data-s="{"ok" if v["on"] else ""}" data-v="{e(v["id"])}" data-t={v["ts"]} data-w="{word}" style="--x:{hours(v["ts"]):.2f}" '
+                f'href="/sites?site={e(name)}&amp;v={e(v["id"])}#st-more" aria-label="{e(name)}, version of {time.strftime("%Y-%m-%d %H:%M", time.gmtime(v["ts"]))} UTC, {word}">{_ico("check") if v["on"] else ""}</a>')
+    p = (probes or {}).get(name)
+    state, says = ("run", "asking…") if probes is None else ("", "not asked") if p is None else ("ok", f"answers in {p['latency_ms']} ms") if p.get("ok") else ("down", f"answers with {p['code']}" if p.get("code") and not p.get("error") else "doesn't answer")
+    if job and job["state"] == "running":
+        state, says = "run", "is being published"
+    small = "" if week is None else f"{_n(week, 'visitor')} in 7 days"
+    return (f'<li class="tl{" live" if job and job["state"] == "running" else ""}" id="w-{e(name)}" data-k="{e(name)}" data-b="{state}"><a class=who href="/sites?site={e(name)}#st-more">{_mark("globe", "bad" if state == "down" else "")}<span><b>{e(name)}</b><small>{e(s["url"].removeprefix("https://"))}</small></span></a>'
+            f'<div class=track>{out}</div><span class=say><b>{says}</b><small>{small}</small></span>'
+            f'<a class="btn quiet go2" href="{e(s["url"])}" target=_blank rel=noopener aria-label="Open {e(name)} in a new tab" title="Open it">{_ico("open")}</a></li>')
+
+
+def _site_more_html(s, rel, job):
+    """The details of one site and one of its versions, with everything that can be done."""
+    name, vs = s["name"], s["versions"]
+    i = next((k for k, v in enumerate(vs) if v["id"] == rel), next((k for k, v in enumerate(vs) if v["on"]), 0))
+    v = vs[i] if vs else None
+    left = ""
+    if v:
+        old = vs[i + 1]["id"] if i + 1 < len(vs) else ""
+        c = _site_change(name, v["id"], old)
+        if not c:
+            told = "Its files can't be read, so what changed is unknown."
+        elif c["first"]:
+            told = "The oldest version that is still kept, so there is nothing to compare it with."
+        else:
+            parts = [f"{len(c[k])} {w}" for k, w in (("changed", "changed"), ("new", "new"), ("gone", "gone")) if c[k]]
+            told = (", ".join(parts) if parts else "no file is different") + (f". {_n(c['unsure'], 'file')} of the same size {'was' if c['unsure'] == 1 else 'were'} not compared" if c["unsure"] else "") + ("" if c["whole"] else ". There was no time to look at all of them")
+        names = "" if not c or c["first"] else "".join(f"<li data-c={k}>{e(_LOG_CONTROL.sub(' ', p))}</li>" for k in ("changed", "new", "gone") for p in c[k][:8])
+        rest = 0 if not c or c["first"] else sum(max(0, len(c[k]) - 8) for k in ("changed", "new", "gone"))
+        step = "".join(f'<a class="btn small st" href="/sites?site={e(name)}&amp;v={e(vs[n]["id"])}#st-more" data-v="{e(vs[n]["id"])}" aria-label="{w}">{_ico("chevron", x)}</a>' if 0 <= n < len(vs) else
+                       f'<span class="btn small st" aria-hidden=true>{_ico("chevron", x)}</span>' for n, w, x in ((i + 1, "the version before", "l"), (i - 1, "the version after", "r")))
+        back = ('<p class="small keepit">' + _ico("check") + "This is what visitors see.</p>" if v["on"] else
+                f'<form method=post action="/sites/{e(name)}/rollback"><input type=hidden name=_csrf value="{e(new_csrf())}"><input type=hidden name=release value="{e(v["id"])}"><button class="small primary" type=submit>{_ico("back")}<span>Put this version online</span></button></form>')
+        left = f"""<dl class=facts><div><dt>Made</dt><dd>{_when_ts(v["ts"])}</dd></div>
+<div><dt>Size</dt><dd>{human_bytes(c["size"]) + ", " + _n(c["files"], "file") if c else human_bytes(s["bytes"]) if v["on"] else "unknown"}</dd></div>
+<div><dt>Built</dt><dd>{"no, published as it was" if s["build"] == "none" else "on this phone with " + e(s["build"])}</dd></div>
+<div><dt>Against the one before</dt><dd>{told}</dd></div></dl>
+{f"<ul class=diff>{names}</ul>" if names else ""}{f"<p class=small>and {_n(rest, 'more file')}</p>" if rest else ""}<div class=does>{back}</div>"""
     else:
-        rollback_html = '<p class=small>only one release — nothing to roll back to yet.</p>'
+        step, left = "", "<p>No version is kept. Publish one.</p>"
+    links = ""
+    if ENABLE.get("sites-analytics"):
+        links += f'<li><a href="/sites/{e(name)}/analytics">{_ico("chart")}Who came by</a><small>visits, and the pages most looked at</small></li>'
+    if ENABLE.get("sites-forms"):
+        links += f'<li><a href="/sites/{e(name)}/forms">{_ico("mail")}Messages from forms</a><small>{_site_messages(name)}</small></li>'
+    if ENABLE.get("sites-webhooks"):
+        links += f'<li><a href="/sites/{e(name)}/webhook">{_ico("branch")}Publish with git push</a><small>{"set up" if _site_webhook_read_secret(name) else "not set up"}</small></li>'
+    qr = f'<img class=qr src="/sites/{e(name)}/qr.svg" width=148 height=148 loading=lazy alt="QR code with the address of {e(name)}">' if _has_segno() else ""
+    last = ""
+    if job and job["state"] != "running" and job["kind"] == "deploy":
+        last = f'<h3>The last time something was published</h3><p>{_when(job["ended"] or job["started"])}: {"it worked" if job["state"] == "done" else "it did not work. " + e(job["error"]) if job["state"] == "failed" else "it was cut off"}. <a href="/logs/site-deploy-{e(job["id"])}">What it wrote</a></p>'
+    return f"""<article id=st-more class=more-in data-k="{e(name)}" data-v="{e(v["id"]) if v else ""}" tabindex=-1>
+<header><h3 class=tt>{e(name)}{", version of " + _when_ts(v["ts"]) if v else ""}</h3><span class=steps>{step}<a class="btn small st shutb" href="/sites" aria-label="Close">{_ico("cross")}</a></span></header>
+<div class=mcols><div>{left}</div>
+<div><div class=share>{qr}<div><h3>Its address</h3><div class=cmd><pre>{e(s["url"])}</pre></div>
+<div class=does><a class="btn small" href="{e(s["url"])}" target=_blank rel=noopener>{_ico("open")}<span>Open it</span></a><a class="btn small anew" href="/sites?new={e(name)}#st-new" data-k="{e(name)}">{_ico("plus")}<span>New version</span></a></div></div></div>
+{f"<ul class=ways>{links}</ul>" if links else ""}{last}
+<p class=small><a class=err href="/sites/{e(name)}/delete">Delete this site…</a></p></div></div></article>"""
 
-    hist_rows = "".join(
-        f'<tr{" class=health-ok" if r == active else ""}>'
-        f'<td class=mono>{e(r)}</td><td>{e(_site_release_created(r))}</td>'
-        f'<td>{"active" if r == active else ""}</td></tr>'
-        for r in releases
-    ) or '<tr><td colspan=3 class=small>no releases</td></tr>'
 
-    return f"""
-<div class=box>
-<h2><span class=chip>{_ico("globe")}</span>{e(name)}
-<span class=pill data-site-health="{e(name)}">checking…</span></h2>
-<p class=small><a href="{e(url)}" target=_blank rel=noopener>{e(url)}</a></p>
-<p class=small>release {e(active) or '—'} &middot; {n_rel} release{'s' if n_rel != 1 else ''}
-&middot; build: {e(site.get('build') or 'none')}<br>
-{human_bytes(site.get('bytes') or 0)} &middot; updated {e(_site_updated_ago(site.get('updated') or ''))}</p>
-<details>
-<summary class=small>rollback / history</summary>
-{rollback_html}
-<div class=tablewrap><table>
-<thead><tr><th>release</th><th>created</th><th></th></tr></thead>
-<tbody>{hist_rows}</tbody>
-</table></div>
-</details>
-<details>
-<summary class=small>QR code</summary>
-<div style="text-align:center;margin:.6rem 0">
-<img src="/sites/{e(name)}/qr.svg" loading=lazy alt="QR for {e(url)}"
-     style="width:180px;height:180px;background:#fff;padding:8px;border-radius:10px">
-</div>
-</details>
-{f'<p class=small><a href="/sites/{e(name)}/webhook">git-push-to-deploy &rarr;</a></p>' if ENABLE.get("sites-webhooks") else ''}
-{f'<p class=small><a href="/sites/{e(name)}/forms">form submissions &rarr;</a></p>' if ENABLE.get("sites-forms") else ''}
-{f'<p class=small><a href="/sites/{e(name)}/analytics">analytics &rarr;</a></p>' if ENABLE.get("sites-analytics") else ''}
-<a href="/sites/{e(name)}/delete" class="btn danger small">delete…</a>
-</div>"""
+def _site_messages(name):
+    """How many messages the forms of a site have brought, in words."""
+    if not os.path.exists(SITES_FORMS_DB):
+        return "none yet"
+    try:
+        db = _forms_db()
+        conn = db.connect(SITES_FORMS_DB)
+        try:
+            rows, total = db.query(conn, name, limit=1)
+        finally:
+            conn.close()
+    except Exception:
+        return "can't be read"
+    return f"{_n(total, 'message')}, the last one {_when(rows[0]['ts'])}" if total else "none yet"
+
+
+@lru_cache(1)
+def _has_segno():
+    import importlib.util
+    return importlib.util.find_spec("segno") is not None
+
+
+def _site_new_html(sites, name, open_):
+    """The form for a new site or a new version. It works without the script too."""
+    csrf = e(new_csrf())
+    names = " ".join(s["name"] for s in sites)
+    host = DOMAIN
+    return f"""<details class="box fold" id=st-new{" open" if open_ else ""}><summary>{_ico("chevron", "chev")}<span class=nt1>{"New version of " + e(name) if name else "New site"}</span><small>a zip file with an index.html</small></summary>
+<form method=post action=/sites/new enctype="multipart/form-data" class=up data-csrf="{csrf}" data-max={SITES_MAX_UPLOAD_MB} data-names="{e(names)}" data-taken="{e(" ".join(sorted(SITE_RESERVED)))}"><input type=hidden name=_csrf value="{csrf}">
+<div class=f1><label for=st-name>Name</label><input id=st-name name=name type=text value="{e(name)}" required maxlength=63 pattern="[a-z0-9]([a-z0-9\\-]{{0,61}}[a-z0-9])?" autocomplete=off autocapitalize=none spellcheck=false aria-describedby=st-adr title="Small letters, digits and hyphens"><p class=small id=st-adr>Its address: https://<b>{e(name) or "name"}</b>.{e(host)}</p></div>
+<div class=f2><label for=st-file>File</label><div class=zone><input id=st-file name=file type=file accept=".zip,application/zip" required aria-describedby=st-what><p id=st-what><b>Choose a zip file</b><span>or drop it here. At most {SITES_MAX_UPLOAD_MB} MB.</span></p></div></div>
+<div class=f3><label for=st-pw>Your admin password</label><input id=st-pw name=password type=password autocomplete=current-password required><button class=primary type=submit>{_ico("share")}<span>Publish</span></button></div>
+<div class=upbar hidden><div class=bar><span style="width:0"></span></div><p class=small role=status></p><button type=button class=small>Stop</button></div></form>
+<p class=small>Published is what is in the file, nothing is built. For Hugo or npm, and for a folder instead of a file, use <code>scripts/sites/site-deploy.sh</code> in Termux: docs/SITES.md.</p></details>"""
+
+
+def _site_care_html():
+    csrf = e(new_csrf())
+    return f"""<details class="box fold" id=st-care><summary>{_ico("chevron", "chev")}If something doesn't fit together<small>two repairs</small></summary>
+<ul class=doing><li><p><b>Read the list of sites again</b><small>If this page shows other sites or versions than there are in <code>{e(SITES_ROOT)}</code>, for example after a restore.</small></p>
+<form method=post action="/sites/rebuild-registry"><input type=hidden name=_csrf value="{csrf}"><button class=small type=submit>Read it again</button></form></li>
+<li><p><b>Set up the web server for sites again</b><small>After you changed <code>SITES_SPA_MODE</code> or another <code>SITES_</code> setting in <code>.env</code>. It checks the new configuration first.</small></p>
+<form method=post action="/sites/apply-vhost"><input type=hidden name=_csrf value="{csrf}"><button class=small type=submit>Set it up again</button></form></li></ul></details>"""
 
 
 # AD-7 — deploy-log SSE gets its OWN session cap, separate from the
@@ -6369,107 +6645,13 @@ def _site_probes():
     with _SITE_HEALTH_LOCK:
         if _SITE_HEALTH_CACHE["data"] is not None and (now - _SITE_HEALTH_CACHE["ts"]) < _SITE_HEALTH_TTL:
             return _SITE_HEALTH_CACHE["data"]
-        reg = _read_sites_registry()
-        out = {}
-        for name in sorted(reg.get("sites", {}))[:_SITE_HEALTH_MAX]:
-            probe = {"name": name, "host": f"{name}.{DOMAIN}", "path": "/", "expect": 200, "scheme": "loopback"}
-            out[name] = _probe_http(probe, timeout=_SITE_HEALTH_TIMEOUT)
+        names = [s["name"] for s in _sites_known()][:_SITE_HEALTH_MAX]
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            out = dict(zip(names, pool.map(lambda name: _probe_http(
+                {"name": name, "host": f"{name}.{DOMAIN}", "path": "/", "expect": 200, "scheme": "loopback"}, timeout=_SITE_HEALTH_TIMEOUT), names)))
         _SITE_HEALTH_CACHE["data"] = out
         _SITE_HEALTH_CACHE["ts"] = time.time()
         return out
-
-
-# Vanilla JS (no framework, no build step — matches every other inline <script>
-# in this file). A plain (non f-) string, like _SSE_SCRIPT below, so its own
-# JS `{}` braces need no Python escaping; interpolated whole into sites_page()'s
-# body via `{_SITES_UPLOAD_SCRIPT}`.
-_SITES_UPLOAD_SCRIPT = """<script>
-(function(){
-  var zone = document.getElementById('dropzone'), fileInput = document.getElementById('site-file');
-  if (!zone) return;
-  var nameEl = document.getElementById('site-name'), pwEl = document.getElementById('site-pw');
-  var bar = document.getElementById('upload-bar'), wrap = document.getElementById('upload-progress');
-  var logEl = document.getElementById('upload-log');
-  function pick(){ fileInput.click(); }
-  zone.addEventListener('click', pick);
-  zone.addEventListener('keydown', function(ev){ if (ev.key==='Enter'||ev.key===' ') pick(); });
-  ['dragenter','dragover'].forEach(function(ev){
-    zone.addEventListener(ev, function(e){ e.preventDefault(); zone.classList.add('drag'); });
-  });
-  ['dragleave','drop'].forEach(function(ev){
-    zone.addEventListener(ev, function(e){ e.preventDefault(); zone.classList.remove('drag'); });
-  });
-  zone.addEventListener('drop', function(e){
-    var f = e.dataTransfer.files && e.dataTransfer.files[0];
-    if (f) upload(f);
-  });
-  fileInput.addEventListener('change', function(){ if (fileInput.files[0]) upload(fileInput.files[0]); });
-
-  function upload(file){
-    var name = nameEl.value.trim(), pw = pwEl.value;
-    if (!/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(name)) { alert('enter a valid site name first'); return; }
-    if (!pw) { alert('enter your admin password first'); return; }
-    if (!/\\.zip$/i.test(file.name)) { alert('only .zip is accepted'); return; }
-    // Client-side hints only — the server enforces the real cap independently.
-    wrap.hidden = false; bar.style.width = '0%'; logEl.hidden = true;
-    var xhr = new XMLHttpRequest();
-    xhr.open('POST', '/sites/upload?name=' + encodeURIComponent(name));
-    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
-    xhr.setRequestHeader('X-CSRF-Token', zone.dataset.csrf);
-    xhr.setRequestHeader('X-Admin-Password', pw);
-    xhr.upload.onprogress = function(e){
-      if (e.lengthComputable) bar.style.width = Math.round(100 * e.loaded / e.total) + '%';
-    };
-    xhr.onload = function(){
-      pwEl.value = '';  // never keep the password in the DOM after the request fires
-      var res = {}; try { res = JSON.parse(xhr.responseText); } catch(_) {}
-      if (xhr.status === 200 && res.job) { bar.style.width = '100%'; openDeployLog(res.job); }
-      else { logEl.hidden = false; logEl.textContent = 'upload failed: ' + (res.error || (xhr.status === 429 ? 'too many wrong passwords, try again later' : xhr.status)); }
-    };
-    xhr.onerror = function(){ pwEl.value = ''; logEl.hidden = false; logEl.textContent = 'upload failed: network error'; };
-    xhr.send(file);
-  }
-
-  function openDeployLog(job){
-    logEl.hidden = false; logEl.textContent = 'deploying…\\n';
-    if (!window.EventSource) { pollJob(job); return; }
-    var es = new EventSource('/sites/deploy-log/' + job);
-    es.onmessage = function(e){
-      try {
-        var d = JSON.parse(e.data);
-        if (d.line) logEl.textContent += d.line + '\\n';
-        if (d.state === 'done')   { logEl.textContent += '\\n✔ deployed\\n'; es.close(); setTimeout(function(){ location.reload(); }, 1200); }
-        if (d.state === 'failed') { logEl.textContent += '\\n✘ failed: ' + (d.error||'') + '\\n'; es.close(); }
-      } catch(_) {}
-    };
-    es.addEventListener('toomany', function(){ es.close(); pollJob(job); });
-  }
-  function pollJob(job){
-    var t = setInterval(function(){
-      fetch('/sites/job/' + job, {credentials:'include'}).then(function(r){ return r.json(); }).then(function(d){
-        if (d.state === 'done' || d.state === 'failed') {
-          clearInterval(t);
-          logEl.textContent += (d.state==='done' ? '\\n✔ deployed\\n' : '\\n✘ failed: '+(d.error||'')+'\\n');
-          if (d.state === 'done') setTimeout(function(){ location.reload(); }, 1200);
-        }
-      }).catch(function(){});
-    }, 2000);
-  }
-
-  // Health pill patch — one fetch after load (AD-8), same DOM-patch idiom
-  // _SSE_SCRIPT uses elsewhere in the panel, just via fetch instead of a stream.
-  fetch('/sites/health.json', {credentials:'include'}).then(function(r){ return r.json(); }).then(function(d){
-    Object.keys(d).forEach(function(name){
-      var el = document.querySelector('[data-site-health="' + name + '"]');
-      if (!el) return;
-      var p = d[name];
-      if (p && p.ok) { el.className = 'pill ok'; el.textContent = 'up (' + p.latency_ms + 'ms)'; }
-      else { el.className = 'pill down'; el.textContent = 'down'; }
-    });
-  }).catch(function(){});
-})();
-</script>
-"""
 
 
 @app.route("/sites")
@@ -6477,50 +6659,296 @@ _SITES_UPLOAD_SCRIPT = """<script>
 def sites_page():
     if not ENABLE.get("sites"):
         abort(404)
-    reg = _read_sites_registry()
-    sites = reg.get("sites", {})
-    cards = "".join(_site_card_html(name, sites[name]) for name in sorted(sites))
-    if not cards:
-        cards = '<div class=box><p class=small>no sites deployed yet — drop a .zip below to publish your first one.</p></div>'
+    arg = request.args.get
 
-    csrf = e(new_csrf())
-    body = f"""
-<div class=box>
-<h2><span class=chip>{_ico("share")}</span>Deploy a new site</h2>
-<p class=small>Drop a .zip with <code>index.html</code> at its root (or use the CLI with
-<code>--build hugo|node</code> for a source deploy — see docs/SITES.md). Max
-{SITES_MAX_UPLOAD_MB} MB. Re-enter your admin password to confirm — the same
-re-auth the app catalog uses.</p>
-<input id=site-name type=text placeholder="site name (a-z0-9-)"
-       pattern="[a-z0-9]([a-z0-9-]{{0,61}}[a-z0-9])?" required style="max-width:16rem">
-<input id=site-pw type=password placeholder="admin password" autocomplete=current-password
-       required style="max-width:16rem">
-<div id=dropzone class=dropzone tabindex=0 data-csrf="{csrf}">
-  drop a .zip here, or click to choose
-  <input id=site-file type=file accept=".zip" hidden>
-</div>
-<div id=upload-progress class=progress hidden><div id=upload-bar></div></div>
-<pre id=upload-log class=small hidden></pre>
-</div>
+    def number(key, low, high, default):
+        try:
+            return max(low, min(high, int(arg(key, ""))))
+        except ValueError:
+            return default
+    sites, jobs, zone = _sites_known(), _site_jobs(), number("zone", -840, 840, 0)
+    by = {s["name"]: s for s in sites}
+    s = by.get(arg("site", ""))
+    if arg("part") == "more":                               # the page's own script asks for the details of one site
+        return _site_more_html(s, arg("v", ""), jobs.get(s["name"])) if s else ("", 404)
+    # Asking every site takes a moment, so the page stands first and its script asks. Without the script there is a link for it.
+    asked, fresh = arg("ask") == "1", time.time() - _SITE_HEALTH_CACHE["ts"] < _SITE_HEALTH_TTL
+    probes = _site_probes() if sites and (asked or fresh) else None
+    visits = _site_visits(zone) if asked else _SITE_VISITS.get(zone, (0, None))[1] if ENABLE.get("sites-analytics") else None
+    newest = max(jobs.values(), key=lambda j: j["id"], default=None)
+    want = arg("job", "")
+    job = _site_job(want) if _SITE_JOB_RE.fullmatch(want) else newest if newest and (newest["state"] == "running" or (_age(newest["ended"] or newest["started"]) or 1e9) < 900) else None
+    cls, answer, why, points = _site_answer(sites, probes, jobs)
+    kind = {"ok": "", "no": "", "ask": "", "warn": "warn", "down": "bad"}[cls]
+    marks = {"down": "cross", "warn": "alert", "no": "globe"}
+    list_ = "".join(f"<li data-s={k}>{_ico(marks[k])}<span>{t}</span></li>" for k, t in points)
+    ages = [(time.time() - v["ts"]) / 86400 for x in sites for v in x["versions"]]
+    ranges = [7, 30, 90] + ([int(max(ages) * 1.04) + 1] if ages and max(ages) > 90 else [])
+    days = next((r for r in ranges if r >= number("days", 7, 99999, 30)), ranges[-1])
+    v = next((x for x in s["versions"] if x["id"] == arg("v")), next((x for x in s["versions"] if x["on"]), None)) if s else None
+    if v and (time.time() - v["ts"]) / 86400 > days:
+        days = next(r for r in ranges if r >= (time.time() - v["ts"]) / 86400)
+    week = None
+    if visits:
+        today = int((time.time() + zone * 60) // 86400)
+        week = sum(n[1] for x in by for d, n in visits["days"].get(x, {}).items() if d > today - 7)
+    facts = (f"<div><dt>Sites</dt><dd>{len(sites)}</dd></div>" + (f"<div><dt>Visitors in 7 days</dt><dd>{week}</dd></div>" if week is not None else "") + f'<div><dt>In total</dt><dd>{human_bytes(sum(x["bytes"] for x in sites))}</dd></div>') if sites else ""
+    new = arg("new", "") if SITE_SUB_RE.fullmatch(arg("new", "")) else ""
+    rows = ""
+    for x in sites:
+        rows += _site_row_html(x, probes, visits, jobs.get(x["name"]), (s["name"], v["id"]) if s and v else None, days, zone)
+        if x is s:
+            rows += f"<li class=morebox>{_site_more_html(s, v['id'] if v else '', jobs.get(s['name']))}</li>"
+    names = {7: "1 week", 30: "1 month", 90: "3 months"}
+    seg = "<nav class=segs aria-label='How far back'>" + "".join(f'<a href="/sites?days={d}" data-d={d}{" aria-current=true" if d == days else ""}>{names.get(d, "all")}</a>' for d in ranges) + "</nav>"
+    look = '<a class="btn" id=st-again href="/sites?ask=1">' + _ico("restart") + "<span>Ask again</span></a>" if sites else ""
+    legend = "<i class=ku></i>visitors a day, " if ENABLE.get("sites-analytics") else ""
+    lines = f"""<section class="box tlbox" id=st-lines style="--span:{days * 24}" data-days={days} data-now={int(time.time())}>
+<header><h2><span class=chip>{_ico("globe")}</span>Every site, through time</h2>{seg}</header>
+<ul class=tls><li class=axis aria-hidden=true><span class=asof></span><div class=track>{_backup_ticks(days, ranges)}<b class=nowl>now</b></div></li>{rows}</ul>
+<p class="small hint">{legend}each point is a version, the check mark is on the one that is online. Choose a point to see what it changed, or to go back to it.</p></section>""" if sites else ""
+    body = f"""<section class="box answer" id=st-answer data-s={cls}><div class=q><span class="chip big {kind}">{_ico("globe")}</span>
+<div><h2>Are your pages online?</h2><p class=ans>{answer}</p>{f"<p>{why}</p>" if why else ""}{'<noscript><p><a href="/sites?ask=1">Ask them now</a></p></noscript>' if cls == "ask" else ""}</div></div>
+{f"<ul class=pts>{list_}</ul>" if list_ else ""}{f"<dl class=nums>{facts}</dl>" if facts else ""}
+<div class=does><a class="btn primary" id=st-open href="/sites?new=1#st-new">{_ico("plus")}<span>New site</span></a>{look}</div>
+{_site_job_html(job)}</section>
+{_site_new_html(sites, new, bool(arg("new")) or not sites)}
+{lines}
+{_site_care_html()}"""
+    if arg("part"):
+        return body
+    return render(f"sites — {BRAND} admin", _page_assets() + body)
 
-<div class=cardgrid>{cards}</div>
 
-<div class=box>
-<h2>Maintenance</h2>
-<p class=small>The registry is derived state — if it and the on-disk release tree
-ever disagree, rebuild it from the tree. Reapply the wildcard vhost after changing
-<code>SITES_SPA_MODE</code> in <code>.env</code>.</p>
-<form method=post action="/sites/rebuild-registry">
-<input type=hidden name=_csrf value="{csrf}">
-<button class=small type=submit>rebuild registry</button>
-</form>
-<form method=post action="/sites/apply-vhost">
-<input type=hidden name=_csrf value="{csrf}">
-<button class=small type=submit>reapply sites config</button>
-</form>
-</div>
-{_SITES_UPLOAD_SCRIPT}"""
-    return render(f"sites — {BRAND} admin", body)
+def _site_refused(name):
+    """Why nothing can be published under this name, or ""."""
+    if not SITE_SUB_RE.fullmatch(name):
+        return "invalid site name"
+    if name in SITE_RESERVED:
+        return "that name is reserved for the server itself"
+    if _route_collision(name):
+        return "that name belongs to one of your own routes"
+    j = _site_jobs().get(name)
+    return "this site is being published right now" if j and j["state"] == "running" else ""
+
+
+@app.route("/sites/new", methods=["POST"])
+@login_required
+def sites_new():
+    """What /sites/upload does, for the form without the page's script: one body with all fields. The file goes straight
+    into the staging folder, not into memory and not into another folder first."""
+    if not ENABLE.get("sites"):
+        abort(404)
+    cap = SITES_MAX_UPLOAD_MB * 1024 * 1024
+    if request.content_length is None:
+        abort(411)
+    if request.content_length > cap + 65536:
+        flash_msg(f"The file is larger than {SITES_MAX_UPLOAD_MB} MB. Nothing was published.", "err")
+        return redirect(url_for("sites_page", new=1) + "#st-new")
+    job = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + "-" + secrets.token_hex(2)
+    staged, opened = os.path.join(SITES_STAGING, f"upload-{job}.zip"), []
+
+    def stream(total_content_length=None, content_type=None, filename=None, content_length=None):
+        opened.append(open(staged if not opened else os.devnull, "w+b"))
+        return opened[-1]
+
+    def no(text, name=""):
+        log_audit("sites-upload", name=name, ok=False, reason=text, way="form")
+        flash_msg(f"Nothing was published: {text}.", "err")
+        return redirect(url_for("sites_page", new=name if SITE_SUB_RE.fullmatch(name) else 1) + "#st-new")
+    started = False
+    try:
+        os.makedirs(SITES_STAGING, exist_ok=True)
+        try:
+            _, form, files = parse_form_data(request.environ, stream_factory=stream, max_form_memory_size=100_000, max_content_length=cap + 65536, silent=False, max_form_parts=20)
+        except (RequestEntityTooLarge, ValueError, OSError):
+            return no("the file did not arrive whole")
+        if not hmac.compare_digest(form.get("_csrf", ""), session.get("csrf", "") or "-"):
+            abort(403)
+        name, up = form.get("name", "").strip(), files.get("file")
+        if not form.get("password") or not confirm_password(form["password"]):
+            return no("the password is wrong", name)
+        why = _site_refused(name)
+        if why:
+            return no(why, name)
+        for f in opened:
+            f.close()
+        size = os.path.getsize(staged) if up and opened else 0
+        if not size or not up.filename.lower().endswith(".zip"):
+            return no("choose a zip file", name)
+        started, _ = run_script_detached_argv(SITES_DEPLOY_SCRIPT, [name, staged, "--job", job], f"site-deploy-{job}.log")
+        log_audit("sites-upload", name=name, job=job, bytes=size, started=started, way="form")
+        if not started:
+            return no("it could not be started", name)
+        return redirect(url_for("sites_page", job=job) + "#st-job")
+    finally:
+        for f in opened:
+            f.close()
+        if not started and os.path.exists(staged):
+            os.unlink(staged)
+
+
+_PAGES_CSS_PARTS.append(r"""
+/* ----- Sites: visitors as bars, versions as points on the line below them ----- */
+#st-lines .tl { min-height:72px } #st-lines .tl .track { min-height:58px } #st-lines :is(.bp,.seg) { top:46px } #st-lines .tl .track::after { display:none } #st-lines .early { top:46px } #st-lines .bp::after { inset:-2px -6px -16px } #st-lines.live .track::after,#st-lines .tl.live .track::after { display:block; left:auto; background:linear-gradient(90deg,transparent,var(--accent-bright)) no-repeat; background-size:32% 100%; top:46px; height:2px } #st-lines .tl.live .track::before { top:46px }
+#st-lines .who { color:inherit } #st-lines .who:hover { text-decoration:none } #st-lines .who:hover b { color:var(--accent-bright) } #st-lines .tl[data-b=down] .say b { color:var(--danger) } #st-lines .tl[data-b=ok] .say b { color:var(--text-dim) } .go2 { width:36px; height:36px; min-height:0; padding:0; border-color:transparent; background:none; color:var(--text-dim) }
+.vb { bottom:calc(100% - 36px); left:calc(14px + (100% - 28px)*(1 - var(--x)/var(--span))); width:calc((100% - 28px)*var(--w)/var(--span) - 2px); height:calc(34px*var(--h)); min-height:3px; border-radius:3px 3px 0 0; background:color-mix(in srgb,var(--mark) 45%,var(--surface)); transform-origin:50% 100%; transition:background-color var(--dur-fast) } .vb::after { content:""; position:absolute; inset:auto -1px 0; height:36px } .vb:hover,.vb.at { background:var(--mark) } .vb.out { visibility:hidden } .tl .vb { max-width:none }
+#st-lines .unread { left:14px; top:0; bottom:auto; height:36px; width:calc((100% - 28px)*max(0,1 - var(--x)/var(--span))) } .begin .vb { animation:upgrow .6s var(--ease) both; animation-delay:calc(.15s + .5s*(1 - var(--x)/var(--span))) } @keyframes upgrow { from { transform:scaleY(0) } }
+#st-answer[data-s=ask] .chip.big .ic { animation:asking 1.6s var(--ease-in-out) infinite } @keyframes asking { 50% { opacity:.35; transform:scale(.88) } } [data-b=run] .say b { color:var(--text-muted)!important }
+.share { display:flex; gap:var(--s-4); align-items:flex-start } .share>div { flex:1; min-width:0 } .share h3 { margin-top:0!important } .qr { flex:none; width:116px; height:116px; padding:6px; border-radius:var(--r-md); background:#fff }
+.ways { display:grid; gap:0; margin:var(--s-3) 0 0; padding:0; list-style:none } .ways li { display:flex; align-items:center; justify-content:space-between; gap:var(--s-3); border-top:1px solid color-mix(in srgb,var(--border) 70%,transparent) } .ways a { display:inline-flex; align-items:center; gap:var(--s-2); min-height:40px; font-weight:600 } .ways small { color:var(--text-muted); font-size:var(--fs-xs); text-align:right }
+.diff { display:grid; gap:2px; margin:var(--s-2) 0; padding:0; list-style:none; font:400 var(--fs-xs)/1.5 var(--font-mono); color:var(--text-dim) } .diff li { display:grid; grid-template-columns:4.4rem minmax(0,1fr); gap:var(--s-2); overflow-wrap:anywhere } .diff li::before { color:var(--text-muted); font-family:var(--font-sans) } .diff [data-c=new]::before { content:"new"; color:var(--accent-bright) } .diff [data-c=gone]::before { content:"gone" } .diff [data-c=changed]::before { content:"changed" }
+#st-lines .mcols .does form { margin:0 }
+/* the form for a new site: only there when it is open, the button on top opens it */
+#st-new:not([open]) { display:none }
+#st-new>.up { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.35fr) minmax(0,1fr); gap:var(--s-4) var(--s-5); max-width:none } .up label { display:block; margin-bottom:var(--s-2); color:var(--text-dim); font-size:var(--fs-xs); font-weight:600 } .up :is(#st-name,#st-pw) { width:100%; margin:0 } .up p.small { margin:var(--s-2) 0 0; overflow-wrap:anywhere } .f3 button { width:100%; margin-top:var(--s-3) } .up .bad { color:var(--danger) }
+.zone { position:relative; display:grid; place-items:center; min-height:104px; padding:var(--s-4); border:2px dashed var(--border); border-radius:var(--r-lg); text-align:center; transition:border-color var(--dur-fast),background-color var(--dur-fast) } .zone input { position:absolute; inset:0; z-index:1; width:100%; height:100%; opacity:0; cursor:pointer } .zone p { margin:0; line-height:1.45 } .zone b { display:block; overflow-wrap:anywhere } .zone span { color:var(--text-dim); font-size:var(--fs-xs) } .zone:hover,.zone.drag,.zone:focus-within { border-color:var(--accent-dim); background:color-mix(in srgb,var(--accent) 5%,transparent) } .zone:focus-within { outline:2px solid var(--accent-bright); outline-offset:2px } .zone.has { border-style:solid; border-color:var(--accent-dim) } .zone.drag { background:color-mix(in srgb,var(--accent) 12%,transparent) }
+.upbar { grid-column:1/-1; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:var(--s-1) var(--s-4) } .upbar[hidden] { display:none } .upbar .bar { grid-column:1/-1; margin:0 } .upbar .bar>span { transition:width .25s linear } .upbar p { margin:0 } .dropping #st-new .zone { border-color:var(--accent-bright) }
+/* the pages below: visits, messages, git push */
+.days { position:relative; display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:2px; align-items:end; height:120px; margin-top:var(--s-4); border-bottom:1px solid var(--border) } .days i { position:relative; display:block; max-width:24px; width:100%; justify-self:center; min-height:0; height:calc(100%*var(--h)); border-radius:4px 4px 0 0; background:var(--mark) } .days i[data-w^="0 "] { height:0 } .days span { position:relative; display:flex; align-items:flex-end; height:100%; outline-offset:0 } .days span:hover i,.days span:focus-visible i { background:var(--accent-bright) } .cap2 { display:flex; justify-content:space-between; margin:var(--s-2) 0 0; color:var(--text-muted); font-size:var(--fs-xs) }
+.msgs { display:grid; gap:0; margin:var(--s-3) 0; padding:0; list-style:none } .msgs>li { display:grid; grid-template-columns:28px minmax(0,1fr); gap:0 var(--s-3); padding:var(--s-3) 0; border-top:1px solid color-mix(in srgb,var(--border) 70%,transparent) } .msgs input { width:20px; height:20px; margin:2px 0 0; accent-color:var(--accent) } .msgs header { display:flex; flex-wrap:wrap; gap:2px var(--s-3); color:var(--text-muted); font-size:var(--fs-xs) } .msgs header b { color:var(--text); font-size:var(--fs-sm) } .msgs dl { display:grid; grid-template-columns:minmax(5rem,max-content) minmax(0,1fr); gap:2px var(--s-4); margin:var(--s-2) 0 0 } .msgs dt { color:var(--text-muted); overflow-wrap:anywhere; max-width:12rem } .msgs dd { margin:0; overflow-wrap:anywhere; white-space:pre-wrap; max-height:15em; overflow-y:auto } .msgs li:has(input:checked) { background:color-mix(in srgb,var(--accent) 7%,transparent) }
+.whole:not([hidden]) { display:inline-flex; align-items:center; gap:var(--s-3); min-height:44px; cursor:pointer } .whole input { width:20px; height:20px; margin:0; accent-color:var(--accent) } .setup { display:grid; gap:var(--s-3); margin:var(--s-3) 0; padding:0; list-style:none } .setup li>small { color:var(--text-muted); font-size:var(--fs-xs) } .pager { display:flex; gap:var(--s-3); margin:var(--s-3) 0 0 }
+@media (max-width:980px) { #st-new>.up { grid-template-columns:minmax(0,1fr) } .zone { min-height:92px } #st-lines .tl { grid-template-columns:minmax(0,1fr) auto 40px } }
+@media (max-width:720px) { .go2 { width:44px; height:44px } .ways a { min-height:46px } .share { flex-direction:column } .share>div { width:100% } :is(.msgs,.whole) input { width:24px; height:24px } .msgs dl { grid-template-columns:minmax(0,1fr); gap:0 } .msgs dd { margin-bottom:var(--s-2) } .more-in a.err { display:inline-block; padding-block:12px } .days { height:96px } .hint { line-height:1.6 } }
+""")
+_PAGES_JS_PARTS.append(r"""
+/* ===== Sites ===== */
+(function () {
+$$(".days span").forEach(function (s) { s.addEventListener("pointerenter", function () { tell(s); }); s.addEventListener("pointerleave", unnote); s.addEventListener("focus", function () { tell(s); }); s.addEventListener("blur", unnote); s.tabIndex = 0; });
+function tell(s) { var i = $("i", s); note(s, i.dataset.w, day(new Date(+i.dataset.d * 1000)) + ", " + i.dataset.m); }
+var all = $("#fm-all"); if (all) { all.closest("label").hidden = false; all.onchange = function () { $$(".msgs input").forEach(function (c) { c.checked = all.checked; }); }; }
+if (!$("#st-answer")) return;
+var ZONE = -new Date().getTimezoneOffset(), turn = 0, poll = 0, sending = null, asking = 0;
+function box() { return $("#st-lines"); }
+function hours(p) { return parseFloat(p.style.getPropertyValue("--x")); }
+function span() { return +box().dataset.days * 24; }
+
+/* ---- the lines ---- */
+function dress() {
+  var b = box(); localTimes($("#st-answer")); if (!b) return; localTimes($(".morebox", b) || make("i"));
+  $$(".tk", b).forEach(function (t) { var u = new Date(t.dateTime), l = new Date(u.getUTCFullYear(), u.getUTCMonth(), u.getUTCDate()), x = (b.dataset.now * 1000 - l) / 36e5; t.textContent = day(l); t.style.setProperty("--x", x); t.classList.toggle("is", t.dataset.r === b.dataset.days && x > .06 * span() && x < .97 * span()); });
+  $$(".tl", b).forEach(function (row) {
+    var ps = $$(".bp", row), stop = $(".bp.on", row) || ps[ps.length - 1], n = 0, a = $(".early", row);
+    ps.forEach(function (p) { var out = hours(p) > span(); n += out; p.classList.toggle("out", out); p.tabIndex = p === stop && !out ? 0 : -1; }); if (a) { a.hidden = !n; a.lastChild.data = n + " older"; }
+    $$(".vb", row).forEach(function (v) { v.classList.toggle("out", hours(v) > span() + .01); });
+  });
+  copies(b); $$(".qr", b).forEach(function (q) { q.onerror = function () { q.remove(); }; });
+}
+function range(d) {
+  var b = box(); if (b.dataset.days === String(d)) return; b.dataset.days = d; b.style.setProperty("--span", d * 24);
+  $$(".segs a", b).forEach(function (a) { if (+a.dataset.d === +d) a.setAttribute("aria-current", "true"); else a.removeAttribute("aria-current"); });
+  $$(".bp,.vb", b).forEach(function (p) { if (hours(p) <= span()) p.classList.remove("out"); }); $$(".early,.tk", b).forEach(function (a) { if (a.matches(".tk")) a.classList.remove("is"); else a.hidden = true; }); setTimeout(dress, still() ? 0 : 760);
+}
+function say2(e) { var v = e.target.closest && e.target.closest("#st-lines .vb"), p = e.target.closest && e.target.closest("#st-lines .bp"); if (e.pointerType === "touch") return; if (v) note(v, v.dataset.w, day(new Date(v.dataset.d * 1000)) + ", " + v.dataset.m); else if (p) told(p); }
+function told(p) { note(p, when(new Date(p.dataset.t * 1000)), p.dataset.w); }
+D.addEventListener("pointerover", say2); D.addEventListener("pointerout", function (e) { if (e.target.closest && e.target.closest("#st-lines :is(.vb,.bp)")) unnote(); });
+D.addEventListener("focusin", function (e) { if (e.target.matches && e.target.matches("#st-lines .bp:focus-visible")) told(e.target); }); D.addEventListener("focusout", function (e) { if (e.target.matches && e.target.matches("#st-lines .bp")) unnote(); });
+
+/* ---- the details of a site ---- */
+function shut(back) {
+  var b = box(), m = $(".morebox", b), on = $(".bp.on", b), k = m && $("#st-more", m).dataset.k; turn++; if (on) on.classList.remove("on");
+  if (m) { m.classList.add("anim"); void m.offsetHeight; m.classList.add("shut"); setTimeout(function () { m.remove(); }, still() ? 0 : 380); }
+  if (back) { var to = on && on.tabIndex === 0 ? on : k && $("#w-" + CSS.escape(k) + " .who"); if (to) to.focus({preventScroll: true}); } history.replaceState(null, "", "/sites");
+}
+function choose(name, v, focus) {
+  var b = box(), row = D.getElementById("w-" + name), m = $(".morebox", b), mine = ++turn; if (!row) return; unnote();
+  if (m && m.previousElementSibling !== row) { m.remove(); m = null; } if (m) m.classList.add("wait");
+  get("/sites?part=more&site=" + encodeURIComponent(name) + (v ? "&v=" + encodeURIComponent(v) : "")).then(function (html) {
+    if (mine !== turn) return; var n = D.importNode(parse(html).body.firstElementChild, true), had = !!m, old = had && $("#st-more", m);
+    if (!had) { m = make("li", "morebox shut"); row.insertAdjacentElement("afterend", m); } m.textContent = ""; m.appendChild(n); m.classList.remove("wait");
+    $$(".bp.on", b).forEach(function (x) { x.classList.remove("on"); }); var p = $$(".bp", row).filter(function (x) { return x.dataset.v === n.dataset.v; })[0]; if (p) { p.classList.add("on"); if (hours(p) > span()) range($$(".segs a", b).map(function (a) { return +a.dataset.d; }).filter(function (d) { return d * 24 >= hours(p); })[0]); }
+    dress(); if (!had) { void m.offsetHeight; m.classList.add("anim"); m.classList.remove("shut"); }
+    history.replaceState(null, "", "/sites?site=" + encodeURIComponent(name) + (v ? "&v=" + encodeURIComponent(v) : "")); if (focus) $("#st-more").focus({preventScroll: true});
+    setTimeout(function () { var r = m.getBoundingClientRect(); if (r.bottom > innerHeight || r.top < 70) m.scrollIntoView({block: "nearest", behavior: still() ? "auto" : "smooth"}); }, had ? 0 : 400);
+  }).catch(function (r) { if (r && r.type === "opaqueredirect") location.reload(); else if (mine === turn) location.href = "/sites?site=" + encodeURIComponent(name); });
+}
+D.addEventListener("click", function (e) {
+  if (e.ctrlKey || e.metaKey || e.shiftKey || e.button) return; var t = e.target, a = t.closest("a,button"); if (!a) return;
+  if (a.id === "st-open") { e.preventDefault(); form(""); }
+  else if (a.id === "st-again") { e.preventDefault(); ask(true); }
+  else if (!a.closest("#st-lines")) return;
+  else if (a.matches(".anew")) { e.preventDefault(); form(a.dataset.k); }
+  else if (a.matches(".early")) { e.preventDefault(); range(Math.max.apply(null, $$(".segs a", box()).map(function (x) { return +x.dataset.d; }))); }
+  else if (a.dataset.d) { e.preventDefault(); range(a.dataset.d); }
+  else if (a.matches(".who,.bp")) { e.preventDefault(); var row = a.closest(".tl"), m = $(".morebox", box()), open = m && m.previousElementSibling === row; if (open && (a.matches(".who") || a.matches(".on"))) shut(true); else choose(row.dataset.k, a.dataset.v, e.detail === 0); }
+  else if (a.matches(".shutb")) { e.preventDefault(); shut(true); }
+  else if (a.matches(".st[data-v]")) { e.preventDefault(); choose($("#st-more").dataset.k, a.dataset.v, true); }
+});
+D.addEventListener("keydown", function (e) {
+  if (!box() || !e.target.closest) return; if (e.key === "Escape" && $(".morebox", box()) && e.target.closest("#st-lines")) return shut(true);
+  var p = e.target.closest("#st-lines .bp"), step = {ArrowLeft: -1, ArrowRight: 1, ArrowUp: -2, ArrowDown: 2}[e.key]; if (!p || !step) return; e.preventDefault();
+  var row = p.closest(".tl"), ps = $$(".bp:not(.out)", row), to; if (Math.abs(step) === 1) to = ps[ps.indexOf(p) + step]; else { var rows = $$(".tl", box()).filter(function (r) { return $(".bp:not(.out)", r); }), next = rows[rows.indexOf(row) + step / 2]; if (next) to = $$(".bp:not(.out)", next).sort(function (x, y) { return Math.abs(hours(x) - hours(p)) - Math.abs(hours(y) - hours(p)); })[0]; }
+  if (to) { p.tabIndex = -1; to.tabIndex = 0; to.focus(); }
+});
+
+/* ---- ask the pages, and put what is new into this one ---- */
+function put(d) {
+  ["#st-answer .q", "#st-answer .nums"].forEach(function (s) { var a = $(s), b = $(s, d); if (a && b && a.innerHTML !== b.innerHTML) a.replaceWith(D.importNode(b, true)); else if (!a && b) $("#st-answer .does").insertAdjacentElement("beforebegin", D.importNode(b, true)); });
+  var o = $("#st-answer .pts"), n = $("#st-answer .pts", d); if (o) o.remove(); if (n) $("#st-answer .q").insertAdjacentElement("afterend", D.importNode(n, true)); $("#st-answer").dataset.s = $("#st-answer", d).dataset.s;
+  var b = box(), c = $("#st-lines", d); if (c && !b) { $("#st-new").insertAdjacentElement("afterend", D.importNode(c, true)); $("#st-again") || $("#st-answer .does").appendChild(D.importNode($("#st-again", d), true)); return dress(); } if (!c) { if (b) b.remove(); return; }
+  b.dataset.now = c.dataset.now; var names = {};
+  $$(".tl", c).forEach(function (row) {
+    names[row.id] = 1; var old = D.getElementById(row.id), was = {}; row = D.importNode(row, true); if (!old) { var after = $$(".tl", b).filter(function (x) { return x.dataset.k < row.dataset.k; }).pop(); if (after) { if (after.nextElementSibling && after.nextElementSibling.matches(".morebox")) after = after.nextElementSibling; after.insertAdjacentElement("afterend", row); } else $(".axis", b).insertAdjacentElement("afterend", row); if (!still()) $$(".bp", row).forEach(function (p) { p.classList.add("new"); }); return; }
+    $$(".bp", old).forEach(function (p) { was[p.dataset.v] = p; }); $$(".bp", row).forEach(function (p) { var w = was[p.dataset.v]; if (w && w.classList.contains("on")) p.classList.add("on"); if (still()) return; if (!w) p.classList.add("new"); else if (w.dataset.s !== p.dataset.s && p.dataset.s) p.classList.add("passed"); });
+    if (!$(".vb", old) && $(".vb", row) && !still()) { b.classList.add("begin"); $$(".bp,.seg", row).forEach(function (x) { x.style.animation = "none"; }); setTimeout(function () { b.classList.remove("begin"); $$(".bp,.seg", b).forEach(function (x) { x.style.animation = ""; }); }, 1400); }
+    if (old.contains(D.activeElement)) { var f = D.activeElement, sel = f.matches(".bp") ? '.bp[data-v="' + f.dataset.v + '"]' : "." + f.classList[0]; old.replaceWith(row); f = $(sel, row); if (f) f.focus({preventScroll: true}); } else old.replaceWith(row);
+  });
+  $$(".tl", b).forEach(function (r) { if (!names[r.id]) { if (r.nextElementSibling && r.nextElementSibling.matches(".morebox")) r.nextElementSibling.remove(); r.remove(); } });
+  var up = $("form.up"), nu = $("form.up", d); if (up && nu) up.dataset.names = nu.dataset.names; dress();
+}
+function ask(loud) {
+  if (asking) return; asking = 1; var b = $("#st-again"); if (b) b.classList.add("busy"); if (loud) { $("#st-answer").dataset.s = "ask"; }
+  return get("/sites?part=1&ask=1&zone=" + ZONE + (box() ? "&days=" + box().dataset.days : "")).then(function (html) { put(parse(html)); }).catch(function (r) { if (r && r.type === "opaqueredirect") location.reload(); else if (loud) say("The panel didn't answer. Try it again.", true, $("#st-answer")); }).then(function () { asking = 0; if (b) b.classList.remove("busy"); });
+}
+
+/* ---- a job: started here or found running ---- */
+function show(j) {
+  var o = $("#st-job"), n = D.importNode(parse(j.html).body.firstElementChild, true), was = o.dataset.state, det = $("details", o); if (det && $("details", n) && j.state === "running") $("details", n).open = det.open; if (was === "running") n.style.animation = "none";
+  o.replaceWith(n); localTimes(n); var pre = $("pre", n); if (pre) pre.scrollTop = 1e6; clearTimeout(poll); if (j.state === "running") poll = setTimeout(follow, 1500); else if (was === "running") { ask(); if ($("#st-more") && $("#st-more").dataset.k === n.dataset.site) choose(n.dataset.site, ""); }
+}
+function follow() { var id = $("#st-job").dataset.job; if (!id) return; if (D.hidden) { poll = setTimeout(follow, 1500); return; } get("/sites/job/" + id + "?html=1", true).then(show).catch(function (r) { if (r && r.type === "opaqueredirect") location.reload(); else poll = setTimeout(follow, 5000); }); }
+setInterval(function () { var t = $("#st-job .jt"); if (!t || D.hidden || !t.dataset.from) return; var s = Math.max(0, Math.round((Date.now() - new Date(t.dataset.from)) / 1000)), m = Math.floor(s / 60); t.textContent = m ? m + " min " + s % 60 + " s" : s + " s"; }, 1000);
+
+/* ---- a new site, a new version ---- */
+var up = $("form.up"), nameEl = $("#st-name"), fileEl = $("#st-file"), pwEl = $("#st-pw"), zone = $(".zone", up), bar = $(".upbar", up), file = null;
+function form(name) { var d = $("#st-new"); d.open = true; if (name) nameEl.value = name; named(); d.scrollIntoView({block: "start", behavior: still() ? "auto" : "smooth"}); (name ? fileEl : nameEl).focus({preventScroll: true}); }
+function named() {
+  var v = nameEl.value.trim(), p = $("#st-adr"), known = up.dataset.names.split(" ").indexOf(v) >= 0, taken = up.dataset.taken.split(" ").indexOf(v) >= 0, wrong = v && !/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(v);
+  $("b", p).textContent = v || "name"; p.classList.toggle("bad", !!(wrong || taken)); var x = $("span", p) || p.appendChild(make("span")); x.textContent = wrong ? ". Only small letters, digits and hyphens, not at the ends" : taken ? ". This name is reserved for the server itself" : known ? ". You have this site already: this becomes its new version" : "";
+  $(".nt1").textContent = known ? "New version of " + v : "New site"; nameEl.setCustomValidity(wrong ? "Only small letters, digits and hyphens" : taken ? "This name is reserved" : ""); return !wrong && !taken && !!v;
+}
+function size(n) { return n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB"; }
+function pick(f) {
+  var p = $("#st-what"), why = !f ? "" : !/\.zip$/i.test(f.name) ? "Only a zip file can be published" : f.size > up.dataset.max * 1048576 ? "It is larger than " + up.dataset.max + " MB" : ""; file = why ? null : f; zone.classList.toggle("has", !!file); p.classList.toggle("bad", !!why);
+  $("b", p).textContent = f ? f.name : "Choose a zip file"; $("span", p).textContent = why || (f ? size(f.size) + ". Choose another one or drop it here." : "or drop it here. At most " + up.dataset.max + " MB."); fileEl.setCustomValidity(why);
+  if (file && !nameEl.value) { nameEl.value = f.name.replace(/\.zip$/i, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 63).replace(/-+$/, ""); named(); }
+}
+nameEl.addEventListener("input", named); fileEl.addEventListener("change", function () { pick(fileEl.files[0]); });
+["dragenter", "dragover"].forEach(function (k) { D.addEventListener(k, function (e) { if (!e.dataTransfer || Array.prototype.indexOf.call(e.dataTransfer.types, "Files") < 0) return; e.preventDefault(); $("#st-new").open = true; zone.classList.add("drag"); }); });
+["dragleave", "drop"].forEach(function (k) { D.addEventListener(k, function (e) { if (k === "dragleave" && e.relatedTarget) return; zone.classList.remove("drag"); if (k === "drop" && e.dataTransfer && e.dataTransfer.files[0]) { e.preventDefault(); fileEl.required = false; pick(e.dataTransfer.files[0]); } }); });
+function done(text, bad) { sending = null; bar.hidden = true; $$("input,button.primary", up).forEach(function (x) { x.disabled = false; }); if (text) say(text, bad, $("#st-new")); }
+up.addEventListener("submit", function (e) {
+  e.preventDefault(); $$(".flash.err").forEach(function (f) { f.hidden = true; }); if (sending || !file || !named()) { if (!file) { $("#st-what").classList.add("bad"); fileEl.focus(); } return; }
+  var x = sending = new XMLHttpRequest(), name = nameEl.value.trim(), pw = pwEl.value, began = Date.now(), line = $("p", bar); pwEl.value = ""; bar.hidden = false; $(".bar span", bar).style.width = "0"; line.textContent = "Sending " + size(file.size); $$("input,button.primary", up).forEach(function (i) { i.disabled = true; });
+  x.open("POST", "/sites/upload?name=" + encodeURIComponent(name)); x.setRequestHeader("Content-Type", "application/octet-stream"); x.setRequestHeader("X-CSRF-Token", up.dataset.csrf); x.setRequestHeader("X-Password-Encoded", "1"); x.setRequestHeader("X-Admin-Password", encodeURIComponent(pw)); pw = "";
+  x.upload.onprogress = function (v) { if (!v.lengthComputable) return; var part = v.loaded / v.total, left = (Date.now() - began) / part * (1 - part) / 1000; $(".bar span", bar).style.width = 100 * part + "%"; line.textContent = part < 1 ? size(v.loaded) + " of " + size(v.total) + (Date.now() - began > 1500 ? ", about " + (left > 90 ? Math.round(left / 60) + " min" : Math.ceil(left) + " s") + " left" : "") : "It has arrived"; };
+  x.onload = function () {
+    var r = {}; try { r = JSON.parse(x.responseText); } catch (_) {}
+    if (x.status === 200 && r.job) { done(); pick(null); fileEl.value = ""; fileEl.required = true; $("#st-new").open = false; var o = $("#st-job"); o.dataset.job = r.job; o.dataset.state = "running"; follow(); $("#st-answer").scrollIntoView({block: "nearest", behavior: still() ? "auto" : "smooth"}); return; }
+    if (x.responseURL && /\/login/.test(x.responseURL)) return location.reload();
+    done("Nothing was published. " + ({401: "The password is wrong.", 403: "This page is too old. Reload it and try again.", 413: "The file is larger than " + up.dataset.max + " MB.", 429: "Too many wrong passwords. Try again later."}[x.status] || (r.error ? r.error.charAt(0).toUpperCase() + r.error.slice(1) + "." : "The panel answered with " + x.status + ".")), true); if (x.status === 401) pwEl.focus();
+  };
+  x.onerror = function () { done("Nothing was published. The connection broke off.", true); }; x.onabort = function () { done("Stopped. Nothing was published.", false); }; x.send(file);
+});
+$("button", bar).onclick = function () { if (sending) sending.abort(); };
+
+named(); dress(); if (fileEl.files[0]) pick(fileEl.files[0]);
+if ($("#st-job").dataset.state === "running") poll = setTimeout(follow, 800);
+var first = true; try { first = !sessionStorage.st; sessionStorage.st = 1; } catch (_) {}
+if (first && box() && !still()) { box().classList.add("begin"); setTimeout(function () { if (box()) box().classList.remove("begin"); }, 1500); }
+if (box()) ask();
+})();
+""")
 
 
 @app.route("/sites/upload", methods=["POST"])
@@ -6531,6 +6959,8 @@ def sites_upload():
     if not csrf_ok_header():
         return json_response({"ok": False, "error": "bad csrf"}, 403)
     pw = request.headers.get("X-Admin-Password", "")
+    if request.headers.get("X-Password-Encoded"):           # a header only carries Latin letters, a password may have others
+        pw = urllib.parse.unquote(pw)
     if not pw or not confirm_password(pw):
         log_audit("sites-upload", ok=False, reason="bad-password")
         return json_response({"ok": False, "error": "bad password"}, 401)
@@ -6539,7 +6969,9 @@ def sites_upload():
     if not SITE_SUB_RE.fullmatch(name) or name in SITE_RESERVED:
         return json_response({"ok": False, "error": "invalid or reserved site name"}, 400)
     if _route_collision(name):
-        return json_response({"ok": False, "error": "name already used by a BYO proxy route"}, 400)
+        return json_response({"ok": False, "error": "that name belongs to one of your own routes"}, 400)
+    if _site_refused(name):
+        return json_response({"ok": False, "error": _site_refused(name)}, 409)
 
     length = request.content_length
     if length is None:
@@ -6712,18 +7144,13 @@ def sites_webhook_forgejo(name):
 
 
 def _site_webhook_setup_html(name, webhook_url, provisioned):
-    return f"""
-<div class=box>
-<p class=small>Paste this into Forgejo's per-repo <strong>Settings &rarr; Webhooks &rarr; Add Webhook &rarr; Forgejo</strong>:</p>
-<ul class=small>
-<li>Target URL: <code>{e(webhook_url)}</code></li>
-<li>HTTP Method: <code>POST</code></li>
-<li>POST Content Type: <code>application/json</code></li>
-<li>Secret: {'generate/rotate it below, then paste the value shown' if not provisioned else 'the value shown the last time you generated/rotated it (not re-displayed)'}</li>
-<li>Trigger On: <code>Push Events</code></li>
-<li>Branch filter: pushes to <code>{e(SITES_WEBHOOK_BRANCH)}</code> deploy; any other branch is skipped (not an error)</li>
-</ul>
-</div>"""
+    return f"""<section class=box><h2><span class=chip>{_ico("branch")}</span>What to enter in Forgejo</h2>
+<p>Your repository, then Settings, Webhooks, Add Webhook, Forgejo:</p><ul class=setup>
+<li><small>Target URL</small><div class=cmd><pre>{e(webhook_url)}</pre></div></li>
+<li><small>HTTP Method, POST Content Type</small><p><code>POST</code>, <code>application/json</code></p></li>
+<li><small>Secret</small><p>{"the one you saw when you made it. It isn't shown again: if it is lost, make a new one" if provisioned else "make it above, then paste it"}</p></li>
+<li><small>Trigger On</small><p>Push Events</p></li></ul>
+<p class=small>A push to the branch <code>{e(SITES_WEBHOOK_BRANCH)}</code> publishes. A push to another branch does nothing, and that is no error.</p></section>"""
 
 
 @app.route("/sites/<name>/webhook", methods=["GET", "POST"])
@@ -6748,32 +7175,22 @@ def sites_webhook_admin(name):
         secret = out.strip()
         # Shown ONCE on this result page — mirrors rotate-admin-pass
         # (admin/app.py:265, confirm_action()'s POST branch above).
-        body = f"""
-<div class="box">
-<h2>{_mark("check")}Webhook secret {'rotated' if rotate else 'generated'} for {e(name)}</h2>
-<div class=warn-box>
-<p><strong>Shown ONCE — copy it now, it will not be shown again:</strong></p>
-<pre>{e(redact_secrets(secret))}</pre>
-</div>
-{_site_webhook_setup_html(name, webhook_url, provisioned=True)}
-<p class=small><a href="/sites/{e(name)}/webhook">&larr; back</a> &middot; <a href="/sites">sites</a></p>
-</div>"""
+        body = f"""{_page_assets()}
+<section class="box answer"><div class=q><span class="chip big">{_ico("key")}</span><div><h2>Publish {e(name)} with git push</h2><p class=ans>The {"new " if rotate else ""}secret</p>
+<p><strong>Shown ONCE. Copy it now, it will not be shown again.</strong></p></div></div>
+<div class=cmd style="grid-column:1/-1"><pre>{e(redact_secrets(secret))}</pre></div>
+<div class=does><a class="btn small" href="/sites/{e(name)}/webhook">I have it</a><a class="btn small" href="/sites?site={e(name)}#st-more">Back to {e(name)}</a></div></section>
+{_site_webhook_setup_html(name, webhook_url, provisioned=True)}"""
         return render(f"webhook secret — {name}", body)
 
     has_secret = _site_webhook_read_secret(name) is not None
     csrf = e(new_csrf())
-    body = f"""
-<div class=box>
-<h2><span class=chip>{_ico("plug")}</span>Git-push-to-deploy — {e(name)}</h2>
-<p class=small>Webhook secret: {'<strong>configured</strong>' if has_secret else '<em>not configured yet</em>'}.</p>
-{_site_webhook_setup_html(name, webhook_url, provisioned=has_secret)}
-<form method=post>
-<input type=hidden name=_csrf value="{csrf}">
-<input type=hidden name=rotate value="{'1' if has_secret else '0'}">
-<button class=small type=submit>{'rotate secret (invalidates the old one)' if has_secret else 'generate webhook secret'}</button>
-</form>
-<p class=small><a href="/sites">&larr; sites</a></p>
-</div>"""
+    body = f"""{_page_assets()}
+<section class="box answer"><div class=q><span class="chip big">{_ico("branch")}</span><div><h2>Does a git push publish {e(name)}?</h2><p class=ans>{"It can." if has_secret else "Not yet."}</p>
+<p>{"The secret is there. Whether Forgejo uses it, you see after the next push: the new version appears on the page Sites." if has_secret else "The secret is <em>not configured yet</em>. Make it, then enter it in Forgejo."}</p></div></div>
+<div class=does><form method=post><input type=hidden name=_csrf value="{csrf}"><input type=hidden name=rotate value="{'1' if has_secret else '0'}">
+<button class="{'small' if has_secret else 'primary'}" type=submit>{"Make a new secret, the old one stops working" if has_secret else "Make the secret"}</button></form><a class="btn small" href="/sites?site={e(name)}#st-more">Back to {e(name)}</a></div></section>
+{_site_webhook_setup_html(name, webhook_url, provisioned=has_secret)}"""
     return render(f"webhook — {name} — {BRAND} admin", body)
 
 
@@ -7029,50 +7446,27 @@ def sites_forms_inbox(name):
     finally:
         conn.close()
     csrf = e(new_csrf())
-    body_rows = []
+    list_ = ""
     for r in rows:
         try:
             fields = json.loads(r["fields_json"])
         except ValueError:
             fields = {}
-        field_html = "<br>".join(
-            f"<strong>{e(str(k))}</strong>: {e(str(v))}"
-            for k, v in fields.items()) or "<em>(no fields)</em>"
-        badges = ""
-        if r["spam"]:
-            badges += " <span class=badge>spam</span>"
-        if r["emailed"]:
-            badges += " <span class=badge>emailed</span>"
-        body_rows.append(
-            f"<tr><td><input type=checkbox name=id value=\"{r['id']}\"></td>"
-            f"<td class=small>{e(r['ts'])}</td>"
-            f"<td class=small>{e(r['form'])}{badges}</td>"
-            f"<td class=long>{field_html}</td>"
-            f"<td class=small>{e(r['ip_truncated'] or '')}</td></tr>")
-    spam_link = (f'<a href="/sites/{e(name)}/forms">hide spam</a>'
-                 if include_spam else
-                 f'<a href="/sites/{e(name)}/forms?spam=1">show spam</a>')
-    nav = ""
-    if page > 0:
-        nav += f'<a href="?page={page - 1}{"&spam=1" if include_spam else ""}">&larr; newer</a> '
-    if (page + 1) * per < total:
-        nav += f'<a href="?page={page + 1}{"&spam=1" if include_spam else ""}">older &rarr;</a>'
-    body = f"""
-<div class=box>
-<h2><span class=chip>{_ico("mail")}</span>Forms — {e(name)}</h2>
-<p class=small>{total} submission(s){' incl. spam' if include_spam else ''} &middot; {spam_link} &middot; retention {SITES_FORMS_RETENTION_DAYS}d &middot; stored fields + a /24 (v4) / /48 (v6) truncated IP only — never the full address</p>
-<form method=post action="/sites/{e(name)}/forms/delete">
-<input type=hidden name=_csrf value="{csrf}">
-<table>
-<tr><th></th><th>when (UTC)</th><th>form</th><th>fields</th><th>ip (truncated)</th></tr>
-{''.join(body_rows) or '<tr><td colspan=5><em>nothing yet</em></td></tr>'}
-</table>
-<button class="btn danger small" type=submit name=mode value=selected>delete selected</button>
-<button class="btn small" type=submit name=mode value=spam>delete ALL spam rows</button>
-</form>
-<p class=small>{nav}</p>
-<p class=small><a href="/sites">&larr; sites</a></p>
-</div>"""
+        told = "".join(f"<dt>{e(str(k))}</dt><dd>{e(str(v))}</dd>" for k, v in fields.items()) if isinstance(fields, dict) else ""
+        marks = ('<span class="pill warn">spam</span>' if r["spam"] else "") + ('<span class=pill>sent by mail</span>' if r["emailed"] else "")
+        list_ += (f'<li><input type=checkbox name=id value="{r["id"]}" aria-label="Choose the message of {e(r["ts"])}"><div><header><b>{_when(r["ts"]) or e(r["ts"])}</b><span>form {e(r["form"])}</span>'
+                  f'{f"<span>from {e(r["ip_truncated"])}</span>" if r["ip_truncated"] else ""}{marks}</header>{f"<dl>{told}</dl>" if told else "<p class=small>without any field</p>"}</div></li>')
+    more = "&spam=1" if include_spam else ""
+    pager = (f'<a class="btn small" href="?page={page - 1}{more}">Newer ones</a>' if page > 0 else "") + (f'<a class="btn small" href="?page={page + 1}{more}">Older ones</a>' if (page + 1) * per < total else "")
+    seg = f"<nav class=segs aria-label='Which messages'><a href='/sites/{e(name)}/forms'{'' if include_spam else ' aria-current=true'}>Messages</a><a href='/sites/{e(name)}/forms?spam=1'{' aria-current=true' if include_spam else ''}>With spam</a></nav>"
+    body = f"""{_page_assets()}
+<section class="box answer"><div class=q><span class="chip big">{_ico("mail")}</span><div><h2>What did visitors write on {e(name)}?</h2><p class=ans>{_n(total, "message")}{"" if total else " yet"}.</p>
+<p class=small>Kept for {SITES_FORMS_RETENTION_DAYS} days. Of a visitor's address only the first part is stored, never all of it.</p></div></div>
+<div class=does>{seg}<a class="btn small" href="/sites?site={e(name)}#st-more">Back to {e(name)}</a></div></section>
+<section class=box><form method=post action="/sites/{e(name)}/forms/delete" class=block><input type=hidden name=_csrf value="{csrf}">
+{'<label class="small whole" hidden><input type=checkbox id=fm-all> Choose all on this page</label>' if list_ else ""}<ul class=msgs>{list_ or "<li><span></span><p>Nothing here yet. How to put a form on a page: docs/SITES.md.</p></li>"}</ul>
+{'<button class="small quietbad" type=submit name=mode value=selected>Delete the chosen ones</button>' if list_ else ""}<button class="small quietbad" type=submit name=mode value=spam>Delete all spam</button></form>
+{f"<p class=pager>{pager}</p>" if pager else ""}</section>"""
     return render(f"forms — {name} — {BRAND} admin", body)
 
 
@@ -7131,35 +7525,30 @@ def sites_analytics(name):
         log_audit("sites-analytics", name=name, ok=False, reason="aggregate-failed")
         abort(500)
     s = agg["sites"].get(name)
+    visits = _site_visits(0)
     if s is None:
-        body_stats = "<p><em>No traffic recorded for this site yet (or the access log has rotated past the window).</em></p>"
+        answer, stats = "Nobody yet.", "<section class=box><p>No traffic recorded for this site yet, or the web server's log has begun anew since.</p></section>"
     else:
-        rows = "".join(
-            f"<tr><td><code>{e(p)}</code></td><td>{c}</td></tr>"
-            for p, c in s["top_paths"])
-        mb = s["bytes_hint"] / (1024 * 1024)
-        body_stats = f"""
-<div class=grid>
-<div class=box><h3>{s['requests']}</h3><p class=small>requests</p></div>
-<div class=box><h3>{s['approx_unique_visitors']}</h3><p class=small>approx. unique visitors (truncated-IP set, in-memory only)</p></div>
-<div class=box><h3>{s['status_2xx']}/{s['status_3xx']}/{s['status_4xx']}/{s['status_5xx']}</h3><p class=small>2xx / 3xx / 4xx / 5xx</p></div>
-<div class=box><h3>{mb:.1f} MiB</h3><p class=small>bytes served (best-effort)</p></div>
-</div>
-<h3>top paths</h3>
-<table><tr><th>path (query strings never recorded)</th><th>hits</th></tr>{rows}</table>"""
-    trunc_note = ("<p class=small>⚠ line cap hit — figures are a lower bound for the window.</p>"
-                  if agg.get("truncated") else "")
-    body = f"""
-<div class=box>
-<h2><span class=chip>{_ico("chart")}</span>Analytics — {e(name)}</h2>
-<p class=small>window: newest rotated logs within {SITES_ANALYTICS_RETENTION_DAYS} days — history depends on
-how much log-rotation headroom your traffic has used (rotation is by SIZE, not calendar), so a busy site
-may hold less than the full window. No client-side JS, no cookies; unique-visitor counts come from a
-truncated-IP set discarded after each pass — nothing per-visitor is ever stored.</p>
-{trunc_note}
-{body_stats}
-<p class=small><a href="/sites">&larr; sites</a></p>
-</div>"""
+        mine = (visits or {"days": {}})["days"].get(name, {})
+        today = int(time.time() // 86400)
+        first = max(today - 29, min(mine) if mine else today)
+        top = max([v[1] for v in mine.values()] or [1])
+        bars = "".join(f'<span><i style="--h:{mine.get(d, [0, 0])[1] / top:.3f}" data-d={d * 86400} data-w="{_n(mine.get(d, [0, 0])[1], "visitor")}" data-m="{_n(mine.get(d, [0, 0])[0], "request")}"></i>'
+                       f'<b class=sr>{time.strftime("%d %b", time.gmtime(d * 86400))}: {_n(mine.get(d, [0, 0])[1], "visitor")}</b></span>' for d in range(first, today + 1))
+        many = s["top_paths"][0][1] if s["top_paths"] else 1
+        pages_ = "".join(f"<li><span>{e(_LOG_CONTROL.sub(' ', path))}</span><b>{c}</b><i class=sb><i style='width:{max(1, 100 * c / many):.1f}%'></i></i></li>" for path, c in s["top_paths"])
+        answer = f"About {_n(s['approx_unique_visitors'], 'visitor')}."
+        stats = f"""{f'<section class=box><h2><span class=chip>{_ico("chart")}</span>Visitors, day by day</h2><div class=days>{bars}</div><p class=cap2><span>{time.strftime("%d %b", time.gmtime(first * 86400)).lstrip("0")}</span><span>today</span></p></section>' if mine else ""}
+<div class=grid2><section class=box><h2><span class=chip>{_ico("page")}</span>Most looked at</h2><ul class=bars2>{pages_}</ul></section>
+<section class=box><h2><span class=chip>{_ico("server")}</span>What the web server answered</h2><dl class=facts>
+<div><dt>With a page</dt><dd>{s["status_2xx"]}</dd></div><div><dt>Unchanged</dt><dd>{s["status_3xx"]}, or sent on to another address</dd></div><div><dt>Not there</dt><dd>{s["status_4xx"]}</dd></div><div><dt>Own errors</dt><dd>{s["status_5xx"]}</dd></div>
+<div><dt>Sent</dt><dd>{human_bytes(s["bytes_hint"])}</dd></div></dl></section></div>"""
+    body = f"""{_page_assets()}
+<section class="box answer"><div class=q><span class="chip big">{_ico("chart")}</span><div><h2>Who came by {e(name)}?</h2><p class=ans>{answer}</p>
+<p>{f"{_n(s['requests'], 'request')} for pages, pictures and other files, as far back as the web server's log goes, at most {SITES_ANALYTICS_RETENTION_DAYS} days." if s else ""}</p></div></div>
+<p class=small style="grid-column:1/-1">Counted from the web server's log, without cookies and without a script on your pages. Visitors are told apart by the first part of their address, which is forgotten after counting: neighbours count as one, and robots count too.{" Only a part of the log was counted, because it is long." if agg.get("truncated") else ""}</p>
+<div class=does><a class="btn small" href="/sites?site={e(name)}#st-more">Back to {e(name)}</a></div></section>
+{stats}"""
     return render(f"analytics — {name} — {BRAND} admin", body)
 
 
@@ -7187,7 +7576,7 @@ def sites_forms_delete(name):
     finally:
         conn.close()
     log_audit("sites-forms-delete", name=name, mode=mode, rows=n, ok=True)
-    flash_msg(f"deleted {n} submission(s)")
+    flash_msg(f"{_n(n, 'message')} deleted." if n else "Nothing was deleted: no message was chosen." if mode != "spam" else "There was no spam.", "ok" if n else "warn")
     return redirect(url_for("sites_forms_inbox", name=name))
 
 
@@ -7273,6 +7662,9 @@ def sites_job_status(job_id):
         abort(404)
     if not _SITE_JOB_RE.fullmatch(job_id):
         abort(400)
+    if request.args.get("html"):                            # the page's own script shows it
+        job = _site_job(job_id)
+        return json_response({"state": job["state"], "html": _site_job_html(job)}, 200)
     try:
         with open(os.path.join(STATE, f"site-job-{job_id}.json")) as f:
             j = json.load(f)
@@ -7302,9 +7694,9 @@ def sites_rollback(name):
     argv = [name] + ([release] if release else [])
     rc, out = run_script_argv(SITES_ROLLBACK_SCRIPT, argv, timeout=60)  # fast, synchronous (AD-5)
     log_audit("sites-rollback", name=name, release=release or "previous", rc=rc)
-    flash_msg(f"rolled back {name}" if rc == 0 else f"rollback failed: {redact_secrets(out)[:300]}",
-              "ok" if rc == 0 else "err")
-    return redirect(url_for("sites_page"))
+    flash_msg(f"{name}: the {'version you chose' if release else 'version before'} is online." if rc == 0 else
+              f"{name}: going back did not work: {redact_secrets(out)[:300]}", "ok" if rc == 0 else "err")
+    return redirect(url_for("sites_page", site=name) + "#st-more")
 
 
 @app.route("/sites/<name>/delete", methods=["GET", "POST"])
@@ -7340,7 +7732,7 @@ def sites_delete(name):
         # Synchronous (AD-6): unlink a dir tree + rewrite the registry, no build.
         rc, out = run_script_argv(SITES_DELETE_SCRIPT, [name, "--yes"], timeout=60)
         log_audit("sites-delete", name=name, ok=(rc == 0), rc=rc)
-        flash_msg(f"deleted {name}" if rc == 0 else f"delete failed: {redact_secrets(out)[:300]}",
+        flash_msg(f"{name} was deleted." if rc == 0 else f"{name} could not be deleted: {redact_secrets(out)[:300]}",
                   "ok" if rc == 0 else "err")
         return redirect(url_for("sites_page"))
 
@@ -7427,8 +7819,8 @@ def sites_rebuild_registry():
         abort(403)
     rc, out = run_script("sites-rebuild-registry")
     log_audit("sites-rebuild-registry", rc=rc)
-    flash_msg("registry rebuilt from the on-disk release tree" if rc == 0
-              else f"rebuild failed: {redact_secrets(out)[:300]}", "ok" if rc == 0 else "err")
+    flash_msg("The list of sites was read again." if rc == 0
+              else f"The list of sites could not be read again: {redact_secrets(out)[:300]}", "ok" if rc == 0 else "err")
     return redirect(url_for("sites_page"))
 
 
@@ -7441,8 +7833,8 @@ def sites_apply_vhost():
         abort(403)
     ok2, logname = run_script_detached("sites-apply-vhost")
     log_audit("sites-apply-vhost", started=ok2)
-    flash_msg("reapplying the sites vhost (detached) — watch /logs/adminweb-async" if ok2
-              else "could not start the vhost reapply (see /logs/adminweb-async)", "ok" if ok2 else "err")
+    flash_msg("The web server is being set up again. What it says is in Logs, under Installs and updates." if ok2
+              else "It could not be started. Look into Logs, under Installs and updates.", "ok" if ok2 else "err")
     return redirect(url_for("sites_page"))
 
 
