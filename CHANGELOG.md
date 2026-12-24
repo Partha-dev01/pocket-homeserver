@@ -14,7 +14,8 @@ only the update. The three most important things:
 
 1. **Forgejo or Kavita was on?** Strangers on your network could make themselves its
    administrator. Update, then check who has an account.
-2. **You had no backup of your apps**, and very likely no full backup either. Make both now.
+2. **You had no backup of your apps, settings and keys**, and very likely no full backup
+   either. Make them now.
 3. **Many apps could not be installed at all**, and the update tool installed nothing.
    Both work now.
 
@@ -26,9 +27,14 @@ The steps are under [Update from 1.1.0](#update-from-110), in the right order.
   in became the administrator. *What to do:* the update closes the page. If somebody had
   filled it in, the installer says so and lists the administrators; it removes nobody.
   Remove accounts you don't know in Forgejo, under Site administration → User accounts.
-- **Kavita listened to your whole network** (port 5000), and the first visitor could become
-  its administrator. *What to do:* after the update, check the users in Kavita's settings.
-  Everybody has to sign in again.
+- **Kavita listened to your whole network** (port 5000). *What to do:* update, then check its
+  users, see the next point. Everybody has to sign in again.
+- **The first visitor of Navidrome, Kavita, Audiobookshelf and Trilium became their
+  administrator.** With a tunnel for `*.DOMAIN` that could be anybody. The installers now make
+  your account, from `ADMIN_USER` and `ADMIN_PASSWORD`, before the app has an address. *What to
+  do:* the update takes an app that nobody has claimed, and otherwise names its
+  administrators. If you don't know one of them, see "Somebody else was first" in
+  [docs/APPS.md](docs/APPS.md#somebody-else-was-first).
 - **Any app on the phone could run code as your server** through the ports of FreshRSS and
   webmail. They use a socket now that only Termux can open. *What to do:* update.
 - **Strangers could read the names, topics and member counts of public chat rooms**, among
@@ -38,8 +44,9 @@ The steps are under [Update from 1.1.0](#update-from-110), in the right order.
   it. It did not. *What to do:* if you ever opened it, run
   `bash scripts/ops/close-registration.sh`.
 - **The first visitor of a new Memos became its administrator**, and sign-up stayed open.
-  New installs are closed. An install with accounts is not changed. *What to do:* if the
-  installer warns about it, turn on *Disallow user registration* in Memos' settings.
+  New installs are closed, and have no address before that. An install with accounts is not
+  changed. *What to do:* if the installer warns about it, turn on *Disallow user registration*
+  in Memos' settings.
 - **A panic stop undid itself.** The watchdog and every reboot started everything again
   within 15 minutes. It now holds until you start the stack yourself. It also reaches a
   tunnel that had lost its supervisor, cuts open connections after 3 seconds, and stops all
@@ -61,17 +68,16 @@ The steps are under [Update from 1.1.0](#update-from-110), in the right order.
   session. Every page that asks for the password has the same limit on wrong tries as the
   sign-in; before, somebody with a stolen session could guess without end.
 - **Chat bots** acted on old messages after a restart, commands included.
+- **Apps behind the sign-in gateway:** a visitor could send an app the name that only the
+  gateway may send. The commented block that puts the sign-in in front of an app sent its own
+  page in circles, and the next run of the installer removed it. Now `GATED_APPS` in `.env`
+  names the apps, and it stays. *What to do:* see [docs/APP_AUTH.md](docs/APP_AUTH.md). A block
+  you had uncommented is recognised and works now. If you changed an app's Caddy file in
+  another way, yours stays, and ours is next to it as `.caddy.new`.
 - **Vaultwarden:** visitors could get around the limit on wrong passwords.
 - **Pocket Pages forms:** the limit on submissions could be bypassed.
-- **Passwords** of several installers were visible to other programs for a moment. Only
-  FreshRSS still needs that.
-<!-- WAITING (1) for wt/installs and wt/owner. Text is ready, use it when the fix is merged:
-- **Wallabag** kept its well-known login (`wallabag`/`wallabag`, an administrator) if its first
-  install was cut off. *What to do:* update. The installer closes it and names the accounts that
-  can sign in. Remove those you don't know.
-- **The first visitor of Navidrome became its administrator.** The installer now makes the
-  account before the app gets an address. *What to do:* check the users in Navidrome.
-  (Kavita, Audiobookshelf and Trilium: only if wt/owner does the same for them.) -->
+- **Passwords** of several installers, and access tokens of the chat server, were visible to
+  other programs for a moment. Only FreshRSS still needs that.
 - **New versions that close published flaws:** Caddy 2.11.9, Matrix server (continuwuity)
   26.11.1, Element 1.12.38, cloudflared 2026.12.2, Syncthing 2.2.0, Tailscale 1.106.6,
   Hugo 0.172.4, Navidrome 0.65.0, Vikunja 2.9.1, Kavita 0.9.2, Audiobookshelf 2.38.0,
@@ -89,7 +95,11 @@ The steps are under [Update from 1.1.0](#update-from-110), in the right order.
 - **New: backups of your apps.** Passwords, git, notes, bookmarks, mail and the rest are in
   `~/.pocket`. No backup contained them, and the guide wrongly said that copying `DATA_DIR`
   was enough. `scripts/ops/backup-apps.sh` saves each app, `restore-app.sh` puts one back.
-  The scheduled backups and the off-device copy include them.
+  The scheduled backups and the off-device copy include them, and also the webmail's settings
+  and the messages from forms on your sites.
+- **New: a backup of your settings and keys**, only encrypted. `scripts/ops/backup-apps.sh`
+  makes it too, and `restore-settings.sh` puts it onto a new phone. *What to do:*
+  [make a key](docs/BACKUPS.md#make-a-key-once), once. Until then nothing saves them.
 - **The full backup never worked while the server was running.** It does now. If it can't
   read a file, it makes no archive and names the file.
 - **The chat backup could copy a database that was still open.** It now waits until the
@@ -98,30 +108,32 @@ The steps are under [Update from 1.1.0](#update-from-110), in the right order.
   the panel run in the background without a time limit. The bot posts the result, MCP writes
   it to `mcp-async.log`, the panel to `adminweb-async.log`.
 - **Restore** checks both archives before it stops anything. New: `restore.sh --db-only`
-  puts back only the chat.
+  puts back only the chat, and `--key=FILE` opens encrypted archives.
 - **Mail** is kept on the phone's internal storage instead of the SD card, which can't hold
   a mail database safely.
 - Full backup and Pocket Pages work with proot-distro 5.
-<!-- WAITING (2) for wt/review-core. Text is ready, use it when the fix is merged:
 - **One stopped backup no longer blocks all later ones.** If Android ended a backup half-way,
   a file it left behind stopped every backup after it, and nobody was told.
-- **A chat backup that is cut off, for example by a full card, is thrown away** and doesn't push
-  out good ones.
-- **A restore that fails puts the old system back** and starts it. -->
+- **A chat backup that is cut off, for example by a full card, is thrown away** and doesn't
+  push out good ones.
+- **A restore that fails puts the old system back** and starts it.
 
 ### Fixed
 
 - **The first chat account and invites work.** `scripts/bootstrap/create-admin.sh` makes the
   first account, `scripts/ops/user-invite.sh` makes invites. Neither worked before, and on
   a new install the chat server did not even start.
-- **These apps can be installed:** AdGuard Home, Audiobookshelf, Dufs, FileBrowser, Kavita
-  on Debian 13, Linkding, Radicale, Trilium, Wallabag. Before, their installers stopped with
+- **These can be installed:** AdGuard Home, Audiobookshelf, Dufs, FileBrowser, Kavita on
+  Debian 13, Linkding, Radicale, Syncthing, Tailscale, Trilium, Wallabag. Before, their installers stopped with
   an error or the app never ran. If one of them stopped you, run the installer again.
 - **`scripts/ops/update.sh` installs the new version.** Before, it reinstalled the old one
   and said "updated". It now checks what is installed, waits until it runs, and goes back
   if it doesn't. It can update twelve more components.
 - **After a restart the chat server could stay down** until somebody killed the old one.
   Every stop now ends the program, by force if it hangs.
+- **An interrupted update goes on where it stopped.** Run `bash scripts/install.sh` again.
+  Before, that skipped every step and left the update half done. `install.sh --reset` now also
+  works for an old card in a new phone.
 - **The installer no longer waits for ever** at "registering the watchdog" when the
   Termux:API app is missing. If yours hangs there, press Ctrl-C and update.
 - **Switching an app off works.** `ENABLE_X=false` and a stack restart stop it and take its
@@ -138,10 +150,13 @@ The steps are under [Update from 1.1.0](#update-from-110), in the right order.
 - Changing the tunnel token only reports success when the new tunnel is connected.
 - IT-Tools: the address of a single tool opens that tool.
 - AdGuard Home is no longer shown as down while it runs.
-<!-- WAITING (3) for wt/installs. Text is ready for Vaultwarden, use it when the fix is merged:
-- An update of Vaultwarden takes effect at once, and keeps the mail settings you added to its
-  file. Before, the old program went on running.
-  (AdGuard's own rules and Gatus: no code seen yet.) -->
+- **Your own settings in apps stay** when their installer or an update runs: AdGuard's rules,
+  clients and settings, Gatus' endpoints, mail settings that you added to Vaultwarden's file.
+- **Updates of Vaultwarden and Trilium** take effect at once. Before, the old program went on
+  running.
+- **MCP over HTTP** answers clients on the internet, such as claude.ai. It refused every one
+  of them. The address ends in `/mcp`: `https://mcp.DOMAIN/mcp`.
+- The admin bot's `!restart-stack` runs to its end. It could leave the server half stopped.
 - MCP finds the backups, and no longer calls a switched-off app "down".
 
 ### Changed
@@ -182,7 +197,8 @@ again, and the chat is offline for a while. Keep the phone on its charger.
    ```
 
 3. **Look at `.env`:**
-   - An app you use must say `ENABLE_…=true`. One that says `false` will not start any more.
+   - An app you use must say `ENABLE_…=true`, also if you installed it by running its script.
+     One that says `false` will not start any more.
    - Set `STICKER_IDENTITY_MODE=enforce`. If there is a line `STICKERPICKER_REF=master`,
      delete it.
    - Delete lines that set the version of a component, if you added any. They win over the
@@ -195,10 +211,10 @@ again, and the chat is offline for a while. Keep the phone on its charger.
    bash scripts/install.sh --force
    ```
 
-   If it is interrupted, run the same line again, with `--force`: without it, every step
-   counts as done from the old version and is skipped. If it stops because an app is in use
-   but switched off in `.env`, change that line to `true` to keep the app. If one app stops
-   the installer, set that app to `false` and run the line again. You can look at it later.
+   If it is interrupted, run `bash scripts/install.sh`: it goes on with the step that was not
+   finished. If an app is in use but switched off in `.env`, the installer names it and waits
+   for your decision. If one app can't be installed, set it to `false`, run
+   `bash scripts/install.sh`, and look at it later.
 
    **The chat server can't go back** to the old version after this. The installer copies its
    database first; [docs/UPDATING.md](docs/UPDATING.md#matrix-is-one-way) says how to use it.
@@ -210,23 +226,25 @@ again, and the chat is offline for a while. Keep the phone on its charger.
    bash scripts/ops/close-registration.sh        # if you ever opened registration
    ```
 
-6. **Check who has an account** in Forgejo, Kavita and Memos.
+6. **Check who has an account** in Forgejo, Kavita, Memos, Navidrome, Audiobookshelf and
+   Trilium. The installer has named the administrators it found.
 
-7. **Make a full backup**, and copy it off the phone together with the others:
+7. **[Make a key](docs/BACKUPS.md#make-a-key-once), then a backup of everything**, and
+   [copy it off the phone](docs/BACKUPS.md#what-to-copy-off-the-phone):
 
    ```sh
+   bash scripts/ops/backup-db.sh
+   bash scripts/ops/backup-apps.sh      # look for "settings and keys saved, encrypted"
    bash scripts/ops/backup-all.sh
    ```
-
-   [docs/BACKUPS.md](docs/BACKUPS.md#what-to-copy-off-the-phone) lists what else to copy.
 
 8. If you used `update.sh` before, compare `bash scripts/ops/update.sh --list` with what the
    apps themselves show.
 
 ### Known limits
 
-- This version was tested in Termux inside containers, not on many real phones. If something
-  is different on yours, please [open an issue](https://github.com/Partha-dev01/pocket-homeserver/issues).
+- This version was tested in Termux inside containers, not on a real phone. If something is
+  different on yours, please [open an issue](https://github.com/Partha-dev01/pocket-homeserver/issues).
 - Audiobookshelf, Pingvin, Linkding and Gatus are built on the phone, which can take up to an
   hour each.
 
