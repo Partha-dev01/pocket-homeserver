@@ -32,7 +32,8 @@ _salt = os.urandom(16)
 (_BASE / "data/secrets/adminweb-password.hash").write_text(
     _salt.hex() + ":" + hashlib.scrypt(PW.encode(), salt=_salt, n=2 ** 14, r=8, p=1, dklen=32).hex())
 _SEAMS = {"DATA_DIR": str(_BASE / "data"), "POCKET_ROOT": str(REPO_ROOT), "DOMAIN": "ci.example.org",
-          "POCKET_STATE_DIR": str(STATE), "POCKET_LOG_DIR": str(LOGS), "POCKET_ENV": str(ENVFILE)}
+          "POCKET_STATE_DIR": str(STATE), "POCKET_LOG_DIR": str(LOGS), "POCKET_ENV": str(ENVFILE),
+          "POCKET_HEALTH_FILE": str(_BASE / "health.json")}
 
 
 def _import_app():

@@ -202,6 +202,7 @@ _FLAGS = {
     "metrics": "ENABLE_METRICS",
     "user-admin": "ENABLE_USER_ADMIN",
     "offsite": "ENABLE_OFFSITE_BACKUP",
+    "alerts": "ENABLE_ALERTS",
 }
 _SWITCH_RE = re.compile(r"""^\s*(?:export\s+)?(ENABLE_[A-Z0-9_]+|EXOBOT_UI|MCP_TRANSPORT)="""
                         r"""(?:"([^"]*)"|'([^']*)'|([^\s#]*))""")
@@ -247,6 +248,9 @@ SCRIPTS_OK = {
     "backup-apps":       {"argv": ["ops/backup-apps.sh"],              "kind": "async"},
     "rotate-backups":    {"argv": ["ops/rotate-backups.sh"],          "kind": "mutate"},
     "offsite-push":      {"argv": ["ops/offsite-push.sh"],            "kind": "async"},
+    "verify-backups":    {"argv": ["ops/verify-backup.sh"],           "kind": "async"},
+    "alerts-check":      {"argv": ["ops/alerts.sh", "check"],         "kind": "info"},
+    "alerts-test":       {"argv": ["ops/alerts.sh", "test"],          "kind": "info"},
     "restart-stack":     {"argv": ["start-stack.sh", "--restart"],    "kind": "restart"},
     # per-service restarts → ops/restart.sh <name> (re-supervises from the recorded cmd)
     "restart-matrix":      {"argv": ["ops/restart.sh", "matrix"],          "kind": "restart"},
@@ -1944,6 +1948,62 @@ def _service_item(r, csrf):
             f'{_restart_form(r, csrf)}</li>')
 
 
+# ---------- what the watchdog's rounds found: the state file of scripts/ops/alerts.sh, see docs/ALERTS.md ----------
+HEALTH_FILE = os.environ.get("POCKET_HEALTH_FILE") or os.path.expanduser("~/.pocket/health/health.json")
+_ALERTS_LOCK = threading.Lock()                 # one round or test message at a time
+_WATCH = {"stamp": None}
+
+
+def _age(iso):
+    """Seconds since a UTC stamp, None if it is none."""
+    try:
+        return time.time() - calendar.timegm(time.strptime(iso, "%Y-%m-%dT%H:%M:%SZ"))
+    except (TypeError, ValueError):
+        return None
+
+
+def _watch():
+    """The state file, reduced to the parts that have the shape the guide promises. After an hour without a round
+    `fresh` is False, and `problems` is empty: what was wrong then says nothing about now."""
+    try:
+        st = os.stat(HEALTH_FILE)
+        stamp = (HEALTH_FILE, st.st_mtime_ns, st.st_size, st.st_ino)
+    except OSError:
+        stamp = (HEALTH_FILE,)
+    if stamp != _WATCH["stamp"]:
+        try:
+            raw = json.loads(read_file(HEALTH_FILE, "{}"))
+        except ValueError:
+            raw = {}
+
+        def part(of, key):
+            return of[key] if isinstance(of, dict) and isinstance(of.get(key), dict) else {}
+
+        def items(of):
+            return {str(k): v for k, v in of.items() if isinstance(v, dict)}
+        listed = raw.get("problems") if isinstance(raw, dict) else None
+        _WATCH.update(checked=raw.get("checked") if isinstance(raw, dict) else None,
+                      all=[p for p in listed if isinstance(p, dict) and all(isinstance(p.get(k), str) for k in ("id", "kind", "text", "since"))]
+                      if isinstance(listed, list) else [],
+                      backups=items(part(raw, "backups")), tests=items(part(part(raw, "restore_test"), "items")),
+                      asked=part(raw, "exposure").get("time"), addresses=items(part(part(raw, "exposure"), "addresses")), stamp=stamp)
+    age = _age(_WATCH["checked"])
+    fresh = age is not None and age < 3600
+    return {**_WATCH, "age": age, "fresh": fresh, "problems": _WATCH["all"] if fresh else []}
+
+
+def _watch_problems(loud=False):
+    """Everything but services and the tunnel: the panel looks at those itself. loud: without what the owner left out."""
+    return [p for p in _watch()["problems"] if p["kind"] not in ("service", "tunnel") and not (loud and p.get("muted"))]
+
+
+def _since(service):
+    """", since ..." for a service that is down now, if the last round saw it too."""
+    ident = "tunnel" if service == "cloudflared" else f"service:{service}"
+    stamp = next((_when(p["since"]) for p in _watch()["problems"] if p["id"] == ident), "")
+    return f", since {stamp}" if stamp else ""
+
+
 def _alerts_html(rows):
     """The banners above the dashboard: a panic, and what is broken and has no place in the path below."""
     broken = [r for r in rows if r["kind"] == "app" and r["state"] in _BAD]
@@ -1954,6 +2014,17 @@ def _alerts_html(rows):
         text = ", ".join(_sentence(r) for r in bad[:3]) + (f" and {len(bad) - 3} more" if len(bad) > 3 else "")
         out += (f'<div class="flash err row" role=status>{_ico("alert")}<span class=grow><strong>{text}.</strong></span>'
                 '<a href="/problems">Open problems</a></div>')
+    found = _watch_problems(loud=True)
+    if found:
+        cls = "err" if any(p["kind"] in ("card", "interrupted", "restore", "exposed") for p in found) else "warn"
+        text = " ".join(f'<strong>{e(p["text"])}</strong> <small>since {_when(p["since"]) or "?"}</small>' for p in found[:2])
+        text += f" And {len(found) - 2} more." if len(found) > 2 else ""
+        out += (f'<div class="flash {cls} row" role=status>{_ico("alert")}<span class=grow>{text}</span>'
+                '<a href="/problems">Open problems</a></div>')
+    watch = _watch()
+    if ENABLE.get("alerts") and watch["age"] is not None and not watch["fresh"]:
+        out += (f'<div class="flash warn row" role=status>{_ico("alert")}<span class=grow><strong>The checks don\'t run.</strong> '
+                f'<small>The last one was at {_when(watch["checked"])}. Until then you get no messages.</small></span><a href="/problems">What to do</a></div>')
     return out
 
 
@@ -3322,7 +3393,7 @@ def _nav_html(cur):
     tabs, menu = [p for p in pages if p[0] in first], [p for p in pages if p[0] not in first]
     # Loud, and only there while something is broken. No look of its own at the services: the marker files
     # of crashed ones, and what the dashboard saw within the last minute.
-    problems = max(len(_degraded_names()), _SEEN_BAD[0] if time.time() - _SEEN_BAD[1] < 60 else 0)
+    problems = max(len(_degraded_names()), _SEEN_BAD[0] if time.time() - _SEEN_BAD[1] < 60 else 0) + len(_watch_problems(loud=True))
     if problems:
         tabs.insert(1, ("/problems", "Problems", "alert", "What is broken, and the way out", None))
 
@@ -3917,6 +3988,17 @@ on the <a href="/backups">backups page</a> as they finish.</p>
 <a href="/backups">← backups</a> &nbsp; <a href="/">dashboard</a>
 </div>"""
         return render(f"{cmd} — {BRAND} admin", body)
+    if cmd in ("alerts-check", "alerts-test"):
+        if not _ALERTS_LOCK.acquire(blocking=False):
+            flash_msg("A check is already running. Wait until it is done.", "err")
+            return redirect(url_for("problems_page"))
+        try:
+            rc, out = run_script(cmd, timeout=170)
+        finally:
+            _ALERTS_LOCK.release()
+        log_audit("action", cmd=cmd, rc=rc)
+        flash_msg(redact_secrets(out).strip()[-600:] or ("Checked." if rc == 0 else f"The check failed with exit code {rc}."), "ok" if rc == 0 else "err")
+        return redirect(url_for("problems_page"))
     log_audit("action-start", cmd=cmd, kind=spec["kind"])
     rc, out = run_script(cmd)
     log_audit("action-end", cmd=cmd, rc=rc)
@@ -4033,6 +4115,35 @@ BACKUP_BUCKETS = ("db", "apps", "rootfs")
 _SAFE_BUCKET = re.compile(r"^(%s)$" % "|".join(BACKUP_BUCKETS))
 
 
+_BACKUP_NAMES = {"chat": "Chat", "settings": "Settings and keys", "system": "Whole system", "snappymail": "Webmail", "sites-forms": "Messages from site forms"}
+
+
+def _proof_html():
+    """Which backup was read back, and when: the last results of ops/verify-backup.sh."""
+    watch, rows = _watch(), ""
+    for name in sorted({*watch["backups"], *watch["tests"]}):
+        made, test = watch["backups"].get(name, {}), watch["tests"].get(name)
+        detail, last = e(test.get("detail") or "") if test else "", _when(str(test.get("proven"))) if test else ""
+        cls, word, more = {
+            "proven": ("ok", "can be read back", last),
+            "failed": ("down", "can't be read back", detail + (f". It last worked on {last}" if last else ". It never worked")),
+            "checksum only": ("warn", "not proven", "It is encrypted, so only its checksum was compared"),
+        }.get(test.get("result") if test else None, ("warn", "not proven", detail)) if test else ("", "never proven", "")
+        newest = _when(str(made.get("time"))) or ("no backup yet" if made.get("missing_since") else "")
+        label = _BACKUP_NAMES.get(name) or (SERVICES[name][0] if name in SERVICES else name)
+        rows += (f'<li><p><b>{e(label)}</b><small>{f"newest: {newest}" if newest else "in no backup list yet"}{f"<br>{more}" if more else ""}</small></p>'
+                 f'<span class="pill {cls}">{word}</span></li>')
+    if not _script_present("verify-backups"):
+        return ""
+    return f"""<div class=box>
+<h2><span class=chip>{_ico("shield")}</span>Can they be read back?</h2>
+{f"<ul class=doing>{rows}</ul>" if rows else "<p>No backup was ever read back.</p>"}
+<hr>
+{action_btn("verify-backups", "Prove the newest backups")}
+<p class=small>It unpacks the newest backup of the chat and of each app into a scratch folder, checks the databases and deletes the folder. Nothing is stopped, and your data is not touched. What it finds appears here. See docs/ALERTS.md.</p>
+</div>"""
+
+
 @app.route("/backups")
 @login_required
 def backups():
@@ -4069,6 +4180,7 @@ def backups():
 </table></div>
 <p class=small>Stored under <code>{e(BACKUP_DIR)}</code>. Copy them off-device for real durability. Retention keeps the newest few per bucket when <em>prune old</em> runs (see docs/BACKUPS.md).</p>
 </div>
+{_proof_html()}
 <div class=box>
 <h2><span class=chip>{_ico("restart")}</span>Trigger backup</h2>
 {action_btn("full-backup", "FULL backup (whole userland rootfs)", "primary")}
@@ -5947,6 +6059,45 @@ See docs/DAV.md.</p>
     return render(f"calendar — {BRAND} admin", body)
 
 
+def _watch_html():
+    """The page Problems: what the rounds found besides services, how old that is, open addresses, and the two buttons."""
+    if not _script_present("alerts-check"):
+        return ""
+    watch, found = _watch(), _watch_problems()
+    on = watch["fresh"] or ENABLE.get("alerts") or _switch("ENABLE_ASSISTANT") == "true"
+    rows, buttons = "", ""
+    for p in found:
+        page_ = {"backup": '<a href="/backups">Backups</a>', "restore": '<a href="/backups">Backups</a>', "exposed": ""}.get(p["kind"], '<a href="/stats">Stats</a>')
+        muted = ". You get no message about it: ALERT_SKIP in .env" if p.get("muted") else ""
+        rows += f'<li><p><b>{e(p["text"])}</b><small>since {_when(p["since"]) or "?"}{muted}</small></p>{page_}</li>'
+    if watch["fresh"]:
+        pill = f'<span class="pill {"down" if found else "ok"}">checked {human_seconds(max(0, watch["age"])) + " ago" if watch["age"] >= 60 else "just now"}</span>'
+        rows = rows or "<li><p>Nothing is wrong.<small>Power, battery, storage and the age of your backups</small></p></li>"
+    elif on:
+        pill = f'<span class="pill warn">{"not checked for " + human_seconds(watch["age"]) if watch["age"] is not None else "not checked yet"}</span>'
+        rows = ("<li><p><b>The checks don't run</b><small>They need the watchdog, which looks every 15 minutes. Install the Termux:API app, open it once, then run "
+                "<code>bash scripts/steps/75-install-boot.sh</code> in Termux</small></p></li>")
+    else:
+        pill = "<span class=pill>off</span>"
+        rows = ("<li><p>The phone can look every 15 minutes at its power, battery, storage, services and backups, and send you a message when something is wrong."
+                "<small>Switch it on with <code>./setup.sh</code> in Termux. See docs/ALERTS.md</small></p></li>")
+    if on:
+        buttons = f'<hr>{action_btn("alerts-check", "Check now")} {action_btn("alerts-test", "Send a test message")}'
+    hosts = watch["addresses"]
+    asked = _when(str(watch["asked"]))
+    who = "".join(f'<li><p><b>{e(h)}</b><small>{say}</small></p><span class="pill {cls}">{word}</span></li>'
+                  for result, cls, word, say in (("open", "down", "open to everybody", "It has no login. Put Cloudflare Access or the sign-in gateway in front: docs/APP_AUTH.md"),
+                                                 ("unsure", "warn", "can't tell", "It shows a page without a sign-in. Has it a login of its own?"))
+                  for h, a in sorted(hosts.items()) if a.get("result") == result)
+    if hosts and not any(a.get("result") == "open" for a in hosts.values()):
+        who = f'<li><p>None of {len(hosts)} address{"" if len(hosts) == 1 else "es"} is open to everybody.</p></li>' + who
+    who = who or "<li><p>Never asked. <small>In Termux: <code>bash scripts/ops/exposure-check.sh</code></small></p></li>"
+    return f"""<div class=grid2><section class=box><h2><span class=chip>{_ico("phone")}</span>Phone and backups {pill}</h2>
+<ul class=doing>{rows}</ul>{buttons}</section>
+<section class=box><h2><span class=chip>{_ico("shield")}</span>Who can reach your apps?</h2>
+<ul class=doing>{who}</ul>{f"<p class=small>Asked at {asked}, over the internet and without a sign-in.</p>" if asked else ""}</section></div>"""
+
+
 @app.route("/problems")
 @login_required
 def problems_page():
@@ -5960,12 +6111,13 @@ def problems_page():
         rest = " that the panic left on" if panic_mode() else ""
         body = f"""
 {_panic_banner()}<div class=box>
-<h2>{_mark("check")}No problems</h2>
+<h2>{_mark("check")}{"All services run" if _watch_problems() else "No problems"}</h2>
 <p>All {h['summary']['proc_total']} services{rest} are running and all
 {h['summary']['http_total']} endpoint probes{rest} are green.</p>
 <p>{action_btn("run-doctor", "run doctor", "small")}<span class=small> &nbsp;read-only preflight check</span></p>
 <a href="/">← dashboard</a> &nbsp; <a href="/health">full health →</a>
-</div>"""
+</div>
+{_watch_html()}"""
         return render(f"problems — {BRAND} admin", body)
 
     def _restart_for(name):
@@ -5986,7 +6138,7 @@ def problems_page():
     for p in down:
         rows.append(
             f'<div class=box><h3><span class="dot down"></span>{e(p["name"])} '
-            f'— not running</h3>'
+            f'— not running{_since(p["name"])}</h3>'
             f'<p>{_restart_for(p["name"])} '
             f'<a href="/logs/{e(p["name"])}" class="btn small">view log</a></p></div>')
     for p in survived:
@@ -5999,7 +6151,7 @@ def problems_page():
         items = "".join(
             f'<li>{e(r["name"])}: '
             f'{("HTTP " + str(r["code"])) if r["code"] else "unreachable"}'
-            f'{(" — " + e(r["error"])) if r.get("error") else ""}</li>'
+            f'{(" — " + e(r["error"])) if r.get("error") else ""}{_since(r["service"])}</li>'
             for r in http_fail)
         http_html = (f'<div class=box><h3>endpoint probes failing</h3>'
                      f'<ul>{items}</ul>'
@@ -6013,6 +6165,7 @@ def problems_page():
 <a href="/health" class="btn small">full health →</a></p>
 <div class=cardgrid>{''.join(rows)}</div>
 {http_html}
+{_watch_html()}
 """
     return render(f"problems — {BRAND} admin", body)
 
