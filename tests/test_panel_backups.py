@@ -293,3 +293,20 @@ def test_the_log_of_a_job_is_short_masked_and_only_text(store, monkeypatch):
     (LOGS / "backup-job.log").write_text("old line\n" * 300000 + "<script>x()</script>\nkey hunter2secret end\n[x] no room\n")
     j = signed_in().get("/backups/job.json").get_json()
     assert len(j["log"]) <= 6000 and j["log"].endswith("[x] no room") and "hunter2" not in json.dumps(j) and "<script>" not in j["html"]
+
+
+def test_an_empty_panic_file_is_an_emergency_stop_everywhere(store):
+    """The card was full when it was written. scripts/lib/common.sh takes it for a soft one, and keeps the tunnel off."""
+    (STATE / "panic").write_text("")
+    assert A.panic_mode() == "soft" and "A soft panic is active" in page("/")
+    (STATE / "panic").unlink()
+    assert A.panic_mode() == "" and "panic is active" not in page("/")
+
+
+def test_backups_close_together_are_thin_marks(store):
+    for i in range(100):
+        store.add("chat", i)
+    for days in (0, 1, 60):
+        store.add("memos", days)
+    thin = re.findall(r'class="bp([^"]*)"[^>]*href="/backups\?at=(db|apps)', page("/backups?days=104"))
+    assert [k for c, k in thin if "thin" not in c] == ["apps"] and len(thin) == 103

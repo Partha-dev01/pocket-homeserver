@@ -1489,8 +1489,10 @@ def _port_open(port):
 
 
 def panic_mode():
-    """"soft" or "hard" while a panic stop holds, else "". Recorded by scripts/ops/panic-*.sh."""
-    return read_file(os.path.join(STATE, "panic")).strip()
+    """"soft" or "hard" while a panic stop holds, else "". Recorded by scripts/ops/panic-*.sh. An empty file is a soft one,
+    as in scripts/lib/common.sh: the card was full when it was written."""
+    path = os.path.join(STATE, "panic")
+    return (read_file(path).strip() or "soft") if os.path.exists(path) else ""
 
 
 def _stopped_by_panic(name, mode=None):
@@ -4509,13 +4511,13 @@ def _run_btn(cmd, label, target="", cls="", icon="", off="", title=""):
             + f'<button type=submit class="{cls}"{f" disabled title={chr(34)}{e(off)}{chr(34)}{' data-held=1' if off == _WAIT else ''}" if off else f" title={chr(34)}{e(title)}{chr(34)}" if title else ""}>{_ico(icon) if icon else ""}<span>{e(label)}</span></button></form>')
 
 
-def _backup_point(f, chosen, gone, days):
+def _backup_point(f, chosen, gone, days, thin):
     """One archive on its line. Words for everybody, positions as hours before now."""
     state = {"proven": "ok", "failed": "bad", "checksum only": "sum"}.get(f.get("test"), "")
     words = {"ok": "read back, no fault", "bad": "can't be read back", "sum": "only the checksum compared", "": "not tested"}[state]
     say = f'{human_bytes(f["size"])}{", encrypted" if f["locked"] else ""}, {words}{", goes with the next backup" if f["id"] in gone else ""}'
     ic, x = {"ok": "check", "bad": "cross"}.get(state), (time.time() - f["ts"]) / 3600
-    return (f'<a class="bp{" on" if f["id"] == chosen else ""}{" go" if f["id"] in gone else ""}{" out" if x > days * 24 else ""}" data-s="{state}" style="--x:{x:.2f}" data-t={f["ts"]} data-w="{e(say)}" '
+    return (f'<a class="bp{" on" if f["id"] == chosen else ""}{" go" if f["id"] in gone else ""}{" out" if x > days * 24 else ""}{" thin" if thin else ""}" data-s="{state}" style="--x:{x:.2f}" data-t={f["ts"]} data-w="{e(say)}" '
             f'href="/backups?at={urllib.parse.quote(f["id"], safe="")}#bk-more" aria-label="{e(_iso(f["ts"])[:16].replace("T", " "))} UTC, {e(say)}">{_ico(ic) if ic else ""}</a>')
 
 
@@ -4559,7 +4561,8 @@ def _backup_lines_html(files, rows, cfg, chosen, days, job, busy):
             line += f'<i class="seg{" hole" if hole else ""}" style="--x:{(time.time() - old["ts"]) / 3600:.2f};--w:{(new["ts"] - old["ts"]) / 3600:.2f}"></i>'
         if mine:
             line += f'<i class="seg tail{" hole" if r["late"] else ""}" style="--x:{(time.time() - r["newest"]) / 3600:.2f};--w:{(time.time() - r["newest"]) / 3600:.2f}"></i>'
-        dense = " dense" if len(mine) > 40 else ""
+        near = days * 86400 * 14 / 560          # points closer than 14 px are thin marks; the page's script measures it again
+        thin = {f["id"] for a, b in zip(mine, mine[1:]) if a["ts"] - b["ts"] < near for f in (a, b)}
         early = [f for f in mine if time.time() - f["ts"] > days * 86400]
         if early:
             line += f'<a class=early href="/backups?days={ranges[-1]}#bk-{e(r["kind"])}">{_ico("chevron")}{len(early)} older</a>'
@@ -4567,8 +4570,8 @@ def _backup_lines_html(files, rows, cfg, chosen, days, job, busy):
         what = {"chat": ("backup-now", ""), "settings": ("backup-apps", "settings"), "system": ("full-backup", "")}.get(r["kind"], ("backup-apps", r["kind"]))
         can = r["kind"] in ("chat", "system") or (r["kind"] == "settings" and cfg["key"]) or (r["needed"] and r["kind"] != "settings")
         btn = _run_btn(*what[:1], "Back up", what[1], "quiet", "archive", busy, f"Back up now: {r['label']}") if can else "<span></span>"
-        points = "".join(_backup_point(f, chosen, gone, days) for f in reversed(mine))
-        out += (f'<li class="tl{dense}{" live" if job["now"] == r["kind"] else ""}" id="bk-{e(r["kind"])}" data-k="{e(r["kind"])}" data-b={r["bad"]}>'
+        points = "".join(_backup_point(f, chosen, gone, days, f["id"] in thin) for f in reversed(mine))
+        out += (f'<li class="tl{" live" if job["now"] == r["kind"] else ""}" id="bk-{e(r["kind"])}" data-k="{e(r["kind"])}" data-b={r["bad"]}>'
                 f'<span class=who>{_mark(r["icon"], {"down": "bad", "warn": "warn"}.get(r["bad"], ""))}<span><b>{e(r["label"])}</b><small>{small}</small></span></span>'
                 f'<div class=track><span class=edge></span>{line}{points}</div>'
                 f'<span class=say><b>{r["say"]}</b><small>{r["more"]}</small></span>{btn}</li>')
@@ -4719,7 +4722,7 @@ def _backup_files_html(files):
 
 def _backup_busy(job):
     """Why no backup can start now, or ""."""
-    if os.path.exists(os.path.join(STATE, "panic")):       # an empty file counts too, as in scripts/lib/common.sh
+    if panic_mode():
         return "Not during an emergency stop"
     if job["state"] == "running":
         return _WAIT
@@ -4840,7 +4843,7 @@ _PAGES_CSS_PARTS.append(r"""
 .bp::after { content:""; position:absolute; inset:-16px -5px } .bp:hover { transform:scale(1.35); text-decoration:none; z-index:3 } .bp:focus-visible { border-radius:50%; outline-offset:3px } .bp.out { visibility:hidden }
 .bp[data-s=ok],.bp[data-s=bad] { width:22px; height:22px; margin:-11px 0 0 -11px; z-index:1 } .bp[data-s=bad] { color:var(--on-danger); background:var(--danger) } .bp .ic { width:14px; height:14px; stroke-width:2.4 } .bp.go { background:color-mix(in srgb,var(--accent) 22%,var(--surface)); box-shadow:0 0 0 2px var(--surface),inset 0 0 0 1.5px var(--accent-dim); color:var(--accent-bright) }
 .bp.on { z-index:4; box-shadow:0 0 0 3px var(--surface),0 0 0 5px var(--accent-bright),0 0 22px 6px color-mix(in srgb,var(--accent) 45%,transparent) } .bp[data-s=bad].on { box-shadow:0 0 0 3px var(--surface),0 0 0 5px var(--danger),0 0 22px 6px color-mix(in srgb,var(--danger) 45%,transparent) }
-.dense .bp:not([data-s=ok],[data-s=bad]) { width:4px; height:16px; margin:-8px 0 0 -2px; border-radius:2px; box-shadow:0 0 0 1px var(--surface) } .dense .bp::after { inset:-14px 0 }
+.bp.thin:not([data-s=ok],[data-s=bad]) { width:4px; height:16px; margin:-8px 0 0 -2px; border-radius:2px; box-shadow:0 0 0 1px var(--surface) } .bp.thin:not([data-s=ok],[data-s=bad])::after { inset:-14px 0 }
 /* something is happening on this line: a light runs along it, towards now for a backup, back to the newest point for a test */
 .live .track::after { content:""; position:absolute; top:50%; right:14px; width:calc(100% - 28px); height:2px; margin-top:-1px; background:linear-gradient(90deg,transparent,var(--accent-bright)) no-repeat; background-size:32% 100%; animation:lightrun 1.5s var(--ease-in-out) infinite } @keyframes lightrun { from { background-position:-50% 0 } to { background-position:150% 0 } }
 .live .track::before { content:""; position:absolute; z-index:2; top:50%; right:4px; width:20px; height:20px; margin-top:-10px; border-radius:50%; border:2.5px solid color-mix(in srgb,var(--accent) 25%,transparent); border-top-color:var(--accent-bright); background:var(--surface); animation:turn .9s linear infinite } .live .say b { color:var(--accent-bright) }
@@ -4873,7 +4876,8 @@ function span() { return +box.dataset.days * 24; }
 function dress(root) {                     // tab stops, ranges and local days for new marks
   $$(".tl", root).forEach(function (row) {
     var ps = $$(".bp", row), stop = $(".bp.on", row) || ps.filter(function (p) { return hours(p) <= span(); }).pop();
-    ps.forEach(function (p) { p.classList.toggle("out", hours(p) > span()); p.tabIndex = p === stop ? 0 : -1; });
+    var near = 14 * span() / Math.max(1, $(".track", row).clientWidth - 28), x = ps.map(hours);       // closer than 14 px: thin marks
+    ps.forEach(function (p, i) { p.classList.toggle("out", x[i] > span()); p.classList.toggle("thin", x[i - 1] - x[i] < near || x[i] - x[i + 1] < near); p.tabIndex = p === stop ? 0 : -1; });
   });
   early();
 }
@@ -5012,6 +5016,7 @@ setInterval(function () { var t = $(".jt", job); if (!t || D.hidden) return; var
 localTimes(); ticks(); dress(box); live(); busy();
 var log = $("pre", job); if (log) log.scrollTop = 1e6;
 if (job.dataset.state === "running") { seen = job.dataset.kinds.split(" ").join(); poll = setTimeout(ask, 1200); }
+var wide = 0; addEventListener("resize", function () { clearTimeout(wide); wide = setTimeout(function () { dress(box); }, 150); });
 var first = true; try { first = !sessionStorage.bk; sessionStorage.bk = 1; } catch (_) {}
 if (first && !still()) { box.classList.add("begin"); setTimeout(function () { box.classList.remove("begin"); }, 1500); }
 })();
