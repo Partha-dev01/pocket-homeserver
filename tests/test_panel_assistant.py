@@ -5,6 +5,7 @@ The service behind it is tests/fake_assistant.py. Uses the throwaway panel of te
 import io
 import json
 import re
+import sys
 import threading
 import time
 import zipfile
@@ -135,7 +136,8 @@ def test_switching_on_asks_for_the_password_and_runs_the_installer(env, fake, mo
 
 def test_each_fault_has_its_own_words(fake):
     fake.model = {k: None for k in fake.model}
-    assert "Choose a model" in page("/assistant") and 'id=say' not in page("/assistant")
+    text = page("/assistant")                       # without a model it answers what plain code can answer
+    assert "No model is chosen" in text and 'href="/assistant/model">Choose<' in text and "id=say" in text and "Is everything all right?" in text
     fake.model = {"where": "network", "name": "m", "reachable": False, "error": "Nothing answers <there>.", "leaves": None}
     text = page("/assistant")
     assert "The model doesn&#x27;t answer" in text or "The model doesn't answer" in text
@@ -228,7 +230,34 @@ def test_suggested_questions_come_from_the_real_state(fake, panel, env):
     (T.STATE / "freshrss.degraded").write_text("service=freshrss\trc=1\tfails=5\tsince=2026-12-22T03:12:00Z\n")
     A._STATS_CACHE["data"] = None
     text = page("/assistant")
-    assert "memos is not running: why?" in text and "FreshRSS keeps crashing: why?" in text and "There is no backup yet" in text
+    assert "memos is not running: why?" in text and "FreshRSS keeps crashing: why?" in text and "Make a backup of all apps" in text
+
+
+def test_every_suggestion_is_understood_without_a_model(monkeypatch):
+    """For each service that the panel can show, broken in each way, and for each age of the backups."""
+    monkeypatch.syspath_prepend(str(T.REPO_ROOT / "scripts/assistant"))
+    monkeypatch.setenv("DATA_DIR", "/nowhere")
+    mine = ("base", "rules", "jobs", "talk", "model", "facts")
+    before = {n: sys.modules.pop(n) for n in mine if n in sys.modules}
+    try:
+        import facts
+        full = {"storage": [{"pct": 91}]}
+        for days in (None, 0, 9):
+            monkeypatch.setattr(A, "_newest_backup", lambda days=days: days)
+            for _, _, text in A._questions([], full) + A._questions([], {}):
+                known = facts.understand(text, ("memos",))
+                assert known and known.whole, text
+        for key, (name, icon, *_) in A.SERVICES.items():
+            for state, words in (("crash", "keeps crashing"), ("down", "not running"), ("down", "not connected"), ("down", "not confirmed")):
+                text = A._questions([{"key": key, "name": name, "icon": icon, "state": state, "words": words}], {})[0][2]
+                if key in ("cloud-bots", *A._STATIC_APPS):          # no service of that name, or never down
+                    continue
+                known = facts.understand(text, tuple(A.SERVICES))
+                assert known and known.whole and known.kinds == ["app"] and known.app == key, text
+    finally:
+        for n in mine:
+            sys.modules.pop(n, None)
+        sys.modules.update(before)
 
 
 # ── jobs: a sentence, and the password for what may change things ────────────

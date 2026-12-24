@@ -10160,7 +10160,8 @@ _WHERE = {"phone": "on this phone", "network": "on another computer at home", "p
 def _model_card(model):
     where = model.get("where")
     if not where:
-        return ""
+        return (f'<section class=box><h2><span class=chip>{_ico("bot")}</span>Its model<a class="btn small primary push" href="/assistant/model">Choose</a></h2>'
+                "<p>No model is chosen. Questions about the state of your server need none.</p><p class=small>With a model it also understands other questions and explains what it finds.</p></section>")
     sec = model.get("seconds")
     good = model.get("reachable") is not False and model.get("tools") is not False
     words = ("not asked yet" if model.get("reachable") is None else "answers, but can't use tools" if not good and model["reachable"] else
@@ -10216,18 +10217,15 @@ def _newest_backup():
 
 
 def _questions(rows, s):
-    """Questions worth asking now, from what the panel sees: (icon, colour, text)."""
+    """Questions worth asking now, from what the panel sees: (icon, colour, text). Only sentences that scripts/assistant/facts.py
+    answers without a model; tests/test_panel_assistant.py compares them."""
     out = [(r["icon"], "bad", f'{r["name"]} {"" if r["state"] == "crash" else "is "}{r["words"]}: why?')
-           for r in rows if r["state"] in ("crash", "down")][:2]
-    for d in s.get("storage") or []:
-        if d["pct"] >= 85 and len(out) < 3:
-            out.append(("archive", "warn", f'The storage is {d["pct"]} % full: what takes the space?'))
-            break
+           for r in rows if r["state"] in ("crash", "down") and r["key"] != "cloud-bots"][:2]
+    if any(d["pct"] >= 85 for d in s.get("storage") or []):
+        out.append(("archive", "warn", "How much storage is left?"))
     out.append(("pulse", "", "Is everything all right?"))
     days = _newest_backup()
-    out.append(("archive", "warn", "There is no backup yet: how do I make one?") if days is None else
-               ("archive", "warn", f"The last backup is {days} days old: is that a problem?") if days > 7 else
-               ("archive", "", "When was the last backup made?"))
+    out.append(("archive", "warn", "Make a backup of all apps") if days is None or days > 7 else ("archive", "", "When was the last backup made?"))
     out.append(("grid", "", "Are there updates for my apps?"))
     return out[:4]
 
@@ -10240,22 +10238,19 @@ def _password_form(action, do, name, csrf, fields=""):
 <button class="small primary" type=submit>{do}</button></form></details>"""
 
 
-def _first_steps(model):
-    """The first visit. `model` is None while the assistant is switched off."""
-    csrf = new_csrf()
-    if model is None and _script_present("install-assistant"):
-        switch = '<div class=end>' + _password_form("/assistant/switch-on", "Switch on", "the assistant", csrf) + "</div>"
+def _first_steps():
+    """The page while the assistant is switched off."""
+    if _script_present("install-assistant"):
+        switch = '<div class=end>' + _password_form("/assistant/switch-on", "Switch on", "the assistant", new_csrf()) + "</div>"
     else:
-        switch = "" if model is not None else ("<p class=small>Set <code>ENABLE_ASSISTANT=true</code> in <code>.env</code> and run "
-                                               "<code>scripts/steps/91-install-assistant.sh</code> in Termux.</p>")
-    now = 1 if model is None else 2
+        switch = ("<p class=small>Set <code>ENABLE_ASSISTANT=true</code> in <code>.env</code> and run "
+                  "<code>scripts/steps/91-install-assistant.sh</code> in Termux.</p>")
     steps = ((1, "Switch it on", "It is a small program on this phone. It waits for your questions and runs the jobs you give it.", switch),
-             (2, "Choose its model", "The model does the thinking. It can run on this phone, on another computer at home, or at a provider.",
-              '<div class=end><a class="btn primary" href="/assistant/model">Choose a model</a></div>' if now == 2 else ""),
-             (3, "Ask something", "For example why an app is down. It looks by itself, and asks you before it changes anything.", ""))
-    items = "".join(f'<li class="app glass{" done" if n < now else " next" if n == now else ""}"><div class=hd><span class="chip big">{_ico("check") if n < now else n}</span>'
+             (2, "Ask something", "Is everything all right? When was the last backup made? It looks by itself, and asks you before it changes anything.", ""),
+             (3, "Choose a model", "For all other questions and for reports in words. It can run on this phone, on another computer at home, or at a provider.", ""))
+    items = "".join(f'<li class="app glass{" next" if n == 1 else ""}"><div class=hd><span class="chip big">{n}</span>'
                     f'<div><h2>{title}</h2></div></div><p>{text}</p>{end}</li>' for n, title, text, end in steps)
-    return f"""<p class="lede first">An AI that looks after this server with you: it answers questions, finds faults, and does regular jobs while you are away.
+    return f"""<p class="lede first">It looks after this server with you: it answers questions, finds faults, and does regular jobs while you are away.
 You decide what it may do.</p><ol class="apps steps">{items}</ol>"""
 
 
@@ -10282,15 +10277,13 @@ def assistant_switch_on():
 @login_required
 def assistant_chat():
     if not ENABLE.get("assistant"):
-        return _assistant_page("assistant", _first_steps(None))
+        return _assistant_page("assistant", _first_steps())
     csrf = new_csrf()
     status, st = _assistant_state()
     notices = _assistant_notices(status, st, csrf)
     if not status:
         return _assistant_page("assistant", notices)
     model = st.get("model") or {}
-    if not model.get("where"):
-        return _assistant_page("assistant", notices + _first_steps(model))
     cur = request.args.get("chat") or ("" if request.args.get("new") else st.get("busy") or "")
     log = {"events": [], "next": 0, "running": False}
     if cur and _ID_RE.match(cur):
@@ -10308,7 +10301,7 @@ def assistant_chat():
 <section class="glass chat" id=chat aria-label="Chat" data-chat="{e(cur)}" data-usual="{e(usual)}" data-change="{e(json.dumps(change))}" data-log="{e(json.dumps(log))}">
 <div id=log class=log>
 <form class=hello id=hello method=post action="/assistant/chat"{" hidden" if log["events"] else ""}>{hidden}<span class="chip big">{_ico("bot")}</span>
-<h2>Ask your server something</h2><p>It looks by itself. Before it changes anything, it asks you.</p><div class=tries>{tries}</div></form></div>
+<h2>Ask your server something</h2><p>It looks by itself. Before it changes anything, it asks you.{"" if model.get("where") else " Without a model it understands short questions in English about the state of your server."}</p><div class=tries>{tries}</div></form></div>
 <noscript><p class="flash warn">The chat needs JavaScript. <a href="/assistant/jobs">Jobs</a>, <a href="/assistant/skills">skills</a> and
 <a href="/assistant/connect">connecting your own AI</a> work without it.</p></noscript>
 <form id=say class=say method=post action="/assistant/chat">{hidden}<div class=field>
@@ -10527,7 +10520,7 @@ def _jobs_page(draft=None, wrong=""):
     """`draft`: a job that could not be saved, with what is wrong about it; nothing typed gets lost."""
     csrf = new_csrf()
     if not ENABLE.get("assistant"):
-        return _assistant_page("jobs", _first_steps(None))
+        return _assistant_page("jobs", _first_steps())
     status, st = _assistant_state()
     notices = _assistant_notices(status, st, csrf)
     if not status:
@@ -10757,7 +10750,7 @@ _LEVEL_WORDS = (("look", "Look", "search", ""), ("repair", "Restart, back up", "
 def assistant_connect():
     csrf = new_csrf()
     if not ENABLE.get("assistant"):
-        return _assistant_page("connect", _first_steps(None))
+        return _assistant_page("connect", _first_steps())
     status, st = _assistant_state()
     if not status:
         return _assistant_page("connect", _assistant_notices(status, st, csrf))
