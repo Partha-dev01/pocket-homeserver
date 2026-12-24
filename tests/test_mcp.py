@@ -448,6 +448,8 @@ def test_metrics_synthetic_ring_summary_and_absent_fields_omitted():
     # absent from every record — must be omitted, not reported as 0.
     for absent in ("swap", "l1", "disk", "batt", "deg"):
         assert absent not in doc["summary"]
+    # The numbers of now, in words and with their units.
+    assert doc["now"] == ["memory: 50 % used", "processor: 30 % busy", "hottest sensor in the phone, not the battery: 35 °C"]
 
 
 def test_metrics_samples_cap_bounded_to_500(monkeypatch, tmp_path):

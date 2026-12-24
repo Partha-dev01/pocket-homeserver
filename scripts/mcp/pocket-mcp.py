@@ -1922,8 +1922,13 @@ if ENABLE["metrics"]:
             if vals:
                 summary[field] = {"current": vals[-1], "min": min(vals),
                                    "avg": round(sum(vals) / len(vals), 2), "max": max(vals)}
-        return json.dumps({"summary": summary, "sample_count": len(recs),
-                            "samples": recs}, indent=2)
+        # In words and with units: nobody can see from "disk": 7.1 that it is the used part, in percent.
+        words = {"disk": "storage of the data folder: {} % used", "mem": "memory: {} % used", "swap": "swap: {} % used",
+                 "cpu": "processor: {} % busy", "l1": "load average of the last minute: {}", "batt": "battery: {} % charged",
+                 "temp": "hottest sensor in the phone, not the battery: {} °C", "deg": "services that keep crashing: {}"}
+        now = [text.format(summary[k]["current"]) for k, text in words.items() if k in summary]
+        return json.dumps({"now": now, "summary": summary, "sample_count": len(recs),
+                            "samples": recs}, indent=2, ensure_ascii=False)
 
 
 @_looks
