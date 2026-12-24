@@ -120,7 +120,8 @@ The steps are under [Update from 1.1.0](#update-from-110), in the right order.
   push out good ones.
 - **An encrypted backup counts only when it is complete.** If Android ended one while it was
   being encrypted, half a file had the name of a good one: a restore took it first, and the
-  clean-up deleted a good one for it.
+  clean-up deleted a good one for it. One that was ended while its checksum was counted
+  was later called damaged, although it was good.
 - **A restore that fails puts the old system back** and starts it.
 
 ### Fixed
@@ -132,6 +133,7 @@ The steps are under [Update from 1.1.0](#update-from-110), in the right order.
   on. The chat server has a second source for such a day, the release page of this project,
   with the same checksum. On 24 December 2026 its publisher's site refused everybody for
   hours.
+- **Large downloads show how far they are** when you run the installer yourself.
 - **These can be installed:** AdGuard Home, Audiobookshelf, Dufs, FileBrowser, Kavita on
   Debian 13, Linkding, Radicale, Syncthing, Tailscale, Trilium, Wallabag. Before, their installers stopped with
   an error or the app never ran. If one of them stopped you, run the installer again.

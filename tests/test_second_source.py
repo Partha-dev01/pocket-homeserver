@@ -68,8 +68,25 @@ def fetch(tmp_path, web):
                             first, str(dest), SHA, *second], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
         r.out = r.stdout + r.stderr
         return r
-    run.dest, run.asked, run.base = dest, asked, base
+    run.dest, run.asked, run.base, run.env = dest, asked, base, env
     return run
+
+
+@pytest.mark.parametrize("terminal", [True, False])
+def test_somebody_at_the_terminal_sees_that_a_download_goes_on(fetch, terminal):
+    """The chat server took 20 minutes on 2026-12-24, and the installer said nothing meanwhile."""
+    if not terminal:
+        r = fetch("/good")
+        assert r.returncode == 0 and "100.0%" not in r.out
+        return
+    ours, theirs = os.openpty()
+    env = {**fetch.env, "TERM": "xterm", "COLUMNS": "80"}
+    r = subprocess.run(["bash", "-c", f'. "{REPO_ROOT}/scripts/lib/common.sh"; load_env; fetch_verified "$@"', "_", fetch.base + "/good", str(fetch.dest), SHA],
+                       env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=theirs, timeout=60)
+    os.close(theirs)
+    seen = os.read(ours, 65536).decode("utf-8", "replace")
+    os.close(ours)
+    assert r.returncode == 0 and "100.0%" in seen and fetch.dest.read_bytes() == GOOD
 
 
 @pytest.mark.parametrize("first", ["/away", "/page", "/half", "/silent"])
