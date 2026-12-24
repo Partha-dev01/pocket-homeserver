@@ -113,7 +113,7 @@ backup and deletes older archives. Set the numbers in `.env`:
 
 ## Restore
 
-First look, then act. Without the confirm phrase, both restore scripts change nothing.
+First look, then act. Without the confirm phrase, the three restore scripts change nothing.
 They check the archive's checksum and refuse a damaged one. What they replace is renamed,
 not deleted.
 
@@ -169,7 +169,8 @@ private key.
 3. **Make the data folder** on the new card and copy your saved `backups` folder into it. The
    card has another name than the old one: `ls /storage` shows it. Or move the old card itself.
 4. **Copy the private key file** into Termux's home folder.
-5. **Bring the settings back.** The first command only looks, the second one does it:
+5. **Bring the settings back.** The first `restore-settings.sh` only looks, the second one
+   does it:
 
    ```sh
    D=/storage/XXXX-XXXX/pocket-homeserver      # your data folder on this card
