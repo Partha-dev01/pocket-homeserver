@@ -376,6 +376,20 @@ if [ "$ENABLE_MCP" = "true" ]; then
   ask_yn MCP_ALLOW_DANGER  "Allow the danger tier (panic; still needs a per-call confirm)?" n
 fi
 
+# ── Optional assistant ────────────────────────────────────────────────────────
+printf '\n'; say "── Assistant in the admin panel (optional) ────────"
+ENABLE_ASSISTANT=false
+if [ "$ENABLE_ADMIN" = "true" ]; then
+  say "Ask your server questions on a page of the panel. It looks by itself, and asks you"
+  say "before it changes something. You choose the language model on that page later: on this"
+  say "phone, on a computer at home, or at a provider. Small models make mistakes."
+  say "See docs/ASSISTANT.md."
+  ask_yn ENABLE_ASSISTANT "Enable the assistant?" n
+else
+  ASKED[ENABLE_ASSISTANT]=1
+  say "The assistant needs the admin panel, which you left out."
+fi
+
 # ── Optional honeypot watcher ─────────────────────────────────────────────────
 printf '\n'; say "── Honeypot watcher (optional) ────────────────────"
 say "A native watcher that tails the Caddy access log and flags scanner probes into"
@@ -719,6 +733,14 @@ MCP_LOG_REDACT=true
 MCP_ALLOWED_LOGS=caddy.log,caddy-access.log,cloudflared.log,matrix.log,adminweb.log,auth-gw.log,honeypot.log,backup-daemon.log
 MCP_RATE_LIMIT=60/min
 
+# ─── Assistant (optional, off by default) ───────────────────────────────────
+# A page in the admin panel: ask your server questions, and jobs such as a morning
+# report. The model is chosen on that page. Changed something here? Run:
+# bash scripts/steps/91-install-assistant.sh. See docs/ASSISTANT.md.
+ENABLE_ASSISTANT=${ENABLE_ASSISTANT}
+ASSISTANT_PORT=9140
+ASSISTANT_CTX=8192
+
 # ─── Honeypot (optional, alert-only by default) ─────────────────────────────
 # Tails the Caddy access log and flags scanner probes into a ledger the admin
 # panel's Security console reads. No inbound listener / no Caddy change. Matrix
@@ -840,6 +862,7 @@ printf '\n'; ok "configuration summary (no secrets shown):"
   printf '  landing       : %s\n'    "$ENABLE_LANDING"
   printf '  email+webmail : %s%s\n'  "$ENABLE_EMAIL" "$([ "$ENABLE_EMAIL" = "true" ] && echo " (domain=$MAIL_DOMAIN, admin=$ENABLE_WEBMAIL_ADMIN)")"
   printf '  mcp server    : %s%s\n'  "$ENABLE_MCP" "$([ "$ENABLE_MCP" = "true" ] && echo " (transport=$MCP_TRANSPORT, operate=$MCP_ALLOW_OPERATE, danger=$MCP_ALLOW_DANGER)")"
+  printf '  assistant     : %s\n'    "$ENABLE_ASSISTANT"
   printf '  honeypot      : %s\n'    "$ENABLE_HONEYPOT"
   printf '  backup daemon : %s%s\n'  "$ENABLE_BACKUP_DAEMON" "$([ "$ENABLE_BACKUP_DAEMON" = "true" ] && echo " (hour=$BACKUP_DAEMON_HOUR)")"
   printf '  metrics       : %s\n'    "$ENABLE_METRICS"
@@ -861,6 +884,9 @@ say "    bash scripts/ops/user-invite.sh"
 say "See docs/SETUP.md step 8 / docs/ADMIN.md."
 if [ -n "$POCKET_ALERT_CMD$HEARTBEAT_URL" ] || [ "$_alert_kind" = 5 ]; then
   say "Try your alerts when the stack is up:  bash scripts/ops/alerts.sh test"
+fi
+if [ "$ENABLE_ASSISTANT" = "true" ]; then
+  say "The assistant needs a model: open the admin panel, page Assistant, when the stack is up."
 fi
 
 printf '\n'

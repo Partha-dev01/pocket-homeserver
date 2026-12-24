@@ -106,13 +106,28 @@ def test_an_older_file_is_not_switched_on_by_enter(tmp_path):
     assert value(envf, "ENABLE_ALERTS") == "false" and "alert-matrix.sh" in value(envf, "POCKET_ALERT_CMD")
 
 
+def test_the_assistant_is_off_until_somebody_says_yes(tmp_path):
+    envf, r = wizard(tmp_path)
+    assert value(envf, "ENABLE_ASSISTANT") == "false" and "page Assistant" not in r.stderr.split("next:")[1]
+    r = again(envf, **{"Enable the assistant": "y"})
+    assert value(envf, "ENABLE_ASSISTANT") == "true" and "page Assistant" in r.stderr.split("next:")[1]
+    envf.write_text(envf.read_text().replace("ASSISTANT_CTX=8192", "ASSISTANT_CTX=16384"))
+    again(envf)
+    assert value(envf, "ENABLE_ASSISTANT") == "true" and value(envf, "ASSISTANT_CTX") == "16384"
+
+
+def test_without_the_panel_there_is_no_question_about_the_assistant(tmp_path):
+    envf, r = wizard(tmp_path, **{"Enable the web admin panel": "n", "Enable the assistant": "y"})
+    assert value(envf, "ENABLE_ASSISTANT") == "false" and "needs the admin panel" in r.stderr
+
+
 def test_the_template_and_the_wizard_agree():
     template = (REPO_ROOT / ".env.example").read_text(encoding="utf-8")
     script = (REPO_ROOT / "setup.sh").read_text(encoding="utf-8")
     for name in ("STICKERPICKER_REF", "STICKER_IDENTITY_MODE", "ALERT_BATTERY_LOW", "ALERT_BATTERY_HOT", "ALERT_DISK_FULL",
-                 "ALERT_BACKUP_DAYS", "ALERT_SKIP"):
+                 "ALERT_BACKUP_DAYS", "ALERT_SKIP", "ENABLE_ASSISTANT", "ASSISTANT_PORT", "ASSISTANT_CTX"):
         line = next(li for li in template.splitlines() if li.startswith(name + "="))
-        assert line in script.splitlines()
+        assert line.replace("ENABLE_ASSISTANT=false", "ENABLE_ASSISTANT=${ENABLE_ASSISTANT}") in script.splitlines()
 
 
 def test_the_first_account_is_made_by_create_admin(tmp_path):

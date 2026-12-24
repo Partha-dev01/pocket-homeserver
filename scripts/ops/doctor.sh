@@ -181,6 +181,23 @@ if command -v python3 >/dev/null 2>&1; then
   done < <(python3 "$POCKET_ROOT/scripts/ops/alerts.py" doctor 2>/dev/null)
 fi
 
+# ── Assistant ────────────────────────────────────────────────────────────────
+_section "Assistant"
+as_home="${ASSISTANT_HOME:-$HOME/.pocket/assistant}"; as_pid="${POCKET_STATE_DIR:-/nonexistent}/assistant.pid"
+if [ "${ENABLE_ASSISTANT:-false}" != "true" ]; then
+  _p "the assistant is off (optional: docs/ASSISTANT.md)"
+else
+  [ "${ENABLE_ADMIN:-true}" != "false" ] || _w "the assistant is on, but the admin panel with its page is off (ENABLE_ADMIN in .env)"
+  if [ ! -s "$as_home/panel.key" ] || [ ! -f "${as_pid%.pid}.cmd" ]; then
+    _w "the assistant is switched on, but not installed: bash scripts/steps/91-install-assistant.sh"
+  else
+    if panic_stops assistant; then _p "the assistant is stopped by the panic"
+    elif _supervisor_alive "$as_pid" assistant; then _p "the assistant runs"
+    else _f "the assistant does not run: bash scripts/ops/restart.sh assistant"; fi
+    grep -q '"where": *"' "$as_home/model.json" 2>/dev/null || _w "the assistant has no model yet: choose one in the admin panel, page Assistant"
+  fi
+fi
+
 # ── Health (crash-loop / DEGRADED markers) ───────────────────────────────────
 _section "Health"
 deg=0

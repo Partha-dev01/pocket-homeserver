@@ -236,6 +236,30 @@ alerts_menu() {
   done
 }
 
+assistant_menu() {
+  load_cfg
+  while :; do
+    screen; banner
+    if [ "${ENABLE_ASSISTANT:-false}" = "true" ]; then
+      printf '  Assistant: switched on, %s\n\n' "$(svc_state assistant)"
+    else
+      printf '  Assistant: off. To switch it on, choose "Configure" in the main menu,\n'
+      printf '  then come back here for 1.\n\n'
+    fi
+    printf '   1) Install it, or take over changed settings\n'
+    printf '   2) Restart it\n'
+    printf '    b) back\n\n'
+    printf '  Questions, jobs and the model are in the admin panel, page Assistant.\n\n'
+    local c=""; read -r -p "  Choose: " c || c=""
+    case "$c" in
+      b|B|"") return ;;
+      1) run_action bash "$POCKET_ROOT/scripts/steps/91-install-assistant.sh" ;;
+      2) run_action bash "$POCKET_ROOT/scripts/ops/restart.sh" assistant ;;
+      *) warn "not a valid choice: $c"; pause ;;
+    esac
+  done
+}
+
 logs_menu() {
   load_cfg
   local logs=() f
@@ -318,6 +342,7 @@ main_menu() {
     printf '  11) Doctor / diagnostics         (read-only health + preflight)\n'
     printf '  12) Chat accounts                (the first one, invites)\n'
     printf '  13) Alerts                       (what is wrong, test message, open apps)\n'
+    printf '  14) Assistant                    (optional: ask your server questions)\n'
     printf '    q) quit\n\n'
     local c=""; read -r -p "  Choose: " c || c=""
     case "$c" in
@@ -335,6 +360,7 @@ main_menu() {
       11) run_action bash "$POCKET_ROOT/scripts/ops/doctor.sh" ;;
       12) accounts_menu ;;
       13) alerts_menu ;;
+      14) assistant_menu ;;
       q|Q|"") clear 2>/dev/null || true; exit 0 ;;
       *) warn "not a valid choice: $c"; pause ;;
     esac
