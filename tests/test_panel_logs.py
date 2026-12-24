@@ -366,7 +366,7 @@ def test_strange_names_are_refused():
     (LOGS / "<img src=x>.log").write_text("x\n")
     (LOGS / "sites-access-2026-12-01T00-00-00.000.log").write_text("x\n")
     c = signed_in()
-    for name in ("..", "a b", "%2e%2e%2fenv", "a%00", ".hidden", "a..b", "x%0a", "<b>"):
+    for name in ("..", "a b", "%2e%2e%2fenv", "a%00", ".hidden", "a..b", "x%0a", "<b>", "%3Cimg%20src=x%3E"):
         assert c.get("/logs/" + name).status_code in (400, 404), name
         assert c.get("/logs/" + name + "?plain=1").status_code in (400, 404), name
     assert c.get("/logs/nothing-here").status_code == 404 and c.get("/logs?s=a/b").status_code == 400
