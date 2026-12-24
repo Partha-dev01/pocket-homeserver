@@ -11,19 +11,20 @@ hand. The archives go to `${BACKUP_DIR}` (default `${DATA_DIR}/backups`), each w
 
 ## What gets backed up
 
-Your data is in more than one place, so there are three backups:
+Your data is in more than one place, so there are four backups:
 
 | Script | What it saves | What stops meanwhile | Output |
 |---|---|---|---|
 | [`ops/backup-db.sh`](../scripts/ops/backup-db.sh) | the chat: the Matrix database, and the files and pictures people uploaded in chat | the chat server | `${BACKUP_DIR}/db/db-<UTC>.tar.zst` |
 | [`ops/backup-apps.sh`](../scripts/ops/backup-apps.sh) | the data of your apps, one archive per app | one app at a time, while its files are copied | `${BACKUP_DIR}/apps/<app>-<UTC>.tar.zst` |
+| [`ops/backup-settings.sh`](../scripts/ops/backup-settings.sh) | your settings and keys, [only encrypted](#make-a-key-once). `backup-apps.sh` runs it at its end | nothing | `${BACKUP_DIR}/apps/settings-<UTC>.tar.zst.age` |
 | [`ops/backup-all.sh`](../scripts/ops/backup-all.sh) | the whole Debian system: installed programs, their settings, and the chat again. Large and slow | the chat server; everything else keeps running | `${BACKUP_DIR}/rootfs/rootfs-<UTC>.tar.zst` |
 
 The chat archives grow with the files people upload.
 
-> **Coming from v1.1.0 or older? Make these backups once now.** Those versions had no
-> backup for the apps' data, and this page wrongly said that copying `${DATA_DIR}` was
-> enough. Their full backup also failed whenever the server was running. So you may not
+> **Coming from v1.1.0 or older? [Make a key](#make-a-key-once), then make these backups
+> once now.** Those versions had no backup for the apps' data or for your settings and keys,
+> and this page wrongly said that copying `${DATA_DIR}` was enough. Their full backup also failed whenever the server was running. So you may not
 > have either of them:
 >
 > ```sh
@@ -39,9 +40,9 @@ The chat archives grow with the files people upload.
 | the Debian system, also internal storage | the chat with its uploaded files | `backup-db.sh` and `backup-all.sh` |
 | the Debian system | your Pocket Pages sites, sticker packs, and Pingvin's database | `backup-all.sh` only |
 | `${DATA_DIR}`, usually the SD card | large files: `music`, `books`, `audiobooks`, `files` (FileBrowser), `dufs`, `pingvin/uploads` | **nothing**: copy them yourself |
-| `${DATA_DIR}/secrets` | passwords and keys of the panel, the bots and some apps | **nothing**: copy it yourself |
-| `${DATA_DIR}/state/sites-forms.db`, `${DATA_DIR}/snappymail`, `${DATA_DIR}/auth-gw` | messages sent through forms on your sites, webmail settings, the sign-in gateway's keys | **nothing**: copy them yourself |
-| `.env` in the `pocket-homeserver` folder | all your settings, with passwords | **nothing**: copy it yourself |
+| `${DATA_DIR}/snappymail`, `${DATA_DIR}/state/sites-forms.db` | webmail settings and address books, messages sent through forms on your sites | `backup-apps.sh` |
+| `.env` in the `pocket-homeserver` folder | all your settings, with passwords | `backup-settings.sh`. Without a key: **nothing** |
+| `${DATA_DIR}/secrets`, `${DATA_DIR}/auth-gw` | passwords and keys of the panel, the bots, some apps and the sign-in gateway | `backup-settings.sh`. Without a key: **nothing** |
 
 Tailscale's identity, the honeypot's records and the metrics history are not saved either.
 Sign the phone in to Tailscale again instead.
@@ -49,30 +50,51 @@ Sign the phone in to Tailscale again instead.
 `backup-all.sh` copies Pingvin's database while Pingvin runs. If somebody uploads a file
 at that moment, the copy can be incomplete.
 
+### Make a key, once
+
+Your settings and keys open everything on this server, so they are only saved encrypted.
+The key for that is a pair: the public half stays on the phone and can only lock, the
+private half opens and belongs somewhere else. In Termux:
+
+1. `pkg install age`
+2. `age-keygen -o ~/pocket-backup-key.txt`. It prints a public key that starts with `age1`.
+3. Write that public key into `.env`: `BACKUP_AGE_RECIPIENT=age1...`
+4. Move the file `pocket-backup-key.txt` to a computer or into a password manager, and
+   delete it on the phone.
+5. Run `bash scripts/ops/backup-apps.sh` and look for *settings and keys saved, encrypted*.
+
+From then on every backup is encrypted, to `<archive>.age`. The readable archive of the chat,
+an app or the Debian system is on the card for a moment, until it is encrypted; the settings
+never are.
+
+> **Without the private key nobody can open these backups, you included.** Keep it in two
+> places, and not only on the phone.
+
 ### What to copy off the phone
 
-1. `${BACKUP_DIR}`, after a fresh run of all three scripts,
-2. `${DATA_DIR}/secrets` and the `.env` file,
-3. whatever else in the table says **nothing** and matters to you, such as the large files.
+1. `${BACKUP_DIR}`, after a fresh run of `backup-db.sh`, `backup-apps.sh` and `backup-all.sh`,
+2. the large files, if they matter to you,
+3. only if you have not made a key: `${DATA_DIR}/secrets`, `${DATA_DIR}/auth-gw` and the
+   `.env` file.
 
-Keep the copy somewhere private: it contains passwords. The archives can be encrypted
-([below](#encrypted-archives-age)), and [encrypted archives can go to online
-storage](#off-device-encrypted-backup-s3-compatible) by themselves. That covers point 1
-only.
+Without a key the copy contains readable passwords, so keep it somewhere private. With a key,
+[the archives can go to online storage](#off-device-encrypted-backup-s3-compatible) by
+themselves.
 
 ## Back up by hand
 
 ```sh
 bash scripts/ops/backup-db.sh             # the chat
-bash scripts/ops/backup-apps.sh           # every app that has data
+bash scripts/ops/backup-apps.sh           # every app that has data, then the settings and keys
 bash scripts/ops/backup-apps.sh memos     # only this one
+bash scripts/ops/backup-settings.sh       # only the settings and keys
 bash scripts/ops/backup-all.sh            # the whole Debian system
 ```
 
 - An app that isn't running stays off. If one app fails, the others are still saved, and
   the script ends with an error that names the one that failed.
 - `BACKUP_APPS_SKIP` in `.env` leaves apps out, for example
-  `BACKUP_APPS_SKIP="kavita audiobookshelf"`.
+  `BACKUP_APPS_SKIP="kavita audiobookshelf"`. The name `settings` leaves those out.
 - Only one backup runs at a time. A second one stops with a message.
 - If a file can't be read, `backup-all.sh` names it and makes **no** archive, rather than
   one with a hole in it. Started from the panel, its messages are in
@@ -87,16 +109,7 @@ backup and deletes older archives. Set the numbers in `.env`:
 |---|---|---|
 | `BACKUP_KEEP_DB` | `3` | chat backups |
 | `BACKUP_KEEP_ROOTFS` | `4` | full backups |
-| `BACKUP_KEEP_APPS` | `7` | backups of each app |
-
-## Encrypted archives (age)
-
-Set `BACKUP_AGE_RECIPIENT` in `.env` to an [age](https://age-encryption.org) **public**
-key and install age in Termux (`pkg install age`). Each archive is then encrypted to
-`<archive>.age`, and the readable one is removed.
-
-> Keep the **private** key somewhere else, not only on the phone. Without it nobody can
-> open these backups, you included.
+| `BACKUP_KEEP_APPS` | `7` | backups of each app, and of the settings |
 
 ## Restore
 
@@ -110,6 +123,8 @@ not deleted.
 bash scripts/ops/restore-app.sh memos                         # check the newest backup
 bash scripts/ops/restore-app.sh memos --confirm=RESTORE-APP   # put it back
 ```
+
+`snappymail` (webmail) and `sites-forms` (messages from forms) count as apps here.
 
 **Only the chat:**
 
@@ -129,29 +144,68 @@ bash scripts/ops/restore.sh --confirm=ERASE-AND-RESTORE
 - It does not touch the apps' data in `~/.pocket`. Restore that per app, as above.
 - It stops everything first, the admin panel too. Run it in Termux or over SSH, not from
   the panel.
-- For encrypted archives, copy your private key file to the phone and set
-  `BACKUP_AGE_IDENTITY` in `.env` to its path. Remove the key afterwards.
+- If it fails, it puts the system from before back and starts it. If Android ends it
+  half-way, nothing but the panel starts until you run it again; `doctor.sh` says how to go
+  back instead.
+
+**The settings and keys** are only needed on [a new phone](#on-a-new-phone):
+`bash scripts/ops/restore-settings.sh --help`.
+
+For encrypted archives, copy your private key file to the phone and add
+`--key="$HOME/pocket-backup-key.txt"` to the command. Delete the file afterwards.
 
 [RESTORE_AND_ROTATION.md](RESTORE_AND_ROTATION.md) lists every option, and how to go back
 if you don't like the result.
 
 ### On a new phone
 
-1. Set up Termux as in [SETUP.md](SETUP.md), steps 1 and 2, and get this repository.
-2. Put your saved `.env` into the `pocket-homeserver` folder. Correct `DATA_DIR`: another
-   SD card has another name.
-3. Copy your saved files into the new `DATA_DIR`: `backups`, `secrets`, and the large
-   folders. Leave out `state` (except `state/sites-forms.db`): it holds the installer's
-   notes about what is already installed on the *old* phone. If you moved the old card
-   itself, run `bash scripts/install.sh --reset` before the next step.
-4. Run `bash scripts/install.sh`.
-5. Restore the Debian system and the chat, then each app, with the commands above.
+You need one full backup, one chat backup, the backups of your apps and settings, and your
+private key.
 
-If the old phone still works, stop its server before step 4 (`bash scripts/ops/panic-hard.sh`
-there): two phones with the same tunnel token would share your visitors between them.
+1. **If the old phone still runs,** stop its server: `bash scripts/ops/panic-hard.sh` there.
+   Two phones with the same tunnel token would share your visitors between them.
+2. **Prepare the new one:** Termux as in [SETUP.md](SETUP.md), steps 1 and 2, this repository,
+   and `pkg install age`.
+3. **Make the data folder** on the new card and copy your saved `backups` folder into it. The
+   card has another name than the old one: `ls /storage` shows it. Or move the old card itself.
+4. **Copy the private key file** into Termux's home folder.
+5. **Bring the settings back.** The first command only looks, the second one does it:
 
-The restore itself is tested. A complete move to another phone is not, so erase nothing on
-the old one until the new one works.
+   ```sh
+   D=/storage/XXXX-XXXX/pocket-homeserver      # your data folder on this card
+   S="$(ls "$D"/backups/apps/settings-*.age | tail -n 1)"
+   bash scripts/ops/restore-settings.sh "$S" --key="$HOME/pocket-backup-key.txt" --data-dir="$D"
+   bash scripts/ops/restore-settings.sh "$S" --key="$HOME/pocket-backup-key.txt" --data-dir="$D" --confirm=RESTORE-SETTINGS
+   ```
+
+6. **Install:**
+
+   ```sh
+   bash scripts/install.sh --reset      # forget what was installed on the old phone
+   bash scripts/install.sh
+   ```
+
+7. **The Debian system and the chat:**
+
+   ```sh
+   bash scripts/ops/restore.sh --key="$HOME/pocket-backup-key.txt" --confirm=ERASE-AND-RESTORE
+   ```
+
+8. **Each app** that has a file in `backups/apps`, also `snappymail` and `sites-forms`:
+
+   ```sh
+   bash scripts/ops/restore-app.sh memos --key="$HOME/pocket-backup-key.txt" --confirm=RESTORE-APP
+   ```
+
+9. **The rest:** copy music, books and the other large folders, and sign in to Tailscale again.
+10. **When everything works,** delete the key file and what the restores set aside
+    (`*.before-restore-*`).
+
+Without a key, put your saved `.env` into the `pocket-homeserver` folder in step 5, correct
+`DATA_DIR` in it, and copy `secrets` and `auth-gw` into the data folder.
+
+Each of these steps is tested on its own. A complete move to another phone is not, so erase
+nothing on the old one until the new one works.
 
 ## Scheduled backups (the daemon)
 
@@ -161,7 +215,7 @@ due:
 
 | When (UTC) | Runs |
 |---|---|
-| every day; or Sundays / the 1st of the month with `BACKUP_DB_CADENCE=weekly` / `monthly` | `backup-db.sh`, then `backup-apps.sh` |
+| every day; or Sundays / the 1st of the month with `BACKUP_DB_CADENCE=weekly` / `monthly` | `backup-db.sh`, then `backup-apps.sh` with the settings |
 | the 1st of each month | also `backup-all.sh` |
 
 Daily is the default for a reason: Android can stop the chat server at any time, and that
@@ -188,7 +242,7 @@ Backblaze B2, AWS S3, Wasabi, MinIO.
 
 ```sh
 ENABLE_OFFSITE_BACKUP=true       # in .env (or pick it in ./setup.sh)
-BACKUP_AGE_RECIPIENT=age1…        # required, see above
+BACKUP_AGE_RECIPIENT=age1…        # required, see "Make a key, once"
 ```
 
 Then create a secrets file. These keys never go into `.env`:
@@ -207,7 +261,7 @@ The backup daemon sends new archives after each wake. By hand:
 `bash scripts/ops/offsite-push.sh`, `./pocket.sh` → Backups & restore → *Push backups
 off-device*, or the panel's **backups** page.
 
-It uploads the `*.tar.zst.age` archives of all three kinds with their checksums, skips
+It uploads the `*.tar.zst.age` archives of all four kinds with their checksums, skips
 what is already there, and keeps as many as `BACKUP_KEEP_*` says. It refuses to run
 without `BACKUP_AGE_RECIPIENT`, so nothing readable leaves the phone.
 
@@ -219,5 +273,5 @@ without `BACKUP_AGE_RECIPIENT`, so nothing readable leaves the phone.
   one by hand.
 - **To restore from there,** download the `.age` and `.sha256` files into
   `${BACKUP_DIR}/db`, `rootfs` or `apps`, then [restore](#restore) as usual.
-- **Not included:** `${DATA_DIR}/secrets`, `.env` and your large files.
+- **Not included:** your large files.
 - Give the storage key access to this one bucket only (write, list, delete).

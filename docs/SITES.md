@@ -248,8 +248,8 @@ bound. A busy site may hold less history than the window; a quiet one, more.
 Everything lives inside the userland rootfs (ext4):
 `/var/www/sites/<site>/releases/…` + `current` + a small JSON registry. That
 means deployed sites are **inside `ops/backup-all.sh`'s rootfs snapshot**. Form
-submissions are not: they are in `${DATA_DIR}/state/sites-forms.db`, which you copy
-yourself. Release history adds to snapshot size;
+submissions are in `${DATA_DIR}/state/sites-forms.db`, and `ops/backup-apps.sh` saves
+them. Release history adds to snapshot size;
 retention (above) keeps it bounded.
 
 ## Interactions worth knowing

@@ -27,14 +27,17 @@ Rebuilds the Debian userland rootfs and the conduwuit DB from the snapshots that
   extracts `--no-same-owner`.
 - Both archives are decrypted and scanned before anything is stopped or moved, so a
   wrong key or a damaged file leaves the running server alone.
-- Encrypted (`.age`) archives are decrypted to a temp plaintext first — set
-  `BACKUP_AGE_IDENTITY` in `.env` to your age **private** key file (kept OFF the
-  backup volume). The temp plaintext is removed after extraction.
+- Encrypted (`.age`) archives need your **private** key file: pass `--key=<file>`, or set
+  `BACKUP_AGE_IDENTITY` in `.env` to its path. Don't keep it next to the backups. The
+  readable copy that is made for the restore is removed at its end.
 - It needs **one full backup and one chat backup** and stops if either is missing. It does
   not restore the apps' data; `restore-app.sh` does, see below.
 - The existing rootfs is **renamed aside** as `debian.broken-<UTC>` (never
   deleted), so a bad restore is one `mv` back. The script prints the rollback
   command when it finishes.
+- If a restore fails, the script puts the system from before back and starts it. If Android
+  ends it half-way, only the admin panel starts, and backups refuse to run, until you run the
+  restore again or go back. `doctor.sh` shows the command for that.
 
 ## Restore one app — `scripts/ops/restore-app.sh`
 
@@ -48,8 +51,26 @@ bash scripts/ops/restore-app.sh vaultwarden --confirm=RESTORE-APP   # restore
 - The dry run verifies the checksum, decrypts the archive and lists it, so it tells
   you whether the backup is usable without changing anything.
 - It uses the newest archive for that app; override with `--from=<path>`.
+- For an encrypted archive, pass `--key=<file>` as above.
+- `snappymail` (webmail) and `sites-forms` (messages from site forms) are names too.
 - The current data is renamed to `<dir>.before-restore-<UTC>`, never deleted.
 - On a new phone, install the app first, then restore its data.
+
+## Restore the settings and keys: `scripts/ops/restore-settings.sh`
+
+Puts back the `.env`, `secrets` and the sign-in gateway's keys from
+`backup-settings.sh`. It is the first step on a new phone and works without a `.env`. See
+[BACKUPS.md](BACKUPS.md#on-a-new-phone).
+
+```sh
+bash scripts/ops/restore-settings.sh <archive> --key=<file>                               # dry run
+bash scripts/ops/restore-settings.sh <archive> --key=<file> --confirm=RESTORE-SETTINGS    # restore
+```
+
+- `--data-dir=<path>` if the data folder has another name now, for example on another card.
+  The old path is replaced in all settings.
+- It prints no values. What was there before is renamed to `*.before-restore-<UTC>`; that
+  holds passwords too, so delete it when all is well.
 
 ## Rotations
 
