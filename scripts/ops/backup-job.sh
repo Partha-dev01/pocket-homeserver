@@ -10,7 +10,8 @@
 #   app:NAME      only this app
 #   settings      ops/backup-settings.sh
 #   system        ops/backup-all.sh
-#   prove         ops/verify-backup.sh: the newest of each. prove:NAME: only this one
+#   prove         ops/verify-backup.sh: the newest of each. prove:NAME: only this one,
+#                 prove:apps/FILE or prove:db/FILE: this archive in BACKUP_DIR
 #   offsite       ops/offsite-push.sh
 #
 # A step that fails does not stop the next ones, but the job then ends with an error. One job
@@ -34,6 +35,7 @@ for arg in "$@"; do
   case "$arg" in
     --job=*) job="${arg#--job=}"; [[ "$job" =~ ^[A-Za-z0-9-]{1,40}$ ]] || die "not a job id" ;;
     chat|apps|settings|system|prove|prove:chat|prove:settings|offsite) steps+=("$arg") ;;
+    prove:*/*) [[ "${arg#prove:}" =~ ^(db|apps)/[A-Za-z0-9._+:-]+\.tar\.zst(\.age)?$ ]] && [ -f "${BACKUP_DIR}/${arg#prove:}" ] || die "no such archive"; steps+=("$arg") ;;
     app:*|prove:*) is_data_app "${arg#*:}" || die "unknown app '${arg#*:}'"; steps+=("$arg") ;;
     *) die "unknown step: $arg" ;;
   esac
@@ -65,6 +67,7 @@ run() {
     settings) bash "${OPS}/backup-settings.sh" ;;
     system)   bash "${OPS}/backup-all.sh" ;;
     prove)    bash "${OPS}/verify-backup.sh" ;;
+    prove:*/*) bash "${OPS}/verify-backup.sh" "--archive=${BACKUP_DIR}/${1#prove:}" ;;
     prove:*)  bash "${OPS}/verify-backup.sh" "${1#prove:}" ;;
     offsite)  bash "${OPS}/offsite-push.sh" ;;
   esac

@@ -4,6 +4,7 @@
 #
 #   bash scripts/ops/verify-backup.sh                 # chat, every app that has data, the settings
 #   bash scripts/ops/verify-backup.sh vaultwarden     # only the named ones ("chat" is the Matrix server)
+#   bash scripts/ops/verify-backup.sh --archive=FILE  # this one instead of the newest
 #   bash scripts/ops/verify-backup.sh --key=FILE      # with your private age key, for encrypted backups
 #
 # For each: compare the checksum, decrypt, unpack into a scratch folder on internal
@@ -28,16 +29,26 @@ export POCKET_HEALTH_FILE="${POCKET_HEALTH_FILE:-$HOME/.pocket/health/health.jso
 CHECK="${POCKET_ROOT}/scripts/ops/verify-backup.py"
 KEEP_FREE_KB=$((300 * 1024))          # what the running server keeps while we unpack
 
-names=() all=""
+names=() all="" archive=""
 for arg in "$@"; do
   case "$arg" in
-    -h|--help) sed -n '3,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '3,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --key=*) BACKUP_AGE_IDENTITY="${arg#--key=}" ;;
+    --archive=*) archive="${arg#--archive=}" ;;
     chat|settings) names+=("$arg") ;;
     *) is_data_app "$arg" || die "unknown name '$arg'. Known: chat ${POCKET_DATA_APPS[*]} settings"; names+=("$arg") ;;
   esac
 done
-if [ "${#names[@]}" -eq 0 ]; then
+if [ -n "$archive" ]; then
+  [ -f "$archive" ] || die "no such file: $archive"
+  name="$(basename "$archive")" name="${name%-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T*.tar.zst*}"
+  case "$name" in
+    db) name=chat ;;
+    settings) ;;
+    *) is_data_app "$name" || die "the name of $archive doesn't say what is in it" ;;
+  esac
+  names=("$name")
+elif [ "${#names[@]}" -eq 0 ]; then
   all=all names=(chat)
   for app in "${POCKET_DATA_APPS[@]}"; do
     case " ${BACKUP_APPS_SKIP:-} " in *" $app "*) continue ;; esac
@@ -117,9 +128,14 @@ prove() {
   [ -f "$arc.sha256" ] || DETAIL="$DETAIL (there is no checksum file)"
 }
 
-results="" bad=0
+results="" bad=0 section=restore_test
 for name in "${names[@]}"; do
   if [ "$name" = chat ]; then arc="$(latest_archive "${BACKUP_DIR}/db" db-)"; else arc="$(latest_archive "${BACKUP_DIR}/apps" "$name-")"; fi
+  if [ -n "$archive" ]; then
+    # An older one that is fine must not take away the alarm about the newest one, so it has a place of its own.
+    [ "$(basename "$archive")" = "$(basename "$arc")" ] || section=archive_test
+    arc="$archive"
+  fi
   say "$name: ${arc:-no backup}"
   prove "$name" "$arc"
   empty "$SCRATCH"
@@ -128,10 +144,11 @@ for name in "${names[@]}"; do
     "checksum only") warn "$name: checksum is right, but NOT proven: $DETAIL" ;;
     *) warn "$name: NOT proven ($RESULT): $DETAIL"; bad=1 ;;
   esac
+  [ "$section" = restore_test ] || name="$(basename "$arc")"
   results+="$name"$'\t'"$RESULT"$'\t'"$DETAIL"$'\t'"$(basename "$arc")"$'\n'
 done
 
-printf '%s' "$results" | python3 "$CHECK" json | python3 "${POCKET_ROOT}/scripts/ops/alerts.py" record restore_test $all \
+printf '%s' "$results" | python3 "$CHECK" json | python3 "${POCKET_ROOT}/scripts/ops/alerts.py" record "$section" $all \
   || warn "the result could not be saved for ops/alerts.sh"
 [ "$bad" -eq 0 ] || die "not every backup could be proven, see above"
 ok "nothing failed"

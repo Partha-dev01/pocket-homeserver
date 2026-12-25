@@ -61,7 +61,11 @@ make a dead phone look alive. It is never written to a log.
 ```sh
 bash scripts/ops/verify-backup.sh                # chat, every app that has data, the settings
 bash scripts/ops/verify-backup.sh vaultwarden    # only one
+bash scripts/ops/verify-backup.sh --archive=FILE # this archive instead of the newest
 ```
+
+On the panel's page Backups each archive has a button for this. An older archive that is fine
+doesn't end the alert about a newest one that isn't.
 
 It takes the newest backup, compares the checksum, unpacks it into a scratch folder on internal
 storage, checks the databases and deletes the folder. Nothing is stopped and your live data is

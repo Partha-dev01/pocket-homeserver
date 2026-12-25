@@ -425,6 +425,38 @@ def test_a_df_that_says_nothing_is_not_a_full_phone(phone):
     assert phone.items()["memos"]["result"] == "proven"
 
 
+def test_one_archive_that_is_chosen(phone):
+    """The proof of an older archive says nothing about the newest one, and the other way round."""
+    old = phone.archive_of("memos")
+    old = old.rename(old.with_name("memos-2026-12-01T04-00Z.tar.zst"))
+    phone.sign(old)
+    new = phone.archive_of("memos", lambda d: (d / "memos_prod.db").unlink())
+    phone.verify("memos", ok=False)
+    assert "memos: proven: 2 files" in phone.verify(f"--archive={old}")
+    state = json.loads(phone.state.read_text())
+    assert state["restore_test"]["items"]["memos"]["result"] == "failed" and state["restore_test"]["items"]["memos"]["archive"] == new.name
+    assert state["archive_test"]["items"][old.name]["result"] == "proven" and state["archive_test"]["items"][old.name]["proven"]
+    phone.verify(f"--archive={new}", ok=False)                                  # the newest one: the same as without its name
+    assert list(json.loads(phone.state.read_text())["archive_test"]["items"]) == [old.name]
+    phone.pack("db", "db", ["-C", str(phone.chat().parent), "db"])
+    assert "chat: proven" in phone.verify(f"--archive={phone.data}/backups/db/db-2026-12-20T04-00Z.tar.zst")
+    for bad, why in ((phone.data / "nothing-2026-12-20T04-00Z.tar.zst", "no such file"), (phone.tmp / "env", "doesn't say what is in it")):
+        assert why in phone.verify(f"--archive={bad}", ok=False)
+
+
+def test_the_proofs_of_old_archives_dont_pile_up(phone):
+    phone.state.parent.mkdir(parents=True, exist_ok=True)
+    many = {f"memos-{i}": {"result": "proven", "checked": f"2026-12-01T00:{i // 60:02d}:{i % 60:02d}Z"} for i in range(300)}
+    phone.state.write_text(json.dumps({"archive_test": {"items": many}}))
+    phone.pack("apps", "memos", ["-C", str(phone.archive_of("memos").parent), "."])
+    old = phone.archive_of("vaultwarden")
+    old = old.rename(old.with_name("vaultwarden-2026-12-01T04-00Z.tar.zst"))
+    phone.archive_of("vaultwarden")
+    phone.verify(f"--archive={old}")
+    left = json.loads(phone.state.read_text())["archive_test"]["items"]
+    assert len(left) == 100 and old.name in left and "memos-299" in left and "memos-0" not in left
+
+
 def test_no_backup_and_an_unknown_name(phone):
     phone.app()
     out = phone.verify(ok=False)

@@ -41,8 +41,9 @@ def store(tmp_path, monkeypatch):
             f.write_text("x" * 100)
             return f.name
 
-        def health(self, details={}, **tests):
-            (tmp_path / "health.json").write_text(json.dumps({"version": 1, "checked": utc(NOW, "%Y-%m-%dT%H:%M:%SZ"), "problems": [], "restore_test": {"items": {
+        def health(self, details={}, older={}, **tests):
+            proofs = {a: {"result": r, "detail": "", "checked": "2026-12-21T04:00:00Z", "proven": "2026-12-21T04:00:00Z"} for a, r in older.items()}
+            (tmp_path / "health.json").write_text(json.dumps({"version": 1, "archive_test": {"items": proofs}, "checked": utc(NOW, "%Y-%m-%dT%H:%M:%SZ"), "problems": [], "restore_test": {"items": {
                 k.replace("_", "-"): {"result": r, "archive": a, "detail": details.get(k, ""), "checked": "2026-12-20T04:00:00Z", **({"proven": "2026-12-20T04:00:00Z"} if r == "proven" else {})} for k, (r, a) in tests.items()}}}))
     (tmp_path / "env").write_text("DOMAIN=ci.example.org\nBACKUP_AGE_RECIPIENT=age1example\n")
     return Store()
@@ -240,6 +241,35 @@ def test_each_button_starts_its_steps(starts, cmd, target, steps):
     assert r.status_code == 302 and r.headers["Location"] == "/backups#bk-job"
     assert starts == [("ops/backup-job.sh", steps)]
     assert [(x["action"], x["cmd"], x["target"], x["ok"]) for x in audit()] == [("backup-job", cmd, target, True)]
+
+
+def test_the_page_proves_the_archive_that_is_chosen(store, starts):
+    store.data.add("memos")
+    old, new = store.add("memos", 3), store.add("memos", 1)
+    more = lambda f: signed_in().get(f"/backups?part=more&at=apps/{f}").text  # noqa: E731
+    assert f'name=target value="apps/{old}"' in more(old) and "Prove this one" in more(old) and "Not tested yet" in more(old)
+    assert 'name=target value="memos"' in more(new) and "Prove it now" in more(new)
+    assert ask("verify-backups", f"apps/{old}").status_code == 302 and starts == [("ops/backup-job.sh", [f"prove:apps/{old}"])]
+    assert "Reading back: Memos of " in page("/backups")
+    starts.clear()
+    system = store.add("system", 1)
+    for bad in ("apps/nothing.tar.zst", f"apps/../apps/{old}", f"db/{old}", f"rootfs/{system}", "apps/"):
+        assert ask("verify-backups", bad).status_code == 400 and starts == []
+    assert ask("backup-apps", f"apps/{old}").status_code == 400
+
+
+def test_an_older_one_that_can_be_read_back(store):
+    store.data.add("memos")
+    older, old, new = store.add("memos", 5), store.add("memos", 3), store.add("memos", 1)
+    store.health(older={old: "proven", older: "failed"}, memos=("failed", new))
+    text = page("/backups")
+    row = re.search(r'id="bk-memos".*?</li>', text, re.S)[0]
+    assert "can't be read back" in row and "The one of" in row and answer()[0] == "Not everything."
+    more = lambda f: signed_in().get(f"/backups?part=more&at=apps/{f}").text  # noqa: E731
+    assert "Read back without a fault" in more(old) and "Can't be read back" in more(older) and "Can't be read back" in more(new)
+    assert "This is the only backup of Memos that was read back as a test" in more(old) and "only backup" not in more(new)
+    store.health(older={old: "proven", older: "proven"}, memos=("failed", new))
+    assert "the only backup" not in more(old)
 
 
 @pytest.mark.parametrize("cmd, target", [("restore", ""), ("", ""), ("rotate-backups", ""), ("backup-apps", "../x"), ("backup-apps", "memos;id"), ("backup-apps", "chat"), ("backup-now", "memos"), ("offsite-push", "")])

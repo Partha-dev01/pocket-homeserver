@@ -2016,7 +2016,7 @@ def _watch():
         _WATCH.update(checked=raw.get("checked") if isinstance(raw, dict) else None,
                       all=[p for p in listed if isinstance(p, dict) and all(isinstance(p.get(k), str) for k in ("id", "kind", "text", "since"))]
                       if isinstance(listed, list) else [],
-                      backups=items(part(raw, "backups")), tests=items(part(part(raw, "restore_test"), "items")),
+                      backups=items(part(raw, "backups")), tests=items(part(part(raw, "restore_test"), "items")), proofs=items(part(part(raw, "archive_test"), "items")),
                       phone=part(raw, "phone"), asked=part(raw, "exposure").get("time"), addresses=items(part(part(raw, "exposure"), "addresses")), stamp=stamp)
     age = _age(_WATCH["checked"])
     fresh = age is not None and age < 3600
@@ -4365,6 +4365,12 @@ def _backup_rotation(files, keep):
     return now, after
 
 
+def _backup_test(f):
+    """What the last proof of this very archive said: of the newest ones, or of one that somebody chose."""
+    newest = _watch()["tests"].get(f["kind"], {})
+    return newest if newest.get("archive") == f["file"] else _watch()["proofs"].get(f["file"], {})
+
+
 def _backup_things(files, cfg):
     """One row for each thing that has a backup or should have one: its archives, what the last test said, what is wrong.
     `bad` is no (fine), warn or down; `say` the words for it."""
@@ -4386,7 +4392,8 @@ def _backup_things(files, cfg):
         result = test.get("result") if test else None
         tested = test.get("archive") if test else None
         for f in mine:
-            f["test"] = result if tested == f["file"] else None
+            f["test"] = _backup_test(f).get("result")
+        fine = next((f for f in mine if f["test"] == "proven"), None)
         row = {"kind": kind, "label": _backup_label(kind), "icon": _BACKUP_ICONS.get(kind) or SERVICES.get(kind, ("", "archive"))[1], "files": mine, "needed": needed and not skipped,
                "newest": newest, "seen": "" if mine else _when(str(made.get("time"))), "days": 35 if kind == "system" else cfg["days"], "proven": result == "proven", "blind": result == "proven" and "keeps no database" in detail,
                # a proof is about one archive; a newer one has its own to come
@@ -4399,7 +4406,7 @@ def _backup_things(files, cfg):
         elif result == "failed" and row["older"]:
             row.update(bad="warn", say="not proven", more="an older one could not be read back. Prove the newest")
         elif result == "failed":
-            row.update(bad="down", say="can't be read back", more=detail + (f". It last worked on {last}" if last else ". It never worked"))
+            row.update(bad="down", say="can't be read back", more=detail + (f". The one of {_when_ts(fine['ts'])} can be read back" if fine else f". It last worked on {last}" if last else ". It never worked"))
         elif not mine and not row["seen"]:
             row.update(bad="no" if kind == "system" or not needed else "down", say="no backup yet", more="")
         elif row["late"]:
@@ -4483,6 +4490,9 @@ _JOB_WORDS = {"chat": "Chat", "apps": "Apps, settings and keys", "settings": "Se
 
 def _job_word(step):
     what, _, target = step.partition(":")
+    one = re.match(r"(db|apps)/(.+?)-(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)Z", target)
+    if one:                                     # an archive that somebody chose
+        return f"Reading back: {_backup_label('chat' if one[1] == 'db' else one[2])} of {one[3]}, {one[4]}:{one[5]} UTC"
     return (f"Reading back: {_backup_label(target)}" if what == "prove" else _backup_label(target)) if target else _JOB_WORDS.get(what, step)
 
 
@@ -4640,19 +4650,23 @@ def _restore_words(f):
     return f"The data of {_backup_label(f['kind'])}: it goes back to that moment, and what came later is no longer there. The present data is renamed, not deleted. The app stops meanwhile.", cmd, f"{cmd} --confirm=RESTORE-APP"
 
 
+def _provable(f):
+    return (f["bucket"] in ("db", "apps") and not f["open"] and bool(re.fullmatch(r"[A-Za-z0-9._+:-]+", f["file"]) and re.search(r"-\d{4}-\d\d-\d\dT", f["file"]))
+            and (f["kind"] in ("chat", "settings") or f["kind"] in _data_apps()))
+
+
 def _last_good(f, files):
     """A warning if this is the last archive of its kind, or the one that is known to work."""
     if f["open"]:
         return ""
     others = [x for x in files if x["kind"] == f["kind"] and x["id"] != f["id"] and not x["open"]]
-    label = _backup_label(f["kind"])
-    test = _watch()["tests"].get(f["kind"], {})
+    label, said = _backup_label(f["kind"]), [_backup_test(x).get("result") for x in others]
     if not others:
         return f"This is the only backup of {label}. Without it there is no way back."
-    if test.get("result") == "proven" and test.get("archive") == f["file"]:
+    if _backup_test(f).get("result") == "proven" and "proven" not in said:
         return f"This is the only backup of {label} that was read back as a test. The {len(others)} other{'s' if len(others) > 1 else ''} may be fine, but nobody has looked."
-    if test.get("result") == "failed" and all(x["file"] == test.get("archive") for x in others):
-        return f"The other backup of {label} can't be read back. This may be the last good one."
+    if all(x == "failed" for x in said):
+        return f"The other backup{'s' if len(others) > 1 else ''} of {label} can't be read back. This may be the last good one."
     return ""
 
 
@@ -4661,13 +4675,12 @@ def _backup_more_html(f, files, row, cfg, busy):
     _, gone = _backup_rotation(files, cfg["keep"])
     mine = [x for x in files if x["kind"] == f["kind"] and not x["open"]]
     i = next((n for n, x in enumerate(mine) if x["id"] == f["id"]), 0)
-    test = _watch()["tests"].get(f["kind"], {})
+    test = _backup_test(f)
     checked = _when(str(test.get("checked")))
     proof = {"proven": f"Read back without a fault{', ' + checked if checked else ''}{': ' + e(test['detail']) if test.get('detail') else ''}", "failed": f"Can't be read back: {e(test.get('detail') or 'no reason given')}",
              "checksum only": "Encrypted, and the key is not on this phone, as it should be. Only the checksum was compared"}.get(f.get("test"))
     if not proof:
-        proof = ("Not tested. The test covers the chat, the apps and the settings, not this" if f["bucket"] == "rootfs" else
-                 "Not tested yet" if i == 0 else "Not tested. The test always takes the newest one")
+        proof = "Not tested. The test covers the chat, the apps and the settings, not this" if f["bucket"] == "rootfs" else f"Not proven: {e(test.get('detail') or 'no reason given')}" if test else "Not tested yet"
     after = len(mine) - i                       # how many new ones until it goes
     left = cfg["keep"][f["bucket"]] - i
     stays = ("" if f["bucket"] == "apps" and f["kind"] not in {*_data_apps(), "settings"} else
@@ -4677,8 +4690,8 @@ def _backup_more_html(f, files, row, cfg, busy):
     what, look, do = _restore_words(f)
     warn = _last_good(f, files)
     prove = ""
-    if i == 0 and f["bucket"] != "rootfs" and _script_present("verify-backups") and (f["kind"] in ("chat", "settings") or f["kind"] in _data_apps()):
-        prove = _run_btn("verify-backups", "Prove it now", f["kind"], "primary small", "shield", busy, "Unpacks it into a scratch folder and checks the databases in it")
+    if _script_present("verify-backups") and _provable(f):
+        prove = _run_btn("verify-backups", *(("Prove it now", f["kind"], "primary small") if i == 0 else ("Prove this one", f["id"], "small")), "shield", busy, "Unpacks it into a scratch folder and checks the databases in it")
     restore = f"""<h3>If you want it back</h3><p>{e(what)}</p>
 <p class=small>A restore runs in Termux, not here. The first command only looks, the second one does it.</p>
 <div class=cmd><pre>{e(look)}</pre></div><div class=cmd><pre>{e(do)}</pre></div>
@@ -4813,7 +4826,8 @@ def backups_run():
         abort(403)
     cmd, target = request.form.get("cmd", ""), request.form.get("target", "")
     steps = _BACKUP_JOBS.get(cmd)
-    if not steps or (target and (cmd not in ("backup-apps", "verify-backups") or target not in {*_data_apps(), "settings", *(["chat"] if cmd == "verify-backups" else [])})):
+    chosen = next((f for f in _backup_files() or [] if f["id"] == target and _provable(f)), None) if cmd == "verify-backups" and "/" in target else None
+    if not steps or (target and not chosen and (cmd not in ("backup-apps", "verify-backups") or target not in {*_data_apps(), "settings", *(["chat"] if cmd == "verify-backups" else [])})):
         abort(400, description="unknown backup")
     if cmd == "offsite-push" and not ENABLE.get("offsite"):
         log_audit("backup-job", cmd=cmd, ok=False, reason="feature-disabled")

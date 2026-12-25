@@ -517,7 +517,9 @@ def record(section, everything):
         if "items" in new:
             items, before = new["items"], old.get("items", {})
             merged = {name: {**before.get(name, {}), **item} for name, item in items.items()}
-            new["items"] = merged if everything else {**before, **merged}
+            items = merged if everything else {**before, **merged}
+            newest = sorted(items, key=lambda name: str(items[name].get("checked")))[-100:]       # one for each archive that was proven by hand
+            new["items"] = {name: items[name] for name in newest}
         state[section] = {**old, **new}
         save(state)
 

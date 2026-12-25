@@ -50,6 +50,19 @@ def test_the_job_runs_its_steps_in_order(phone):
     assert not phone.lock.exists()
 
 
+def test_the_proof_of_one_archive(phone, tmp_path):
+    d = tmp_path / "backups/apps"
+    d.mkdir(parents=True)
+    (d / "memos-2026-12-20T04-00Z.tar.zst").write_text("x")
+    (d / "odd.txt").write_text("x")
+    rc, _, state = phone.run("prove:apps/memos-2026-12-20T04-00Z.tar.zst")
+    assert rc == 0 and f"ran verify-backup --archive={d}/memos-2026-12-20T04-00Z.tar.zst" in phone.log.read_text() and state["steps"] == [{"step": "prove:apps/memos-2026-12-20T04-00Z.tar.zst", "rc": 0}]
+    phone.state.unlink()
+    for bad in ("prove:apps/other.tar.zst", "prove:apps/../apps/memos-2026-12-20T04-00Z.tar.zst", "prove:apps/odd.txt", "prove:rootfs/x.tar.zst", 'prove:apps/a"b.tar.zst'):
+        rc, _, state = phone.run(bad)
+        assert rc != 0 and state is None, bad
+
+
 def test_a_step_that_fails_does_not_hide(phone):
     rc, _, state = phone.run("chat", "apps", FAIL="backup-db")
     assert rc == 1 and state["state"] == "failed" and [s["rc"] for s in state["steps"]] == [1, 0]
