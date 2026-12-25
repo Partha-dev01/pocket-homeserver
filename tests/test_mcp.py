@@ -556,7 +556,7 @@ FIRST, LAST = (f"-----{word} PRIVATE KEY-----" for word in ("BEGIN", "END"))
                                    "eyJaaaaaaaa-", "tskey-", "/opds/", "/opds/a", "?p=", "&t=a?", "basic ",
                                    FIRST, FIRST + '\\"', "-----BEGIN A", "-----"])
 def test_a_long_word_in_a_log_does_not_hold_up_the_server(piece):
-    line = "GET /" + (piece * 60000)[:60000] + " https://someone:leaked-value@example.org/ MY_TOKEN=leaked-value"
+    line = "GET /" + (piece * 150000)[:150000] + " https://someone:leaked-value@example.org/ MY_TOKEN=leaked-value"
     begun = time.process_time()
     masked = mcpmod._redact(line)
     assert time.process_time() - begun < 1 and "leaked-value" not in masked
