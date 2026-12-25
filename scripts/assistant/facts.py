@@ -6,8 +6,13 @@ question for the owner, and what the assistant never does gets a fixed answer.
 understand() is careful: a question counts as understood only if every word of it is known here.
 "Does Navidrome work with my speaker?" is about Navidrome, but "speaker" is not known: then the
 facts are said, and the model gets them and answers the rest. Without a model the answer names the
-words that were not understood. An order with "not", "except", "if" or "tomorrow" is no order here. English only: for a question in another
-language the facts of overview() are said, and the model says them in that language.
+words that were not understood. An order with "not", "except", "if" or "tomorrow" is no order here.
+
+English only. For a question in another language the facts of overview() are said, and the model says
+them in that language. An order in another language is none: a small model guesses what is meant, and
+asks for the wrong thing. So abroad() names the English sentence, and the owner decides.
+
+A job is the same without an owner to ask: its ticks are the yes (duties()).
 """
 import calendar
 import json
@@ -86,6 +91,8 @@ PROOF = S("read ok okay fine good work works working valid intact damaged broken
 SLOW = S("slow slowly sluggish")
 RISK = S("dangerous safe risky risk harmful")
 HARD = S("happened")
+# "Is it ok?" is answered. "It is down" wants it to be repaired.
+MEND = WRONG | S("why not stopped dead broken offline")
 # What these kinds say is how it is now.
 NOW_ONLY = S("battery storage memory app problems slow open updates apps working")
 PAST = S("was were did had yesterday night week month ago earlier previously")
@@ -193,10 +200,10 @@ class Known:
     """What a question is. `say` a fixed text, `do` an order, `one` order after the other, `look` at `kinds`, `restore`, or the `unknown` app `name`.
     `whole`: every word was understood; otherwise `left` are the others. `past`: it is about how it was. `each`: about what one app needs.
     `calm`: the owner has said what not to do, so nothing is offered. `plain`: it begins like an order, but is not a simple one, so nothing is done; without
-    a question that can be answered it is a kind of its own."""
+    a question that can be answered it is a kind of its own. `mend`: the question says that something is broken, so a restart is offered at once."""
     def __init__(self, what, whole=True, **more):
         self.what, self.whole, self.text, self.name, self.args, self.kinds, self.app, self.orders, self.left = what, whole, "", "", {}, [], None, [], []
-        self.how = self.why = self.risk = self.past = self.each = self.calm = self.plain = False
+        self.how = self.why = self.risk = self.past = self.each = self.calm = self.plain = self.mend = False
         self.__dict__.update(more)
 
 
@@ -368,14 +375,56 @@ def understand(question, here=()):
         left -= PAST | S("last")
     if len(left) > 3:
         return Known("plain") if plain else None          # mostly about something else
-    return Known("look", whole=not left and not past and len(apps) < 2, kinds=kinds, app=app, plain=plain, why="why" in words, risk=bool(words & RISK), past=past,
+    return Known("look", whole=not left and not past and len(apps) < 2, kinds=kinds, app=app, plain=plain, why="why" in words, risk=bool(words & RISK), past=past, mend=bool(words & MEND),
                  each=bool(set(kinds) & S("storage memory battery")) and bool(app or words & S("app apps program programs")), left=list(dict.fromkeys(w for w in spoken if w in left)))
 
 
 def foreign(question):
     """Is this a question in another language than English?"""
     words = re.findall(r"[^\W\d_]+", question.lower())
-    return 2 < len(words) < 40 and not set(words) & ENGLISH and not re.search(r"[{}<>_|\n]", question.strip())
+    return 2 < len(words) < 40 and not set(words) & ONLY_HERE and not re.search(r"[{}<>_|\n]", question.strip())
+
+
+# Known words that are words of other languages too, or are used in them.
+ELSEWHERE = S("""a an all also am any as at be data do he has i in is it list log logs me memory no of on online offline open or ram so status system test to up was we week will admin app apps backup backups
+ battery card device dies disk gb home homeserver internet last moment net out page pages password passwords port problem problems public server service services site sites update updates version website login""")
+ONLY_HERE = (ENGLISH | FILL | ORDINARY | frozenset().union(*ORDER_WORDS.values())) - ELSEWHERE
+# An order in one of six other languages: German, French, Spanish, Italian, Portuguese, Dutch. It begins with one of these words, or with "can you" and has one later.
+POLITE = (r"(?:(?:bitte|mal|jetzt|kannst du|könntest du|können sie|könnten sie|würdest du|ich möchte|ich will|s'il (?:te|vous) pla[iî]t|peux[- ]tu|pouvez[- ]vous|tu peux|je veux|j'aimerais"
+          r"|por favor|puedes|podr[ií]as|puede|quiero|per favore|puoi|potresti|voglio|você pode|pode|podes|poderia|quero|alsjeblieft|kun je|kan je|wil je|ik wil)\b\W*)")
+ABROAD = [(re.compile(rf"^\W*(?:{POLITE}*(?:{verbs})(?!\w)|{POLITE}+.*(?<!\w)(?:{verbs})(?!\w))", re.I), english) for english, verbs in (
+    ("restart", r"starte?\b.*\bneu|neu ?starten?|red[ée]marre[rz]?|relance[rz]?|reinici(?:a|e|ar|en)|riavvi(?:a|are|ate)|herstart(?:en)?"),
+    ("restore", r"stelle?\b.*\bwieder her|wiederherstellen|restaure[rz]?|restaura(?:r|re)?|ripristina(?:re)?|herstel(?:len)?"),
+    ("delete", r"lösche?|löschen|entfernen?|supprime[rz]?|efface[rz]?|borra(?:r)?|elimin(?:a|e|ar|are)|cancella(?:re)?|apag(?:a|ue|ar)|exclu(?:a|ir)|verwijder(?:en)?|wis(?:sen)?"),
+    ("update", r"aktualisiere?|aktualisieren|updaten|mets\b.*\bà jour|mettre\b.*\bà jour|mettez\b.*\bà jour|actuali[sz](?:a|e|ar|er)|aggiorna(?:re)?|atuali[sz](?:a|e|ar)|werk\b.*\bbij|bijwerken"),
+    ("stop", r"stoppe?|stoppen|beende|beenden|schalte?\b.*\b(?:aus|ab)|(?:aus|ab)schalten|fahre?\b.*\bherunter|herunterfahren|arr[êe]te[rz]?|éteins|éteindre|pare|parar|det[ée]n(?:er)?|deslig(?:a|ue|ar)|ferma(?:re)?|spegn(?:i|ere)|zet\b.*\buit|uitzetten"),
+    ("install", r"installiere?|installieren|installe[rz]?|instal(?:a|e|ar)|installa(?:re)?|installeer|installeren"),
+    ("back up", r"sichere|sichern|sauvegarde[rz]?|respalda(?:r)?|salva(?:r|re)?"),
+    ("make", r"mache?|machen|erstelle?|erstellen|lege?|anlegen|fais|faire|faites|crée[rz]?|créer|haz|hacer|haga|crea|crear|fai|fare|creare|esegui|faz|faça|fazer|cria|crie|criar|maak|maken"))]
+COPY = re.compile(r"back[- ]?ups?\b|sicherung|sauvegarde|copias? de seguridad|respaldo|copia di (?:backup|sicurezza)|cópias? de segurança|reservekopie", re.I)
+PERSON = re.compile(r"\b(?:konto|benutzer|account|compte|utilisateur|cuenta|usuario|utente|conta|usuário|gebruiker)\b", re.I)
+ONLY_ENGLISH = "I take orders only in English, so that I don't guess what you mean. I have changed nothing."
+EXAMPLE = ' For example: "Restart Memos" or "Make a backup of all apps".'
+
+
+def abroad(question, here):
+    """What is said to an order in another language, or None if it isn't one."""
+    kind = next((english for pattern, english in ABROAD if pattern.match(question.strip())), None)
+    if not kind or set(re.findall(r"[^\W\d_]+", question.lower())) & ONLY_HERE:
+        return None
+    app, copy = next(iter(words_of(question, here)[1]), None), bool(COPY.search(question))
+    if kind == "make" and not copy:
+        kind = "create an account" if PERSON.search(question) else None
+    elif copy and kind in ("make", "back up"):
+        kind = "make a backup of"
+    known = understand(" ".join(filter(None, (kind, "the backup of" if copy and kind in ("delete", "restore") else "", app if kind != "create an account" else ""))), here) if kind else None
+    if known and known.what == "say" and known.text != OF_WHAT:
+        return known.text + " I have changed nothing."
+    if known and known.what == "restore":
+        return "I can't bring a backup back, only you can. docs/RESTORE_AND_ROTATION.md has the steps. I have changed nothing."
+    if known and known.what == "do":
+        return f'{ONLY_ENGLISH} Write "{rules.title(known.name, known.args)}", and I ask you before I start.'
+    return ONLY_ENGLISH + EXAMPLE
 
 
 # ── Sentences ────────────────────────────────────────────────────────────────
@@ -725,6 +774,7 @@ class Hand:
     """How this file reaches the server. Everything that is shown or changed goes through Engine.use, with its checks and the question for the owner."""
     def __init__(self, use, peek, say, model):
         self.use, self.peek, self.say, self.model = use, peek, say, model      # use(name, args) -> (state, text); is there a model?
+        self.read, self.worth = {}, []           # what the tools have said, by kind; and what an owner wants to hear without having asked
 
 
 def answer(known, hand):
@@ -745,7 +795,7 @@ def answer(known, hand):
         here = own_apps(json.loads(text)) if how == "done" else []
         hand.say(f'I know no app called "{known.name}" here.' + (f" Installed are: {listed(here)}." if here else ""))
         return True, None
-    start = [lead(known, hand.model)]
+    start, outer = [lead(known, hand.model)], hand
     hand = Hand(hand.use, hand.peek, lambda text, say=hand.say: say(start.pop() + text if start else text), hand.model)
     whole, found, said = known.whole or known.past and not known.left and not hand.model, [], {}
     for kind in known.kinds:
@@ -785,6 +835,8 @@ def answer(known, hand):
             base.log(f"facts, {kind}: {type(e).__name__}: {e}")
             return False, None
         whole = whole and done
+        outer.read[kind] = text
+        outer.worth += filter(None, [worth(kind, line)])
         found.append(upper(line))
         if kind != "app" or how != "done":
             hand.say(("\n\n" if len(found) > 1 else "") + upper(line))
@@ -851,6 +903,10 @@ def why(known, hand, text, whole):
     if not whole:
         return False, line
     if not wrong or known.calm:
+        return True, line
+    if not known.mend:
+        if service:
+            hand.say(f' Write "{rules.title("pocket_restart_service", {"service": service})}", and I ask you before I start.')
         return True, line
     # A reason that is not known here is a matter for the model, if there is one.
     if not service or not (reason or not hand.model):
@@ -973,9 +1029,80 @@ def restore(known, hand):
         return first + there
 
 
-def overview(hand):
-    """When a question is in another language: the state, before a model says it in that language."""
+# ── Jobs ─────────────────────────────────────────────────────────────────────
+READY = {"morning": ["problems", "storage", "battery", "backup", "updates"], "backups": ["backup", "proof"], "faults": ["problems"], "updates": ["updates"]}
+
+
+def worth(kind, line):
+    """What of an answer is worth a message, in short, or None."""
+    if kind == "storage":
+        return "The storage is almost full." if "That is little." in line else None
+    if kind == "battery":
+        return "The battery is too hot." if "too hot: the limit" in line else None
+    if kind == "proof":
+        return None if re.match(r"The newest backups?(?: of .+)? can (?:all )?be read back\. It was", line) else base.one_line(line, 200)
+    if kind == "open":
+        return base.one_line(line.split(". docs/")[0], 200).rstrip(".") + "." if line.startswith("Yes: everybody") else None
+    if kind == "updates":
+        names = re.findall(r"There is an update for ([^,]+),", line) + ["pocket-homeserver itself"] * ("There is a new version of pocket-homeserver" in line)
+        return f"There {'is an update' if len(names) == 1 else 'are updates'} for {listed(names)}." if names else None
+    if kind not in ("backup", "missing"):
+        return None
+    m, old = re.search(r"There is no backup (?:yet|of [^.]+)", line), re.match(r"The last backup was made .*?, (\d+) days ago", line)
+    return " ".join(filter(None, [f"The last backup is {old[1]} days old." if old and int(old[1]) > 7 else None, m[0] + "." if m else None])) or None
+
+
+def job(ident, task, here):
+    """What plain code can do of a job: a Known, or None. A ready-made one is known as long as its task is the one that it came with."""
+    if any(r["id"] == ident and r["task"] == task for r in jobs.READY):
+        return Known("look", kinds=READY[ident], calm=True)
+    known = understand(task, here)
+    if known:
+        known.calm = True            # duties() repairs, not the answer to a question
+    return known
+
+
+def duties(known, hand, broken, may):
+    """A job: the looks, then why each broken service is down, and what the ticks of the job allow. Returns True if nothing is left for a model."""
+    whole, _ = answer(known, hand)
+    if known.what != "look":
+        return whole
+    for service in broken[:3] if "problems" in known.kinds else [known.app] if known.app in broken and "app" in known.kinds else []:
+        how, text = hand.use("pocket_app", {"app": NOT_ME.get(service, service)})
+        try:
+            line, _, restart, wrong, lines = state(text)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+        if not wrong:
+            continue
+        reason = cause(lines)
+        if "problems" in known.kinds:
+            hand.say(f"\n\n{upper(label(service))}: " + (f"its log says {reason}." if reason else "its log names no reason that I know."))
+        if "repair" in may and restart and (reason or not hand.model):
+            how, said = hand.use("pocket_restart_service", {"service": restart, "reason": line})
+            hand.say(" " + after(how, said, service, restart, hand))
+        elif hand.model:
+            whole = whole and bool(reason) and "repair" not in may
+    if "updates" in known.kinds and "update" in may and "updates" in hand.read:
+        rows = [u["app"] for u in json.loads(hand.read["updates"])["updates"] if "update-app.sh" in u["how"] or "pocket_update_app" in u["how"]]
+        done = [carry_out(Known("do", name="pocket_update_app", args={"app": app}, app=app), hand) for app in rows[:3]]
+        for _, text in done:
+            hand.say("\n\n" + text)
+        if done and all(ok for ok, _ in done) and len(done) == len(json.loads(hand.read["updates"])["updates"]):
+            hand.worth[:] = [w for w in hand.worth if "update" not in w]
+    return whole
+
+
+def overview(hand, app=None):
+    """When a question is in another language: the state, of all or of the app that it names, before a model says it in that language."""
     found = []
+    if app:
+        how, text = hand.use("pocket_app", {"app": NOT_ME.get(app, app)})
+        try:
+            line, also, _, wrong, lines = state(text)
+            return line + (f" Its log says {cause(lines)}." if wrong and cause(lines) else "") + more(text) + also
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return f"{upper(label(app))} is not installed here." if "is not installed" in text else ""
     for kind in ("problems", "storage", "battery", "backup"):
         how, text = hand.use(LOOK[kind], {}) if kind != "battery" else (how, text)
         try:

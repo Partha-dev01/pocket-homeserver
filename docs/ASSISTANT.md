@@ -43,8 +43,11 @@ can do it.
 It answers by itself only if it knows every word of the question. If some words are left, it
 says the facts first, and the model gets them and answers the rest. Without a model it tells you
 which words it did not understand. An order with "not", "except", "if" or "tomorrow" is not
-carried out without a model. In another language than English you get the facts in English, and
-the model says them in your language.
+carried out without a model.
+
+**In another language than English** you can ask, but not give orders. A question gets the facts in
+English, and the model says them in your language. An order gets the English sentence to write
+instead, with or without a model: a small model guesses what you mean, and asks for the wrong thing.
 
 ## Choose a model
 
@@ -104,8 +107,14 @@ Four are ready, all off: a morning report, a weekly backup check, looking after 
 looking for updates. You can change them and add your own: every day, on a day of the week,
 every few hours, or **when something breaks**.
 
-- Each job begins with a check by plain code. If the model can't be reached, you still get the
-  result of that check, and the report says that the model was missing.
+- **The four ready jobs work without a model.** The morning report says what is wrong and why, how
+  much storage is left, how the battery is, how old the backups are and which updates there are.
+  The weekly check really unpacks the newest backups. If you allow it, faults are repaired with a
+  restart and updates are installed, by plain code and with the same limits.
+- A model is asked only for what is left: a fault whose log names no known reason, or a task in your
+  own words that plain code does not understand. If it can't be reached, the report says so.
+- A job in your own words can be a clear order too: "Make a backup of all apps", every week, with
+  "may repair" ticked.
 - "When something breaks" uses the checks of the watchdog, or looks itself every 15 minutes if
   the watchdog doesn't run. The same problem starts at most three runs a day.
 - If the phone was off at the time of a job, it runs once afterwards.

@@ -8,6 +8,7 @@ import threading
 import time
 
 import base
+import facts
 import rules
 import talk as talks
 from base import Problem
@@ -379,7 +380,7 @@ class Jobs:
             state, text = "failed", "Something went wrong inside the assistant. Its log says more: assistant.log."
         t.more.update(state=state, text=base.clean(text), ms=int((time.monotonic() - began) * 1000))
         if state != "skipped" and (job["tell"] == "always" or (job["tell"] == "found" and state != "ok")):
-            t.more["told"] = tell(job["name"], text, t.last_text() if t.more["model"] else None)
+            t.more["told"] = tell(job["name"], text, self.report(t))
         t.end()
         with self.lock:
             if job["id"] in self.jobs:
@@ -387,6 +388,12 @@ class Jobs:
                 self.save()
         for old in self.runs_of(job["id"])[RUNS - 1:] if job["id"] in self.jobs else []:
             talks.remove("runs", old["run"])
+
+    @staticmethod
+    def report(t):
+        """What plain code has found, then what the model has added."""
+        own = t.last_text()
+        return "\n\n".join(filter(None, [t.known.strip(), own.removeprefix(t.known.strip()).strip()]))
 
     def _work(self, t, job, problems):
         blocked = self.blocked()
@@ -401,14 +408,19 @@ class Jobs:
         found = "\n".join(f"- {p['what']}" + (f" ({p['todo']})" if p["todo"] else "") for p in now) or "- nothing is wrong"
         task = (f"Your job, from the owner: {job['task']}\n" + ("This has just broken:\n" + "\n".join(f"- {p['what']}" for p in problems) + "\n" if problems else "")
                 + f"A plain check has just found:\n{rules.plain(found)}\nLook further where it is needed. Then write a short report for the owner.")
+        broken = [p["service"] for p in problems or now if p["service"]]
         self.engine.answer(t, f"job {job['name']}", task, tuple(job["may"]), ask=False, calls=CALLS, minutes=MINUTES,
-                           allowed=lambda name, args: self._allowed(job, name, args))
+                           allowed=lambda name, args: self._allowed(job, name, args), job=(job["id"], job["task"], broken))
         end = t.events[-1]
-        t.more["model"] = bool(t.last_text())
+        t.more["model"] = bool(t.asked_model and t.last_text().removeprefix(t.known.strip()).strip())
         changed = [c for c in t.changes if rules.TOOLS[c["name"]].level != "look"]
         after = self._checks(t, {c["args"].get("service", "*") for c in changed if "restart" in c["name"]}) if changed else now
         line = self._line(now, after, changed)
-        state = "found" if after or changed else "ok"
+        if t.worth:
+            # What the job is about comes first; of a report about everything, what is wrong.
+            both = [" ".join(t.worth)] + ([line] if after or changed else [])
+            line = " ".join(both[::-1] if "problems" in (facts.READY.get(job["id"]) or ["problems"]) else both)
+        state = "found" if after or changed or t.worth else "ok"
         if end["type"] == "error":
             if end["code"] in ("no_model", "model_unreachable", "model_failed", "no_tools", "key_refused"):
                 return state, line + " Only the plain check ran: " + lower(end["text"])

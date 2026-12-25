@@ -709,7 +709,7 @@ def test_without_a_model_the_plain_check_still_runs(a):
     a.service("memos", run=False)
     a.ok("POST", "/model", {"where": "network", "address": f"http://127.0.0.1:{free_port()}/v1", "name": "x"})
     run = a.run(a.job("tell me what is wrong"))
-    assert run["state"] == "found" and wrong(run) == {"memos"} and "Only the plain check ran: the model at 127.0.0.1 can't be reached" in run["text"]
+    assert run["state"] == "found" and wrong(run) == {"memos"} and "Only the plain check ran: the model at 127.0.0.1 can't be reached" in run["text"], run["text"]
     assert a.ok("GET", "/state")["model"]["reachable"] is False
 
 

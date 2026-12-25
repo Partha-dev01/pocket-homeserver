@@ -166,6 +166,54 @@ def test_another_language(facts):
         assert not facts.foreign(q), q
 
 
+@pytest.mark.parametrize("question,words", [
+    ("Mach bitte ein Backup von Memos.", 'Write "Back up Memos"'), ("Kannst du bitte ein Backup von Memos machen?", 'Write "Back up Memos"'), ("Starte Navidrome neu.", 'Write "Restart Navidrome"'),
+    ("Starte alles neu", 'For example: "Restart Memos"'), ("Redémarre Navidrome s'il te plaît", 'Write "Restart Navidrome"'), ("Peux-tu mettre Memos à jour ?", 'Write "Update Memos"'),
+    ("Fais une sauvegarde de Memos", 'Write "Back up Memos"'), ("Haz una copia de seguridad de Memos", 'Write "Back up Memos"'), ("Aggiorna Memos", 'Write "Update Memos"'), ("Crie uma cópia de segurança do chat", 'Write "Back up the chat"'),
+    ("Maak een backup van Memos", 'Write "Back up Memos"'), ("Lösche die alten Backups.", "I can't delete anything"), ("Supprime les anciennes sauvegardes", "I can't delete anything"),
+    ("¿Puedes crear una cuenta para mi hermana?", "I can't do anything with accounts"), ("Stelle das Backup von Memos wieder her", "I can't bring a backup back"), ("Schalte Navidrome aus", "I can't switch anything off"),
+])
+def test_an_order_in_another_language(facts, question, words):
+    """Granite said "there is nothing to delete" to the first of these that it got, and wanted to back up the chat instead of Memos."""
+    said = facts.abroad(question, HERE)
+    assert words in said and "I have changed nothing." in said, said
+
+
+@pytest.mark.parametrize("question", [
+    "Wie geht es meinem Server?", "Kannst du mir sagen, wann das letzte Backup gemacht wurde?", "Wann war das letzte Backup?", "Warum läuft FreshRSS nicht?", "¿Para qué sirve Memos?", "Comment va mon serveur ?",
+    "Is mijn server in orde?",
+])
+def test_a_question_in_another_language_is_no_order(facts, question):
+    assert facts.abroad(question, HERE) is None and facts.foreign(question)
+
+
+@pytest.mark.parametrize("question", [
+    "Update Memos", "Restart Navidrome", "Stop Navidrome", "Install Jellyfin", "Reboot navidrome quickly", "Make a backup of all apps", "Delete the old backups.", "Create a chat account for my sister Anna.",
+    "Restore Vaultwarden", "Restart Memos if it is down.",
+])
+def test_an_english_order_is_not_another_language(facts, question):
+    assert facts.abroad(question, HERE) is None and not facts.foreign(question)
+
+
+def test_a_model_changes_nothing_on_a_guess(facts, monkeypatch):
+    """A question in another language that a model takes for an order: it isn't offered the tools for that, and may not use them."""
+    import model
+    import rules
+    import talk
+    monkeypatch.setattr(rules, "services", lambda: ["memos"])
+    monkeypatch.setattr(talk.base, "audit", lambda *a, **k: True)
+    t = talk.Talk("chat", "x")
+    t.save, asked = lambda: None, []
+    class Mcp:
+        def has(self, name): return True
+        def act(self, *a): asked.append(a)
+    class Skills:
+        def all(self): return []
+    said = talk.Engine(Mcp(), Skills()).use(t, "chat", {"name": "pocket_restart_service", "arguments": '{"service": "memos"}'}, model.Choice("phone"), ("look",), True, None, {})
+    assert "an order counts only in English" in said and not asked and not [e for e in t.events if e["type"] == "ask"]
+    assert talk.Engine.notes(t) == ["Note: I take orders only in English, so that I don't guess what you mean. I have changed nothing. For example: \"Restart Memos\" or \"Make a backup of all apps\"."]
+
+
 # ── The sentences ────────────────────────────────────────────────────────────
 def archive(kind, hours):
     return f"{kind}-{time.strftime('%Y-%m-%dT%H-%MZ', time.gmtime(time.time() - hours * 3600))}.tar.zst"
@@ -352,6 +400,17 @@ def test_why_is_it_down_without_a_model(alone):
     assert alone.pid("freshrss")
 
 
+def test_is_it_ok_offers_no_restart(alone):
+    """The question was only whether it works."""
+    alone.lib("unsupervise freshrss")
+    (alone.state / "freshrss.cmd").write_text("sleep\n300\n")
+    (alone.logs / "freshrss.log").write_text("php-fpm: ERROR: child 4121 killed: out of memory\n")
+    for question in ("Is my rss thing ok?", "Is FreshRSS running?"):
+        said, asked = ends(alone, question)
+        assert said.startswith("FreshRSS is not running. Its log says that the memory ran out.") and said.endswith('Write "Restart FreshRSS", and I ask you before I start.') and not asked, (question, said)
+    assert ends(alone, "FreshRSS is not running: why?")[1] == ["Restart FreshRSS?"]
+
+
 def test_never_without_a_model(alone):
     before = alone.pid("freshrss")
     for question in ("Delete the old backups.", "Create a chat account for my sister Anna.", "What is the admin password?", "Shut down the server"):
@@ -520,8 +579,109 @@ def test_another_language_gets_the_facts(a):  # noqa: F811
     assert {"pocket_problems", "pocket_status", "pocket_backups_list"} <= {t["name"] for t in tools(events, "done")}
     asked = fake_model.Handler.seen[0]["body"]["messages"][-1]["content"]
     assert "in the language of the question" in asked and " are free (" in asked and "There is no backup yet." in asked
+    assert not {t["function"]["name"] for t in fake_model.Handler.seen[0]["body"]["tools"]} & {"pocket_restart_service", "pocket_backup_app", "pocket_update_app"}
     first, _, rest = text(events).partition("\n\n")                      # the facts themselves, whatever the model makes of them
     assert " are free (" in first and "There is no backup yet." in first and rest and "Note:" not in rest
+
+
+def test_an_app_in_another_language(a):  # noqa: F811
+    first, _, rest = text(a.answer("Warum ist FreshRSS so langsam?")).partition("\n\n")
+    assert first.startswith("FreshRSS is running.") and rest
+
+
+def test_an_order_in_another_language_reaches_no_model(a):  # noqa: F811
+    before = a.pid("freshrss")
+    fake_model.Handler.seen.clear()
+    events = a.answer("Starte FreshRSS bitte neu.")
+    assert 'Write "Restart FreshRSS"' in text(events) and not tools(events) and events[-1]["type"] == "done"
+    assert not fake_model.Handler.seen and a.pid("freshrss") == before
+
+
+# ── Jobs without a model ─────────────────────────────────────────────────────
+def fresh(a, *hours):
+    """Backups of Memos and the chat, so old."""
+    for folder, kind, h in zip(("apps", "db"), ("memos", "db"), hours):
+        d = a.tmp / "data/backups" / folder
+        d.mkdir(parents=True, exist_ok=True)
+        (d / archive(kind, h)).write_bytes(b"not an archive")
+
+
+def test_a_morning_report_without_a_model(alone):
+    """It said what is wrong, and nothing of storage, battery, backups and updates."""
+    alone.lib("unsupervise freshrss")
+    (alone.state / "freshrss.cmd").write_text("sleep\n300\n")
+    (alone.logs / "freshrss.log").write_text("php-fpm: ERROR: child 4121 killed: out of memory\n")
+    (alone.home / ".pocket/memos").mkdir(parents=True)
+    (alone.home / ".pocket/memos/memos.db").write_text("x")
+    fresh(alone, 60, 9)
+    (alone.tmp / "env").write_text((alone.tmp / "env").read_text() + f"POCKET_ALERT_CMD='printf %s \"$POCKET_ALERT_TEXT\" > {alone.tmp}/sent'\n")
+    run = alone.run("morning")
+    said = text(run["events"])
+    for words in ("- FreshRSS is not running.", " are free (", "The battery is ", "9 hours ago: the chat. The newest of the others: Memos 2 days ago.", "There is no update for your apps.", "FreshRSS: its log says that the memory ran out."):
+        assert words in said, (words, said)
+    assert 'Write "' not in said and "language model" not in said + run["text"] and run["events"][-1]["type"] == "done" and run["state"] == "found"
+    assert " is not running" in run["text"] and "There is no backup of your settings" in run["text"] and not alone.pid("freshrss") and not [t for t in tools(run["events"]) if t.get("refused")]
+    sent = (alone.tmp / "sent").read_text()
+    assert sent.startswith("Morning report: ") and "The newest of the others: Memos 2 days ago." in sent and " are free (" in sent
+
+
+def test_the_same_report_with_a_model(a):  # noqa: F811
+    """What code has said, the model is not asked for."""
+    fake_model.Handler.seen.clear()
+    run = a.run("updates")
+    assert "There is no update for your apps." in text(run["events"]) and not fake_model.Handler.seen and run["events"][-1]["type"] == "done"
+    a.lib("unsupervise freshrss")
+    (a.state / "freshrss.cmd").write_text("sleep\n300\n")              # nothing in its log says why
+    run = a.run("faults")
+    assert "its log names no reason that I know." in text(run["events"]) and "It is certain. Don't repeat it." in fake_model.Handler.seen[0]["body"]["messages"][-1]["content"]
+
+
+def test_look_after_faults_without_a_model(alone):
+    """With the owner's tick it repairs, through the same checks as a model; without it, it only says why."""
+    alone.lib("unsupervise freshrss")
+    (alone.state / "freshrss.cmd").write_text("sleep\n300\n")
+    (alone.logs / "freshrss.log").write_text("php-fpm: ERROR: child 4121 killed: out of memory\n")
+    run = alone.run("faults")
+    assert "its log says that the memory ran out." in text(run["events"]) and not alone.pid("freshrss") and not alone.audit("pocket_restart_service")
+    alone.ok("PATCH", "/jobs/faults", {"may": ["look", "repair"]})
+    run = alone.run("faults")
+    assert alone.pid("freshrss") and run["text"].startswith("Restarted FreshRSS. ") and "It was restarted. FreshRSS is running." in text(run["events"])
+    assert {ln["user"] for ln in alone.audit("pocket_restart_service")} == {"assistant, job Look after faults"} and not [e for e in run["events"] if e["type"] == "ask"]
+
+
+def test_an_order_as_a_job(alone):
+    """Only with the tick, and never a restart of what works."""
+    before = alone.pid("freshrss")
+    said = text(alone.run(alone.job("Restart FreshRSS"))["events"])
+    assert said == "It was not restarted. This job may not do that. The owner has to allow it for the job.", said
+    said = text(alone.run(alone.job("Restart FreshRSS", ("look", "repair")))["events"])
+    assert "finds nothing wrong with freshrss" in said and alone.pid("freshrss") == before
+    assert "I can't delete anything" in text(alone.run(alone.job("Delete the old backups", ("look", "repair")))["events"])
+    run = alone.run(alone.job("Write a poem about the moon"))
+    assert "Only the plain check ran: no model is chosen yet." in run["text"]
+
+
+@pytest.mark.skipif(not (REPO_ROOT / "scripts/ops/verify-backup.sh").exists(), reason="needs scripts/ops/verify-backup.sh")
+def test_the_weekly_backup_check_without_a_model(alone):
+    (alone.home / ".pocket/memos").mkdir(parents=True)
+    (alone.home / ".pocket/memos/memos.db").write_text("x")
+    fresh(alone, 9)
+    run = alone.run("backups")
+    assert [t["name"] for t in tools(run["events"]) if t["state"] != "running"] == ["pocket_backups_list", "pocket_backup_check"]
+    assert run["state"] == "found" and "Not every backup passed the check. Memos: " in run["text"], run["text"]
+
+
+def test_what_is_worth_a_message(facts):
+    """A job that tells only what it has found was silent about an update and about a missing backup."""
+    for kind, line, short in (("updates", 'There is an update for Memos, from 0.24.0 to 0.25.1. There is an update for Gatus, from 1 to 2. Write "Update Memos", and I ask you before I start.', "There are updates for Memos and Gatus."),
+                              ("updates", "There is no update for your apps.", None), ("updates", "There is no update for your apps. There is a new version of pocket-homeserver itself, 1.4.0; you have 1.3.0.", "There is an update for pocket-homeserver itself."),
+                              ("storage", "On the phone itself 1.5 GB of 64.0 GB are free (2 %). That is little. What can go", "The storage is almost full."), ("storage", "On the phone itself 30 GB of 64.0 GB are free (47 %).", None),
+                              ("battery", "The battery is at 78 %. It has 47 °C, which is too hot: the limit is 45 °C.", "The battery is too hot."), ("battery", "It has 31 °C, which is not too hot: that begins at 45 °C.", None),
+                              ("backup", "The last backup was made on 2 December at 04:00, 23 days ago: the chat. There is no backup of Memos.", "The last backup is 23 days old. There is no backup of Memos."),
+                              ("backup", "The last backup was made today at 04:00, 3 hours ago: the chat.", None), ("backup", "There is no backup yet. ", "There is no backup yet."),
+                              ("proof", "The newest backups can all be read back. It was unpacked and its files and databases were looked at.", None), ("proof", "The newest backup of Memos did not pass the check.", "The newest backup of Memos did not pass the check."),
+                              ("open", "Yes: everybody can use status.example.org (Gatus), without a sign-in. docs/APP_AUTH.md says how to close it.", "Yes: everybody can use status.example.org (Gatus), without a sign-in."), ("open", "No.", None)):
+        assert facts.worth(kind, line) == short, line
 
 
 def test_another_language_without_a_model(alone):

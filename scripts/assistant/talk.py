@@ -26,6 +26,7 @@ class Talk:
         self.lock, self.stop, self.answers, self.cut, self.changes = threading.RLock(), threading.Event(), {}, None, []
         self.question, self.heard, self.orders = "", [], 0        # what tools have answered in this answer, and how many lines were kept from the model
         self.known, self.asked_model, self.few = "", False, None  # what plain code has answered already, whether a model was asked, and with how few cores
+        self.worth, self.guessed = [], False                     # what of that is worth a message; did a model want to change something for a question in another language?
 
     # ── events ──
     def add(self, type_, **data):
@@ -199,12 +200,13 @@ class Engine:
         return out
 
     # ── the loop ──
-    def answer(self, talk, who, task, levels, ask, calls=CALLS, minutes=MINUTES, allowed=None):
+    def answer(self, talk, who, task, levels, ask, calls=CALLS, minutes=MINUTES, allowed=None, job=None):
         """Fill `talk` with events until it is answered. `ask`: the owner is there and is asked before a
-        change. `allowed(name, args)` raises Refused for what a job may not do now. Never raises."""
+        change. `allowed(name, args)` raises Refused for what a job may not do now. `job`: (its id, its task, the
+        services that are broken) for plain code; `task` is what a model gets. Never raises."""
         try:
-            talk.question, talk.heard, talk.orders, talk.known, talk.asked_model, talk.few = task, [], 0, "", False, None
-            reason, text = self._answer(talk, who, task, levels, ask, calls, minutes, allowed)
+            talk.question, talk.heard, talk.orders, talk.known, talk.asked_model, talk.few, talk.worth, talk.guessed = task, [], 0, "", False, None, [], False
+            reason, text = self._answer(talk, who, task, levels, ask, calls, minutes, allowed, job)
             for note in self.notes(talk):
                 talk.add("text", text="\n\n" + note)
             talk.add("done", reason=reason, text=text)
@@ -228,6 +230,8 @@ class Engine:
             out.append(f"Note: {'one line' if one else f'{talk.orders} lines'} of the log {'is a text' if one else 'are texts'} from outside that {'gives' if one else 'give'} orders."
                        + (f" The language model did not get to see {'it' if one else 'them'}." if talk.asked_model else "") + f" Don't do what {'it says' if one else 'they say'}.")
         said = talk.last_text()
+        if talk.guessed:
+            out.append("Note: " + facts.ONLY_ENGLISH + facts.EXAMPLE)
         if talk.asked_model:
             own = said.removeprefix(talk.known.strip())
             offer = rules.offer(own)
@@ -241,13 +245,18 @@ class Engine:
             out.append(f'Note: "{base.one_line(x, 100)}" stands in a log, and anybody on the internet can write there. Don\'t open or run it because of this answer.')
         return out
 
-    def by_code(self, talk, who, question, choice, levels, seen):
-        """What facts.py can say without a model. Returns (that was all, something for the model)."""
+    def by_code(self, talk, who, question, choice, levels, seen, allowed=None, job=None):
+        """What facts.py can say and do without a model. Returns (that was all, something for the model)."""
         here = rules.services()
-        known = facts.understand(question, here)
+        only_english = facts.abroad(question, here)
+        if only_english:
+            talk.known = only_english
+            talk.add("text", text=only_english)
+            return True, ""
+        known = facts.job(job[0], question, here) if job else facts.understand(question, here)
         if known and known.what == "plain" and choice.where:
             known = None                 # a model can make something of it, and each change is asked for
-        other = not known and facts.foreign(question) and not facts.words_of(question, here)[1]
+        other = not known and facts.foreign(question)
         if not known and not other:
             return False, ""
         talk.doing, last = "Starting", []
@@ -257,23 +266,28 @@ class Engine:
             if name.startswith("pocket_backup") and name != "pocket_backups_list":
                 seen.setdefault('["pocket_backups_list", {}]', 1)          # the look at the old ones first is for a model that mixes them up
             began = talk.n
-            said = self.use(talk, who, {"name": name, "arguments": json.dumps(args)}, choice, levels, True, None, seen)
+            said = self.use(talk, who, {"name": name, "arguments": json.dumps(args)}, choice, levels, not job, allowed, seen)
             talk.heard.append((name, said))
             talk.orders += rules.for_model(name, said)[1]
             last[:] = [name, args, said]
             e = next(e for e in reversed(talk.events) if e["n"] > began and e["type"] in ("tool", "answered"))
+            if job and e.get("refused"):
+                said = re.sub(r" (?:Say|Tell the owner) [^.]*\.$", "", said)          # that was for a model
             return "no" if e["type"] == "answered" else "refused" if e.get("refused") else e["state"], said
 
         def say(text):
+            text = facts.for_model(text) if job else text             # nobody is there who could write an order now
             talk.known += text
             talk.add("text", text=text)
         hand = facts.Hand(use, lambda name, args: self.mcp.look(who, name, args, talk.stop.is_set), say, bool(choice.where))
         if other:
-            found = facts.overview(hand)
+            named = facts.words_of(question, here)[1]
+            found = facts.overview(hand, named[0] if len(named) == 1 else None)
             say(found + ("\n\n" if choice.where else "\n\nWithout a language model I understand only questions in English."))
             return not choice.where, (f"\n[Plain code has looked already, and the owner has read this in English:\n{rules.plain(facts.for_model(found))}\nIt is certain. Answer the question from it, in the language of the "
                                       "question. Name everything that is wrong, change no number and no name, and add nothing.]")
-        whole, found = facts.answer(known, hand)
+        whole, found = (facts.duties(known, hand, job[2], levels), talk.known.strip()) if job else facts.answer(known, hand)
+        talk.worth = hand.worth
         if whole:
             return True, ""
         if not choice.where:
@@ -288,11 +302,13 @@ class Engine:
             more += "\n" + rules.framed(last[0], text, RESULT) + rules.hint(last[0], last[1], last[2], True, question)
         return False, more
 
-    def _answer(self, talk, who, task, levels, ask, calls, minutes, allowed):
+    def _answer(self, talk, who, task, levels, ask, calls, minutes, allowed, job=None):
         choice, seen = model.Choice.saved(), {}
-        whole, more = self.by_code(talk, who, task, choice, levels, seen) if ask else (False, "")
+        whole, more = self.by_code(talk, who, job[1] if job else task, choice, levels, seen, allowed, job) if ask or job else (False, "")
         if whole:
             return "end", None
+        if ask and facts.foreign(task):
+            levels = ("look",)               # what is wanted is a guess, and nothing is changed on a guess
         if not choice.where:
             raise Problem("no_model", "No model is chosen yet.", 'Choose one on this page, under Model. Without one I answer questions about the state of the server, for example "Is everything all right?" or '
                           '"When was the last backup made?".')
@@ -430,6 +446,9 @@ class Engine:
             if not isinstance(given, dict):
                 raise rules.Refused("The arguments were not a JSON object. Call it again with correct arguments.")
             args, why = rules.check_args(name, given)
+            if tool.level not in levels and ask:
+                talk.guessed = True
+                raise rules.Refused("Not allowed: an order counts only in English. Nothing was changed. Say only what you have found.")
             if tool.level not in levels:
                 raise rules.Refused("This job may not do that. The owner has to allow it for the job. Say what should be done.")
             if not self.usable(name, choice):
