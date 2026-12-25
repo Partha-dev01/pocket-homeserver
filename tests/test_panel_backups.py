@@ -317,6 +317,7 @@ def test_one_job_at_a_time(starts, process):
     r = ask("backup-now", Accept="application/json")
     assert r.status_code == 409 and "running" in r.get_json()["error"] and starts == []
     assert signed_in().get("/backups/job.json").get_json()["state"] == "running"
+    assert '<noscript><meta http-equiv=refresh content="5;url=/backups"></noscript>' in page("/backups"), "with the # of the address it would only scroll"
 
 
 def test_not_beside_a_backup_that_was_started_elsewhere(starts, process):

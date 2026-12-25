@@ -4544,7 +4544,7 @@ def _job_html(job):
     return (f'<div id=bk-job class=jobbox data-state={job["state"]} data-now="{e(job["now"])}" data-kinds="{e(" ".join(job["kinds"]))}" data-prove={int(job["prove"])}>'
             f'<header><b class=jw>{word}</b><span class="pill {cls}">{when}</span><ol>{steps}</ol></header>{more}'
             f'<details class=jlog{" open" if run or job["state"] == "failed" else ""}><summary>What it wrote</summary><pre tabindex=0>{e(job["log"]) or "nothing yet"}</pre></details>'
-            + ('<noscript><meta http-equiv=refresh content=5></noscript>' if run else "") + "</div>")
+            + ('<noscript><meta http-equiv=refresh content="5;url=/backups"></noscript>' if run else "") + "</div>")
 
 
 def _run_btn(cmd, label, target="", cls="", icon="", off="", title=""):
@@ -6447,7 +6447,7 @@ def _site_job_html(job):
     log = redact_secrets("\n".join(job["text"].strip().splitlines()[-40:])[-6000:])
     return (f'<div id=st-job class=jobbox data-state={job["state"]} data-job="{e(job["id"])}" data-site="{e(job["site"])}"><header><b class=jw>{e(word)}</b><span class="pill {cls}">{when}</span><ol>{steps}</ol></header>{more}'
             f'<details class=jlog{" open" if job["state"] == "failed" else ""}><summary>What it wrote</summary><pre tabindex=0>{e(log) or "nothing yet"}</pre></details>'
-            + ('<noscript><meta http-equiv=refresh content=5></noscript>' if run else "") + "</div>")
+            + (f'<noscript><meta http-equiv=refresh content="5;url=/sites?job={e(job["id"])}"></noscript>' if run else "") + "</div>")
 
 
 def _site_visits(zone):

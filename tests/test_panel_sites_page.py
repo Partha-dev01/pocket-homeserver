@@ -254,6 +254,12 @@ def test_the_form_starts_the_same_script(store, starts):
     assert (said["action"], said["name"], said["started"]) == ("sites-upload", "shop", True)
 
 
+def test_without_the_script_the_page_loads_again_by_itself(store):
+    """The form leads to /sites?job=...#st-job. A refresh of an address with a # only scrolls, so it needs one without."""
+    ident = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + "-abcd"
+    assert f'<noscript><meta http-equiv=refresh content="5;url=/sites?job={ident}"></noscript>' in page(f"/sites?job={ident}")
+
+
 @pytest.mark.parametrize("wrong", [{"pw": "guess"}, {"pw": ""}, {"name": "chat"}, {"name": "../x"}, {"name": ""}, {"name": "Shop"}, {"filename": "site.tar"}, {"body": b""}, {"body": False}])
 def test_the_form_refuses_and_leaves_nothing_behind(store, starts, wrong):
     r = send(store, **wrong)
