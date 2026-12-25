@@ -457,6 +457,15 @@ def test_the_proofs_of_old_archives_dont_pile_up(phone):
     assert len(left) == 100 and old.name in left and "memos-299" in left and "memos-0" not in left
 
 
+def test_empty_folders_of_an_installation_that_broke_off_are_no_data(phone):
+    """An installer makes the folders of its app first. If it then fails, there is nothing to save or to prove."""
+    phone.app()
+    (phone.home / ".pocket" / "linkding" / "favicons").mkdir(parents=True)
+    out = phone.run("backup-apps.sh")
+    assert out.returncode == 0 and "linkding" not in out.stdout + out.stderr
+    assert "linkding" not in phone.verify("memos") and "linkding" not in phone.verify(ok=False)
+
+
 def test_no_backup_and_an_unknown_name(phone):
     phone.app()
     out = phone.verify(ok=False)

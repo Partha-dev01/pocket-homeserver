@@ -31,10 +31,11 @@ app_data_dir() {
   esac
 }
 
+# Empty folders are no data: an installer that broke off leaves them.
 app_has_data() {
   local dir; dir="$(app_data_dir "$1")"
   if [ "$1" = sites-forms ]; then [ -s "$dir" ]; return; fi
-  [ -d "$dir" ] && [ -n "$(ls -A "$dir" 2>/dev/null)" ]
+  [ -d "$dir" ] && [ -n "$(find "$dir/" ! -type d -print -quit 2>/dev/null)" ]
 }
 
 # The supervised services that write to an app's data directory, one per line.

@@ -360,3 +360,12 @@ def test_backups_close_together_are_thin_marks(store):
         store.add("memos", days)
     thin = re.findall(r'class="bp([^"]*)"[^>]*href="/backups\?at=(db|apps)', page("/backups?days=104"))
     assert [k for c, k in thin if "thin" not in c] == ["apps"] and len(thin) == 103
+
+
+def test_empty_folders_are_no_data(tmp_path, monkeypatch):
+    """What an installer leaves that broke off."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".pocket" / "linkding" / "favicons").mkdir(parents=True)
+    assert not A._app_has_data("linkding") and not A._app_has_data("memos")
+    (tmp_path / ".pocket" / "linkding" / "favicons" / "x").write_text("x")
+    assert A._app_has_data("linkding")

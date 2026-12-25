@@ -4305,11 +4305,7 @@ def _app_has_data(app_):
     if app_ == "sites-forms":
         return os.path.isfile(SITES_FORMS_DB) and os.path.getsize(SITES_FORMS_DB) > 0
     path = {"snappymail": os.path.join(DATA_DIR, "snappymail"), "syncthing": _env("POCKET_SYNCTHING_HOME")}.get(app_) or os.path.expanduser(f"~/.pocket/{app_}")
-    try:
-        with os.scandir(path) as it:
-            return next(it, None) is not None
-    except OSError:
-        return False
+    return any(files for _, _, files in os.walk(path))
 
 
 def _backup_label(kind):
