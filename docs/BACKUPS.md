@@ -98,7 +98,7 @@ bash scripts/ops/backup-all.sh            # the whole Debian system
 - Only one backup runs at a time. A second one stops with a message.
 - If a file can't be read, `backup-all.sh` names it and makes **no** archive, rather than
   one with a hole in it. Started from the panel, its messages are in
-  `${POCKET_LOG_DIR}/adminweb-async.log`.
+  `${POCKET_LOG_DIR}/backup-job.log`.
 
 ## How many are kept
 
@@ -117,8 +117,9 @@ backup and deletes older archives. Set the numbers in `.env`:
 bash scripts/ops/verify-backup.sh
 ```
 
-It unpacks the newest backup of the chat and of each app into a scratch folder, checks the
-databases and deletes the folder. Nothing is stopped or changed. Also in `./pocket.sh` → Backups
+It unpacks the newest backup of the chat and of each app into a scratch folder, checks that the
+app's database is there and whole, and deletes the folder. Nothing is stopped or changed. With
+`--archive=FILE` it tests an older one. Also in `./pocket.sh` → Backups
 & restore → *Prove the backups*. What "proven" means, and what about encrypted backups:
 [ALERTS.md](ALERTS.md#can-i-get-my-data-back). With alerts on, you hear when backups stop.
 

@@ -57,7 +57,9 @@ break-glass path if the edge is misbehaving.
 | **logs** (`/logs`) | what happened, and when: every log on a strip through time, below it the lines, newest first, by log, level, text and time: see below |
 | **metrics** (`/metrics`) | sparklines + a 24h health strip (when `ENABLE_METRICS`) — see [OBSERVABILITY.md](OBSERVABILITY.md) |
 | **users** (`/users`) | list / create / reset-password / suspend / deactivate (when `ENABLE_USER_ADMIN`): see [USERS.md](USERS.md) |
-| **problems** (`/problems`) | appears when a service is crash-looping or down: per-service detail + restart + a *run doctor* button |
+| **problems** (`/problems`) | services that are down or keep crashing, each with a restart button; with [alerts](ALERTS.md) on also power, battery, storage and the age of the backups, *Check now* and *Send a test message*; which addresses are open to everybody; a *run doctor* button |
+| **calendar** (`/dav`) | how to connect a phone or computer to your calendars and contacts (when `ENABLE_RADICALE`): see [DAV.md](DAV.md) |
+| **security** (`/honeypot`) | who probed this server (when `ENABLE_HONEYPOT`) |
 | **apps** (`/catalog`) | one-click enable + install of an optional module (when `ENABLE_APP_CATALOG`) — see below |
 | **sites** (`/sites`) | whether your pages are online; each site with its visitors and versions through time; publish a zip file, go back to an older version, QR code, delete (when `ENABLE_SITES`): see below |
 | **danger** (`/danger`) | rotations + panic kill-switches, behind a two-page typed confirmation |
@@ -101,7 +103,9 @@ user input ever reaches a shell. The backing scripts live in
 ### The backups page
 
 Each thing that is saved has its own line, and each backup is a point on it. A check mark
-means that this archive was read back as a test. A dashed line is a time without a new
+means that this archive was read back as a test: what its app can't do without is in it, and
+the databases are whole. For an app that keeps no database the page says that nobody looked
+into its files. A dashed line is a time without a new
 backup. Move the pointer over the lines, and each one shows the backup you could go back to
 at that moment. Choose a point for its size, its age, and the commands that restore it.
 
@@ -111,6 +115,9 @@ at that moment. Choose a point for its size, its age, and the commands that rest
   leave the page, the job goes on.
 - *Yes* on top needs a test of every thing that has data. *Prove the newest backups* runs that
   test. The whole system and large files such as music are not part of it.
+- *Prove this one* tests an older archive. If the newest one can't be read back, this shows
+  which one you can go back to. What [ALERTS.md](ALERTS.md#can-i-get-my-data-back) calls proven
+  is the same here.
 - Before you delete the only backup of something, or the only one that was tested, the page
   says so.
 
@@ -121,6 +128,9 @@ errors, and the sign of a restart stands where a service ended and was started a
 a bar, or drag over a part, and the list below shows what was written then. A line opens with
 the lines around it. *Follow* adds new lines while you look.
 
+- The answer on top speaks only of what was read. If a log was too long, could not be read, or
+  there was no time for it, the page says *in what was read* and names it. Errors in a log that
+  writes no times are named as errors without a time.
 - A log is read from its end: 256 KB for the strips, 8 MB for a search in one log, 1 MB of
   each for a search in all. What was not read is hatched on the strip, or the page says so.
   To search further back, use `grep` in Termux.
@@ -241,8 +251,9 @@ finish.
 
 - **Restart the panel:** `bash scripts/ops/restart.sh adminweb` (it runs detached —
   the running worker is the one being replaced).
-- **Logs:** `${POCKET_LOG_DIR}/adminweb.log` (and `adminweb-async.log` for detached
-  backups). The audit trail is `${DATA_DIR}/logs/admin-audit.log`.
+- **Logs:** `${POCKET_LOG_DIR}/adminweb.log`, `backup-job.log` for the last job of the backups
+  page, and `adminweb-async.log` for everything else that is started from the panel, such as
+  installs; a line with the time stands before each. The audit trail is `${DATA_DIR}/logs/admin-audit.log`.
 - **Re-run the installer** any time (`bash scripts/steps/70-install-admin.sh`) — it
   is idempotent and preserves a password you rotated from the danger zone.
 

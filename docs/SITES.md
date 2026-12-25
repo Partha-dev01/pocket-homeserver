@@ -246,7 +246,9 @@ the length of one aggregation pass; query strings are never recorded at all).
 
 One caveat, stated plainly: the log rotates by **size** (10 MiB × 5), not by
 calendar — so "the last `SITES_ANALYTICS_RETENTION_DAYS` days" is an upper
-bound. A busy site may hold less history than the window; a quiet one, more.
+bound. A busy site may hold less history than the window; a quiet one, more. Of
+a log with more than 200,000 lines the newest ones are counted, and the page says
+from when on.
 
 ## Where things live / backups
 
