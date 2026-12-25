@@ -2596,6 +2596,9 @@ details>summary.small { cursor:pointer; padding:var(--s-1) 0 }
      sometimes gone before the new one is there, and that one dark frame is the flicker. */
   ::view-transition-old(*) { display:none } ::view-transition-new(*) { animation:none }
   ::view-transition-group(at) { animation-duration:320ms; animation-timing-function:var(--ease) }
+  /* While something slides, the browser shows pictures instead of the page, and they swallow every click. So the page
+     itself takes no part, and the layer with the pictures lets clicks through. */
+  :root { view-transition-name:none } ::view-transition { pointer-events:none }
   /* A change inside the page: only these parts take part, the rest is not touched. */
   .vt { view-transition-name:none } .vt .top { view-transition-name:top } .vt #alerts { view-transition-name:alerts } .vt #path { view-transition-name:path } .vt .tiles { view-transition-name:tiles } .vt .duo { view-transition-name:duo } .vt .foot { view-transition-name:foot } .vt .pop.show { view-transition-name:pop }
 }

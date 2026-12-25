@@ -305,6 +305,13 @@ def test_the_theme_button(cookie, to, want):
     c.delete_cookie("theme")
 
 
+def test_a_click_right_after_a_page_opens_is_not_lost():
+    """While the mark in the menu slides, the browser showed a picture of the page, and a click landed on the picture:
+    "Publish" pressed in the first third of a second sent nothing."""
+    css = signed_in().get("/admin.css").get_data(as_text=True)
+    assert re.search(r":root\s*\{[^}]*view-transition-name:\s*none", css) and re.search(r"::view-transition\s*\{[^}]*pointer-events:\s*none", css)
+
+
 def test_two_apps_on_one_address_are_not_both_offered(env):
     env("ENABLE_APP_CATALOG=true", "ENABLE_FILEBROWSER=true")
     started("filebrowser")

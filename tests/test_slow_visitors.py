@@ -255,6 +255,28 @@ def test_the_owners_own_slow_request_is_not_cut_off(panel):
         assert b" 302 " in s.recv(1000).split(b"\r\n")[0]
 
 
+def test_the_owners_plain_form_with_a_file_arrives(panel):
+    """The form for a new site without the page's script: one body of some megabytes, read by the page itself."""
+    c = http.client.HTTPConnection("127.0.0.1", panel, timeout=20)
+
+    def ask(method, path, body=None, **headers):
+        c.request(method, path, body, headers)
+        r = c.getresponse()
+        cookies = [v.split(";")[0] for k, v in r.getheaders() if k == "Set-Cookie" and v.startswith("session=")]
+        return r.status, r.getheader("Location"), r.read().decode(), cookies[-1] if cookies else headers.get("Cookie")
+    form = "application/x-www-form-urlencoded"
+    _, _, page, cookie = ask("GET", "/login")
+    status, _, _, cookie = ask("POST", "/login", urllib.parse.urlencode({"_csrf": re.search(r'name=_csrf value="([\w-]+)', page)[1], "password": PW}), **{"Cookie": cookie, "Content-Type": form})
+    assert status == 302
+    _, _, page, cookie = ask("GET", "/sites?new=.", Cookie=cookie)
+    csrf = re.search(r'name=_csrf value="([\w-]+)', page)[1]
+    body = b"".join(b'--X\r\nContent-Disposition: form-data; name="%s"\r\n\r\n%s\r\n' % (k, v.encode()) for k, v in ((b"_csrf", csrf), (b"name", "shop"), (b"password", PW)))
+    body += b'--X\r\nContent-Disposition: form-data; name="file"; filename="notes.txt"\r\n\r\n' + b"a" * 3_000_000 + b"\r\n--X--\r\n"
+    status, to, _, cookie = ask("POST", "/sites/new", body, **{"Cookie": cookie, "Content-Type": "multipart/form-data; boundary=X"})
+    assert (status, to) == (302, "/sites?new=shop#st-new")
+    assert "Nothing was published: choose a zip file." in ask("GET", "/sites?new=shop", Cookie=cookie)[2]        # password and session were right
+
+
 @pytest.mark.skipif(not shutil.which("caddy"), reason="no caddy")
 def test_behind_caddy_a_slow_form_still_arrives(panel, tmp_path):
     """Caddy takes the body in first, so an honest visitor on a bad line doesn't lose the form to the others."""
