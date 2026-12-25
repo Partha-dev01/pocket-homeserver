@@ -383,7 +383,7 @@ def understand(question, here=()):
     past = bool(set(spoken) & PAST) and set(kinds) <= NOW_ONLY
     if past:
         left -= PAST | S("last")
-    back = "backup" in kinds and bool(words & S("when did was were has have ever")) and bool(left & S("restore restored")) and not left - S("restore restored")
+    back = "backup" in words and bool(words & S("restore restored")) and bool(words & S("when did was were has have ever")) and not words - FILL - WORDS["backup"] - S("restore restored ever")
     if back:
         left, kinds = frozenset(), ["backup"]
     if len(left) > 3:
