@@ -6,6 +6,7 @@ import http.client
 import http.server
 import importlib.util
 import json
+import os
 import re
 import socket
 import subprocess
@@ -123,6 +124,62 @@ def test_once_a_day_and_not_while_offline(internet, caddy, capfd):
     assert results(caddy)["tools.example.org"] == "open"                        # asked less than a day ago
     check.main([caddy.dir])
     assert results(caddy)["tools.example.org"] == "access"
+
+
+def test_an_open_address_stays_open_until_it_is_seen_closed(internet, caddy, capsys):
+    """Without an answer nobody knows, and "open" was taken away as if somebody had closed it."""
+    caddy("searxng", "search.example.org")
+    caddy("ittools", "tools.example.org")
+    internet["search.example.org"] = {"/": (200, {}, PAGE)}
+    internet["tools.example.org"] = {"/": (302, {"Location": ACCESS}, "")}
+    assert check.main([caddy.dir]) == 1
+    first = json.loads(caddy.state.read_text())["exposure"]["addresses"]["search.example.org"]
+    assert first["seen"]
+    sites = dict(internet)
+    for gone in ({}, {"search.example.org": {"/": (502, {}, "")}}, {}):
+        internet.clear()
+        internet.update(gone)
+        capsys.readouterr()
+        assert check.main([caddy.dir]) == 1
+        now = json.loads(caddy.state.read_text())["exposure"]["addresses"]["search.example.org"]
+        assert now["result"] == "open" and now["unanswered"] and now["seen"] == first["seen"]
+        out = capsys.readouterr().out
+        assert "search.example.org (searxng): no answer" in out and "was OPEN when it last answered" in out
+    assert results(caddy)["tools.example.org"] == "no answer", "nobody knows whether Access is still there"
+    internet.update(sites)
+    internet["search.example.org"] = {"/": (302, {"Location": ACCESS}, "")}
+    assert check.main([caddy.dir]) == 0
+    assert json.loads(caddy.state.read_text())["exposure"]["addresses"]["search.example.org"] == {"app": "searxng", "result": "access", "detail": ""}
+
+
+def test_no_answer_at_all_is_no_all_clear(internet, caddy, capsys):
+    caddy("memos", "notes.example.org")                                         # and the chat, that is in every Caddyfile
+    assert check.main([caddy.dir]) == 2
+    assert "Not one of 2 addresses answered, so nobody knows who can reach them" in capsys.readouterr().out
+    internet["notes.example.org"] = {"/": (200, {}, PAGE)}
+    assert check.main([caddy.dir]) == 0
+    out = capsys.readouterr().out
+    assert "None of the 1 that answered is open to everybody. No answer from chat.example.org." in out
+
+
+def test_what_the_commands_say_without_an_answer(tmp_path):
+    phone = Userland(tmp_path)
+    phone.dotenv("ENABLE_ALERTS=true\n")
+    health = phone.home / ".pocket/health/health.json"
+    health.parent.mkdir(parents=True)
+
+    def said(command, **results):
+        health.write_text(json.dumps({"exposure": {"time": "2026-12-22T04:00:00Z", "addresses": {f"{k}.example.org": v for k, v in results.items()}}}))
+        if command == "doctor":                                                 # as ops/doctor.sh asks
+            return subprocess.run(["python3", str(REPO_ROOT / "scripts/ops/alerts.py"), "doctor"], env={**os.environ, "POCKET_HEALTH_FILE": str(health)}, capture_output=True, text=True, check=True).stdout
+        return phone.run("ops/alerts.sh", command).stdout
+    none, kept, access = {"app": "a", "result": "no answer", "detail": ""}, {"app": "a", "result": "open", "detail": "no connection", "unanswered": True, "seen": "2026-12-20T04:00:00Z"}, {"app": "a", "result": "access", "detail": ""}
+    assert "nobody knows, not one of 2 answered (asked 2026-12-22T04:00:00Z)" in said("status", x=none, y=none)
+    assert "no address of the 1 that answered. No answer from x.example.org (asked" in said("status", x=none, y=access)
+    assert "Open to everybody without a sign-in: y.example.org. No answer from x.example.org, y.example.org (asked" in said("status", x=none, y=kept)
+    assert "Open to everybody without a sign-in: no address (asked" in said("status", y=access)
+    assert "warn\tnot one of your 2 addresses answered on 2026-12-22, so nobody knows who can reach them" in said("doctor", x=none, y=none)
+    assert "fail\ty.example.org was open to everybody without a sign-in when it last answered, 2026-12-20" in said("doctor", x=access, y=kept)
 
 
 def test_every_app_with_an_address_is_known():

@@ -3,7 +3,8 @@
 
 Results: open (no sign-in, and the app has none), unsure (a page without a sign-in, and we
 don't know the app), app (the app's page; it has its own login), login, gateway, access,
-refused, public (meant for everybody), no answer.
+refused, public (meant for everybody), no answer. An open address that then gives no answer
+stays open, with "unanswered" and the time it was last seen: nobody has seen it closed.
 """
 import concurrent.futures
 import glob
@@ -113,11 +114,13 @@ def judge(host, app):
 
 
 def last_time():
+    """When it was last asked, and what was found then."""
     try:
         with open(os.environ["POCKET_HEALTH_FILE"]) as f:
-            return json.load(f)["exposure"]["time"]
+            last = json.load(f)["exposure"]
+        return last["time"], last["addresses"]
     except (OSError, ValueError, KeyError, TypeError):
-        return ""
+        return "", {}
 
 
 def stamp(t):
@@ -129,7 +132,8 @@ def main(args):
     folder = next((a for a in args if not a.startswith("--")), None)
     if not folder:
         sys.exit(__doc__)
-    if if_due and last_time() > stamp(time.time() - 86400):
+    asked, before = last_time()
+    if if_due and asked > stamp(time.time() - 86400):
         return 0
     found = addresses(folder)
     if not found:
@@ -140,17 +144,31 @@ def main(args):
         answers = dict(zip(ask_for, pool.map(lambda item: judge(*item), ask_for.items())))
     if if_due and all(result == "no answer" for result, _ in answers.values()):
         return 0                                        # offline: ask again in the next round
+    now, items = stamp(time.time()), {}
+    for host, (result, detail) in answers.items():
+        items[host] = {"app": ask_for[host], "result": result, "detail": detail}
+        if result == "open":
+            items[host]["seen"] = now
+        elif result == "no answer" and before.get(host, {}).get("result") == "open":
+            items[host].update(result="open", unanswered=True, seen=before[host].get("seen", asked))
     if not if_due:
         for host, app in found.items():
             result, detail = answers.get(host, ("public", "your own websites"))
-            print(f"{host} ({app}): {SAYS[result]}{f' ({detail})' if detail else ''}")
-    state = {"time": stamp(time.time()),
-             "addresses": {host: {"app": ask_for[host], "result": result, "detail": detail} for host, (result, detail) in answers.items()}}
+            was = f". It was OPEN when it last answered, {items[host]['seen']}" if items.get(host, {}).get("unanswered") else ""
+            print(f"{host} ({app}): {SAYS[result]}{f' ({detail})' if detail else ''}{was}")
+    state = {"time": now, "addresses": items}
     subprocess.run([sys.executable, os.path.join(HERE, "alerts.py"), "record", "exposure"], input=json.dumps(state), text=True, check=False)
-    bad = [host for host, (result, _) in answers.items() if result == "open"]
-    if bad and not if_due:
-        print(f"\nPut Cloudflare Access in front of {', '.join(bad)}: docs/APP_AUTH.md shows how.")
-    return 1 if bad else 0
+    bad, silent = [host for host in items if items[host]["result"] == "open"], [host for host in items if items[host]["result"] == "no answer"]
+    if bad:
+        if not if_due:
+            print(f"\nPut Cloudflare Access in front of {', '.join(bad)}: docs/APP_AUTH.md shows how.")
+        return 1
+    if len(silent) == len(items):
+        print(f"\nNot one of {len(items)} addresses answered, so nobody knows who can reach them. Is the phone offline, or the tunnel down?")
+        return 2
+    if not if_due:
+        print(f"\nNone of the {len(items) - len(silent)} that answered is open to everybody." + (f" No answer from {', '.join(silent)}." if silent else ""))
+    return 0
 
 
 if __name__ == "__main__":

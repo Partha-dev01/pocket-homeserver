@@ -93,6 +93,9 @@ gets. SearXNG, IT-Tools, Gatus and the AI page have no login of their own: if on
 answers, everybody can use it until you put Cloudflare Access in front ([APP_AUTH.md](APP_AUTH.md)).
 With `ENABLE_ALERTS=true` it also runs once a day.
 
+No answer is no all-clear. The script and the panel say how many addresses answered. An address
+that was open and then gives no answer still counts as open, until the check has seen it closed.
+
 It sees what your phone sees. If your Access policy lets your home network in without a
 sign-in, the check gets in too and reports the app as open. Addresses that you made in
 Cloudflare for something other than Caddy are not known to it.

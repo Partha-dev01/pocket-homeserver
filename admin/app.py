@@ -8130,12 +8130,21 @@ def _watch_html():
     if on:
         buttons = f'<hr>{action_btn("alerts-check", "Check now")} {action_btn("alerts-test", "Send a test message")}'
     asked = _when(str(watch["asked"]))
-    who = "".join(f'<li><p><b>{e(h)}</b><small>{f"since {opened[h]}. " if opened.get(h) else ""}{say}</small></p><span class="pill {cls}">{word}</span></li>'
+    gone = lambda a: f"It was open to everybody when it last answered, {_when(str(a.get('seen'))) or 'some time ago'}. Since then nobody knows. " if a.get("unanswered") else ""  # noqa: E731
+    who = "".join(f'<li><p><b>{e(h)}</b><small>{f"since {opened[h]}. " if opened.get(h) else ""}{gone(a)}{say}</small></p><span class="pill {cls}">{"was open" if gone(a) else word}</span></li>'
                   for result, cls, word, say in (("open", "down", "open to everybody", "It has no login. Put Cloudflare Access or the sign-in gateway in front: docs/APP_AUTH.md"),
                                                  ("unsure", "warn", "can't tell", "It shows a page without a sign-in. Has it a login of its own?"))
                   for h, a in sorted(hosts.items()) if a.get("result") == result)
-    if hosts and not any(a.get("result") == "open" for a in hosts.values()):
-        who = f'<li><p>None of {len(hosts)} address{"" if len(hosts) == 1 else "es"} is open to everybody.</p></li>' + who
+    # No answer is no all-clear: ops/exposure-check.py keeps an open one until it was seen closed, and here stands how many answered.
+    silent = sorted(h for h, a in hosts.items() if a.get("result") == "no answer")
+    n = len(hosts) - len(silent)
+    if hosts and not n:
+        who = f'<li><p><b>Nobody knows.</b> Not one of {len(hosts)} address{"" if len(hosts) == 1 else "es"} answered.<small>Is the phone offline, or the tunnel down?</small></p><span class="pill warn">no answer</span></li>'
+    elif hosts:
+        none = (f'None of {n} address{"" if n == 1 else "es"} is open to everybody.' if not silent else
+                f"None of the {n} addresses that answered is open to everybody." if n > 1 else "The 1 address that answered is not open to everybody.")
+        who = ("" if any(a.get("result") == "open" for a in hosts.values()) else f"<li><p>{none}</p></li>") + who + (
+            f'<li><p>No answer from {e(_names(silent))}.<small>So nobody knows who can reach {"it" if len(silent) == 1 else "them"}</small></p><span class="pill warn">no answer</span></li>' if silent else "")
     who = who or "<li><p>Never asked. <small>In Termux: <code>bash scripts/ops/exposure-check.sh</code></small></p></li>"
     return f"""<div class=grid2 style="margin-top:var(--s-4)"><section class=box><h2><span class=chip>{_ico("phone")}</span>Phone and backups {pill}</h2>
 <ul class=doing>{rows}</ul>{buttons}</section>

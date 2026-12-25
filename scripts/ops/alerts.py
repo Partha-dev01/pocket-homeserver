@@ -436,6 +436,11 @@ def send_text():
     return 1 if error else 0
 
 
+def unanswered(addresses):
+    """Those that gave no answer when they were last asked. Nobody knows who can reach them."""
+    return [host for host, a in addresses.items() if a["result"] == "no answer" or a.get("unanswered")]
+
+
 def status(as_json):
     state = load()
     if as_json:
@@ -461,8 +466,13 @@ def status(as_json):
         if test.get("result") == "failed":
             print(f"  the last test failed: {test['detail']}")
     if "exposure" in state:
-        hosts = [host for host, a in state["exposure"]["addresses"].items() if a["result"] == "open"]
-        print(f"Open to everybody without a sign-in: {', '.join(hosts) or 'no address'} (asked {state['exposure']['time']})")
+        where = state["exposure"]["addresses"]
+        hosts, silent = [host for host, a in where.items() if a["result"] == "open"], unanswered(where)
+        text = ", ".join(hosts) or ("no address" if not silent else f"no address of the {len(where) - len(silent)} that answered")
+        text += f". No answer from {', '.join(silent)}" if silent else ""
+        if len(silent) == len(where) and not hosts:
+            text = f"nobody knows, not one of {len(where)} answered"
+        print(f"Open to everybody without a sign-in: {text} (asked {state['exposure']['time']})")
     return 0
 
 
@@ -489,9 +499,13 @@ def doctor():
         yield "warn", "no backup was ever read back. To prove yours: bash scripts/ops/verify-backup.sh"
     if not ENV.get("BACKUP_AGE_RECIPIENT"):
         yield "warn", "your settings and keys are in no backup, because they are only saved encrypted. How: bash scripts/ops/backup-settings.sh"
-    for host, item in state.get("exposure", {}).get("addresses", {}).items():
+    where = state.get("exposure", {}).get("addresses", {})
+    for host, item in where.items():
         if item["result"] == "open":
-            yield "fail", f"{host} is open to everybody without a sign-in (docs/APP_AUTH.md)"
+            seen = f"was open to everybody without a sign-in when it last answered, {str(item.get('seen'))[:10]}" if item.get("unanswered") else "is open to everybody without a sign-in"
+            yield "fail", f"{host} {seen} (docs/APP_AUTH.md)"
+    if where and len(unanswered(where)) == len(where):
+        yield "warn", f"not one of your {len(where)} addresses answered on {str(state['exposure'].get('time'))[:10]}, so nobody knows who can reach them: bash scripts/ops/exposure-check.sh"
 
 
 def record(section, everything):

@@ -94,6 +94,23 @@ def test_open_addresses(health):
     assert "never asked" in words("/problems").lower()
 
 
+def test_no_answer_is_no_all_clear(health):
+    """The page said "None of 4 addresses is open to everybody" when the phone was offline and nobody had answered."""
+    def see(problems=(), **results):
+        health(problems=list(problems), exposure={"time": "2026-12-22T04:00:00Z", "addresses": {f"{k}.example.org": {"app": "a", "detail": "", **({"result": v} if isinstance(v, str) else v)} for k, v in results.items()}})
+        return words("/problems").split("Who can reach your apps?")[1]
+    text = see(a="no answer", b="no answer", c="no answer")
+    assert "Nobody knows. Not one of 3 addresses answered" in text and "None of" not in text and "is open to everybody" not in text
+    text = see(a="no answer", b="access", c="app")
+    assert "None of the 2 addresses that answered is open to everybody." in text and "No answer from a.example.org" in text
+    text = see(**{x: "no answer" for x in "abcdef"}, g="access")
+    assert "The 1 address that answered is not open to everybody." in text and "No answer from a.example.org, b.example.org, c.example.org and 3 more" in text
+    kept = {"result": "open", "unanswered": True, "seen": "2026-12-20T04:00:00Z", "detail": "no connection"}
+    text = see([{**OPEN, "id": "exposed:a.example.org", "name": "a.example.org"}], a=kept, b="access")
+    assert "a.example.org since 2026-12-21, 09:45 UTC . It was open to everybody when it last answered, 2026-12-20, 04:00 UTC . Since then nobody knows" in text and "None of" not in text and "No answer from" not in text
+    assert "None of 2 addresses is open to everybody." in see(a="access", b="app")
+
+
 @pytest.mark.parametrize("test, want", [
     ({"result": "proven", "proven": "2026-12-20T04:00:00Z", "checked": "2026-12-20T04:00:00Z", "detail": ""}, "can be read back"),
     ({"result": "failed", "proven": "2026-12-01T04:00:00Z", "checked": "2026-12-20T04:00:00Z", "detail": "<b>db.sqlite</b> is damaged"}, "can't be read back"),
