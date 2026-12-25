@@ -166,6 +166,78 @@ def test_visits_of_strangers_are_no_errors_of_the_phone():
     assert shown("/logs/sites-access") == [("sites-access:0", "bad", "error: GET blog.ci.example.org/: 502")]
 
 
+@pytest.mark.parametrize("line", ["ERROR: can't open the database", "panic: runtime error: index out of range", "Traceback (most recent call last):", "[x] missing required command: proot-distro"])
+def test_an_error_in_a_log_without_any_time(line):
+    """The log of installs has no times, and a failed install was no error at all."""
+    write("adminweb-async", "[*] checking what is needed", line, ago=600)
+    write("memos", info(300))
+    text = page("/logs")
+    assert answer() == "Installs and updates has 1 error without a time." and "The log was last written" in text and "10 min ago" in text
+    assert "Nothing went wrong" not in text and "Quiet since" not in text and re.search(r"<li data-s=no>.*?Installs and updates", text) and "class=said" in text
+    assert "1 error without a time" in re.search(r'id="lg-adminweb-async".*?</li>', text, re.S)[0] and re.search(r"<dt>Errors</dt><dd>1</dd>", text)
+    write("memos", error(8000))                             # one with a time, but the other can be newer
+    assert answer() == "Installs and updates has 1 error without a time." and "database is locked" in page("/logs")
+    write("vikunja", error(60), line)                       # and one that is certain to be new
+    assert answer() == "Vikunja has errors."
+
+
+def test_errors_before_the_time_you_look_at_dont_count():
+    """A line without a time that stands before one from last week is older than that."""
+    write("memos", "ERROR: no room", info(6 * 86400), info(60))
+    assert answer() == "Nothing went wrong." and answer("/logs?h=168") == "Memos has 1 error without a time."
+
+
+def test_what_was_only_read_in_part_is_no_all_clear(monkeypatch):
+    monkeypatch.setattr(A, "LOG_TAIL", 4096)
+    write("memos", error(7200), *(info(7000 - i * 7) for i in range(1000)))
+    text = page("/logs")
+    assert answer() == "No error in what was read." and "Of Memos only the end was read, back to <span class=sh>" in text and "Nothing went wrong" not in text
+    assert "none read" in re.search(r'id="lg-memos".*?</li>', text, re.S)[0]
+    write("vikunja", error(3600))                           # later than the oldest line that was read of Memos: something may stand between
+    write("kavita", *(info(3000 - i) for i in range(500)))
+    assert answer().startswith("Quiet since ") and answer().endswith(", in what was read.") and "Of Kavita and Memos only the end was read." in page("/logs")
+
+
+def test_logs_there_was_no_time_for_are_named(monkeypatch):
+    for name in ("memos", "vikunja"):
+        write(name, *[error(60)] * 5)
+    monkeypatch.setattr(A, "LOG_LOOK_S", -1)
+    text = page("/logs")
+    assert answer() == "Not read yet." and "There was no time for Memos and Vikunja." in re.sub("Vikunja and Memos", "Memos and Vikunja", text) and "Nobody wrote anything" not in text and "data-rest=2" in text
+    monkeypatch.setattr(A, "LOG_LOOK_S", 20)
+    page("/logs")
+    monkeypatch.setattr(A, "LOG_LOOK_S", -1)                # these two are known now, a third one isn't
+    write("kavita", error(20))
+    assert answer() == "2 logs have errors." and "There was no time for Kavita." in page("/logs")
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read everything")
+def test_a_log_that_cannot_be_read_is_named():
+    f = write("memos", error(60))
+    f.chmod(0)
+    try:
+        assert answer() == "Not read." and "Memos can't be read." in page("/logs")
+        write("vikunja", info(60))
+        assert answer() == "No error in what was read." and "Memos can't be read." in page("/logs")
+    finally:
+        f.chmod(0o600)
+        f.unlink()
+
+
+def test_what_is_started_from_the_panel_says_when(monkeypatch, tmp_path):
+    """The scripts write no times, so the panel writes one before them."""
+    monkeypatch.setattr(A, "SCRIPTS", str(tmp_path))
+    (tmp_path / "x.sh").write_text("echo '[x] it did not work'\n")
+    assert A.run_script_detached_argv("x.sh", ["secret-argument"], "x.log")[0]
+    for _ in range(200):
+        text = (LOGS / "adminweb-async.log").read_text()
+        if "[x]" in text:
+            break
+        time.sleep(0.05)
+    assert re.fullmatch(r"\[\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\] started: x\.sh\n\[x\] it did not work\n", text)
+    assert answer() == "Installs and updates has errors." and "shortly after" in page("/logs")
+
+
 def test_red_means_now():
     """What is over gets a quieter mark, with its time, so that it doesn't contradict "Quiet since"."""
     write("memos", error(5 * 3600))
@@ -242,7 +314,7 @@ def test_what_was_not_read_is_said(monkeypatch):
     monkeypatch.setattr(A, "LOG_LOOK_S", -1)                # no time at all
     A._LOGS_SEEN.clear()
     text = page("/logs")
-    assert 'data-rest=1' in text and "1 log not read yet" in text
+    assert 'data-rest=1' in text and "1 log not read yet" in text and answer() == "Not read yet."
 
 
 # ── the list ─────────────────────────────────────────────────────────────────
@@ -320,6 +392,17 @@ def test_lines_are_text_shortened_and_masked(monkeypatch):
         assert "hunter2" not in text and "abcdef123456" not in text and "abcdefghijkl" not in text, path
         if "plain" not in path:
             assert "y" * 5000 not in text and "z" * 9000 not in text
+
+
+@pytest.mark.parametrize("where", [390, 3990, 8180])
+def test_a_secret_at_the_place_where_a_line_is_cut(monkeypatch, where):
+    """Cut first and masked then, its first letters could be read."""
+    secret = "Zq7!pine-Apple_42-Kiwi"
+    monkeypatch.setattr(A, "_secret_values", lambda: [secret])
+    head = f"{utc(NOW - 9)} ERROR "
+    write("memos", head + ("lorem " * 2000)[:where - len(head)] + secret + " after")
+    for path in ("/logs", "/logs/memos", "/logs/memos?plain=1", "/logs?part=around&at=memos:0", "/logs/memos?q=lorem"):
+        assert "Zq7" not in signed_in().get(path).text, path
 
 
 def test_a_long_word_costs_no_time():

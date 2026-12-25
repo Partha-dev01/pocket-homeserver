@@ -826,6 +826,14 @@ def _script_present(key):
     return key in SCRIPTS_OK and os.path.isfile(os.path.join(SCRIPTS, SCRIPTS_OK[key]["argv"][0]))
 
 
+def _async_log(script):
+    """The log of everything that is started from here. The scripts write no times, so the line before each one says when."""
+    os.makedirs(LOGS, exist_ok=True)
+    f = open(os.path.join(LOGS, "adminweb-async.log"), "ab", buffering=0)
+    f.write(f"[{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}] started: {script}\n".encode())
+    return f
+
+
 def run_script_detached(key):
     """Launch a long-running ("async") script detached from this gunicorn worker,
     so it survives the worker timeout (and, for restart-adminweb, the worker being
@@ -837,10 +845,8 @@ def run_script_detached(key):
     logname = os.path.basename(argv0)
     logname = logname[:-3] + ".log" if logname.endswith(".sh") else logname + ".log"
     cmd = ["bash", os.path.join(SCRIPTS, argv0)] + spec["argv"][1:]
-    sink = os.path.join(LOGS, "adminweb-async.log")
     try:
-        os.makedirs(LOGS, exist_ok=True)
-        with open(sink, "ab", buffering=0) as lf:
+        with _async_log(argv0) as lf:
             subprocess.Popen(
                 cmd, stdin=subprocess.DEVNULL, stdout=lf, stderr=lf,
                 start_new_session=True, close_fds=True,
@@ -4446,15 +4452,15 @@ def _backup_answer(files, rows, cfg):
         points.append(("warn", f"{names(late)}: the newest backup is older than {cfg['days']} days. What came later would be lost."))
     if open_:
         points.append(("no", f"{names(open_)}: saved, but nobody has read {'it' if len(open_) == 1 else 'them'} back yet."))
+    blind = [r for r in want if r["files"] and r["blind"]]
+    if blind:
+        points.append(("no", f"{names(blind)}: {'keeps' if len(blind) == 1 else 'keep'} no database. The files are there, and nobody has looked into them."))
     if sealed:
         points.append(("no", f"{names(sealed)}: encrypted, so here only the checksum could be compared. To read them back you need your private key: docs/BACKUPS.md."))
     saved = [r for r in want if r["files"]]
     if not saved and not any(r["seen"] for r in want):
         return "down", "No.", "There is no backup yet. Make the first one now.", [p for p in points if "no backup yet" not in p[1]]
     proven, before = sum(r["proven"] for r in saved), sum(r["proven"] and r["older"] for r in saved)
-    blind = [r for r in want if r["files"] and r["blind"]]
-    if blind:
-        points.append(("no", f"{names(blind)}: {'keeps' if len(blind) == 1 else 'keep'} no database. The files are there, and nobody has looked into them."))
     if broken or missing:
         return "down", "Not everything.", "", points
     if locked:
@@ -5433,22 +5439,24 @@ def _log_label(name):
 
 
 def _log_rows(files, hours, deadline):
-    """One row per log that was written in this time: its bars, what is wrong in it. What there was no time for is `rest`."""
+    """One row per log that was written in this time: its bars, what is wrong in it. The names of those there was no time for
+    are `rest`, of those that can't be read `shut`."""
     step = _LOG_RANGES[hours][1]
     n = hours * 3600 // step
     t1 = (int(time.time()) // step + 1) * step
-    t0, rows, rest = t1 - n * step, [], 0
+    t0, rows, rest, shut = t1 - n * step, [], [], []
     with _LOGS_LOCK:
         for name, path, st in files:
             if st.st_mtime < t0 or not re.fullmatch(r"[a-z][a-z0-9_-]*", name) or name.startswith("site-deploy-"):
                 continue
             seen = _LOGS_SEEN.get(path)
             if time.monotonic() > deadline and not (seen and seen["end"] == st.st_size):
-                rest += 1
+                rest.append(_log_label(name)[0])
                 continue
             try:
                 seen = _log_scan(path, st)
             except OSError:
+                shut.append(_log_label(name)[0])
                 continue
             bars = [[0, 0, 0, 0] for _ in range(n)]
             for bucket, counts in seen["slots"].items():
@@ -5462,19 +5470,21 @@ def _log_rows(files, hours, deadline):
                 for k in range(3):
                     bars[i][k] += seen["wait"][k]
             loose = seen["loose"] if last else [a + b for a, b in zip(seen["loose"], seen["wait"])]
-            errors = []
+            errors, undated = [], []
             for x in seen["errors"].values():
                 times = [t for t in x["times"] if t >= t0]
                 if times:
                     errors.append({"text": x["text"], "off": x["off"], "n": len(times), "last": times[-1], "own": x["own"], "name": name})
+                elif 0 in x["times"] and (seen["first"] or t1) >= t0:       # no line before it says a time, and the first one after it is not older than what is shown
+                    undated.append({"text": x["text"], "off": x["off"], "n": x["times"].count(0), "last": 0, "own": False, "name": name})
             label, icon = _log_label(name)
             rows.append({"name": name, "label": label, "icon": icon, "bars": bars, "lines": sum(b[0] for b in bars), "warn": sum(b[1] for b in bars), "bad": sum(b[2] for b in bars), "again": sum(b[3] for b in bars),
-                         "now": any(time.time() - x["last"] < _LOG_NOW_S for x in errors), "loose": loose, "errors": sorted(errors, key=lambda x: -x["last"]), "telling": seen["telling"], "timed": seen["last"] is not None, "size": st.st_size, "wrote": st.st_mtime,
+                         "now": any(time.time() - x["last"] < _LOG_NOW_S for x in errors), "loose": loose, "errors": sorted(errors, key=lambda x: -x["last"]), "undated": undated, "short": not seen["whole"] and (seen["first"] or t1) > t0, "telling": seen["telling"], "timed": seen["last"] is not None, "size": st.st_size, "wrote": st.st_mtime,
                          "known": t0 if seen["whole"] or (seen["first"] or t1) < t0 else seen["first"] or t1, "stuck": bool(_degraded_marker(name)) and not _stopped_by_panic(name)})
         for path in set(_LOGS_SEEN) - {f[1] for f in files}:
             del _LOGS_SEEN[path]
-    rows.sort(key=lambda r: (not r["stuck"], r["name"] in _LOG_APART, not (r["bad"] or r["again"]), -max([x["last"] for x in r["errors"]] or [0]), not r["warn"], -r["lines"], r["label"]))
-    return rows, t0, t1, step, rest
+    rows.sort(key=lambda r: (not r["stuck"], r["name"] in _LOG_APART, not (r["bad"] or r["again"] or r["undated"]), -max([x["last"] for x in r["errors"]] or [0]), not r["warn"], -r["lines"], r["label"]))
+    return rows, t0, t1, step, rest, shut
 
 
 def _log_seek(f, size, zone, ts):
@@ -5616,7 +5626,7 @@ def _log_around(files, at, vals):
     near = next((x[1] for x in reversed(some[:i + 1]) if x[1] is not None), None)
     first = max(0, i - 7)
     return {"name": f[0], "off": off, "ts": some[i][1], "near": near, "level": some[i][2],
-            "lines": [(x[0] == off, _log_mask(x[4][:4000], some[first + k - 1][4] if first + k else "", vals)) for k, x in enumerate(some[first:i + 8])]}
+            "lines": [(x[0] == off, _log_mask(x[4], some[first + k - 1][4] if first + k else "", vals)[:4000]) for k, x in enumerate(some[first:i + 8])]}
 
 
 def _log_url(name="", **more):
@@ -5624,14 +5634,24 @@ def _log_url(name="", **more):
     return f"/logs{'/' + urllib.parse.quote(name) if name else ''}{'?' + q if q else ''}"
 
 
-def _logs_answer(rows, hours, files, vals):
-    """"What happened, and when?" as (state, answer, what it rests on, the errors that count)."""
+def _names(some):
+    """A / A and B / A, B and C / A, B, C and 4 more."""
+    some = some if len(some) < 5 else [*some[:3], f"{len(some) - 3} more"]
+    return " and ".join([", ".join(some[:-1]), some[-1]] if len(some) > 1 else some)
+
+
+def _logs_answer(rows, hours, files, vals, rest=(), shut=()):
+    """"What happened, and when?" as (state, answer, what it rests on, the errors that count). It only speaks of what was read, and names the rest."""
     span = _LOG_RANGES[hours][0]
     if not files:
         return "no", "Nothing yet.", "No service has written anything so far.", []
     ours = [r for r in rows if r["name"] not in _LOG_APART]
-    stuck, bad = [r for r in ours if r["stuck"]], [r for r in ours if r["errors"]]
-    found = sorted((x for r in bad for x in r["errors"]), key=lambda x: (-any(x["name"] == r["name"] for r in stuck), -x["last"]))
+    stuck, bad, undated = [r for r in ours if r["stuck"]], [r for r in ours if r["errors"]], [r for r in ours if r["undated"]]
+    short = sorted((r for r in ours if r["short"]), key=lambda r: r["label"])
+    found = sorted((x for r in ours for x in r["errors"] + r["undated"]), key=lambda x: (-any(x["name"] == r["name"] for r in stuck), -(x["last"] or time.time() - _LOG_NOW_S)))
+    gaps = "".join(" " + t for t in ([f"There was no time for {e(_names(rest))}."] if rest else []) + ([f"{e(_names(shut))} can't be read."] if shut else []) + (
+        [f"Of {e(short[0]['label'])} only the end was read, back to <span class=sh>{_when_ts(short[0]['known'])}</span>."] if len(short) == 1 and short[0]["timed"] else
+        [f"Of {e(_names([r['label'] for r in short]))} only the end was read."] if short else []))
     points, had = [], {}
     for x in found:                                         # two per log at most, so that one of them doesn't hide the others
         had[x["name"]] = had.get(x["name"], 0) + 1
@@ -5640,23 +5660,31 @@ def _logs_answer(rows, hours, files, vals):
             when_ = f'<span class=sh>{_when_ts(x["last"])}</span>' if x["last"] else ""
             points.append(("down" if time.time() - x["last"] < _LOG_NOW_S else "no", _log_label(x["name"])[1],
                            f'<b>{e(_log_label(x["name"])[0])}</b> <a class=said href="{e(_log_url(x["name"], h=hours, at=x["name"] + ":" + str(x["off"])))}#lg-open">{e(text[:150])}{"…" if len(text) > 150 else ""}</a>'
-                           f'<small>{f"{_n(x["n"], "time")}, last " if x["n"] > 1 else ""}{"" if x["own"] else "shortly after "}{when_}</small>'))
+                           f'<small>{f"{_n(x["n"], "time")}, last " if x["n"] > 1 and when_ else ""}{"" if x["own"] or not when_ else "shortly after "}{when_ or "It doesn&#39;t say when"}</small>'))
     if stuck:
         first = stuck[0]
         since = re.search(r"\bsince=(\S+)", _degraded_marker(first["name"]) or "")
         since = _when(since[1]) if since else ""
         return ("down", f'{e(first["label"])} keeps crashing' + (f' and {_n(len(stuck) - 1, "other")} too.' if len(stuck) > 1 else "."),
-                (f"Since {since}. " if since else "") + "It is started again and again. What it wrote last:", points)
+                (f"Since {since}. " if since else "") + "It is started again and again. What it wrote last:" + gaps, points)
+    last = max((x["last"] for r in bad for x in r["errors"]), default=0)
+    if last and time.time() - last < _LOG_NOW_S:
+        some = [r for r in bad if r["now"]]
+        return "warn", f"{e(some[0]['label'])} has errors." if len(some) == 1 else f"{len(some)} logs have errors.", f"The last one was {_ago(last)}.{gaps}", points
+    if undated:
+        one, n = undated[0], sum(x["n"] for x in undated[0]["undated"])
+        return ("warn", f"{e(one['label'])} has {_n(n, 'error')} without a time." if len(undated) == 1 else f"{len(undated)} logs have errors without a time.",
+                ("The log was" if len(undated) == 1 else "The logs were") + f" last written {_ago(max(r['wrote'] for r in undated))}, but the lines don't say when.{gaps}", points)
     if bad:
-        last = max(x["last"] for x in found)
-        quiet = time.time() - last
-        if quiet < _LOG_NOW_S:
-            some = [r for r in bad if r["now"]]
-            return "warn", f"{e(some[0]['label'])} has errors." if len(some) == 1 else f"{len(some)} logs have errors.", f"The last one was {_ago(last)}:", points
-        return "ok", f"Quiet since <span class=sh>{_when_ts(last)}</span>.", "Before that:", points
+        unsure = rest or shut or any(r["known"] > last for r in short)
+        return "no" if unsure else "ok", f"Quiet since <span class=sh>{_when_ts(last)}</span>{', in what was read' if unsure else ''}.", f"Before that there were errors.{gaps}" if gaps else "Before that:", points
     mute = sum(not r["telling"] for r in ours)
-    return ("ok", "Nothing went wrong.", f"No log has an error in the last {span}." + (f" {_n(mute, 'log')} {'does' if mute == 1 else 'do'} not say how bad a line is." if mute else ""), []) if ours else (
-        "no", "Nobody wrote anything.", f"No log has a new line in the last {span}.", [])
+    mute = f" {_n(mute, 'log')} {'does' if mute == 1 else 'do'} not say how bad a line is." if mute else ""
+    if ours and not gaps:
+        return "ok", "Nothing went wrong.", f"No log has an error in the last {span}.{mute}", []
+    if ours:
+        return "no", "No error in what was read.", f"{gaps.strip()}{mute}", []
+    return ("no", "Not read yet." if rest else "Not read.", gaps.strip(), []) if gaps else ("no", "Nobody wrote anything.", f"No log has a new line in the last {span}.", [])
 
 
 def _log_bars(row, top, t0, t1, step, keep):
@@ -5688,15 +5716,16 @@ def _logs_strips_html(rows, name, hours, t0, t1, step, rest, chosen, keep):
             words = time.strftime("%d %b" if hours == 168 else "%H:%M", time.gmtime(t)).lstrip("0" if hours == 168 else "")
             ticks += f'<a class="tk is" data-t={t} style="--x:{x:.2f}" href="{e(_log_url(name, **{**keep, "from": t, "to": t + every}))}" title="Only what was written from here on">{words}</a>'
         t -= every
-    show = [r for r in rows if r["bad"] or r["again"] or r["stuck"] or r["name"] == name]
+    show = [r for r in rows if r["bad"] or r["again"] or r["stuck"] or r["undated"] or r["name"] == name]
     show += [r for r in rows if r not in show][:max(0, 8 - len(show))]
 
     def row(r):
         data = json.dumps([[i, *b] for i, b in enumerate(r["bars"]) if any(b)], separators=(",", ":"))
-        state = "down" if r["stuck"] or r["now"] else "over" if r["errors"] else "no"
-        words = ("keeps crashing" if r["stuck"] else _n(r["bad"], "error") if r["bad"] else f'{_n(r["loose"][2], "error")} without a time' if r["loose"][2] and r["errors"] else
-                 _n(r["warn"], "warning") if r["warn"] else "no errors" if r["telling"] else "says no level")
-        more = f'last <span class=sh>{_when_ts(r["errors"][0]["last"])}</span>' if r["errors"] and r["errors"][0]["last"] else "" if r["timed"] else "says no times"
+        state = "down" if r["stuck"] or r["now"] else "over" if r["errors"] or r["undated"] else "no"
+        loose = r["loose"][2] if r["errors"] else sum(x["n"] for x in r["undated"])
+        words = ("keeps crashing" if r["stuck"] else _n(r["bad"], "error") if r["bad"] else f'{_n(loose, "error")} without a time' if loose else
+                 _n(r["warn"], "warning") if r["warn"] else "says no level" if not r["telling"] else "no errors" if not r["short"] else "none read")
+        more = f'last <span class=sh>{_when_ts(r["errors"][0]["last"])}</span>' if r["errors"] and r["errors"][0]["last"] else "says no times" if not r["timed"] else f'read from <span class=sh>{_when_ts(r["known"])}</span> on' if r["short"] else ""
         sr = f'{r["label"]}: {_n(r["lines"], "line")}, {_n(r["bad"], "error")} in {_LOG_RANGES[hours][0]}'
         small = f"{human_bytes(r['size'])}, last line {_ago(r['wrote'])}"
         return (f'<li class="tl{" on" if r["name"] == name else ""}" id="lg-{e(r["name"])}" data-k="{e(r["name"])}" data-b={state} data-n="{r["size"]}" data-v="{e(data)}">'
@@ -5704,15 +5733,15 @@ def _logs_strips_html(rows, name, hours, t0, t1, step, rest, chosen, keep):
                 f'<div class=track><i class=cur role=img aria-label="{e(sr)}"></i>{_log_bars(r, top, t0, t1, step, keep)}<i class=wr></i></div>'
                 f'<span class=say><b>{"<i class=lv></i>" if state != "no" else ""}{words}</b><small>{more}</small></span></li>')
     calm = [r for r in rows if r not in show]
-    more = f'<li class=calm><details{" open" if any(r["name"] == name for r in calm) else ""}><summary>{_ico("chevron", "chev")}{_n(len(calm), "more log")}, without an error</summary><ul class=tls>{"".join(row(r) for r in calm)}</ul></details></li>' if calm else ""
+    more = f'<li class=calm><details{" open" if any(r["name"] == name for r in calm) else ""}><summary>{_ico("chevron", "chev")}{_n(len(calm), "more log")}, {"no error in what was read" if any(r["short"] for r in calm) else "without an error"}</summary><ul class=tls>{"".join(row(r) for r in calm)}</ul></details></li>' if calm else ""
     seg = "<nav class=segs aria-label='How far back'>" + "".join(
         f'<a href="{e(_log_url(name, **{**keep, "h": h, "from": 0, "to": 0}))}"{" aria-current=true" if h == hours else ""}>{w}</a>' for h, (w, _) in _LOG_RANGES.items()) + "</nav>"
     pick = f' chosen" style="--span:{span};--a:{(t1 - max(t0, chosen[0])) / 3600:.3f};--b:{(t1 - min(t1, chosen[1])) / 3600:.3f}' if chosen else f'" style="--span:{span}'
-    empty = "" if rows else f'<li class=none>No log has a new line in the last {_LOG_RANGES[hours][0]}.</li>'
-    return f"""<section class="box tlbox{pick}" id=lg-strips data-t0={t0} data-t1={t1} data-step={step} data-rest={rest}>
+    empty = "" if rows or rest else f'<li class=none>No log has a new line in the last {_LOG_RANGES[hours][0]}.</li>'
+    return f"""<section class="box tlbox{pick}" id=lg-strips data-t0={t0} data-t1={t1} data-step={step} data-rest={len(rest)}>
 <header><h2><span class=chip>{_ico("pulse")}</span>Every log, through time</h2>{seg}</header>
 <ul class=tls><li class=axis><span class=asof></span><div class=track>{ticks}<b class=nowl>now</b></div></li>{"".join(row(r) for r in show)}{empty}{more}</ul>
-<p class="small hint"><i class=ku></i>lines <i class=kd></i>errors. Choose a bar, or drag over a part, to read what was written then.{f" {_n(rest, 'log')} not read yet: there was no time." if rest else ""}</p></section>"""
+<p class="small hint"><i class=ku></i>lines <i class=kd></i>errors. Choose a bar, or drag over a part, to read what was written then.{f" {_n(len(rest), 'log')} not read yet: there was no time." if rest else ""}</p></section>"""
 
 
 def _log_line_html(x, name, keep, opened=None):
@@ -5794,14 +5823,14 @@ def _logs_page(name):
     around = _log_around(files, arg("at", ""), vals) if arg("at") else None
     if arg("part") == "around":                             # the page's own script asks for the neighbours of one line
         return _log_open_html(around, name, keep) if around else ("", 404)
-    rows, a, b, step, rest = _log_rows(files, hours, deadline)
+    rows, a, b, step, rest, shut = _log_rows(files, hours, deadline)
     found, notes, cut = _log_list(files, name, want, *(chosen or (0, 0)), {"warn": 1, "bad": 2}.get(level, 0), words, max(deadline, time.monotonic() + 1))
-    cls, answer, why, points = _logs_answer(rows, hours, files, vals)
+    cls, answer, why, points = _logs_answer(rows, hours, files, vals, rest, shut)
     kind = {"ok": "", "no": "", "warn": "warn", "down": "bad"}[cls]
     points = "".join(f"<li data-s={s}>{_ico(icon)}<span>{t}</span></li>" for s, icon, t in points)
     last = max((r["wrote"] for r in rows), default=None)
     ours = [r for r in rows if r["name"] not in _LOG_APART]
-    facts = (f'<div><dt>Last line</dt><dd>{_ago(last)}</dd></div>' if last else "") + f'<div><dt>Errors</dt><dd>{sum(r["bad"] for r in ours)}</dd></div><div><dt>Lines</dt><dd>{sum(r["lines"] for r in ours)}</dd></div>'
+    facts = (f'<div><dt>Last line</dt><dd>{_ago(last)}</dd></div>' if last else "") + f'<div><dt>Errors</dt><dd>{sum(r["bad"] + sum(x["n"] for x in r["undated"]) for r in ours)}</dd></div><div><dt>Lines</dt><dd>{sum(r["lines"] for r in ours)}</dd></div>'
     body = f"""<section class="box answer" id=lg-answer data-s={cls} data-sig={sig}><div class=q><span class="chip big {kind}">{_ico("terminal")}</span>
 <div><h2>What happened, and when?</h2><p class=ans>{answer}</p>{f"<p>{why}</p>" if why else ""}</div></div>
 {f"<ul class=pts>{points}</ul>" if points else ""}<dl class=nums>{facts}</dl></section>
@@ -5841,6 +5870,8 @@ def _logs_plain(name):
     lines = _LOG_CONTROL.sub(" ", _LOG_ANSI.sub("", _tail(path, LOG_DEEP))).splitlines(keepends=True)
     total, some = len(lines), [ln for ln in lines if grep.lower() in ln.lower()] if grep else lines
     whole = os.path.getsize(path) <= LOG_DEEP
+    # Masked before a line is cut, or the beginning of a password could stand at the end.
+    shown = "".join(ln if len(ln) <= 8192 else ln[:8192] + "…\n" for ln in redact_secrets("".join(ln[:16384].rstrip("\n") + "\n" for ln in some[-n:])).splitlines(keepends=True))
     filt = f"{len(some)} of {_n(total, 'line')} fit <code>{e(grep)}</code>" if grep else _n(total, "line")
     body = f"""{_page_assets()}
 <div class=box>
@@ -5849,7 +5880,7 @@ def _logs_plain(name):
 <label class=sr for=grep>Text to look for</label><input type=search id=grep name=grep value="{e(grep)}" placeholder="Look for a text" autocomplete=off>
 <label class=sr for=n>How many lines</label><input type=text id=n name=n value="{n}" inputmode=numeric pattern="[0-9]*" title="How many lines, 20 to 2000"><button type=submit class=small>Show</button></form>
 <p class=small>The last {n} lines, oldest first. {filt}{"" if whole else f" in the last {human_bytes(LOG_DEEP)}"}. <a href="{e(_log_url(name))}">Back to the log with its times</a></p>
-<pre tabindex=0>{e(redact_secrets("".join(ln if len(ln) <= 8192 else ln[:8192] + "…\n" for ln in some[-n:]))) or '(no matching lines)'}</pre>
+<pre tabindex=0>{e(shown) or '(no matching lines)'}</pre>
 </div>"""
     return render(f"log {name} — {BRAND} admin", body)
 
@@ -6237,10 +6268,8 @@ def run_script_detached_argv(base_script, extra_argv, logname):
     interprets nothing, it just launches. base_script is always one of the
     module-level constants above, never request.* directly."""
     cmd = ["bash", os.path.join(SCRIPTS, base_script)] + list(extra_argv)
-    sink = os.path.join(LOGS, "adminweb-async.log")
     try:
-        os.makedirs(LOGS, exist_ok=True)
-        with open(sink, "ab", buffering=0) as lf:
+        with _async_log(base_script) as lf:
             subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=lf, stderr=lf,
                               start_new_session=True, close_fds=True)
         return True, logname
