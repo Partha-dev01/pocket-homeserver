@@ -47,9 +47,9 @@
 # (Cloudflare Access) and Forgejo keeps its OWN native login. The optional Matrix
 # sign-in (GATED_APPS in .env) would cover ONLY the browser UI. BUT git-over-
 # HTTP clients (`git clone/push https://…`) and API/token clients (/api/v1, the LFS
-# batch API) send Basic/token auth and CANNOT follow a 302-to-login — so you MUST give
-# git.${DOMAIN} a Cloudflare Access SERVICE-TOKEN exemption (or a path bypass for the
-# git-http + /api/v1 + LFS paths). SSH access is DISABLED here (no public TCP on a
+# batch API) send Basic/token auth and CANNOT follow a 302-to-login — so
+# git.${DOMAIN} needs a way through Cloudflare Access: a service token that git sends,
+# or a policy with the action Bypass. SSH access is DISABLED here (no public TCP on a
 # CGNAT phone), so HTTPS is the only git transport. See docs/FORGEJO.md + docs/APP_AUTH.md.
 #
 # Generalized from the navidrome/dufs/vaultwarden app patterns; review before running.
@@ -423,8 +423,8 @@ install_vhost forgejo <<EOF
 # Written by scripts/apps/forgejo.sh. Loopback-only; the Cloudflare Tunnel forwards
 # public traffic here and (by default) Cloudflare Access gates the hostname at the
 # edge — but git-over-HTTP (git clone/push) and /api/v1 + LFS token clients CANNOT
-# follow a 302 login, so you MUST give git.${DOMAIN} a CF Access SERVICE-TOKEN
-# exemption (or a path bypass for the git-http/API/LFS paths). SSH is disabled (a
+# follow a 302 login, so git.${DOMAIN} needs a way through Access: a service token
+# that git sends, or a policy with the action Bypass. SSH is disabled (a
 # CGNAT phone has no public TCP). See docs/FORGEJO.md + docs/APP_AUTH.md.
 http://git.${DOMAIN}:${CADDY_PORT} {
 	bind ${CADDY_BIND}
@@ -590,10 +590,9 @@ $(ok "Forgejo installed + supervised on 127.0.0.1:${FORGEJO_PORT} (data on ${DAT
     2. Cloudflare Access — GATE THE UI, EXEMPT THE GIT/API CLIENTS: add an Access
        application for ${FORGEJO_HOST} to gate the web UI, but git-over-HTTP
        (git clone/push), the REST API (/api/v1) and the LFS batch API send Basic/token
-       auth and CANNOT complete an interactive Access login. Either add a CF Access
-       SERVICE-TOKEN exemption for ${FORGEJO_HOST}, or add path BYPASS rules for the
-       git-http + /api/v1 + LFS endpoints. Forgejo's own login/token is the real gate
-       on those paths. See docs/FORGEJO.md + docs/APP_AUTH.md.
+       auth and CANNOT complete an interactive Access login. Either add a Service Auth
+       policy and let git send the token (http.extraHeader), or give ${FORGEJO_HOST} a
+       policy with the action BYPASS: Forgejo's own login is then the only lock. See docs/FORGEJO.md + docs/APP_AUTH.md.
 
   SSH: disabled here (DISABLE_SSH=true, START_SSH_SERVER=false) — a CGNAT phone has no
   public TCP, so HTTPS is the only git transport (use a Forgejo access token as the

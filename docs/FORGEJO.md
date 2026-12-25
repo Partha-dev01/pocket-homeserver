@@ -47,7 +47,7 @@ CGNAT phone has no public inbound TCP, so HTTPS is the only viable git transport
 leaving the SSH server's default `0.0.0.0:22` listener up would be pointless attack
 surface.
 
-## Auth model — service token for git/API, NOT the login gate (load-bearing)
+## Sign-in: Cloudflare for the pages, Forgejo's own for git
 
 The default front door is **Cloudflare Access** on `git.${DOMAIN}` plus Forgejo's
 own native login; open registration is OFF (`DISABLE_REGISTRATION=true` —
@@ -55,13 +55,20 @@ invite/admin-only). The optional Matrix sign-in (`GATED_APPS` in `.env`)
 would cover only the browser UI.
 
 **Sharp edge:** `git clone/push https://…`, the REST API (`/api/v1`), and the LFS
-batch API send Basic/token auth and **cannot follow a 302-to-login**. So you MUST
-give `git.${DOMAIN}` a **Cloudflare Access service-token exemption** (or a path
-bypass for the git-http / `/api/v1` / LFS endpoints) — otherwise the interactive
-gate breaks every non-browser client while the web UI still works. As defense in
-depth, `REVERSE_PROXY_AUTHENTICATION_USER` is left empty so a token client cannot
-spoof the gateway login header. This repo wires nothing for the exemption
-(operator-side, same pattern as Vaultwarden/Dufs — see [APP_AUTH.md](APP_AUTH.md)).
+batch API send Basic/token auth and **cannot follow a 302-to-login**. Behind
+an Access application they need a way through, or only the web UI works:
+
+- **A service token.** The pages keep Cloudflare's sign-in. Add a Service Auth policy to the
+  application, and tell each computer that uses `git` to send the token:
+  `git config --global http.https://git.example.com/.extraHeader "CF-Access-Client-Id: ..."`, and
+  the same once more with `--add` for `CF-Access-Client-Secret`. They are kept as plain text in
+  `~/.gitconfig`.
+- **Bypass for the whole address.** Works with every program. Forgejo's own login is then the
+  only lock, for the pages too.
+
+As defense in depth, `REVERSE_PROXY_AUTHENTICATION_USER` is left empty so a token client cannot
+spoof the gateway login header. You set the policy in the Cloudflare dashboard:
+[APP_AUTH.md](APP_AUTH.md#programs-that-cant-show-a-sign-in-page).
 
 ### First admin
 
@@ -109,7 +116,7 @@ another transport path.
 | **RAM / CPU (peak)** | Large initial repo imports and the issue indexer are the main CPU/IO spikes — do big imports while on power. |
 | **CI / Actions** | **Disabled** (`[actions] ENABLED=false`). Runners are a thermal / low-memory-killer heavy path on a phone — do not enable them here. |
 | **Storage** | Binary ~100 MB; repos + LFS grow **unbounded** over time on ext4 — a quiet long-term growth risk. Watch `$HOME/.pocket/forgejo`. |
-| **Auth boundary** | ⚠️ git-HTTP / `/api/v1` / LFS need a **CF Access service-token exemption** — never the interactive gate. |
+| **Auth boundary** | ⚠️ `git`, `/api/v1` and LFS can't sign in at Cloudflare: a service token that the program sends, or Bypass. |
 | **CF tunnel ~100 MB cap** | A single LFS object > 100 MB cannot traverse the tunnel; ordinary pushes chunk fine. |
 | **Upgrade fragility** | Medium: one-way auto-migrations → back up first; bump VER + SHA256 together. |
 
@@ -123,13 +130,13 @@ ENABLE_FORGEJO=true
 Then `./pocket.sh` → Install (or `scripts/install.sh`), restart Caddy if the stack was
 already running (`bash scripts/ops/restart.sh caddy`), and in the Cloudflare
 dashboard add the public hostname `git.${DOMAIN} -> http://localhost:${CADDY_PORT}`
-**and** the service-token exemption for git-http / `/api/v1` / LFS. To disable: set
+**and** the way through for `git`, `/api/v1` and LFS (see above). To disable: set
 `ENABLE_FORGEJO=false`, then run
 `bash scripts/start-stack.sh --restart` ([details](APPS.md#enabling-disabling-and-upgrading)).
 
 ## See also
 
-- [APP_AUTH.md](APP_AUTH.md) — the service-token vs login-gate distinction.
+- [APP_AUTH.md](APP_AUTH.md#programs-that-cant-show-a-sign-in-page): how programs get past Cloudflare Access.
 - [SECURITY.md](SECURITY.md) — the loopback-only edge model + the body-size cap.
 - [BACKUPS.md](BACKUPS.md): how to save Forgejo's data.
 - [UPDATING.md](UPDATING.md): version pins and how to change them.
@@ -146,6 +153,6 @@ forge-side facts worth knowing:
   silently refuse to deliver to the admin panel's loopback bind.
   If you installed Forgejo before v1.1.0, run `bash scripts/apps/forgejo.sh` once: it adds
   this line to your `app.ini` and leaves a value you set yourself alone.
-- The Cloudflare Access service-token exemption this page describes for
+- The way through Cloudflare Access that this page describes for
   `git.${DOMAIN}` is needed for deploys too: `git push` is the
   trigger, and git clients cannot follow a 302-to-login.

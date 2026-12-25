@@ -31,9 +31,10 @@ sign-in (`GATED_APPS` in `.env`). Open self-registration is
 **disabled** (`fosuser_registration: false`) — an admin creates accounts.
 
 > **The REST API + the official mobile app / browser extension** authenticate with
-> **OAuth2 bearer tokens** and **cannot** follow a 302-to-login. To use them, add a
-> **CF Access service-token exemption** for `read.${DOMAIN}` (operator-side; this
-> repo wires nothing for it — see [APP_AUTH.md](APP_AUTH.md)).
+> **OAuth2 bearer tokens** and **cannot** follow a 302-to-login. To use them, give
+> `read.${DOMAIN}` a **Bypass** policy in Cloudflare Access: Wallabag's login is then the only
+> lock. A script of yours that can send headers can use a service token instead. See
+> [APP_AUTH.md](APP_AUTH.md#programs-that-cant-show-a-sign-in-page).
 
 ### Admin seeding (off-argv)
 
@@ -74,7 +75,7 @@ To upgrade, run `scripts/ops/update.sh wallabag --to <version> --sha256 <hash> -
 | **Storage (estimate)** | ~250–400 MB extracted Symfony tree + warmed prod cache, all on ext4. Articles (HTML + small images) are stored in the DB/fs and stay small. |
 | **Checksum** | Upstream ships only MD5; the repo pins its **own sha256** fail-closed. |
 | **Upgrade fragility** | ⚠️ The strongest caveat: mandatory `db:migrate` + `cache:clear` each bump, with a **backup-before-migrate**; SQLite migrations are fragile. |
-| **Auth boundary** | Browser UI = the login gate is fine; the **REST API / mobile app / extension need a service-token exemption**. |
+| **Auth boundary** | Browser UI = the login gate is fine; the **API, the phone app and the extension need a way through Cloudflare Access** (see above). |
 | **CF tunnel ~100 MB cap** | A huge Pocket/OPML import through the public hostname can hit it — do big imports on loopback/LAN. |
 | **Async worker** | Intentionally **OFF** (no RabbitMQ/Redis — a documented OOM/queue footgun). Article fetch (Graby) is synchronous on save; some sites won't parse (a normal condition, not an install bug). |
 
@@ -93,7 +94,7 @@ set `ENABLE_WALLABAG=false`, then run
 
 ## See also
 
-- [APP_AUTH.md](APP_AUTH.md) — browser-gate vs the OAuth-API service-token exemption.
+- [APP_AUTH.md](APP_AUTH.md#programs-that-cant-show-a-sign-in-page): how programs get past Cloudflare Access.
 - [SECURITY.md](SECURITY.md) — the loopback-only edge model + the ~100 MB body cap.
 - [BACKUPS.md](BACKUPS.md): how to save the database; the install script only copies it
   before a migration.

@@ -151,9 +151,8 @@ zip, no panel click:
 Notes:
 - Delivery is **loopback-only** (Forgejo → the panel's local bind) — it never
   crosses the tunnel or Cloudflare Access. But **`git push` itself over
-  HTTPS needs the Cloudflare Access service-token exemption for
-  `git.${DOMAIN}`** ([FORGEJO.md](FORGEJO.md)) — git clients can't follow a
-  302-to-login.
+  HTTPS needs a way through Cloudflare Access for
+  `git.${DOMAIN}`** ([FORGEJO.md](FORGEJO.md)): `git` can't show a sign-in page.
 - **If you installed Forgejo before v1.1.0:** its own webhook SSRF guard
   (`[webhook] ALLOWED_HOST_LIST`) defaults to `external` and silently refuses
   loopback targets. Re-run `bash scripts/apps/forgejo.sh` once — it appends

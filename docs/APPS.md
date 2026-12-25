@@ -60,8 +60,8 @@ FileBrowser and Syncthing are described in [FILES.md](FILES.md).
 > note + the Jellyfin "why docs-only" note). The media **library** can be on the SD card.
 > Several speak **native/token auth**:
 > **Vaultwarden, Radicale**, and the media apps' **Subsonic / OPDS / mobile** clients —
-> and need a Cloudflare Access **service-token** (or a per-path bypass) rather than the
-> interactive login gate (see [APP_AUTH.md](APP_AUTH.md)).
+> and need a way past Cloudflare's sign-in page:
+> [APP_AUTH.md](APP_AUTH.md#programs-that-cant-show-a-sign-in-page).
 
 ## How they all work (the common pattern)
 

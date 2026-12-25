@@ -68,16 +68,16 @@ apps have **non-browser clients** (Subsonic players, OPDS readers, the Audiobook
 mobile apps) that authenticate with the app's **own token** and **cannot** follow the
 interactive Access `302`-to-login. Each vhost therefore reverse-proxies those API
 paths **directly, before** the optional Matrix-SSO `forward_auth` gate — and you must
-mirror that at the Cloudflare edge with a **path bypass** (or an Access **service
-token**) for:
+mirror that at the Cloudflare edge: make these paths public in the Access application
+([APP_AUTH.md](APP_AUTH.md#programs-that-cant-show-a-sign-in-page)):
 
-| App | Exempt these paths in Cloudflare Access |
+| App | Make these paths public in Cloudflare Access |
 |---|---|
 | Navidrome | `/rest/*` (Subsonic API), `/share/*` (anonymous share links) |
 | Kavita | `/api/opds/*` (OPDS; the api-key is in the URL) |
 | Audiobookshelf | `/api/*`, `/public/*`, `/feed/*`, `/status`, `/healthcheck`, `/ping`, `/hls/*` |
 
-The app's own token/login protects the exempt paths. See [APP_AUTH.md](APP_AUTH.md).
+The app's own token/login protects these paths.
 
 ---
 

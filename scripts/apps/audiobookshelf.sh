@@ -339,7 +339,7 @@ first_account audiobookshelf Audiobookshelf "${ABS_HOST}" "${ABS_PORT}"
 # /healthcheck, /ping) and CANNOT follow a 302-to-login. So those paths are
 # reverse_proxied DIRECTLY (BEFORE any gate), and only the catch-all (the browser UI)
 # is gateable. ABS's own token/login protects the exempt API paths. At the Cloudflare
-# edge, mirror this: exempt those paths in your Access policy or use a service token
+# edge, mirror this: make those paths public in your Access application
 # (see the closing notes).
 #
 # This heredoc is UNQUOTED so the shell expands ${DOMAIN}, ${CADDY_BIND},
@@ -371,7 +371,7 @@ http://${ABS_HOST}:${CADDY_PORT} {
 	# ── Non-browser API paths — reverse_proxied DIRECTLY, BEFORE any gate ──
 	# The ABS apps authenticate here with a JWT bearer and can't follow a 302, so
 	# these MUST sit before the optional forward_auth catch-all. ABS's own token auth
-	# protects them. At the CF edge, give these paths an Access bypass / service token.
+	# protects them. At the CF edge, make these paths public in Access.
 	@absapi path /api/* /public/* /feed/* /status /healthcheck /ping /hls/*
 	handle @absapi {
 		reverse_proxy 127.0.0.1:${ABS_PORT} {
@@ -426,8 +426,7 @@ $(ok "Audiobookshelf installed + supervised on 127.0.0.1:${ABS_PORT} (data on ${
        but EXEMPT the non-browser API paths the apps use (they send a JWT bearer and
        CANNOT complete an interactive login redirect):
          /api/*  /public/*  /feed/*  /status  /healthcheck  /ping  /hls/*
-       Add those as Access "bypass" paths, OR put a SERVICE TOKEN on the hostname and
-       have the apps present it. ABS's own login/token protects those paths. See
+       Make them public paths in the Access application. ABS's own login/token protects those paths. See
        docs/APP_AUTH.md.
 
   Upgrades: back up ${ABS_DATA_BACKING} FIRST (admin panel -> Backups, or

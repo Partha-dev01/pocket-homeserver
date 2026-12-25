@@ -35,7 +35,7 @@
 # edge gate AND the optional Matrix sign-in (GATED_APPS in .env).
 # BUT the Wallabag REST API + the official mobile app / browser extension use
 # OAuth2 BEARER tokens and CANNOT follow a 302-to-login — to use those, add a
-# Cloudflare Access SERVICE-TOKEN exemption for read.${DOMAIN} (operator-side, in
+# Cloudflare Access policy with the action Bypass for read.${DOMAIN} (operator-side, in
 # the Cloudflare dashboard; this script wires nothing for it). See docs/READLATER.md.
 #
 # STORAGE (load-bearing): the SQLite DB is a real database with locks + WAL, so it
@@ -351,7 +351,7 @@ install_vhost wallabag <<EOF
 # forwards public traffic here and (by default) Cloudflare Access gates the
 # hostname at the edge. Wallabag self-authenticates with its OWN login.
 # NOTE: the Wallabag REST API + mobile app/extension use OAuth2 bearer tokens and
-# cannot follow a 302-to-login — for those add a CF Access service-token exemption
+# cannot follow a 302-to-login — for those add a CF Access policy with the action Bypass
 # for read.${DOMAIN} (operator-side). See docs/READLATER.md + docs/APP_AUTH.md.
 http://read.${DOMAIN}:${CADDY_PORT} {
 	bind ${CADDY_BIND}
@@ -405,9 +405,9 @@ $(ok "Wallabag installed + supervised (php-fpm on ${WB_SOCK}; SQLite on ${DB_BAC
        own login is the inner gate).
 
   Mobile app / browser extension / REST API: these use OAuth2 bearer tokens and
-  CANNOT complete the Cloudflare Access 302 login. To use them, add a CF Access
-  SERVICE-TOKEN exemption for ${WB_HOST} in the Cloudflare dashboard (operator-side;
-  this script wires nothing for it). See docs/READLATER.md.
+  CANNOT complete the Cloudflare Access 302 login. To use them, give ${WB_HOST} a
+  policy with the action BYPASS in the Cloudflare dashboard. Wallabag's login is then
+  the only lock. See docs/READLATER.md.
 
   Import cap: the Cloudflare Tunnel caps a single request body at ~100MB, so a huge
   Pocket/OPML import through the public hostname can fail — import big files on

@@ -38,7 +38,7 @@ The `musl`-static binary runs fine on the glibc proot-Debian userland (same as
 dufs). It is supervised as a single process on loopback `127.0.0.1:9122`; Caddy
 fronts the public edge.
 
-## Auth model — service token, NOT the login gate (load-bearing)
+## Sign-in: Vaultwarden's own, not Cloudflare's
 
 The Bitwarden clients (browser extension, desktop, mobile, CLI) speak Vaultwarden's
 **native token API** and **cannot** follow an interactive 302-to-login redirect.
@@ -48,10 +48,11 @@ policy or the Matrix-SSO `forward_auth` gateway — that would break every nativ
 client (only the web vault in a browser would survive). Instead:
 
 - Security is **Vaultwarden's own master password + 2FA**.
-- In the Cloudflare dashboard, add a **Service Auth (service-token) exemption** for
-  `vault.${DOMAIN}` so the tunnel does not 302 native clients. This repo wires
-  nothing for it (operator-side, same pattern as Dufs WebDAV — see
-  [APP_AUTH.md](APP_AUTH.md)).
+- If Cloudflare Access covers `vault.${DOMAIN}` (also through an application for all of your
+  addresses), give that address a policy with the action **Bypass**. A service token doesn't help
+  here: it only lets programs in that send it in a header with each request. From then on the
+  master password and the second factor are the only lock. You set this in the Cloudflare
+  dashboard: [APP_AUTH.md](APP_AUTH.md#programs-that-cant-show-a-sign-in-page).
 
 The install ships hardened, fail-closed:
 
@@ -61,7 +62,8 @@ The install ships hardened, fail-closed:
   exposure.
 - `ADMIN_TOKEN` is **unset** → the `/admin` panel is fully **disabled**. If you ever
   enable it, set an **Argon2id PHC hash** from `vaultwarden hash` (never plaintext)
-  and keep it behind the service-token boundary.
+  and give `vault.${DOMAIN}/admin` an Access application of its own, with an Allow policy for you:
+  the Bypass policy of the address doesn't count there.
 - `DOMAIN=https://vault.${DOMAIN}` so 2FA/WebAuthn and absolute links work behind
   the proxy. The notifications **WebSocket is served on the main port** (since
   v1.31.0), so a single Caddy `reverse_proxy` line handles it — no `:3012` rule.
@@ -124,7 +126,7 @@ rootfs rebuild.
 | **Storage (estimate)** | ~30–40 MB installed (binary + web-vault on ext4). DB grows slowly; attachments are small. |
 | **Supply chain** | ⚠️ The genuine trade-off: **no upstream binary checksum**. Trust is rooted at the official image digest + a self-derived binary hash. Re-derive on every bump. |
 | **Upgrade fragility** | Medium: re-extract + re-hash binary AND version-matched web-vault each bump; one-way auto-migrations → back up first. |
-| **Auth boundary** | ⚠️ Native clients need a **CF Access service-token exemption** — never the interactive gate. |
+| **Auth boundary** | ⚠️ The Bitwarden apps can't sign in at Cloudflare: **Bypass** for this address, a strong master password and a second factor. |
 | **CF tunnel ~100 MB cap** | A non-issue (vault attachments are tiny); documented for completeness. |
 
 ## Enabling
@@ -136,13 +138,13 @@ ENABLE_VAULTWARDEN=true
 
 Then `./pocket.sh` → Install (or `scripts/install.sh`), restart Caddy if the stack was
 already running (`bash scripts/ops/restart.sh caddy`), and in the Cloudflare
-dashboard add the public hostname **and** the service-token exemption for
+dashboard add the public hostname **and** the Bypass policy for
 `vault.${DOMAIN}`. To disable: set `ENABLE_VAULTWARDEN=false`, then run
 `bash scripts/start-stack.sh --restart` ([details](APPS.md#enabling-disabling-and-upgrading)).
 
 ## See also
 
-- [APP_AUTH.md](APP_AUTH.md) — the service-token vs login-gate distinction.
+- [APP_AUTH.md](APP_AUTH.md#programs-that-cant-show-a-sign-in-page): how programs get past Cloudflare Access.
 - [SECURITY.md](SECURITY.md) — the loopback-only edge model + the body-size cap.
 - [BACKUPS.md](BACKUPS.md): how to save the vault (do it before every upgrade).
 - [UPDATING.md](UPDATING.md): version pins and how to change them.

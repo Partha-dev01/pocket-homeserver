@@ -33,7 +33,7 @@
 # (native login ON), the fail-safe: noAuthentication is a footgun if the gate or the
 # loopback bind ever fails open. NOTE: the ETAPI REST API + the desktop/mobile SYNC
 # client are native-token clients that CANNOT follow a 302 — for those keep native
-# auth ON and add a CF Access SERVICE-TOKEN exemption (operator-side). See docs/NOTES.md.
+# auth ON and let them through Cloudflare Access. See docs/NOTES.md.
 #
 # Generalized from the app patterns in this repo; review before running.
 
@@ -261,7 +261,7 @@ $(ok "Trilium installed + supervised on 127.0.0.1:${TR_PORT} (data on ${DATA_BAC
     1. Public hostname: ${TR_HOST}  ->  http://localhost:${CADDY_PORT}  (plain HTTP).
     2. Cloudflare Access: add an Access policy protecting ${TR_HOST} (Trilium's own
        login is the inner gate). The ETAPI REST API + desktop/mobile SYNC client use
-       native tokens and need a CF Access SERVICE-TOKEN exemption — see docs/NOTES.md.
+       native tokens and can't sign in there: see docs/NOTES.md for the way through.
 
   HEAVY ON-DEMAND: the built-in OCR + spreadsheet note types are CPU/RAM heavy on a
   phone (transient 300-600MB+) — use them sparingly; the supervisor + WAL recover a

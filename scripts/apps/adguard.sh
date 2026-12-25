@@ -508,7 +508,7 @@ $(ok "AdGuard Home installed + supervised on 127.0.0.1:${AGH_UI_PORT} (DoH endpo
        (plain HTTP — the tunnel terminates public TLS).
     2. Cloudflare Access — GATE THE UI, EXEMPT THE DoH ENDPOINT: add an Access
        application for ${AGH_HOST} to gate the admin UI, but you MUST also add a
-       path-based BYPASS (or a SERVICE TOKEN) for:
+       public path for:
          /dns-query    (DoH clients — Android Private DNS / Firefox / routers)
        DoH clients send a raw DNS wire body and CANNOT complete an interactive
        Access login redirect — without the exemption they SILENTLY FAIL. The vhost

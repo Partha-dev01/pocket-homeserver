@@ -80,10 +80,10 @@ reverse-proxies `/dns-query*` **directly, before the gateable catch-all** (the a
 UI), because DoH clients send a raw DNS wire-format body and **cannot follow a
 302-to-login**.
 
-**You MUST add a path-based BYPASS (or service token) for `/dns-query` in your
-Cloudflare Access policy** — otherwise DoH clients silently fail while the UI still
-works. The optional Matrix sign-in (`GATED_APPS`) covers only the admin UI. This repo wires nothing for the exemption (operator-side — see
-[APP_AUTH.md](APP_AUTH.md)).
+**You MUST make the path `/dns-query` public in your
+Cloudflare Access application** — otherwise DoH clients silently fail while the UI still
+works. The optional Matrix sign-in (`GATED_APPS`) covers only the admin UI. See
+[APP_AUTH.md](APP_AUTH.md#programs-that-cant-show-a-sign-in-page).
 
 ## Storage (everything on ext4 — load-bearing)
 
@@ -111,7 +111,7 @@ precisely why only the DoH endpoint is viable.
 | **Notable cost** | Periodic blocklist updates + query-log/stats writes; query logging and statistics kept at a conservative 24 h retention. The first blocklist download is a brief one-time spike. |
 | **Storage** | Small: config + work dir on ext4; bounded by the 24 h retention. |
 | **Scope limit** | ⚠️ **DoH-over-tunnel only, no LAN `:53` sinkhole** (privileged port + UDP can't cross the tunnel). |
-| **Auth boundary** | ⚠️ `/dns-query` needs a **CF Access path-exemption / service token** or DNS silently breaks; the UI sits behind the gate. |
+| **Auth boundary** | ⚠️ `/dns-query` must be **public in Cloudflare Access** or DNS silently breaks; the UI sits behind the gate. |
 | **Upgrade fragility** | Low–medium: re-read the v0.107.74 plain-HTTP-DoH note on any bump across that boundary. |
 
 ## Upgrades / re-pin recipe

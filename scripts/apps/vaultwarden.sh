@@ -41,7 +41,7 @@
 # login. So vault.${DOMAIN} must NOT sit behind the interactive forward_auth /
 # Matrix-SSO / Cloudflare-Access redirect — that would break every native client.
 # Security = Vaultwarden's OWN master-password + 2FA, plus an operator-side
-# Cloudflare Access SERVICE-TOKEN exemption for vault.${DOMAIN} (this script wires
+# Cloudflare Access policy with the action Bypass for vault.${DOMAIN} (this script wires
 # nothing for it). SIGNUPS_ALLOWED=false means accounts are invite/admin-only, so
 # set it BEFORE first exposure. See docs/VAULT.md + docs/APP_AUTH.md.
 #
@@ -222,7 +222,7 @@ DOMAIN=https://${VW_HOST}
 
 # ADMIN_TOKEN is not set by this script, so the /admin panel is off. If you ever set
 # it, use an ARGON2id PHC hash from \`vaultwarden hash\` in single quotes, never plaintext,
-# and keep the page behind the service-token boundary. See docs/VAULT.md.
+# and give /admin an Access application of its own. See docs/VAULT.md.
 ${ENV_MARK}
 EOF
 in_debian "chmod 600 '${ENV_FILE}'" || true
@@ -263,7 +263,7 @@ install_vhost vaultwarden <<EOF
 # forwards public traffic here. Auth = Vaultwarden's OWN master-password + 2FA.
 # DO NOT put this behind the interactive forward_auth / CF Access redirect — native
 # Bitwarden clients (extension/desktop/mobile/CLI) cannot follow a 302 login. Use a
-# CF Access SERVICE-TOKEN exemption for this hostname instead. See docs/VAULT.md.
+# CF Access policy with the action Bypass for this hostname instead. See docs/VAULT.md.
 http://vault.${DOMAIN}:${CADDY_PORT} {
 	bind ${CADDY_BIND}
 
@@ -336,10 +336,9 @@ $(ok "Vaultwarden installed + supervised on 127.0.0.1:${VW_PORT} (data on ${DATA
          ${VW_HOST}  ->  http://localhost:${CADDY_PORT}   (plain HTTP; the tunnel
        terminates public TLS).
     2. Cloudflare Access: because the Bitwarden apps use the native token API and
-       CANNOT complete an interactive login redirect, add a SERVICE-TOKEN (Service
-       Auth) exemption for ${VW_HOST} — do NOT put it behind a normal Access login
-       policy or the apps will break. Vaultwarden's master-password + 2FA is the
-       real gate. See docs/VAULT.md + docs/APP_AUTH.md.
+       CANNOT complete an interactive login redirect: if Access covers ${VW_HOST},
+       give it a policy with the action BYPASS. A service token does not help: the
+       apps would have to send it. Master password + 2FA are then the only lock. See docs/VAULT.md + docs/APP_AUTH.md.
 
   Upgrades: re-pull the new <ver>-alpine image @ its new arm64 digest, re-derive
   the binary sha256 AND the matched web-vault version, bump all pins together, then
@@ -347,6 +346,6 @@ $(ok "Vaultwarden installed + supervised on 127.0.0.1:${VW_PORT} (data on ${DATA
   (admin panel → Backups, or scripts/ops/backup-db.sh). ENABLE_DB_WAL must stay set.
 EOF
 
-ok "apps/vaultwarden.sh done (vault.${DOMAIN} once the Cloudflare hostname + service-token exemption are added)"
+ok "apps/vaultwarden.sh done (vault.${DOMAIN} once the Cloudflare hostname + Bypass policy are added)"
 
 # Generalized from a working deployment; review before running.

@@ -39,7 +39,7 @@ For the per-release detail (dates, commits, fixes), see the
   system; retention, restore, the way to a new phone
 - Guided `setup.sh` wizard + zero-to-running setup guide
 - Interactive control panel (`pocket.sh`) + resumable, status-aware installs
-- Platform foundation: a central pinned-version manifest (`config/versions.env`), safe component updates with snapshot + verify-healthy + auto-rollback (`scripts/ops/update.sh`), a read-only `doctor` preflight, and CI gates (shellcheck / py_compile / leak-scan / install --check) ([docs/UPDATING.md](UPDATING.md))
+- Platform foundation: a central pinned-version manifest (`config/versions.env`), safe component updates with snapshot + verify-healthy + auto-rollback (`scripts/ops/update.sh`), a read-only `doctor` preflight, and CI gates (shellcheck, `py_compile`, leak scan, `install.sh --check`) ([docs/UPDATING.md](UPDATING.md))
 - Reboot survival + self-heal watchdog as install steps (Termux:Boot + JobScheduler)
 - A scheduled backup daemon (optional). Daily: the chat, the apps' data and the settings.
   Monthly: the whole Debian system. Old ones are deleted

@@ -41,24 +41,24 @@ their own login.
 | SearXNG (metasearch) | **No** | **CF Access only** | **Required** |
 | IT-Tools (dev tools) | **No** | **CF Access only** | **Required** |
 | Gatus (status page) | **No** | **CF Access only** | **Required** |
-| Wallabag (read-later) | Yes | CF Access + native login (browser) | Recommended for the browser UI; **service token** for the REST API / mobile app / extension |
-| Trilium (notes / wiki) | Yes | CF Access + native login (browser) | Recommended for the browser UI; **service token** for ETAPI + the sync client |
-| Radicale (CalDAV/CardDAV) | Yes (Basic) | **native + service-token edge** | **Service token required** — DAV clients can't do the interactive login |
-| Vaultwarden (password manager) | Yes (master pw + 2FA) | **native + service-token edge** | **Service token required** — Bitwarden apps can't do the interactive login |
-| Navidrome (music) | Yes | CF Access + native login (browser) | Recommended for the UI; **exempt `/rest/*` + `/share/*`** (path bypass or service token) for Subsonic clients |
-| Kavita (comics / ebooks) | Yes | CF Access + native login (browser) | Recommended for the UI; **exempt `/api/opds/*`** for OPDS readers (api-key in URL) |
-| Audiobookshelf (audiobooks) | Yes | CF Access + native login (browser) | Recommended for the UI; **exempt `/api/*`,`/public/*`,`/feed/*`,`/status`,`/healthcheck`,`/ping`,`/hls/*`** for the mobile apps |
-| Forgejo (git forge) | Yes | CF Access + native login (browser) | Recommended for the UI; **service token / path bypass required** for git-over-HTTPS, `/api/v1`, and LFS — those clients can't do the interactive login |
-| AdGuard Home (DoH resolver) | Yes (admin UI) | CF Access on the UI + **`/dns-query` path bypass** | UI behind the gate; **`/dns-query` must be exempted** (path bypass or service token) or DoH clients silently fail |
-| BYO reverse-proxy (`PROXY_ROUTES`) | depends on the backend | CF Access (per generated hostname) | Recommended per hostname; a token/non-browser backend needs a **service-token exemption**, never `forward_auth` |
+| Wallabag (read-later) | Yes | CF Access + native login (browser) | Recommended for the browser UI; the phone app, the extension and the API need a [way through](#programs-that-cant-show-a-sign-in-page) |
+| Trilium (notes / wiki) | Yes | CF Access + native login (browser) | Recommended for the browser UI; ETAPI and the sync client need a [way through](#programs-that-cant-show-a-sign-in-page) |
+| Radicale (CalDAV/CardDAV) | Yes (Basic) | **its own login** | **Bypass** for the whole address: calendar apps can't sign in at Cloudflare |
+| Vaultwarden (password manager) | Yes (master pw + 2FA) | **its own login** | **Bypass** for the whole address: the Bitwarden apps can't sign in at Cloudflare |
+| Navidrome (music) | Yes | CF Access + native login (browser) | Recommended for the UI; **make `/rest/*` + `/share/*` public** for Subsonic clients |
+| Kavita (comics / ebooks) | Yes | CF Access + native login (browser) | Recommended for the UI; **make `/api/opds/*` public** for OPDS readers (api-key in URL) |
+| Audiobookshelf (audiobooks) | Yes | CF Access + native login (browser) | Recommended for the UI; **make public `/api/*`,`/public/*`,`/feed/*`,`/status`,`/healthcheck`,`/ping`,`/hls/*`** for the mobile apps |
+| Forgejo (git forge) | Yes | CF Access + native login (browser) | Recommended for the UI; `git` over HTTPS, `/api/v1` and LFS need a [way through](#programs-that-cant-show-a-sign-in-page): a service token (`git` can send one) or Bypass |
+| AdGuard Home (DoH resolver) | Yes (admin UI) | CF Access on the UI + **`/dns-query` path bypass** | UI behind the gate; **`/dns-query` must be public**, or DoH clients silently fail |
+| BYO reverse-proxy (`PROXY_ROUTES`) | depends on the backend | CF Access (per generated hostname) | Recommended per hostname; a backend for programs needs a [way through](#programs-that-cant-show-a-sign-in-page), never `forward_auth` |
 | **Tailscale (mesh VPN)** | n/a (network layer) | **Tailnet ACL only** | ⚠️ **No CF edge involved** — the tailnet completely bypasses Cloudflare Access + the tunnel; the **tailnet ACL** is the only network gate (see below) |
 
 For the three apps with no login of their own (SearXNG, IT-Tools, Gatus),
 **Cloudflare Access is the only thing standing between the internet and the app** —
 do not skip it, or you publish an open metasearch proxy / open tools site / open
 status page. For Radicale and Vaultwarden the reverse holds: their hostnames **must
-not** sit behind the interactive Access login (it breaks native clients) — give them
-a **service-token exemption** instead and rely on the app's own auth (see below).
+not** sit behind the interactive Access login (it breaks native clients). Give them a
+**Bypass** policy: the app's own login is then the only lock (see below).
 
 ## Default: Cloudflare Access
 
@@ -80,36 +80,41 @@ Repeat per app hostname. A policy that lists the specific people you trust is th
 simplest robust choice; Cloudflare also supports one-time PINs, social/IdP logins,
 and service tokens for automation.
 
-> **Non-browser clients (WebDAV, sync, API) cannot do the interactive login.** A
-> WebDAV client (e.g. mounting Dufs in Finder / Explorer / `rclone`) cannot follow
-> the Access 302-redirect to a login page. To reach such a hostname without a
-> browser, attach a **Cloudflare Access service-token** policy to it and have the
-> client send `CF-Access-Client-Id` / `CF-Access-Client-Secret` headers. The
-> optional Matrix-SSO gateway (below) has **no service-token path**, so it cannot
-> front WebDAV at all. See [FILES.md](FILES.md) for the Dufs WebDAV recipe.
->
-> The same applies to several apps whose clients are **not** browsers:
-> **Vaultwarden** (Bitwarden extension/desktop/mobile/CLI — see [VAULT.md](VAULT.md)),
-> **Radicale** (CalDAV/CardDAV clients like DAVx5/Thunderbird/iOS — see
-> [DAV.md](DAV.md)), **Wallabag's** REST API / mobile app / extension (see
-> [READLATER.md](READLATER.md)), and **Trilium's** ETAPI + sync client (see
-> [NOTES.md](NOTES.md)). Each needs a **service-token exemption** on its hostname,
-> never the interactive login policy.
->
-> The **media apps** are a milder variant: their *browser UI* sits behind a normal
-> Access login, but specific **API paths** used by non-browser clients must be exempted
-> (a per-path Access **bypass** is usually easier than a service token, since many
-> mobile Subsonic/OPDS apps can't send the `CF-Access-*` headers). Each vhost already
-> reverse-proxies those paths ahead of the optional gate; mirror that at the edge —
-> **Navidrome** `/rest/*` + `/share/*`, **Kavita** `/api/opds/*`, **Audiobookshelf**
-> `/api/*` `/public/*` `/feed/*` `/status` `/healthcheck` `/ping` `/hls/*`. See
-> [MEDIA.md](MEDIA.md).
->
-> The **platform modules** follow the same rule: **Forgejo** needs a service-token
-> exemption for git-over-HTTPS / `/api/v1` / LFS (see [FORGEJO.md](FORGEJO.md)), and
-> **AdGuard Home** needs a `/dns-query` path bypass or DoH silently breaks (see
-> [ADGUARD.md](ADGUARD.md)). The **BYO reverse-proxy** inherits whatever its backend
-> needs.
+### Programs that can't show a sign-in page
+
+Calendar apps, password managers, e-readers, music players, WebDAV and `git` can't show
+Cloudflare's sign-in page. If an Access application stands in front of their address, it needs
+a policy that lets them through. There are two kinds, and only the first one works for every
+program:
+
+| Policy | Who gets through | For |
+|---|---|---|
+| Action **Bypass**, Include **Everyone** | Everybody. Cloudflare Access checks and logs nothing there, so **the app's own login is the only lock** | phone apps, calendars, password managers, everything that can't send headers of its own |
+| Action **Service Auth**, Include a **service token** | Only programs that send the headers `CF-Access-Client-Id` and `CF-Access-Client-Secret` with each request. All others are refused | `rclone`, `curl`, your own scripts, `git` (`git config http.extraHeader`) |
+
+- An address without any Access application is as open as one with Bypass. Remember an application
+  for `*.example.com`: it covers each address that has none of its own.
+- Often only some paths are for programs. Then leave the application as it is and make these paths
+  public in it
+  ([Cloudflare's page](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/#make-specific-paths-public)):
+  the page in the browser still asks for the sign-in.
+- Before you open an address, look at the app: a long password of its own, sign-up closed, a second
+  factor where it has one.
+- A Service Auth policy can stand beside an Allow policy in the same application: people sign in,
+  the program sends its token.
+- The optional Matrix sign-in (below) has no way for programs. Don't put such an address behind it.
+
+| App | What to let through |
+|---|---|
+| Radicale ([DAV.md](DAV.md)), Vaultwarden ([VAULT.md](VAULT.md)) | the whole address, Bypass |
+| Navidrome ([MEDIA.md](MEDIA.md)) | `/rest/*`, `/share/*` |
+| Kavita ([MEDIA.md](MEDIA.md)) | `/api/opds/*` |
+| Audiobookshelf ([MEDIA.md](MEDIA.md)) | `/api/*`, `/public/*`, `/feed/*`, `/status`, `/healthcheck`, `/ping`, `/hls/*` |
+| AdGuard Home ([ADGUARD.md](ADGUARD.md)) | `/dns-query` |
+| Wallabag ([READLATER.md](READLATER.md)), Trilium ([NOTES.md](NOTES.md)) | the whole address if you use the phone app or the sync client; otherwise nothing |
+| Forgejo ([FORGEJO.md](FORGEJO.md)) | a service token for `git`, or the whole address |
+| Dufs over WebDAV ([FILES.md](FILES.md)) | a service token if the program can send headers (`rclone`, davfs2), Bypass for Finder and Windows |
+| Your own (`PROXY_ROUTES`) | what the program behind it needs |
 
 ## Tailscale is a different trust boundary entirely
 

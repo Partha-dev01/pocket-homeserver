@@ -122,9 +122,9 @@ Workarounds, in order of preference:
 
 1. **Dufs chunked WebDAV.** A chunk-aware client (e.g. `rclone`) can upload via
    WebDAV `PATCH` / partial `PUT` with each chunk kept under 100 MB, so no single
-   request trips the cap. This requires a **Cloudflare Access service-token
-   exemption** on the hostname (a WebDAV client cannot do the interactive Access
-   login — see the next section).
+   request trips the cap. This needs a way through
+   Cloudflare Access on the hostname, because a WebDAV client can't sign in there: see
+   the next section.
 2. **Syncthing for big media** — it is off-tunnel, so the cap is irrelevant.
 3. **A LAN session** — copy directly over the local network when both devices are
    on the same Wi-Fi.
@@ -136,19 +136,19 @@ apps are best for browsing and modest transfers.
 
 A WebDAV client (Finder, Windows map-drive, `rclone`, davfs2, DAVx5) **cannot follow
 the Cloudflare-Access / Matrix-SSO 302-redirect to a login page** — it just sees a
-redirect to HTML and fails. To mount Dufs over the tunnel you therefore use a
-service-token instead of an interactive login:
+redirect to HTML and fails. To mount Dufs over the tunnel, give it a way through in the
+Cloudflare dashboard. Which one depends on the program:
 
-1. In the **Cloudflare dashboard** (operator-side — the repo wires nothing here),
-   attach a **Cloudflare Access service-token** policy to `files.${DOMAIN}`.
-2. Have the client send the token in headers on every request:
-   `CF-Access-Client-Id` and `CF-Access-Client-Secret`
-   (`rclone --header "CF-Access-Client-Id: …"` / the equivalent davfs2 config).
+- **`rclone`, davfs2 and others that can send headers:** a *Service Auth* policy with a service
+  token on `files.${DOMAIN}`. The program sends the token with every request
+  (`rclone --header "CF-Access-Client-Id: …" --header "CF-Access-Client-Secret: …"`, `add_header`
+  in davfs2). Everybody else still meets Cloudflare's sign-in page.
+- **Finder, Windows and most phone apps** can't send such headers. They need a policy with the action
+  *Bypass* on `files.${DOMAIN}`. The address is then open to everybody, and **Dufs' own password
+  is the only lock**.
 
-This is why the WebDAV path is **Dufs-only with Cloudflare Access**: the optional
-**Matrix-SSO gateway has no service-token path** and cannot authenticate a WebDAV
-client. See [APP_AUTH.md](APP_AUTH.md) for the difference between the two edge
-gates.
+The optional Matrix sign-in has no way for programs, so WebDAV works with Cloudflare Access
+only. More about both policies: [APP_AUTH.md](APP_AUTH.md#programs-that-cant-show-a-sign-in-page).
 
 **Dufs' own Basic auth is the inner gate.** Behind the edge, Dufs still requires an
 HTTP login of its own (defense in depth). Use **Basic** auth with **hashed**
@@ -218,7 +218,7 @@ For the **file apps**, do the two manual Cloudflare steps (same as every app —
    `files.${DOMAIN}` → service `http://localhost:${CADDY_PORT}`.
 2. **Access policy:** Access → *Applications* → *Add* (self-hosted) on
    `files.${DOMAIN}`, with an Allow policy (your trusted emails / OTP / IdP). For
-   WebDAV, add the **service-token** policy described above.
+   WebDAV, add the policy described above.
 
 **Syncthing needs no public hostname and no Access policy** — it is off-tunnel; you
 only reach its GUI over the SSH tunnel.
@@ -241,9 +241,8 @@ only reach its GUI over the SSH tunnel.
   network — file **contents stay encrypted** and relays cannot read them, but the
   metadata is visible. Disable global discovery / use only static device addresses
   if that matters to you.
-- **The WebDAV open-server foot-gun.** If you attach a service-token (or remove the
-  Access policy) to make WebDAV work, **Dufs' own Basic auth becomes the only gate**
-  — do not disable it, or you publish an open writable file server.
+- **The WebDAV open-server foot-gun.** With a Bypass policy (or without any Access
+  policy) **Dufs' own Basic auth is the only gate**. Do not disable it, or you publish an open writable file server.
 - **FileBrowser seeds a deterministic admin on first run.** While it has no account it
   creates the admin from your `.env` `ADMIN_USER` / `ADMIN_PASSWORD` (passed
   off-argv as a pre-hashed bcrypt import, never on the process command line), so
@@ -255,8 +254,8 @@ only reach its GUI over the SSH tunnel.
 
 ## See also
 
-- [APP_AUTH.md](APP_AUTH.md) — Cloudflare Access vs the Matrix-SSO gateway (and why
-  WebDAV needs a service token).
+- [APP_AUTH.md](APP_AUTH.md) — Cloudflare Access vs the Matrix-SSO gateway and
+  how WebDAV gets past it.
 - [SECURITY.md](SECURITY.md) — trust boundaries and the loopback-only norm.
 - [RESILIENCE.md](RESILIENCE.md) — the LMK / DB-corruption failure modes this tier
   is shaped around.

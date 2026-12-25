@@ -19,7 +19,7 @@ compiling). It runs on loopback `127.0.0.1:5232`; Caddy fronts the edge.
 > documented manual fallback is `argon2-cffi` (`htpasswd_encryption = argon2`),
 > which also ships aarch64 wheels — switch deliberately, never auto-compile.
 
-## Auth model — service token, NOT the login gate (load-bearing)
+## Sign-in: Radicale's own, not Cloudflare's
 
 CalDAV/CardDAV clients send **HTTP Basic** credentials and **cannot** follow an
 interactive 302-to-login. So **do not** put `dav.${DOMAIN}` behind the Cloudflare
@@ -28,9 +28,11 @@ DAV client. Instead:
 
 - Auth is **Radicale's own bcrypt `htpasswd`**, with `rights = owner_only` (each
   user sees only their own collections).
-- In the Cloudflare dashboard, add a **Service Auth (service-token) exemption** for
-  `dav.${DOMAIN}` (operator-side; this repo wires nothing for it — see
-  [APP_AUTH.md](APP_AUTH.md)).
+- If Cloudflare Access covers `dav.${DOMAIN}` (also through an application for all of your
+  addresses), give that address a policy with the action **Bypass**. A service token doesn't help
+  here: it only lets programs in that send it in a header with each request. From then on the
+  calendar password is the only lock, so make it a long one. You set this in the Cloudflare
+  dashboard: [APP_AUTH.md](APP_AUTH.md#programs-that-cant-show-a-sign-in-page).
 
 The vhost is **root-mounted** so Radicale answers `/.well-known/caldav` and
 `/.well-known/carddav` itself (the 302s that drive client auto-discovery), with
@@ -92,7 +94,7 @@ re-run `radicale --verify-storage` afterward.
 | **CPU / LMK / thermal** | Low: one long-lived process, no background indexing. |
 | **Storage** | Tiny (flat `.ics`/`.vcf` on ext4). The SD card only ever holds cold backup tarballs. |
 | **Dependency risk** | The one native dep is **bcrypt** — installed from a prebuilt aarch64 wheel, fail-closed (never compiles). |
-| **Auth boundary** | ⚠️ DAV clients need a **CF Access service-token exemption** — never the interactive gate. |
+| **Auth boundary** | ⚠️ DAV clients can't sign in at Cloudflare: **Bypass** for this address, and a long calendar password. |
 | **CF tunnel ~100 MB cap** | A non-issue (calendar/contact items are KB-sized). |
 
 ## Enabling
@@ -104,13 +106,13 @@ ENABLE_RADICALE=true
 
 Then `./pocket.sh` → Install, restart Caddy if the stack was
 already running (`bash scripts/ops/restart.sh caddy`), and in the Cloudflare dashboard add the public
-hostname **and** the service-token exemption for `dav.${DOMAIN}`. To disable: set
+hostname **and** the Bypass policy for `dav.${DOMAIN}`. To disable: set
 `ENABLE_RADICALE=false`, then run
 `bash scripts/start-stack.sh --restart` ([details](APPS.md#enabling-disabling-and-upgrading)).
 
 ## See also
 
-- [APP_AUTH.md](APP_AUTH.md) — the service-token vs login-gate distinction.
+- [APP_AUTH.md](APP_AUTH.md#programs-that-cant-show-a-sign-in-page): how programs get past Cloudflare Access.
 - [ADMIN.md](ADMIN.md) — the `/dav` connect-card in the web admin panel.
 - [SECURITY.md](SECURITY.md) — the loopback-only edge model.
 - [BACKUPS.md](BACKUPS.md): how to save the collections.

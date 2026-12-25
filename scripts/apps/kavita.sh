@@ -53,7 +53,7 @@
 # would cover. BUT OPDS clients (Panels, Tachiyomi, Chunky, …) hit /api/opds/* with
 # an api-key-IN-THE-URL and CANNOT follow a 302-to-login, so /api/opds/* is reverse-
 # proxied DIRECTLY (BEFORE the gateable catch-all) and must be exempted in CF Access
-# too (use a path bypass or an Access service token). The api-key in the OPDS URL is
+# too (make this path public in Access). The api-key in the OPDS URL is
 # Kavita's own auth for those paths. See docs/APP_AUTH.md + the closing notes.
 #
 # Generalized from the memos + vaultwarden app patterns; review before running.
@@ -326,8 +326,8 @@ http://books.${DOMAIN}:${CADDY_PORT} {
 	# follow a 302-to-login, so this handle PRECEDES the catch-all and reverse-proxies
 	# OPDS straight to the backend. The api-key is Kavita's own auth here. If you also
 	# enable the optional Matrix sign-in, this block keeps OPDS working; in
-	# Cloudflare Access you must add a matching path bypass for /api/opds/* (or use an
-	# Access service token) so the edge does not 302 these requests either.
+	# Cloudflare Access you must make /api/opds/* public, so that the edge does not 302
+	# these requests either.
 	handle /api/opds/* {
 		reverse_proxy 127.0.0.1:${KAVITA_PORT}
 	}
@@ -368,8 +368,7 @@ $(ok "Kavita installed + supervised on 127.0.0.1:${KAVITA_PORT} (config on ${DAT
     3. OPDS EXEMPTION: OPDS readers (Panels, Tachiyomi, Chunky, …) call
          ${KAVITA_HOST}/api/opds/<your-api-key>/...
        with the api-key in the URL and CANNOT complete an interactive Access login.
-       Add a CF Access path BYPASS for  /api/opds/*  on this hostname (or attach an
-       Access SERVICE TOKEN for those paths). The vhost already reverse-proxies
+       Make  /api/opds/*  a public path in the Access application of this hostname. The vhost already reverse-proxies
        /api/opds/* directly, so it stays reachable through the tunnel; the Cloudflare
        layer is the remaining gate to exempt. The per-user api-key is Kavita's own
        auth for OPDS. See docs/APP_AUTH.md.

@@ -192,6 +192,12 @@ The steps are under [Update from 1.1.0](#update-from-110), in the right order.
 - The admin bot's `!restart-stack` and the MCP tool `pocket_restart_stack` run to their end.
   They could leave the server half stopped. The MCP tool answers at once, and the result is
   at the end of `mcp-async.log`.
+- **The guides named the wrong Cloudflare policy for calendar, password and note apps.** They
+  asked for a *service token*. Cloudflare then refuses every app that doesn't send that token
+  with each request, and phone apps usually can't. *What to do:* only if you use Cloudflare
+  Access and such an app doesn't connect. Give its address a policy with the action *Bypass*;
+  the app's own password is then the only lock. Which addresses and paths:
+  [docs/APP_AUTH.md](docs/APP_AUTH.md#programs-that-cant-show-a-sign-in-page).
 - The guides' commands also start on a fresh clone. Many ended with "Permission denied".
 - MCP finds the backups, and no longer calls a switched-off app "down".
 

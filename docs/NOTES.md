@@ -45,9 +45,10 @@ Trilium's **browser UI** is cookie/session based, so it works behind:
 > it only behind a confirmed gate.
 
 **ETAPI (the REST API) + the desktop/mobile SYNC client** are native-token clients
-that **cannot** follow a 302 — for those, keep native auth ON and add a **CF Access
-service-token exemption** for `wiki.${DOMAIN}` (operator-side; see
-[APP_AUTH.md](APP_AUTH.md)).
+that **cannot** follow a 302. If you use them, keep native auth ON and give
+`wiki.${DOMAIN}` a **Bypass** policy in Cloudflare Access: Trilium's password is then the
+only lock. A script of yours that can send headers can use a service token instead. See
+[APP_AUTH.md](APP_AUTH.md#programs-that-cant-show-a-sign-in-page).
 
 ### Loopback bind (load-bearing)
 
@@ -83,7 +84,7 @@ Scripts that run on the server and the SQL console are off by default since Tril
 | **Storage (estimate)** | ~250–350 MB installed (bundled Node + node_modules). `document.db` grows with notes/attachments (no SD offload). |
 | **Supply chain** | Strong: official CI-built, sha256-pinned first-party arm64 asset (no node-gyp). Source build is unsupported. |
 | **On-device risk** | The GLIBCXX check above is the most likely point of failure. |
-| **Auth boundary** | Browser UI = the login gate is fine; **ETAPI + sync client need a service-token exemption**. |
+| **Auth boundary** | Browser UI = the login gate is fine; **ETAPI and the sync client need a way through Cloudflare Access** (see above). |
 | **CF tunnel ~100 MB cap** | Bulk note/attachment imports can exceed it — do large imports on loopback/LAN. |
 
 ## Enabling
@@ -117,7 +118,7 @@ different documents. Bring yours to the phone first:
 
 ## See also
 
-- [APP_AUTH.md](APP_AUTH.md) — the login-gate vs service-token distinction.
+- [APP_AUTH.md](APP_AUTH.md#programs-that-cant-show-a-sign-in-page): how programs get past Cloudflare Access.
 - [SECURITY.md](SECURITY.md) — the loopback-only edge model + the ~100 MB body cap.
 - [BACKUPS.md](BACKUPS.md): how to save `document.db`.
 - [UPDATING.md](UPDATING.md) — version pins.

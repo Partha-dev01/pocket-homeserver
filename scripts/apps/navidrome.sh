@@ -248,8 +248,8 @@ http://music.${DOMAIN}:${CADDY_PORT} {
 	# Subsonic clients authenticate with their OWN token on /rest/* and CANNOT
 	# follow an interactive 302; public share links on /share/* are anonymous.
 	# These handle blocks reverse_proxy straight to the backend and MUST come
-	# BEFORE the gateable catch-all below. Navidrome's own token/share auth (and a
-	# CF Access service-token exemption) protects them.
+	# BEFORE the gateable catch-all below. Navidrome's own token/share auth protects
+	# them; in Cloudflare Access they have to be public.
 	handle /rest/* {
 		reverse_proxy 127.0.0.1:${ND_PORT}
 	}
@@ -282,8 +282,8 @@ $(ok "Navidrome installed + supervised on 127.0.0.1:${ND_PORT} (data on ${DATA_B
          ${ND_HOST}  ->  http://localhost:${CADDY_PORT}
        (plain HTTP — the tunnel terminates public TLS).
     2. Cloudflare Access — GATE THE UI, EXEMPT THE API: add an Access application
-       for ${ND_HOST} to gate the web UI, but you MUST also add path-based
-       BYPASS/exemption (or a SERVICE TOKEN) for:
+       for ${ND_HOST} to gate the web UI, but you MUST also make
+       these paths public in it:
          /rest/*    (Subsonic clients — DSub / Symfonium / play:Sub / Feishin …)
          /share/*   (anonymous public share links)
        Those callers use Navidrome's own token / share auth and CANNOT complete an

@@ -90,9 +90,9 @@ Access application/policy you add in the dashboard — not wired by this script)
 the proxied backend keeps its own auth. To ask for a Matrix sign-in
 first, add the subdomain to `GATED_APPS` in `.env` (see [APP_AUTH.md](APP_AUTH.md)). A backend that speaks a
 token / non-browser API (and so cannot follow a 302-to-login) must **not** be put
-behind `forward_auth`; give that hostname a Cloudflare Access **service-token**
-exemption instead — the same caveat documented for Vaultwarden/Radicale/Forgejo (see
-[APP_AUTH.md](APP_AUTH.md)).
+behind `forward_auth`. Give that hostname a way through Cloudflare Access instead, with
+a service token or Bypass:
+[APP_AUTH.md](APP_AUTH.md#programs-that-cant-show-a-sign-in-page).
 
 ## CGNAT interaction
 
@@ -110,7 +110,7 @@ dashboard. The tunnel's ~100 MB single-request body cap applies to whatever you 
 | **Runtime cost** | Entirely whatever backend you point it at (which you run separately). |
 | **Storage** | None beyond the small `byo-*.caddy` text files on ext4. |
 | **Security boundary** | ⚠️ Fail-closed loopback-target gate is load-bearing — only `127.0.0.1`/`::1`/`localhost` targets are accepted, preventing an open forward-proxy. |
-| **Auth boundary** | Token/non-browser backends need a **CF Access service-token exemption**, never `forward_auth`. |
+| **Auth boundary** | Backends for programs need a way through Cloudflare Access (a service token or Bypass), never `forward_auth`. |
 | **Validation** | `caddy validate` runs once; on failure every `byo-*.caddy` written this run is removed (the Caddyfile stays valid). |
 
 ## Upgrades / re-pin recipe
@@ -139,6 +139,6 @@ route, take it out of `PROXY_ROUTES` and run `bash scripts/apps/proxy-routes.sh`
 
 ## See also
 
-- [APP_AUTH.md](APP_AUTH.md) — the service-token vs login-gate distinction.
+- [APP_AUTH.md](APP_AUTH.md#programs-that-cant-show-a-sign-in-page): how programs get past Cloudflare Access.
 - [SECURITY.md](SECURITY.md) — the loopback-only edge model + the body-size cap.
 - [ARCHITECTURE.md](ARCHITECTURE.md) — how the Caddy edge + tunnel fit together.

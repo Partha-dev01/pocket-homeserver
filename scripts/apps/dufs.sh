@@ -373,7 +373,9 @@ $(ok "DUFS installed + supervised on 127.0.0.1:${DUFS_PORT} (read-only; content 
     WebDAV you must, in the Cloudflare dashboard, add a SERVICE-TOKEN (Service
     Auth) exemption for ${DUFS_HOST}, then use a header-capable client (rclone
     with CF-Access-Client-Id / CF-Access-Client-Secret) plus the dufs Basic
-    credential below. The Matrix-SSO gateway has no service-token path and cannot
+    credential below. Finder, Windows and most phone apps can't send these headers:
+    they need a policy with the action BYPASS, and the credential below is then the only
+    lock. The Matrix-SSO gateway has no service-token path and cannot
     front WebDAV — keep dufs on Cloudflare Access if you need WebDAV.
 
   Upload cap: the Cloudflare Tunnel caps one request body at ~100MB. Downloads

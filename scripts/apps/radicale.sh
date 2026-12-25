@@ -29,7 +29,7 @@
 # AUTH MODEL — sharp edge: CalDAV/CardDAV clients send HTTP Basic and CANNOT
 # follow a 302-to-login. So dav.${DOMAIN} must NOT sit behind the interactive
 # forward_auth / Matrix-SSO / CF-Access redirect — Radicale's OWN bcrypt htpasswd
-# is the auth, plus an operator-side Cloudflare Access SERVICE-TOKEN exemption for
+# is the auth, plus a Cloudflare Access policy with the action Bypass for
 # dav.${DOMAIN} (this script wires nothing for it). The admin panel can render a
 # QR "connect device" card for onboarding (see docs/DAV.md). See docs/APP_AUTH.md.
 #
@@ -213,7 +213,7 @@ install_vhost radicale <<EOF
 # forwards public traffic here. Auth = Radicale's OWN bcrypt htpasswd (Basic).
 # DO NOT put this behind the interactive forward_auth / CF Access redirect — DAV
 # clients send Basic auth and cannot follow a 302 login. Use a CF Access
-# SERVICE-TOKEN exemption for this hostname instead. See docs/DAV.md.
+# policy with the action Bypass for this hostname instead. See docs/DAV.md.
 http://dav.${DOMAIN}:${CADDY_PORT} {
 	bind ${CADDY_BIND}
 
@@ -280,9 +280,9 @@ $(ok "Radicale installed + supervised on 127.0.0.1:${RADICALE_PORT} (collections
     1. Public hostname: add a Public Hostname in your Cloudflare Tunnel:
          ${RAD_HOST}  ->  http://localhost:${CADDY_PORT}   (plain HTTP).
     2. Cloudflare Access: DAV clients send Basic auth and CANNOT complete an
-       interactive login redirect — add a SERVICE-TOKEN (Service Auth) exemption
-       for ${RAD_HOST}, do NOT put it behind a normal Access login policy.
-       Radicale's bcrypt htpasswd is the real gate. See docs/DAV.md + docs/APP_AUTH.md.
+       interactive login redirect. If Access covers ${RAD_HOST}, give it a policy
+       with the action BYPASS. A service token does not help: calendar apps would
+       have to send it. The calendar password is then the only lock. See docs/DAV.md + docs/APP_AUTH.md.
 
   Backups: tar the ext4 collection dir; copy the tarball to the SD card — never
   sync the live tree onto exFAT. After any upgrade run \`radicale --verify-storage\`.
@@ -291,6 +291,6 @@ $(ok "Radicale installed + supervised on 127.0.0.1:${RADICALE_PORT} (collections
          bash ${POCKET_ROOT}/scripts/start-stack.sh --restart
 EOF
 
-ok "apps/radicale.sh done (dav.${DOMAIN} once the Cloudflare hostname + service-token exemption are added)"
+ok "apps/radicale.sh done (dav.${DOMAIN} once the Cloudflare hostname + Bypass policy are added)"
 
 # Generalized from a working deployment; review before running.
