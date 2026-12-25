@@ -316,7 +316,8 @@ KEY_MAX         = 20000
 # Credentials embedded in a URL: scheme://user:pass@host.
 _RE_BASIC_AUTH  = re.compile(r'([A-Za-z][A-Za-z0-9+.\-]{0,30}://)[^/\s:@]+:[^/\s@]+@')
 _RE_BASIC       = re.compile(r'(?i)\b(basic)\s+[A-Za-z0-9+/]{8,}={0,2}')
-_RE_JWT         = re.compile(r'\beyJ[\w-]{8,}\.[\w-]+(?:\.[\w-]*)?')
+# Also without a dot behind it: if only the dot decided, each new eyJ in a long word would be read to the end of the word.
+_RE_JWT         = re.compile(r'\beyJ[\w-]{8,}(?:\.[\w-]+(?:\.[\w-]*)?)?')
 _RE_TAILSCALE   = re.compile(r'\btskey-[\w-]{6,}')
 # App logs hold whole addresses: Subsonic players send ?p=<password>, or ?t=<token>&s=<salt>.
 _RE_QUERY       = re.compile(

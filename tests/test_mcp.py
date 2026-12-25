@@ -553,6 +553,7 @@ FIRST, LAST = (f"-----{word} PRIVATE KEY-----" for word in ("BEGIN", "END"))
 
 
 @pytest.mark.parametrize("piece", ["a", "a-", "token", "TOKEN_", "password", "secret ", "_key", "key-", "bearer ", "a://b", "a:b@", "=", "eyJ.",
+                                   "eyJaaaaaaaa-", "tskey-", "/opds/", "/opds/a", "?p=", "&t=a?", "basic ",
                                    FIRST, FIRST + '\\"', "-----BEGIN A", "-----"])
 def test_a_long_word_in_a_log_does_not_hold_up_the_server(piece):
     line = "GET /" + (piece * 60000)[:60000] + " https://someone:leaked-value@example.org/ MY_TOKEN=leaked-value"
