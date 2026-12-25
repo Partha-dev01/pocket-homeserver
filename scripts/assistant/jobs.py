@@ -175,6 +175,7 @@ def read_problems(d):
 
     def add(where, text, todo=None):
         where, text = base.one_line(where, 60), base.one_line(text, 300)
+        own = own_sentence(text)          # an old backup of an app says nothing about whether it runs
         name = rules.app_name(where)
         since = re.search(r"since[ =](\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)", text)
         if text.startswith(("crash-looping", "service=")):
@@ -188,7 +189,7 @@ def read_problems(d):
         else:
             text = f": {text.rstrip('.')}."
         out.append({"id": where, "kind": "service" if where in known else where, "service": where if where in known else None,
-                    "what": name[:1].upper() + name[1:] + text, "todo": base.one_line(todo, 300) or None})
+                    "what": name[:1].upper() + name[1:] + text, "todo": base.one_line(todo, 300) or None, "own": own})
     for p in d.get("problems") or []:
         add(p.get("where"), p.get("problem"), p.get("next"))
     for p in d.get("degraded") or []:
@@ -408,7 +409,7 @@ class Jobs:
         found = "\n".join(f"- {p['what']}" + (f" ({p['todo']})" if p["todo"] else "") for p in now) or "- nothing is wrong"
         task = (f"Your job, from the owner: {job['task']}\n" + ("This has just broken:\n" + "\n".join(f"- {p['what']}" for p in problems) + "\n" if problems else "")
                 + f"A plain check has just found:\n{rules.plain(found)}\nLook further where it is needed. Then write a short report for the owner.")
-        broken = [p["service"] for p in problems or now if p["service"]]
+        broken = [p["service"] for p in problems or now if p["service"] and not p.get("own")]
         self.engine.answer(t, f"job {job['name']}", task, tuple(job["may"]), ask=False, calls=CALLS, minutes=MINUTES,
                            allowed=lambda name, args: self._allowed(job, name, args), job=(job["id"], job["task"], broken))
         end = t.events[-1]
@@ -486,7 +487,7 @@ class Jobs:
                 items = self.watch.look(True, f"job {job['name']}")
             except Problem:
                 raise rules.Refused("The server's state can't be read, so nothing is restarted.", stop=True) from None
-            broken = {p["service"] or p["id"] for p in items}
+            broken = {p["service"] or p["id"] for p in items if not p.get("own")}
             if name == "pocket_restart_stack" and not broken & {"matrix", "caddy", "cloudflared"} and len(broken) < 3:
                 raise rules.Refused("Everything is restarted only if the chat, the web server or the tunnel is broken, or several apps.")
             if name == "pocket_restart_service" and args["service"] not in broken and not any(related(args["service"], b) for b in broken):

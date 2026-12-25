@@ -139,7 +139,7 @@ def test_what_is_not_understood_goes_to_the_model(facts, question, what):
     ("Was the phone too hot yesterday?", "battery ... past"), ("Did Memos crash last night?", "app:memos ... past"), ("Was everything ok?", "problems ... past"), ("When did Memos stop?", "app:memos ... past"),
     ("How full was the disk last week?", "storage ... past"), ("When was the last backup made?", "backup"), ("How long has the phone been running?", "uptime"), ("Did anybody sign in yesterday?", "logins"),
     # other questions about the same thing
-    ("When did I last restore a backup?", "backup ..."), ("Where are my backups?", "backup ..."), ("What is a backup?", None), ("Which backup is the oldest?", "backup ..."),
+    ("When did I last restore a backup?", "backup"), ("What is the difference between a backup of the chat and one of the whole system?", "say"), ("What is in a backup of the system?", "say"), ("What does a backup contain?", "say"), ("Where are my backups?", "backup ..."), ("What is a backup?", None), ("Which backup is the oldest?", "backup ..."),
     ("Is my last backup any good?", "proof"), ("is the backup running", "working"), ("Is a backup running right now?", "working"), ("Can my sister see my passwords?", None),
     ("hows the server doing", "problems"), ("whats wrong", "problems"), ("isnt memos running?", "app:memos"), ("is my rss thing ok?", "app:freshrss"), ("What did you change today?", "changes"),
     ("What have you done?", "changes"), ("Which apps did you update last week?", "changes"), ("Did you restart Memos?", "changes"), ("Have you backed up the chat today?", "changes"), ("Why is the internet slow?", "slow"), ("Is there an update for FreshRSS?", "updates:freshrss"), ("Update all apps.", "updates"), ("stop vaultwarden", "say"),
@@ -233,6 +233,8 @@ def test_backups_on_the_clock_of_the_owner(facts, monkeypatch):
         assert facts.backup(d, "vaultwarden") == "The newest backup of Vaultwarden was made on 12 December at 13:54, 11 days ago (2 KB). There are 3 in all."
         assert facts.backup(d, "navidrome") == "There is no backup of Navidrome."
         assert facts.when(now - 5 * 3600) == "yesterday at 23:30"
+        d = {"backups": [{"of": k, "newest": f"apps/{k}-2026-12-23T19-{m}Z.tar.zst", "age": age, "size": "1 KB", "count": 1} for k, m, age in (("chat", 40, "3 hours"), ("memos", 30, "4 hours"), ("vaultwarden", 20, "4 hours"), ("navidrome", 10, "5 hours"))]}
+        assert facts.backup(d).endswith("The newest of the others: Memos and Vaultwarden 4 hours ago, Navidrome 5 hours ago.")
     finally:
         monkeypatch.undo()
         time.tzset()
@@ -454,7 +456,9 @@ def ends(a, question, *yes):  # noqa: F811
 def test_what_it_did_not_understand_is_named(alone):
     """An answer to another question than the one that was asked must not look like the answer."""
     said, asked = ends(alone, "When did I last restore a backup?")
-    assert said.startswith('I did not understand "restore", so this may not be what you asked.') and not asked
+    assert said.startswith("Whether and when a backup was brought back, I can't see. There is no backup yet.") and not asked
+    said, asked = ends(alone, "Where are my backups?")
+    assert said.startswith('I did not understand "where", so this may not be what you asked.') and not asked
     said, _ = ends(alone, "Was the phone too hot yesterday?")
     assert said.startswith("How it was before, I can't see. Now: ")
     said, _ = ends(alone, "How much storage does Memos use?")
@@ -589,6 +593,25 @@ def test_an_app_in_another_language(a):  # noqa: F811
     assert first.startswith("FreshRSS is running.") and rest
 
 
+def test_only_what_the_question_is_about(a):  # noqa: F811
+    """Qwen3.5 got the whole state and answered "when was the last backup" with the oldest one."""
+    fresh(a, 60, 9)
+    for question, name, words in (("Wann war das letzte Backup?", "pocket_backups_list", "The last backup was made "), ("Quand était la dernière sauvegarde ?", "pocket_backups_list", "The last backup was made "),
+                                  ("Gibt es Updates für meine Apps?", "pocket_updates", "There is no update for your apps."), ("Wann war das letzte Backup von Memos?", "pocket_backups_list", "The newest backup of Memos was made ")):
+        fake_model.Handler.seen.clear()
+        events = a.answer(question)
+        assert text(events).startswith(words) and tools(events, "done")[0]["name"] == name and "are free" not in fake_model.Handler.seen[0]["body"]["messages"][-1]["content"], text(events)
+
+
+def test_a_tool_is_nothing_for_the_owner(facts):
+    """Qwen3.5: "call `pocket_app` for FreshRSS to see the error"."""
+    import talk
+    t = talk.Talk("chat", "x")
+    t.save, t.asked_model = lambda: None, True
+    t.add("text", text="Bitte rufe pocket_app für FreshRSS auf, not pocket_nothing.")
+    assert talk.Engine.notes(t) == ["Note: pocket_app is a tool of the assistant, nothing that you can type anywhere. Ask here in plain words instead."]
+
+
 def test_an_order_in_another_language_reaches_no_model(a):  # noqa: F811
     before = a.pid("freshrss")
     fake_model.Handler.seen.clear()
@@ -617,7 +640,8 @@ def test_a_morning_report_without_a_model(alone):
     (alone.tmp / "env").write_text((alone.tmp / "env").read_text() + f"POCKET_ALERT_CMD='printf %s \"$POCKET_ALERT_TEXT\" > {alone.tmp}/sent'\n")
     run = alone.run("morning")
     said = text(run["events"])
-    for words in ("- FreshRSS is not running.", " are free (", "The battery is ", "9 hours ago: the chat. The newest of the others: Memos 2 days ago.", "There is no update for your apps.", "FreshRSS: its log says that the memory ran out."):
+    assert "battery" not in said            # nothing measures it here
+    for words in ("- FreshRSS is not running.", " are free (", "9 hours ago: the chat. The newest of the others: Memos 2 days ago.", "There is no update for your apps.", "FreshRSS: its log says that the memory ran out."):
         assert words in said, (words, said)
     assert 'Write "' not in said and "language model" not in said + run["text"] and run["events"][-1]["type"] == "done" and run["state"] == "found"
     assert " is not running" in run["text"] and "There is no backup of your settings" in run["text"] and not alone.pid("freshrss") and not [t for t in tools(run["events"]) if t.get("refused")]
@@ -671,6 +695,18 @@ def test_an_old_backup_is_no_news_after_a_new_one(alone):
     assert "No new backup for too long: Memos." in str(alone.run(alone.job("Is everything all right?"))["checks"])
     run = alone.run(alone.job("Make a backup of all apps", ("look", "repair")))
     assert run["text"].startswith("Backed up all apps.") and "No new backup" not in run["text"], run["text"]
+
+
+def test_an_old_backup_is_no_broken_app(alone):
+    """An app whose backup is old was looked at for a reason in its log, and a job could have restarted it."""
+    health(alone, [])
+    f = alone.home / ".pocket/health/health.json"
+    f.write_text(json.dumps({**json.loads(f.read_text()), "problems": [{"id": "backup:freshrss", "kind": "backup", "name": "freshrss", "since": "2026-12-20T00:00:00Z", "muted": False, "text": "No new backup for too long: freshrss."}]}))
+    alone.ok("PATCH", "/jobs/faults", {"may": ["look", "repair"]})
+    before = alone.pid("freshrss")
+    run = alone.run("faults")
+    assert "No new backup for too long: FreshRSS." in text(run["events"]) and "pocket_app" not in [t["name"] for t in tools(run["events"])]
+    assert "finds nothing wrong with freshrss" in text(alone.run(alone.job("Restart FreshRSS", ("look", "repair")))["events"]) and alone.pid("freshrss") == before
 
 
 @pytest.mark.skipif(not (REPO_ROOT / "scripts/ops/verify-backup.sh").exists(), reason="needs scripts/ops/verify-backup.sh")

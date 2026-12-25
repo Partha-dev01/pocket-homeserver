@@ -10161,7 +10161,7 @@ def _model_card(model):
     where = model.get("where")
     if not where:
         return (f'<section class=box><h2><span class=chip>{_ico("bot")}</span>Its model<a class="btn small primary push" href="/assistant/model">Choose</a></h2>'
-                "<p>No model is chosen. Questions about the state of your server need none.</p><p class=small>With a model it also understands other questions and explains what it finds.</p></section>")
+                "<p>No model is chosen. Questions about the state of your server and the ready-made jobs need none.</p><p class=small>With a model it also understands other questions and explains what it finds.</p></section>")
     sec = model.get("seconds")
     good = model.get("reachable") is not False and model.get("tools") is not False
     words = ("not asked yet" if model.get("reachable") is None else "answers, but can't use tools" if not good and model["reachable"] else
@@ -10649,7 +10649,10 @@ def assistant_run(ident):
     _code, st = _engine("GET", "/state")
     why = {"late": "It should have run while the phone was off.", "broken": "Something broke, so it started.", "owner": "You started it by hand."}.get(run.get("by"), "")
     told = {True: "A message was sent to you.", False: "The message to you could not be sent."}.get(run.get("told"), "")
-    checks = "".join(f'<li><span class=st data-s={"up" if c.get("ok") else "down"}><i class=dot></i><span>{e(c.get("text") or c.get("id"))}</span></span></li>' for c in run.get("checks") or [])
+    said = "".join(ev["text"] for ev in run.get("events") or [] if ev["type"] == "text")
+    # The report of a job names what is wrong; then the list of the checks would say the same once more.
+    checks = "" if said and all((c.get("text") or "-").rstrip(".") in said for c in run.get("checks") or []) else "".join(
+        f'<li><span class=st data-s={"up" if c.get("ok") else "down"}><i class=dot></i><span>{e(c.get("text") or c.get("id"))}</span></span></li>' for c in run.get("checks") or [])
     plain = "\n\n".join(e(x) for x in _transcript(run.get("events") or []))
     return _assistant_page("jobs", f"""<p class=back><a href="/assistant/jobs">All jobs</a></p>
 <section class=box id=run{" data-fresh=2" if run.get("running") else ""}><h2>{e(run.get("title") or "A run")}</h2>

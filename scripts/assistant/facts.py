@@ -176,6 +176,11 @@ LARGE = re.compile(r"\b(?:photos?|pictures|images|music|songs|e-?books|books|com
 NOT_COPIED = ("Photos, music, books, audiobooks and shared files are in no backup, because they are too large. Copy them to another place yourself. Only what somebody has sent in the chat is in the "
               "backup of the chat. The data of the apps is saved: ask \"When was the last backup made?\".")
 
+# All three small models that were asked said that a backup of the system has the data of the apps.
+INSIDE = re.compile(r"\bdifferences?\b.*\bback-? ?ups?\b|\bwhat(?: is|'s| does| do)?\b.*\b(?:in|inside|contains?|includes?|saves?)\b.*\bback-? ?ups?\b|\bwhat\b.*\bback-? ?ups?\b.*\b(?:contains?|includes?|saves?)\b", re.I)
+EACH_HAS = ("The backup of the chat has its accounts, messages and uploaded files. The backups of the apps have the data of each app. The backup of the whole system has the programs, the chat and your websites, "
+            "but not the data of the apps, so it does not replace the other two. Your settings and keys are a backup of their own, only encrypted. Music, books and shared files are in none. docs/BACKUPS.md has all of it.")
+
 # ── Orders ───────────────────────────────────────────────────────────────────
 ORDERS = (("proof", re.compile(ASK + r"(?:prove|verify|test|check)\b(?=.*\bback-?ups?\b)", re.I)),
           ("backup", re.compile(ASK + r"(?:(?:make|create|do|start|take|run)\b(?=.*\bback-?ups?\b)|back-? ?up\b)", re.I)),
@@ -203,7 +208,7 @@ class Known:
     a question that can be answered it is a kind of its own. `mend`: the question says that something is broken, so a restart is offered at once."""
     def __init__(self, what, whole=True, **more):
         self.what, self.whole, self.text, self.name, self.args, self.kinds, self.app, self.orders, self.left = what, whole, "", "", {}, [], None, [], []
-        self.how = self.why = self.risk = self.past = self.each = self.calm = self.plain = self.mend = False
+        self.how = self.why = self.risk = self.past = self.each = self.calm = self.plain = self.mend = self.back = self.ready = False
         self.__dict__.update(more)
 
 
@@ -350,6 +355,8 @@ def understand(question, here=()):
         return Known("say", text=text)
     if "backup" in words and LARGE.search(flat) and not any(re.search(rf"\b{re.escape(rules.app_name(a))}\b", q, re.I) for a in apps):
         return Known("say", text=NOT_COPIED)
+    if INSIDE.search(flat) and not order_kind(flat) and not apps[1:] and (not apps or apps == ["matrix"]):
+        return Known("say", text=EACH_HAS)
     if re.search(r"\b(?:did|have) you\b.*\b(?:changed?|do|done|repair(?:ed)?|restart(?:ed)?|updated?|back(?:ed)?[- ]?up)\b", flat, re.I) and not words - FILL - WORDS["changes"] and not (
             "backup" in words and re.match(r"\W*when\b", flat, re.I)):
         return Known("look", kinds=["changes"])
@@ -373,9 +380,12 @@ def understand(question, here=()):
     past = bool(set(spoken) & PAST) and set(kinds) <= NOW_ONLY
     if past:
         left -= PAST | S("last")
+    back = "backup" in kinds and bool(left & S("restore restored")) and not left - S("restore restored")
+    if back:
+        left, kinds = frozenset(), ["backup"]
     if len(left) > 3:
         return Known("plain") if plain else None          # mostly about something else
-    return Known("look", whole=not left and not past and len(apps) < 2, kinds=kinds, app=app, plain=plain, why="why" in words, risk=bool(words & RISK), past=past, mend=bool(words & MEND),
+    return Known("look", whole=not left and not past and len(apps) < 2, kinds=kinds, app=app, plain=plain, why="why" in words, risk=bool(words & RISK), past=past, mend=bool(words & MEND), back=back,
                  each=bool(set(kinds) & S("storage memory battery")) and bool(app or words & S("app apps program programs")), left=list(dict.fromkeys(w for w in spoken if w in left)))
 
 
@@ -402,6 +412,7 @@ ABROAD = [(re.compile(rf"^\W*(?:{POLITE}*(?:{verbs})(?!\w)|{POLITE}+.*(?<!\w)(?:
     ("back up", r"sichere|sichern|sauvegarde[rz]?|respalda(?:r)?|salva(?:r|re)?"),
     ("make", r"mache?|machen|erstelle?|erstellen|lege?|anlegen|fais|faire|faites|crée[rz]?|créer|haz|hacer|haga|crea|crear|fai|fare|creare|esegui|faz|faça|fazer|cria|crie|criar|maak|maken"))]
 COPY = re.compile(r"back[- ]?ups?\b|sicherung|sauvegarde|copias? de seguridad|respaldo|copia di (?:backup|sicurezza)|cópias? de segurança|reservekopie", re.I)
+NEWER = re.compile(r"\b(?:updates?|aktualisier\w*|mises? à jour|actuali[sz]a\w*|aggiorna\w*|atualiza\w*|bijgewerkt)\b", re.I)
 PERSON = re.compile(r"\b(?:konto|benutzer|account|compte|utilisateur|cuenta|usuario|utente|conta|usuário|gebruiker)\b", re.I)
 ONLY_ENGLISH = "I take orders only in English, so that I don't guess what you mean. I have changed nothing."
 EXAMPLE = ' For example: "Restart Memos" or "Make a backup of all apps".'
@@ -489,7 +500,10 @@ def backup(d, app=None):
     text = f"The last backup was made {when(taken(first['newest']))}, {first['age']} ago: {label(first['of'])}."
     old = time.time() - taken(first["newest"]) > 7 * 86400
     if rows[1:]:
-        text += " The newest of the others: " + ", ".join(f"{label(b['of'])} {b['age']} ago" for b in rows[1:]) + "."
+        ages = {}
+        for b in rows[1:]:
+            ages.setdefault(b["age"], []).append(label(b["of"]))
+        text += " The newest of the others: " + ", ".join(f"{listed(names)} {age} ago" for age, names in ages.items()) + "."
     return text + (" " + missing(d) if d.get("data_without_a_backup") else "") + (f" {MAKE}" if old else "")
 
 
@@ -825,6 +839,8 @@ def answer(known, hand):
             elif kind == "slow":
                 how, more_ = hand.use("pocket_metrics", {})
                 line, done = slow(json.loads(text), json.loads(more_) if how == "done" else None), True
+            elif known.ready and kind == "battery" and "battery" not in json.loads(text):
+                continue             # nobody needs to read every morning that it isn't measured
             else:
                 line, done = SENTENCES[kind](text if kind in AS_TEXT else json.loads(text), known.app), True
                 if kind == "missing" and known.why:
@@ -850,7 +866,7 @@ PLAIN = 'I have changed nothing: without a language model I take only simple ord
 
 def lead(known, model_there):
     """What stands before the facts if they are not the whole answer. An answer to another question must not look like the answer."""
-    out = ""
+    out = "Whether and when a backup was brought back, I can't see. " if known.back else ""
     if known.plain and not model_there:
         out = PLAIN + " "
     elif known.left and not model_there:
@@ -1058,7 +1074,7 @@ def worth(kind, line):
 def job(ident, task, here):
     """What plain code can do of a job: a Known, or None. A ready-made one is known as long as its task is the one that it came with."""
     if any(r["id"] == ident and r["task"] == task for r in jobs.READY):
-        return Known("look", kinds=READY[ident], calm=True)
+        return Known("look", kinds=READY[ident], calm=True, ready=True)
     known = understand(task, here)
     if known:
         known.calm = True            # duties() repairs, not the answer to a question
@@ -1096,20 +1112,22 @@ def duties(known, hand, broken, may):
     return whole
 
 
-def overview(hand, app=None):
-    """When a question is in another language: the state, of all or of the app that it names, before a model says it in that language."""
+def overview(hand, question="", app=None):
+    """When a question is in another language: the state, of all or of the app that it names, before a model says it in that language.
+    Only what the question is about, if a word tells it: a small model that got everything answered "when was the last backup" with the oldest."""
     found = []
-    if app:
+    kinds = ("backup",) if COPY.search(question) else ("updates",) if NEWER.search(question) else ("problems", "storage", "battery", "backup")
+    if app and len(kinds) > 1:
         how, text = hand.use("pocket_app", {"app": NOT_ME.get(app, app)})
         try:
             line, also, _, wrong, lines = state(text)
             return line + (f" Its log says {cause(lines)}." if wrong and cause(lines) else "") + more(text) + also
         except (ValueError, KeyError, TypeError, AttributeError):
             return f"{upper(label(app))} is not installed here." if "is not installed" in text else ""
-    for kind in ("problems", "storage", "battery", "backup"):
+    for kind in kinds:
         how, text = hand.use(LOOK[kind], {}) if kind != "battery" else (how, text)
         try:
-            found.append(SENTENCES[kind](json.loads(text)) if how == "done" else "")
+            found.append(SENTENCES[kind](json.loads(text), app) if how == "done" else "")
         except (ValueError, KeyError, TypeError, AttributeError, IndexError):
             pass
     return "\n".join(filter(None, found))

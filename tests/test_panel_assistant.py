@@ -357,6 +357,13 @@ def test_run_stop_and_read_a_run(fake):
     assert post("/assistant/jobs/nothere/run").status_code == 404 and post("/assistant/jobs/morning/explode").status_code == 404
 
 
+def test_a_report_says_each_problem_once(fake):
+    said = [{"n": 1, "t": 1, "type": "text", "text": "One thing is wrong:\n- Memos is not running."}, {"n": 2, "t": 1, "type": "done", "reason": "end", "text": None}]
+    for text, shown in (("Memos is not running.", False), ("Gatus is not running.", True)):
+        run = fake.was(fake.jobs["morning"], "found", "x", 5, 5, said, [{"id": "memos", "ok": False, "text": text}])
+        assert ("Checked without the AI" in page(f"/assistant/runs/{run}")) is shown
+
+
 def until_job(fake, ident):
     for _ in range(400):
         if not fake.jobs[ident]["running"] and fake.jobs[ident]["last"]:

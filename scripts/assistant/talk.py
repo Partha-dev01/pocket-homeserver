@@ -234,6 +234,9 @@ class Engine:
             out.append("Note: " + facts.ONLY_ENGLISH + facts.EXAMPLE)
         if talk.asked_model:
             own = said.removeprefix(talk.known.strip())
+            mine = [n for n in dict.fromkeys(re.findall(r"\bpocket_[a-z_]+", own)) if n in rules.TOOLS]
+            if mine:
+                out.append(f"Note: {facts.listed(mine)} {'is a tool' if len(mine) == 1 else 'are tools'} of the assistant, nothing that you can type anywhere. Ask here in plain words instead.")
             offer = rules.offer(own)
             if offer:
                 out.append("Note: the assistant can't do this itself. " + offer)
@@ -282,7 +285,7 @@ class Engine:
         hand = facts.Hand(use, lambda name, args: self.mcp.look(who, name, args, talk.stop.is_set), say, bool(choice.where))
         if other:
             named = facts.words_of(question, here)[1]
-            found = facts.overview(hand, named[0] if len(named) == 1 else None)
+            found = facts.overview(hand, question, named[0] if len(named) == 1 else None)
             say(found + ("\n\n" if choice.where else "\n\nWithout a language model I understand only questions in English."))
             return not choice.where, (f"\n[Plain code has looked already, and the owner has read this in English:\n{rules.plain(facts.for_model(found))}\nIt is certain. Answer the question from it, in the language of the "
                                       "question. Name everything that is wrong, change no number and no name, and add nothing.]")
