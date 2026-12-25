@@ -81,6 +81,48 @@ def test_iter_log_lines_retention_by_mtime(tmp_path):
     assert len(lines) == 1 and "/fresh" in lines[0]
 
 
+@pytest.fixture()
+def three_files(tmp_path):
+    """Thirty visits, one a day, the oldest in a rotated file. /d29 was 29 days ago, /d0 is today."""
+    now = time.time()
+    day = lambda n: _line(uri=f"/d{n}", ts=now - n * 86400 - 60) + "\n"  # noqa: E731
+    with gzip.open(tmp_path / "sites-access-1.log.gz", "wt") as f:
+        f.writelines(day(n) for n in range(29, 19, -1))
+    (tmp_path / "sites-access-2.log").write_text("".join(day(n) for n in range(19, 9, -1)))
+    (tmp_path / "sites-access.log").write_text("".join(day(n) for n in range(9, -1, -1)))
+    for name, ago in (("sites-access-1.log.gz", 20), ("sites-access-2.log", 10), ("sites-access.log", 0)):
+        os.utime(tmp_path / name, (now - ago * 86400, now - ago * 86400))
+    return str(tmp_path)
+
+
+@pytest.mark.parametrize("most", [1, 9, 10, 11, 20, 25, 29])
+def test_of_a_long_log_the_newest_lines_count(three_files, most):
+    """It counted from the oldest line on and stopped at the limit, so the last days were missing."""
+    cut = []
+    lines = list(an.iter_log_lines(three_files, 40, most, cut))
+    assert [json.loads(x)["request"]["uri"] for x in lines] == [f"/d{n}" for n in range(most - 1, -1, -1)] and cut
+    agg = an.aggregate(lines, "ci.example.org", max_lines=most)
+    assert agg["sites"]["blog"]["requests"] == most and round((time.time() - agg["since"]) / 86400) == most - 1
+
+
+def test_a_log_that_fits_is_read_whole(three_files):
+    cut = []
+    assert len(list(an.iter_log_lines(three_files, 40, 30, cut))) == 30 and not cut
+    assert len(list(an.iter_log_lines(three_files, 40))) == 30
+
+
+def test_a_last_line_without_its_end_counts_too(tmp_path):
+    (tmp_path / "sites-access.log").write_text("".join(_line(uri=f"/{i}") + "\n" for i in range(5)) + _line(uri="/5"))
+    assert [json.loads(x)["request"]["uri"] for x in an.iter_log_lines(str(tmp_path), 30, 2, [])] == ["/4", "/5"]
+
+
+def test_the_newest_lines_of_a_file_larger_than_a_piece(tmp_path, monkeypatch):
+    monkeypatch.setattr(an, "PIECE", 1000)
+    (tmp_path / "sites-access.log").write_text("".join(_line(uri=f"/{i}") + "\n" for i in range(300)))
+    for most in (1, 3, 100, 299):
+        assert [json.loads(x)["request"]["uri"] for x in an.iter_log_lines(str(tmp_path), 30, most, [])] == [f"/{i}" for i in range(300 - most, 300)]
+
+
 # ── aggregate ───────────────────────────────────────────────────────────────
 
 def test_aggregate_buckets_by_site_and_skips_foreign_hosts():
@@ -209,6 +251,21 @@ def test_analytics_page_renders_stats(authed):
     assert r.status_code == 200
     html = r.get_data(as_text=True)
     assert "/hello" in html and "analytics" in html
+
+
+def test_the_page_says_from_when_on_it_counted(authed, monkeypatch):
+    log = _LOGS / "sites-access.log"
+    before = log.read_text()
+    try:
+        log.write_text("".join(_line(uri=f"/d{n}", ts=time.time() - n * 86400 - 60) + "\n" for n in range(9, -1, -1)))
+        monkeypatch.setattr(appmod, "SITES_ANALYTICS_MAX_LINES", 4)
+        appmod._SITES_ANALYTICS_CACHE.update(agg=None, ts=0)
+        text = authed.get("/sites/blog/analytics").get_data(as_text=True)
+        assert "/d0" in text and "/d3" in text and "/d4" not in text
+        assert "The log is long: only its newest 4 lines were counted, back to <span class=sh>" in text and time.strftime("%Y-%m-%d", time.gmtime(time.time() - 3 * 86400 - 60)) in text
+    finally:
+        log.write_text(before)
+        appmod._SITES_ANALYTICS_CACHE.update(agg=None, ts=0)
 
 
 def test_analytics_unknown_site_renders_empty_state(authed):

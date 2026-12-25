@@ -7560,9 +7560,11 @@ def _sites_analytics_cached():
                 and now - _SITES_ANALYTICS_CACHE["ts"] < SITES_ANALYTICS_CACHE_TTL_S:
             return _SITES_ANALYTICS_CACHE["agg"]
     mod = _analytics_mod()
+    cut = []                                            # of a long log the newest lines count, not the oldest
     agg = mod.aggregate(
-        mod.iter_log_lines(LOGS, SITES_ANALYTICS_RETENTION_DAYS),
+        mod.iter_log_lines(LOGS, SITES_ANALYTICS_RETENTION_DAYS, SITES_ANALYTICS_MAX_LINES, cut),
         DOMAIN, max_lines=SITES_ANALYTICS_MAX_LINES)
+    agg["truncated"] = agg["truncated"] or bool(cut)
     with _SITES_ANALYTICS_LOCK:
         _SITES_ANALYTICS_CACHE["ts"] = now
         _SITES_ANALYTICS_CACHE["agg"] = agg
@@ -7605,7 +7607,7 @@ def sites_analytics(name):
     body = f"""{_page_assets()}
 <section class="box answer"><div class=q><span class="chip big">{_ico("chart")}</span><div><h2>Who came by {e(name)}?</h2><p class=ans>{answer}</p>
 <p>{f"{_n(s['requests'], 'request')} for pages, pictures and other files, as far back as the web server's log goes, at most {SITES_ANALYTICS_RETENTION_DAYS} days." if s else ""}</p></div></div>
-<p class=small style="grid-column:1/-1">Counted from the web server's log, without cookies and without a script on your pages. Visitors are told apart by the first part of their address, which is forgotten after counting: neighbours count as one, and robots count too.{" Only a part of the log was counted, because it is long." if agg.get("truncated") else ""}</p>
+<p class=small style="grid-column:1/-1">Counted from the web server's log, without cookies and without a script on your pages. Visitors are told apart by the first part of their address, which is forgotten after counting: neighbours count as one, and robots count too.{f" The log is long: only its newest {SITES_ANALYTICS_MAX_LINES:,} lines were counted, back to <span class=sh>{_when_ts(agg['since'])}</span>." if agg.get("truncated") and agg.get("since") else ""}</p>
 <div class=does><a class="btn small" href="/sites?site={e(name)}#st-more">Back to {e(name)}</a></div></section>
 {stats}"""
     return render(f"analytics — {name} — {BRAND} admin", body)

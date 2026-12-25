@@ -21,6 +21,7 @@ import argparse
 import glob
 import gzip
 import ipaddress
+import itertools
 import json
 import os
 import re
@@ -92,25 +93,75 @@ def _truncate_ip(ip):
     return str(ipaddress.ip_network(f"{addr}/{bits}", strict=False).network_address)
 
 
-def iter_log_lines(log_dir, retention_days):
+PIECE = 1 << 20
+
+
+def _count_lines(f):
+    n, last = 0, b"\n"
+    for piece in iter(lambda: f.read(PIECE), b""):
+        n, last = n + piece.count(b"\n"), piece[-1:]
+    return n + (last != b"\n")
+
+
+def _newest(path, most):
+    """(how many lines at the beginning to pass over, where to start, how many lines are left) for the last `most` lines."""
+    if path.endswith(".gz"):                    # can only be read from its beginning
+        with gzip.open(path, "rb") as f:
+            n = _count_lines(f)
+        return max(0, n - most), 0, min(n, most)
+    with open(path, "rb") as f:
+        at = end = f.seek(0, os.SEEK_END)
+        f.seek(max(0, end - 1))
+        need, found = most + (f.read(1) == b"\n"), 0       # the line ends to go back over
+        while at and found < need:
+            size = min(PIECE, at)
+            at -= size
+            f.seek(at)
+            piece = f.read(size)
+            found += piece.count(b"\n")
+        if found < need:
+            return 0, 0, found + (most + 1 - need)
+        for _ in range(found - need + 1):       # one too many in this piece: from its beginning on again
+            i = piece.index(b"\n") + 1
+            at, piece = at + i, piece[i:]
+        return 0, at, most
+
+
+def iter_log_lines(log_dir, retention_days, max_lines=None, cut=None):
     """Yield lines from sites-access.log + its rotated companions (.gz-aware,
     honeypot-watcher's own --scan-history handling), newest-file-last, with
     files older than the retention window skipped by mtime. AD-11: this is a
     SELECTION filter over what rotation physically kept — it cannot
     manufacture history Caddy already rotated away. A corrupt/truncated .gz
-    is skipped, never fatal."""
+    is skipped, never fatal. With max_lines only the newest ones; the list
+    `cut` then gets the files of which lines were left out."""
     cutoff = time.time() - retention_days * 86400
     paths = sorted(
         glob.glob(os.path.join(log_dir, "sites-access*.log")) +
         glob.glob(os.path.join(log_dir, "sites-access*.log.gz")),
         key=lambda p: os.path.getmtime(p) if os.path.exists(p) else 0)
-    for p in paths:
+    begin, left = {}, max_lines
+    for p in reversed(paths if max_lines is not None else []):
         try:
             if os.path.getmtime(p) < cutoff:
                 continue
+            begin[p] = _newest(p, left) if left else (0, 0, 0)
+        except (OSError, EOFError):
+            continue
+        skip, at, n = begin[p]
+        left -= n
+        if (skip or at or not n) and os.path.getsize(p) and cut is not None:
+            cut.append(p)
+    for p in paths:
+        try:
+            if os.path.getmtime(p) < cutoff or max_lines is not None and not begin.get(p, (0, 0, 0))[2]:
+                continue
+            skip, at, n = begin.get(p, (0, 0, None))
             opener = gzip.open if p.endswith(".gz") else open
-            with opener(p, "rt", errors="replace") as f:
-                yield from f
+            with opener(p, "rb") as f:
+                f.seek(at)
+                # Not more than was counted: visitors go on writing into the newest one.
+                yield from (x.decode("utf-8", "replace") for x in itertools.islice(f, skip, None if n is None else skip + n))
         except OSError:
             continue
         except EOFError:
@@ -174,12 +225,13 @@ def daily(log_dir, domain, retention_days, zone_s, max_bytes, deadline):
 
 def aggregate(lines, domain, max_lines=200000):
     """Bucket parsed lines per site label. Returns
-    {"sites": {label: {...}}, "truncated": bool, "lines_seen": int}."""
+    {"sites": {label: {...}}, "truncated": bool, "lines_seen": int, "since": the
+    first moment that was counted, or None}."""
     suffix = "." + domain.lower()
     sites = {}
     uniq = {}
     truncated = False
-    seen = 0
+    seen, since = 0, None
     for line in lines:
         seen += 1
         if seen > max_lines:
@@ -198,6 +250,8 @@ def aggregate(lines, domain, max_lines=200000):
         label = host[:-len(suffix)]
         if not SITE_SUB_RE.fullmatch(label):
             continue
+        if isinstance(ev["log_ts"], (int, float)) and ev["log_ts"] > 0:
+            since = ev["log_ts"] if since is None else min(since, ev["log_ts"])
         s = sites.setdefault(label, {
             "requests": 0, "status_2xx": 0, "status_3xx": 0,
             "status_4xx": 0, "status_5xx": 0, "bytes_hint": 0,
@@ -229,7 +283,7 @@ def aggregate(lines, domain, max_lines=200000):
             s.pop("paths").items(), key=lambda kv: (-kv[1], kv[0]))[:TOP_PATHS]
         s["approx_unique_visitors"] = len(uniq.get(label, ()))
     # The truncated-IP sets die here with the call frame (AD-12).
-    return {"sites": sites, "truncated": truncated, "lines_seen": seen}
+    return {"sites": sites, "truncated": truncated, "lines_seen": seen, "since": since}
 
 
 def main():
@@ -240,11 +294,13 @@ def main():
     ap.add_argument("--days", type=int, default=30)
     ap.add_argument("--max-lines", type=int, default=200000)
     args = ap.parse_args()
-    agg = aggregate(iter_log_lines(args.log_dir, args.days), args.domain,
+    cut = []
+    agg = aggregate(iter_log_lines(args.log_dir, args.days, args.max_lines, cut), args.domain,
                     max_lines=args.max_lines)
+    agg["truncated"] = agg["truncated"] or bool(cut)
     if args.site:
         agg = {"sites": {args.site: agg["sites"].get(args.site, {})},
-               "truncated": agg["truncated"], "lines_seen": agg["lines_seen"]}
+               "truncated": agg["truncated"], "lines_seen": agg["lines_seen"], "since": agg["since"]}
     print(json.dumps(agg, indent=2, sort_keys=True))
 
 
