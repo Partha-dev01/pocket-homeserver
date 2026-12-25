@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import time
 import urllib.parse
 from pathlib import Path
@@ -226,6 +227,48 @@ def test_the_tokens_page_counts_like_the_sign_in():
     assert b"too many recent failed" in r.data
 
 
+@pytest.mark.parametrize("where", ["/login", "/tokens", "a password question"])
+def test_guesses_at_the_same_moment_are_counted_too(where, monkeypatch):
+    """Four wrong passwords, then four more at once: each was let in at the count of four, and all were tried."""
+    asked, real = [], A.verify_password
+
+    def slowly(pw):
+        asked.append(pw)
+        time.sleep(0.3)
+        return real(pw)
+    monkeypatch.setattr(A, "verify_password", slowly)
+    there = {"X-Forwarded-For": "203.0.113.9"}
+    if where == "/login":
+        def attempt(pw="guess"):
+            return b"too many" in login(A.app.test_client(), pw, ip="203.0.113.9").data
+    else:
+        ask = {"/tokens": lambda c, f: c.post("/tokens", data=f, headers=there), "a password question": lambda c, f: c.post("/confirm/panic-soft", data={**f, "phrase": A.DANGER_META["panic-soft"]["phrase"], "yes": "yes"}, headers=there)}[where]
+        pairs = [signed_in() for _ in range(5)]
+        asked.clear()
+
+        def attempt(pw="guess"):
+            c, csrf = pairs.pop()
+            said = b"too many" in ask(c, {"_csrf": csrf, "password": pw}).data
+            pairs.append((c, csrf))
+            return said
+    assert [attempt() for _ in range(4)] == [False] * 4
+    said, together = [], [threading.Thread(target=lambda: said.append(attempt())) for _ in range(4)]
+    [t.start() for t in together]
+    [t.join() for t in together]
+    assert len(asked) == 5 and sorted(said) == [False, True, True, True]
+    assert attempt(PW) and len(asked) == 5, "the right one has to wait as well"
+
+
+def test_the_right_password_at_the_same_moment_is_not_held_up(monkeypatch):
+    """Whoever clicks twice is in twice."""
+    real = A.verify_password
+    monkeypatch.setattr(A, "verify_password", lambda pw: time.sleep(0.2) or real(pw))
+    said, together = [], [threading.Thread(target=lambda: said.append(guess("198.51.100.7", PW))) for _ in range(4)]
+    [t.start() for t in together]
+    [t.join() for t in together]
+    assert said == ["in"] * 4 and not A._FAILS and not A._FAILS_LIFETIME
+
+
 def test_the_audit_log_has_the_whole_address(monkeypatch, tmp_path):
     monkeypatch.setattr(A, "AUDIT_LOG", str(tmp_path / "audit.log"))
     c, csrf = signed_in()
@@ -265,7 +308,7 @@ def test_other_script_output_is_still_redacted(monkeypatch):
     assert b"leaked-value" not in c.post("/action", data={"_csrf": csrf, "cmd": "run-doctor"}).data
 
 
-@pytest.mark.parametrize("piece", ["a", "a-", "TOKEN", "TOKEN  ", "tskey-"])
+@pytest.mark.parametrize("piece", ["a", "a-", "TOKEN", "TOKEN  ", "tskey-", "://", "://a:", "a:", ":@"])
 def test_a_long_word_in_a_log_does_not_hold_up_the_panel(piece):
     """Anybody can write a long address into the web server's log. Masking 8,000 letters took five seconds,
     twice as many four times as long, and nobody else got an answer meanwhile."""
@@ -273,6 +316,24 @@ def test_a_long_word_in_a_log_does_not_hold_up_the_panel(piece):
     begun = time.process_time()
     masked = A.redact_secrets(line)
     assert time.process_time() - begun < 1 and "leaked-value" not in masked
+
+
+@pytest.mark.parametrize("line,secret", [
+    ("fatal: could not read https://ada:Sesam-7@git.example.org/ada/blog.git", "Sesam-7"),
+    ("connecting to redis://:Sesam-7@127.0.0.1:6379/0", "Sesam-7"),
+    ('{"msg":"push failed","remote":"https://ada:Sesam-7@git.example.org/x"}', "Sesam-7"),
+    ("https://ada:Se@sam-7@git.example.org/", "sam-7"),
+    ("postgres://ada:a:b:Sesam-7@db", "Sesam-7")])
+def test_a_password_in_an_address_is_masked(line, secret):
+    masked = A.redact_secrets(line)
+    assert secret not in masked and "ada:" not in masked and "***REDACTED***@" in masked
+    assert masked.split("@")[-1] == line.split("@")[-1] and masked.split("://")[0] == line.split("://")[0]
+
+
+@pytest.mark.parametrize("line", ["GET https://chat.example.org:443/@ada:example.org 200", "mail to ada@example.org: sent", "https://ada@git.example.org/x", "http://127.0.0.1:8082/a?b=c@d",
+                                  '{"from":"https://blog.example.org:443","to":"ada@example.org"}'])
+def test_an_address_without_a_password_stays_as_it_is(line):
+    assert A.redact_secrets(line) == line
 
 
 def test_rotation_signs_out_other_sessions_only(monkeypatch):

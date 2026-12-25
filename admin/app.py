@@ -755,19 +755,30 @@ def clear_fail(ip):
         _save_fails_unlocked()
 
 
+_TRY_LOCK = threading.Lock()
+
+def try_password(ip, pw):
+    """Is it the right password? None: this visitor has to wait. It counts as a wrong one before it is looked at,
+    otherwise guesses sent at the same moment would all be let in at the same count."""
+    with _TRY_LOCK:
+        if not rate_limit_login(ip):
+            return None
+        record_fail(ip)
+    if not verify_password(pw):
+        return False
+    clear_fail(ip)
+    return True
+
+
 def confirm_password(pw):
     """For the password questions of a signed-in page, with the lockout of /login:
     whoever got hold of a session could otherwise guess without a limit."""
-    ip = _lockout_ip()
-    if not rate_limit_login(ip):
+    right = try_password(_lockout_ip(), pw)
+    if right is None:
         log_audit("password-question", ok=False, reason="ratelimit")
         abort(make_response(_err_page(429, "too many wrong passwords", "Nothing was done. Try again later: "
                                       "the wait is 15 minutes and doubles with each further wrong password.")))
-    if verify_password(pw):
-        clear_fail(ip)
-        return True
-    record_fail(ip)
-    return False
+    return right
 
 
 def _password_id():
@@ -865,6 +876,8 @@ _REDACT_LITERAL_RES = [
     re.compile(r"tskey-[A-Za-z0-9_-]{6,}"),                 # Tailscale auth keys
     re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{8,}"),   # bearer tokens
 ]
+# https://name:password@host. Up to the last @ before the path, for a password that has one itself.
+_REDACT_ADDRESS_RE = re.compile(r'(://)[^/\s:@"]*:[^/\s"]*@')
 
 
 def _scan_env_file(path, vals, name_filtered):
@@ -922,6 +935,7 @@ def redact_secrets(text, vals=None):
         text = _REDACT_ASSIGN_RE.sub(lambda m: m.group(1) + m.group(2) + "***REDACTED***", text)
         for rx in _REDACT_LITERAL_RES:
             text = rx.sub("***REDACTED***", text)
+        text = _REDACT_ADDRESS_RE.sub(r"\1***REDACTED***@", text)
     except Exception:
         return "[redaction error — log withheld]"
     return text
@@ -3626,8 +3640,9 @@ def login():
         return redirect(url_for("dashboard"))
     error = None
     if request.method == "POST":
-        ip = _lockout_ip()
-        if not rate_limit_login(ip):
+        ip, sent = _lockout_ip(), csrf_ok()
+        right = try_password(ip, request.form.get("password", "")) if sent else False if rate_limit_login(ip) else None
+        if right is None:
             error = "too many failed attempts; try again in 15 min"
             if _may_try(ip):         # not this visitor's: somebody else's in the same /48
                 error = ("too many failed attempts from your provider's network, perhaps not your own; try again in 15 min. "
@@ -3635,17 +3650,16 @@ def login():
                          "was last changed, from another network (mobile data instead of Wi-Fi, or the other way round), "
                          "or through an SSH tunnel (docs/ADMIN.md)")
             log_audit("login-blocked-ratelimit", ip=_visitor())
-        elif not csrf_ok():
+        elif not sent:
             error = "CSRF mismatch"
+        elif right:
+            session["auth"] = True; session["user"] = ADMIN_USER
+            session["boot_nonce"] = BOOT_NONCE; session["pw_id"] = _password_id()
+            session.pop("csrf", None); new_csrf()
+            log_audit("login", ok=True)
+            return _remember_browser(redirect(url_for("dashboard")))
         else:
-            pw = request.form.get("password", "")
-            if verify_password(pw):
-                session["auth"] = True; session["user"] = ADMIN_USER
-                session["boot_nonce"] = BOOT_NONCE; session["pw_id"] = _password_id()
-                session.pop("csrf", None); new_csrf(); clear_fail(ip)
-                log_audit("login", ok=True)
-                return _remember_browser(redirect(url_for("dashboard")))
-            record_fail(ip); log_audit("login", ok=False)
+            log_audit("login", ok=False)
             error = "wrong password"
     err_html = f'<div class="flash err" role=alert>{e(error)}</div>' if error else ''
     body = f"""
@@ -5155,21 +5169,17 @@ def tokens_page():
     msg_html = ""
     if request.method == "POST":
         if not csrf_ok(): abort(403)
-        ip = _lockout_ip()
-        if not rate_limit_login(ip):
+        right = try_password(_lockout_ip(), request.form.get("password", ""))
+        if right is None:
             log_audit("tokens-reveal", ok=False, reason="ratelimit", ip=_visitor())
             msg_html = '<div class="flash err">too many recent failed reveals — try again later.</div>'
+        elif right:
+            revealed = True
+            reg_display = reg_full or "(no token set yet)"
+            log_audit("tokens-reveal", ok=True, ip=_visitor())
         else:
-            pw = request.form.get("password", "")
-            if verify_password(pw):
-                revealed = True
-                reg_display = reg_full or "(no token set yet)"
-                clear_fail(ip)
-                log_audit("tokens-reveal", ok=True, ip=_visitor())
-            else:
-                record_fail(ip)
-                log_audit("tokens-reveal", ok=False, reason="bad-password", ip=_visitor())
-                msg_html = '<div class="flash err">password incorrect — token still masked.</div>'
+            log_audit("tokens-reveal", ok=False, reason="bad-password", ip=_visitor())
+            msg_html = '<div class="flash err">password incorrect — token still masked.</div>'
 
     if revealed:
         action_html = '<p class=small>Token revealed for this view only — refresh hides it.</p>'
