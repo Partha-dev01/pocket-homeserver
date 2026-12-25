@@ -87,8 +87,7 @@ STORAGE = S("storage space disk card gb gigabytes")
 WRONG = S("wrong broken problem problems trouble troubles issue issues error errors down crash crashing crashed")
 STATE = S("fine ok okay good well healthy health state status alive attention overview summary report working works work") | WRONG
 NOT_THERE = S("no without not missing lack lacks lacking never")
-# "Is anything wrong with the backup?" too: a model said "it is valid and can be restored", and nobody had checked it.
-PROOF = S("wrong problem problems read ok okay fine good work works working valid intact damaged broken usable readable restored prove test verify tested verified")
+PROOF = S("read ok okay fine good work works working valid intact damaged broken usable readable restored prove test verify tested verified")
 # These are about the server, but what was is more than a look at it can say.
 SLOW = S("slow slowly sluggish")
 RISK = S("dangerous safe risky risk harmful")
@@ -298,7 +297,9 @@ def kinds_of(words, app):
         out, words = ["problems"], words - S("everything fine ok okay healthy")
     if "backup" in words:
         out.append("working" if words & S("running finished progress") and not words & S("last latest") else
-                   "missing" if words & NOT_THERE or words & S("everything every all") and not words & S("last latest newest") else "proof" if words & PROOF else "backup")
+                   "missing" if words & NOT_THERE or words & S("everything every all") and not words & S("last latest newest") else
+                   # "Is anything wrong with the backup?" too: a model said "it is valid and can be restored", and nobody had checked it.
+                   "proof" if words & PROOF or words & S("wrong problem problems") and "old" not in words else "backup")
     if "update" in words:
         out.append("updates")
     if words & BATTERY:
