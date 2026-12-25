@@ -872,6 +872,8 @@ def read_file(path, default=""):
 _SECRET_NAME_RE = re.compile(
     r"(?i)(token|secret|password|passwd|api[_-]?key|access[_-]?key|authkey|"
     r"priv(?:ate)?[_-]?key|credential|tunnel)")
+# What stands next to the secrets in their files and is none: masked, it would take the owner's domain out of every log.
+_NO_SECRET_RE = re.compile(r"(?:^|_)(?:SERVER_NAME|ADMIN_USER|ADMIN_MXID|MATRIX_HS)$")
 # Begins with the word itself, not with what may stand before it (ADMIN_TOKEN): looking for that
 # at each letter took 19 s for one address of 16,000 letters in a log, and the panel stood still.
 _REDACT_ASSIGN_RE = re.compile(
@@ -899,7 +901,7 @@ def _scan_env_file(path, vals, name_filtered):
                     continue
                 k, v = ln.split("=", 1)
                 v = v.strip().strip('"').strip("'")
-                if v and len(v) >= 6 and (not name_filtered or _SECRET_NAME_RE.search(k)):
+                if v and len(v) >= 6 and (_SECRET_NAME_RE.search(k) if name_filtered else not _NO_SECRET_RE.search(k.strip())):
                     vals.add(v)
     except OSError:
         pass
@@ -5231,9 +5233,9 @@ _LOG_BUCKET = 300
 _LOG_NOW_S = 1800               # an error counts as "now" for half an hour
 _LOG_RANGES = {6: ("6 hours", 300), 24: ("24 hours", 900), 168: ("7 days", 7200)}       # hours: (words, seconds per bar)
 _LOG_LABELS = {"adminweb-async": ("Installs and updates", "archive"), "admin-audit": ("What was done here", "key"), "watchdog": ("Watchdog", "shield"), "watchdog-last": ("Watchdog, last round", "shield"),
-               "backup-job": ("Backups from this panel", "archive"), "boot": ("Start of the phone", "phone"), "sites-access": ("Visits to your sites", "globe"), "landing-access": ("Visits to the start page", "globe"),
+               "backup-job": ("Backups from this panel", "archive"), "boot": ("Start of the phone", "phone"), "sites-access": ("Visits to your sites", "globe"), "landing-access": ("Visits to the start page", "globe"), "caddy-access": ("Visits to the chat", "globe"),
                "mcp-access": ("Calls to the MCP server", "plug"), "honeypot": ("Scanners", "shield"), "alerts": ("Alerts", "alert")}
-_LOG_APART = ("sites-access", "landing-access", "mcp-access", "honeypot")       # strangers' visits: their own view, not among the others
+_LOG_APART = ("caddy-access", "sites-access", "landing-access", "mcp-access", "honeypot")       # strangers' visits: their own view, not among the others
 _LOGS_SEEN = {}                 # path -> what was found in it
 _LOGS_LOCK = threading.Lock()
 _MONTHS = {m: i + 1 for i, m in enumerate("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split())}

@@ -520,3 +520,24 @@ def test_many_logs_in_a_moment():
     with Work() as second:
         page("/logs")
     assert first.read < 20 and first.cpu < 5 and second.read < 10 and second.cpu < 3
+
+
+def test_the_own_domain_is_no_secret():
+    """create-admin.sh writes the name of the chat server next to the token of the account, in a file of secrets."""
+    os.makedirs(A.SECRETS, exist_ok=True)
+    path = os.path.join(A.SECRETS, "admin-credentials.env")
+    with open(path, "w") as f:
+        f.write(f"ADMIN_USER=partha\nADMIN_MXID=@partha:{A.DOMAIN}\nADMIN_TOKEN=syt_abcdef§123456\nSERVER_NAME={A.DOMAIN}\n".replace("§", ""))
+    try:
+        said = A.redact_secrets(f"GET https://garden.{A.DOMAIN}/ by syt_abcdef§123456".replace("§", ""))
+    finally:
+        os.unlink(path)
+    assert said == f"GET https://garden.{A.DOMAIN}/ by ***REDACTED***"
+
+
+def test_visits_to_the_chat_stand_with_the_other_visits():
+    """caddy-access.log is what strangers asked the chat's address for, not what a service of the owner says."""
+    write("caddy-access", json.dumps({"ts": NOW - 60, "level": "error", "status": 502, "request": {"method": "GET", "host": "chat.example.org", "uri": "/x"}}))
+    write("memos", info(50))
+    assert answer() == "Nothing went wrong." and "Without Visits to the chat: choose one above to see it." in page("/logs")
+    assert shown("/logs/caddy-access") == [("caddy-access:0", "bad", "error: GET chat.example.org/x: 502")]
