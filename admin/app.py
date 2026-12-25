@@ -2017,7 +2017,7 @@ def _watch():
                       all=[p for p in listed if isinstance(p, dict) and all(isinstance(p.get(k), str) for k in ("id", "kind", "text", "since"))]
                       if isinstance(listed, list) else [],
                       backups=items(part(raw, "backups")), tests=items(part(part(raw, "restore_test"), "items")),
-                      asked=part(raw, "exposure").get("time"), addresses=items(part(part(raw, "exposure"), "addresses")), stamp=stamp)
+                      phone=part(raw, "phone"), asked=part(raw, "exposure").get("time"), addresses=items(part(part(raw, "exposure"), "addresses")), stamp=stamp)
     age = _age(_WATCH["checked"])
     fresh = age is not None and age < 3600
     return {**_WATCH, "age": age, "fresh": fresh, "problems": _WATCH["all"] if fresh else []}
@@ -8121,7 +8121,8 @@ def _watch_html():
         rows += f'<li><p><b>{e(p["text"])}</b><small>since {_when(p["since"]) or "?"}{muted}</small></p>{page_}</li>'
     if watch["fresh"]:
         pill = f'<span class="pill {"down" if found else "ok"}">checked {human_seconds(max(0, watch["age"])) + " ago" if watch["age"] >= 60 else "just now"}</span>'
-        rows = rows or "<li><p>Nothing is wrong.<small>Power, battery, storage and the age of your backups</small></p></li>"
+        mute = watch["phone"] and watch["phone"].get("battery") is None and watch["phone"].get("plugged") is None
+        rows = rows or f"<li><p>Nothing is wrong.<small>{'Storage and the age of your backups. Power and battery could not be read: that needs the Termux:API app' if mute else 'Power, battery, storage and the age of your backups'}</small></p></li>"
     elif on:
         pill = f'<span class="pill warn">{"not checked for " + human_seconds(watch["age"]) if watch["age"] is not None else "not checked yet"}</span>'
         rows = ("<li><p><b>The checks don't run</b><small>They need the watchdog, which looks every 15 minutes. Install the Termux:API app, open it once, then run "

@@ -57,6 +57,15 @@ def test_without_a_problem_the_page_says_how_old_the_check_is(health):
     assert "No problems" in text and "checked 12m ago" in text and "Nothing is wrong." in text
 
 
+def test_a_battery_nobody_read_is_not_called_fine(health):
+    """Without the Termux:API app the phone says nothing about its battery."""
+    health(phone={"battery": None, "plugged": None, "temperature": None, "disks": {"phone": {"used": 7.7, "free_gb": 90}}})
+    text = words("/problems")
+    assert "Power, battery, storage" not in text and "Storage and the age of your backups" in text and "could not be read" in text
+    health(phone={"battery": 80, "plugged": True, "temperature": 30, "disks": {}})
+    assert "Power, battery, storage and the age of your backups" in words("/problems")
+
+
 def test_an_old_file_is_not_trusted(health):
     health(checked=2 * 3600, problems=[HEAT])
     for path in ("/", "/problems"):
