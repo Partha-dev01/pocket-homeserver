@@ -7,7 +7,7 @@ and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2
 
 ## [Unreleased]
 
-## [1.1.1] - unreleased
+## [1.1.1] - 2026-12-25
 
 A security and repair release: **every install should update.** Some of it needs you, not
 only the update. The three most important things:
@@ -1246,7 +1246,7 @@ productized from a real deployment that has run for ~20 users for months.
   for now (see the setup guide), and the watchdog is on the roadmap. The
   per-service supervisor (crash-respawn) does ship.
 
-[Unreleased]: https://github.com/Partha-dev01/pocket-homeserver/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/Partha-dev01/pocket-homeserver/compare/v1.1.1...HEAD
 [1.1.1]: https://github.com/Partha-dev01/pocket-homeserver/releases/tag/v1.1.1
 [1.1.0]: https://github.com/Partha-dev01/pocket-homeserver/releases/tag/v1.1.0
 [1.1.0-pre4]: https://github.com/Partha-dev01/pocket-homeserver/releases/tag/v1.1.0-pre4
