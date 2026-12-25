@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import time
+from pathlib import Path
 
 import pytest
 
@@ -152,9 +153,9 @@ def test_two_hundred_backups_and_strange_names(store):
     (store.dir / "apps").mkdir()
     (store.dir / "apps/<img src=x>.tar.zst").write_text("")
     (store.dir / "apps/hand+made:copy.tar.zst").write_text("")
-    began, text = time.time(), page("/backups")
+    began, text = time.process_time(), page("/backups")
     assert text.count('class="bp') == 201 and "<img" not in text and "hand+made:copy.tar.zst" in text
-    assert time.time() - began < 3
+    assert time.process_time() - began < 3
 
 
 # ── Deleting ─────────────────────────────────────────────────────────────────
@@ -256,8 +257,13 @@ def process():
     some = []
 
     def run(name):
-        some.append(subprocess.Popen(["bash", "-c", "sleep 60; true", name]))
-        return some[-1].pid
+        p = subprocess.Popen(["bash", "-c", "sleep 60; true", name])
+        some.append(p)
+        until = time.monotonic() + 30
+        while name.encode() not in Path(f"/proc/{p.pid}/cmdline").read_bytes():      # for a moment after the start it is empty
+            assert p.poll() is None and time.monotonic() < until, "the program did not begin"
+            time.sleep(0.01)
+        return p.pid
     yield run
     for p in some:
         p.kill()

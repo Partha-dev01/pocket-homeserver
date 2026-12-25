@@ -43,6 +43,24 @@ def error(ago, text="database is locked"):
     return f"{utc(NOW - ago)} ERROR {text}"
 
 
+class Work:
+    """What this process does meanwhile: megabytes read and seconds of computing. The clock on the wall also counts
+    whatever else runs on this computer."""
+    def __enter__(self):
+        self.read, self.cpu = self.so_far()
+        return self
+
+    def __exit__(self, *a):
+        read, cpu = self.so_far()
+        self.read, self.cpu = read - self.read, cpu - self.cpu
+        print(f"read {self.read:.1f} MB, computed {self.cpu:.2f} s")
+
+    @staticmethod
+    def so_far():
+        with open("/proc/self/io") as f:
+            return int(re.search(r"rchar: (\d+)", f.read())[1]) / (1 << 20), time.process_time()
+
+
 def shown(path):
     """The lines of the list: [(log:place, level, text)]."""
     return [(i, lv, re.sub(r"<[^>]+>", "", t)) for i, lv, t in re.findall(r'<li class="ln[^"]*" data-id="([^"]+)" data-l="(\w*)"[^>]*>.*?<span class=lt>(.*?)</span>(?:<span class=lx|</a>)', page(path))]
@@ -284,11 +302,12 @@ def test_a_part_of_a_long_log_is_found_without_reading_it_all(monkeypatch):
     os.utime(f, (NOW, NOW))
     assert f.stat().st_size > 50 << 20
     at = NOW - n * step // 2
-    began = time.monotonic()
-    got = [x[2] for x in shown(f"/logs/matrix?from={at}&to={at + 30}")]
-    assert len(got) == 1 and got[0].startswith("number 300009 ") and time.monotonic() - began < 3
-    began = time.monotonic()
-    assert "were looked through" in page("/logs/matrix?q=nowhere-to-be-found") and time.monotonic() - began < 8
+    with Work() as one:
+        got = [x[2] for x in shown(f"/logs/matrix?from={at}&to={at + 30}")]
+    assert len(got) == 1 and got[0].startswith("number 300009 ") and one.read < 3 and one.cpu < 1
+    with Work() as search:
+        assert "were looked through" in page("/logs/matrix?q=nowhere-to-be-found")
+    assert search.read < 10 and search.cpu < 5
 
 
 # ── strangers write logs ─────────────────────────────────────────────────────
@@ -305,12 +324,12 @@ def test_lines_are_text_shortened_and_masked(monkeypatch):
 
 def test_a_long_word_costs_no_time():
     """A stranger can ask for an address of any length. The masking took the square of a word's length: 19 s for 16,000 letters."""
-    began = time.monotonic()
+    began = time.process_time()
     assert A.redact_secrets("GET /" + "z" * 400000) == "GET /" + "z" * 400000
     write("memos", error(50, "GET /" + "Aa1_" * 100000), "PASSWORD" * 5000, "a=" * 5000, "msg=\"" * 1500, " (A" * 3000, "[" * 9000)
     for path in ("/logs", "/logs/memos", "/logs/memos?q=GET", "/logs/memos?plain=1", "/logs/memos?part=around&at=memos:0"):
         assert signed_in().get(path).status_code == 200
-    assert time.monotonic() - began < 5
+    assert time.process_time() - began < 5
 
 
 @pytest.mark.parametrize("line, shown_as", [
@@ -400,8 +419,8 @@ def test_many_logs_in_a_moment():
     block = "".join(f"{utc(NOW - 86400 + i * 4)} INFO request {i} finished {'x' * 60}\n" for i in range(20000))
     for i in range(30):
         (LOGS / f"service-{i}.log").write_text(block)
-    began = time.monotonic()
-    page("/logs")
-    first, began = time.monotonic() - began, time.monotonic()
-    page("/logs")
-    assert first < 6 and time.monotonic() - began < 4
+    with Work() as first:
+        page("/logs")
+    with Work() as second:
+        page("/logs")
+    assert first.read < 20 and first.cpu < 5 and second.read < 10 and second.cpu < 3
