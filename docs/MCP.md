@@ -152,6 +152,13 @@ left to you, and so is a new release of pocket-homeserver itself: see [UPDATING.
 limit, one at a time. They go on when the client is closed. `pocket_work` says how they ended,
 and their output is in `mcp-async.log`.
 
+**A restart of everything** takes the tunnel down for some minutes.
+
+- Over SSH at home the connection stays. If your SSH goes through the tunnel or Tailscale, it breaks.
+  The restart goes on by itself. Connect again and ask `pocket_work`.
+- Over the internet the MCP server keeps running and answers at once, but its address is gone until
+  the tunnel is back. Then ask `pocket_work`.
+
 ### Emergency: `MCP_ALLOW_DANGER=true`
 
 Each of these also needs the argument `confirm`, or nothing happens.

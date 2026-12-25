@@ -235,8 +235,9 @@ tool answers at once. Two small files per job in the state folder say what was s
 ended, so also a client that connects later can ask `pocket_work`. One job runs at a time. A job
 whose process is gone and that left no result was "cut off".
 
-The restart of everything is the exception: it stays in the server's process group. By that
-`start-stack.sh` sees who asked, and leaves this server running.
+The restart of everything over HTTP is the exception: it stays in the server's process group. By
+that `start-stack.sh` sees who asked, and leaves this server running. Over stdio it has a session of
+its own like the others, because this server ends with the SSH connection.
 
 Website deploys have a job number and a state file of their own, made by the
 [sites scripts](SITES.md). `pocket_site_status` reads them.
