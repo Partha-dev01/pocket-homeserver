@@ -118,11 +118,15 @@ def test_only_known_scripts(box):
         M._start_work("x", "ops/evil.sh")
 
 
-def test_a_restart_of_everything_is_a_child_of_this_server(box):
-    """start-stack.sh sees by its process group which service asked, and leaves that one on."""
+@pytest.mark.parametrize("transport", ["http", "stdio"])
+def test_who_the_restart_of_everything_belongs_to(box, monkeypatch, transport):
+    """Over HTTP start-stack.sh sees by its process group which service asked, and leaves that one on. Over SSH the
+    connection can end at any moment, and only what has a group of its own goes on."""
+    monkeypatch.setattr(M, "MCP_TRANSPORT", transport)
     script(box, "start-stack.sh", 'echo "$* group $(ps -o pgid= -p $$ | tr -d " ")"\n')
-    M.pocket_restart_stack()
-    assert f"--restart group {M.os.getpgrp()}" in ended()[1]
+    said, out = M.pocket_restart_stack(), ended()[1]
+    assert "--restart group " in out and (f"--restart group {M.os.getpgrp()}" in out) == (transport == "http")
+    assert ("not restarted" in said) == (transport == "http")
 
 
 def test_no_restart_and_no_update_during_a_panic(box):

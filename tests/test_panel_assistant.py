@@ -230,7 +230,7 @@ def test_suggested_questions_come_from_the_real_state(fake, panel, env):
     (T.STATE / "freshrss.degraded").write_text("service=freshrss\trc=1\tfails=5\tsince=2026-12-22T03:12:00Z\n")
     A._STATS_CACHE["data"] = None
     text = page("/assistant")
-    assert "memos is not running: why?" in text and "FreshRSS keeps crashing: why?" in text and "Make a backup of all apps" in text
+    assert "Memos is not running: why?" in text and "FreshRSS keeps crashing: why?" in text and "Make a backup of all apps" in text
 
 
 def test_every_suggestion_is_understood_without_a_model(monkeypatch):

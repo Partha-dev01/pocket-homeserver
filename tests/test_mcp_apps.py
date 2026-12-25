@@ -487,6 +487,7 @@ def test_an_app_that_is_not_installed(phone):
 # ── doctor ───────────────────────────────────────────────────────────────────
 
 def test_doctor_gives_only_what_needs_attention(phone):
+    phone.command("pgrep", "#!/bin/sh\nexit 1\n")              # the doctor also sees the programs of other tests, and these come and go
     phone.env.write_text("DOMAIN=example.org\nCF_TUNNEL_TOKEN=x\nADMIN_PASSWORD=" + "correct-horse\n")
     short, full = (json.loads(mcpmod.pocket_doctor(full=f)) for f in (False, True))
     assert short["ok"] == full["ok"] > 0 and short["fail"] + short["warn"] == len(short["checks"])
