@@ -61,7 +61,7 @@ WORDS = {
     "working": S("backup running finished done still already yet progress background anything something"),
     "changes": S("change changed changes done repair repaired restart restarted yesterday last night week lately recently update backup app apps service services"),
     "missing": S("backup no without not missing lack lacks lacking never none nothing anything something everything app apps data yet ever made make has why"),
-    "proof": S("backup backups last latest newest ok okay fine good work works working valid intact damaged broken usable readable read back prove test tested verify verified really restored"),
+    "proof": S("backup backups last latest newest ok okay fine good work works working valid intact damaged broken usable readable read back prove test tested verify verified really restored wrong problem problems anything something"),
     "updates": S("update new available app apps need needs needed install installed pending ready out waiting everything dangerous safe risky risk harmful"),
     "slow": S("slow slowly sluggish why very as take takes long load loading loads open opening page pages everything apps app website websites internet"),
     "storage": S("""storage space disk card free left full available used use remaining room enough big gb gigabytes percent internal running run out low almost memory data
@@ -87,7 +87,8 @@ STORAGE = S("storage space disk card gb gigabytes")
 WRONG = S("wrong broken problem problems trouble troubles issue issues error errors down crash crashing crashed")
 STATE = S("fine ok okay good well healthy health state status alive attention overview summary report working works work") | WRONG
 NOT_THERE = S("no without not missing lack lacks lacking never")
-PROOF = S("read ok okay fine good work works working valid intact damaged broken usable readable restored prove test verify tested verified")
+# "Is anything wrong with the backup?" too: a model said "it is valid and can be restored", and nobody had checked it.
+PROOF = S("wrong problem problems read ok okay fine good work works working valid intact damaged broken usable readable restored prove test verify tested verified")
 # These are about the server, but what was is more than a look at it can say.
 SLOW = S("slow slowly sluggish")
 RISK = S("dangerous safe risky risk harmful")
@@ -391,11 +392,13 @@ def understand(question, here=()):
 
 
 def foreign(question):
-    """Is this a question in another language than English?"""
+    """Is this a question in another language than English? Only if a word or a letter shows it: "Is Memos better than Trilium?" has no word that is known here either."""
     words = re.findall(r"[^\W\d_]+", question.lower())
-    return 2 < len(words) < 40 and not set(words) & ONLY_HERE and not re.search(r"[{}<>_|\n]", question.strip())
+    return 2 < len(words) < 40 and not set(words) & ONLY_HERE and (bool(set(words) & THEIRS) or any(not w.isascii() for w in words)) and not re.search(r"[{}<>_|\n]", question.strip())
 
 
+THEIRS = S("""der das und ist wie wann warum wer wo kann ich mein meine meinem meinen nicht bitte alle gibt welche wird wurde sind ein eine le les est mon ma mes pas pourquoi quand comment quel quelle quelles sont un une ce mi mis el los las por que como cuando donde hay
+ tiene il mio mia miei che quando sta funziona perch dove meu minha meus o os porque onde tem het mijn waarom wanneer hoe niet een zijn welke kun werkt de van va del con""")
 # Known words that are words of other languages too, or are used in them.
 ELSEWHERE = S("""a an all also am any as at be data do he has i in is it list log logs me memory no of on online offline open or ram so status system test to up was we week will admin app apps backup backups
  battery card device dies disk gb home homeserver internet last moment net out page pages password passwords port problem problems public server service services site sites update updates version website login""")

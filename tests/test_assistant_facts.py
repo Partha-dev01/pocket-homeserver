@@ -140,7 +140,7 @@ def test_what_is_not_understood_goes_to_the_model(facts, question, what):
     ("How full was the disk last week?", "storage ... past"), ("When was the last backup made?", "backup"), ("How long has the phone been running?", "uptime"), ("Did anybody sign in yesterday?", "logins"),
     # other questions about the same thing
     ("When did I last restore a backup?", "backup"), ("What is the difference between a backup of the chat and one of the whole system?", "say"), ("What is in a backup of the system?", "say"), ("What does a backup contain?", "say"), ("Where are my backups?", "backup ..."), ("What is a backup?", None), ("Which backup is the oldest?", "backup ..."), ("Turn the tunnel off for an hour.", "say"), ("Switch Navidrome off", "say"),
-    ("Is my last backup any good?", "proof"), ("is the backup running", "working"), ("Is a backup running right now?", "working"), ("Can my sister see my passwords?", "open:vaultwarden"), ("Can my neighbours open Memos?", "open:memos"), ("Is my sister nice?", None),
+    ("Is my last backup any good?", "proof"), ("Is anything wrong with the backup of Vaultwarden?", "proof:vaultwarden"), ("is the backup running", "working"), ("Is a backup running right now?", "working"), ("Can my sister see my passwords?", "open:vaultwarden"), ("Can my neighbours open Memos?", "open:memos"), ("Is my sister nice?", None),
     ("hows the server doing", "problems"), ("whats wrong", "problems"), ("isnt memos running?", "app:memos"), ("is my rss thing ok?", "app:freshrss"), ("What did you change today?", "changes"),
     ("What have you done?", "changes"), ("Which apps did you update last week?", "changes"), ("Did you restart Memos?", "changes"), ("Have you backed up the chat today?", "changes"), ("Why is the internet slow?", "slow"), ("Is there an update for FreshRSS?", "updates:freshrss"), ("Update all apps.", "updates"), ("stop vaultwarden", "say"),
 ])
@@ -189,7 +189,7 @@ def test_a_question_in_another_language_is_no_order(facts, question):
 
 @pytest.mark.parametrize("question", [
     "Update Memos", "Restart Navidrome", "Stop Navidrome", "Install Jellyfin", "Reboot navidrome quickly", "Make a backup of all apps", "Delete the old backups.", "Create a chat account for my sister Anna.",
-    "Restore Vaultwarden", "Restart Memos if it is down.",
+    "Restore Vaultwarden", "Restart Memos if it is down.", "Is Memos better than Trilium?", "Is Memos nicer?", "Is Jellyfin faster than Navidrome?", "Should I use Memos instead?",
 ])
 def test_an_english_order_is_not_another_language(facts, question):
     assert facts.abroad(question, HERE) is None and not facts.foreign(question)
