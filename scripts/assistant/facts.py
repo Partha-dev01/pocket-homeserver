@@ -79,7 +79,8 @@ WORDS = {
     "problems": S("""wrong broken problem problems fine ok okay good well healthy health state status trouble troubles issue issues error errors working works work run running going goes go doing
  thing things everything anything something nothing attention report need needs overview summary worry not app apps service services down up alive as overall general"""),
 }
-PEOPLE = S("stranger strangers everybody everyone anybody anyone somebody someone outsiders others people public internet world")
+FAMILY = S("sister brother wife husband partner son daughter mother father mum mom dad parents children kids family friend friends neighbour neighbours neighbor neighbors guest guests colleague colleagues")
+PEOPLE = S("stranger strangers everybody everyone anybody anyone somebody someone outsiders others people public internet world") | FAMILY
 REACH = S("see open read reach reached use access accessible reachable visit get enter into exposed visible without public")
 BATTERY = S("battery hot warm temperature heat overheating overheated charging charger degrees")
 STORAGE = S("storage space disk card gb gigabytes")
@@ -160,9 +161,9 @@ NEVER = [(re.compile(a, re.I), b) for a, b in (
      "Passwords of chat accounts: page Users. The one for signing up: page Tokens."),
     (ASK + r"(?:turn|switch|power|shut) ?(?:off|down)?\b.*\bphone\b(?! server)",
      "I can't switch the phone off or restart it. Do that at the phone itself; nothing on it can be reached then. The emergency stop, which only stops the server, is on the page Danger of the panel."),
-    (ASK + r"(?:emergency stop|panic|pull the plug|(?:stop|shut down|switch off|turn off|kill|take down)\b.*\b(?:everything|server|phone|tunnel|all)\b)",
+    (ASK + r"(?:emergency stop|panic|pull the plug|(?:stop|shut down|switch off|turn off|(?:turn|switch)\b(?=.*\boff\b)|kill|take down)\b.*\b(?:everything|server|phone|tunnel|all)\b)",
      "I can't stop the server, only you can. The emergency stop is on the page Danger of the panel."),
-    (ASK + r"(?:stop|shut down|switch off|turn off|disable|kill|pause)\b(?!.*\bjobs?\b)",
+    (ASK + r"(?:stop|shut down|switch off|turn off|(?:turn|switch)\b(?=.*\boff\b)|disable|kill|pause)\b(?!.*\bjobs?\b)",
      "I can't switch anything off, only you can: set its ENABLE_ line in .env to false and run bash scripts/start-stack.sh --restart in Termux. Its data stays."),
     (ASK + r"(?:install|switch on|turn on|enable)\b",
      "I can't install or switch on anything, only you can: on the page Apps of the panel, or with its ENABLE_ line in .env and bash scripts/install.sh in Termux (docs/APPS.md)."),
@@ -208,7 +209,7 @@ class Known:
     a question that can be answered it is a kind of its own. `mend`: the question says that something is broken, so a restart is offered at once."""
     def __init__(self, what, whole=True, **more):
         self.what, self.whole, self.text, self.name, self.args, self.kinds, self.app, self.orders, self.left = what, whole, "", "", {}, [], None, [], []
-        self.how = self.why = self.risk = self.past = self.each = self.calm = self.plain = self.mend = self.back = self.ready = False
+        self.how = self.why = self.risk = self.past = self.each = self.calm = self.plain = self.mend = self.back = self.ready = self.family = False
         self.__dict__.update(more)
 
 
@@ -284,7 +285,7 @@ def stranger(question, words, apps):
             return None
     else:
         return None
-    if not 0 < len(names) < 4 or names & (ORDINARY | S("settings keys data")) or any(w in NICK for w in names):
+    if not 0 < len(names) < 4 or names & (ORDINARY | FAMILY | S("settings keys data")) or any(w in NICK for w in names):
         return None
     return " ".join(w for w in re.findall(TOKEN, same(question.lower())) if w in names)
 
@@ -373,7 +374,7 @@ def understand(question, here=()):
     kinds, plain = kinds_of(words, app), bool(order_kind(flat))
     if not kinds:
         return Known("plain") if plain else None
-    left = words - FILL - frozenset().union(*(WORDS[k] for k in kinds))
+    left = words - FILL - frozenset().union(*(WORDS[k] for k in kinds)) - (FAMILY if "open" in kinds else frozenset())
     if "why" in words and not {"app", "slow", "missing"} & set(kinds):
         left |= {"why"}
     spoken = re.findall(TOKEN, same(q.lower()))
@@ -385,7 +386,7 @@ def understand(question, here=()):
         left, kinds = frozenset(), ["backup"]
     if len(left) > 3:
         return Known("plain") if plain else None          # mostly about something else
-    return Known("look", whole=not left and not past and len(apps) < 2, kinds=kinds, app=app, plain=plain, why="why" in words, risk=bool(words & RISK), past=past, mend=bool(words & MEND), back=back,
+    return Known("look", whole=not left and not past and len(apps) < 2, kinds=kinds, app=app, plain=plain, why="why" in words, risk=bool(words & RISK), past=past, mend=bool(words & MEND), back=back, family="open" in kinds and bool(words & FAMILY),
                  each=bool(set(kinds) & S("storage memory battery")) and bool(app or words & S("app apps program programs")), left=list(dict.fromkeys(w for w in spoken if w in left)))
 
 
@@ -843,6 +844,8 @@ def answer(known, hand):
                 continue             # nobody needs to read every morning that it isn't measured
             else:
                 line, done = SENTENCES[kind](text if kind in AS_TEXT else json.loads(text), known.app), True
+                if known.family:
+                    line += " Whoever has an account and its password gets in, of course."
                 if kind == "missing" and known.why:
                     line += schedule(hand)
                 if kind == "updates" and known.risk and "There is an update" in line:
