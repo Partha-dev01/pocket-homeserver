@@ -836,7 +836,9 @@ def answer(known, hand):
             return False, None
         whole = whole and done
         outer.read[kind] = text
-        outer.worth += filter(None, [worth(kind, line)])
+        short = worth(kind, line)
+        if short and not (short.startswith("There is no backup") and any("There is no backup" in w for w in outer.worth)):
+            outer.worth.append(short)
         found.append(upper(line))
         if kind != "app" or how != "done":
             hand.say(("\n\n" if len(found) > 1 else "") + upper(line))
@@ -1040,7 +1042,8 @@ def worth(kind, line):
     if kind == "battery":
         return "The battery is too hot." if "too hot: the limit" in line else None
     if kind == "proof":
-        return None if re.match(r"The newest backups?(?: of .+)? can (?:all )?be read back\. It was", line) else base.one_line(line, 200)
+        good = re.match(r"The newest backups?(?: of .+)? can (?:all )?be read back\.(?: There is none of (.+)\.)?", line)
+        return base.one_line(line, 200) if not good else f"There is no backup of {good[1]}." if good[1] else None
     if kind == "open":
         return base.one_line(line.split(". docs/")[0], 200).rstrip(".") + "." if line.startswith("Yes: everybody") else None
     if kind == "updates":

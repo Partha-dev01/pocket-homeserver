@@ -415,6 +415,9 @@ class Jobs:
         t.more["model"] = bool(t.asked_model and t.last_text().removeprefix(t.known.strip()).strip())
         changed = [c for c in t.changes if rules.TOOLS[c["name"]].level != "look"]
         after = self._checks(t, {c["args"].get("service", "*") for c in changed if "restart" in c["name"]}) if changed else now
+        # The watchdog's file can be 15 minutes old, and what it says of a backup that was made just now is not true any more.
+        saved = {c["args"].get("app") for c in changed if c["ok"] and c["name"] == "pocket_backup_app"}
+        after = [p for p in after if not (p["what"].startswith("No new backup") and saved & {"all", p["id"]})]
         line = self._line(now, after, changed)
         if t.worth:
             # What the job is about comes first; of a report about everything, what is wrong.
@@ -460,8 +463,8 @@ class Jobs:
             elif same:
                 parts.append("Still wrong: " + first(same + [p for p in after if p not in same]))
             elif after:
-                helped = {p["id"] for p in before} & touched
-                parts.append(("That helped. Something else is wrong: " if helped else "Wrong now: ") + first(after))
+                was = {p["id"] for p in before}
+                parts.append(("That helped. " if was & touched else "") + ("Something else is wrong: " if after[0]["id"] in was else "Wrong now: ") + first(after))
         else:
             parts.append(first(after) if after else "Nothing is wrong.")
         return " ".join(parts)

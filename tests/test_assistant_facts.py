@@ -661,6 +661,18 @@ def test_an_order_as_a_job(alone):
     assert "Only the plain check ran: no model is chosen yet." in run["text"]
 
 
+def test_an_old_backup_is_no_news_after_a_new_one(alone):
+    """The watchdog's file still said "No new backup for too long" when the job had just made one."""
+    (alone.home / ".pocket/memos").mkdir(parents=True)
+    (alone.home / ".pocket/memos/memos.db").write_text("x")
+    health(alone, [])
+    f = alone.home / ".pocket/health/health.json"
+    f.write_text(json.dumps({**json.loads(f.read_text()), "problems": [{"id": "backup:memos", "kind": "backup", "name": "memos", "since": "2026-12-20T00:00:00Z", "muted": False, "text": "No new backup for too long: memos."}]}))
+    assert "No new backup for too long: Memos." in str(alone.run(alone.job("Is everything all right?"))["checks"])
+    run = alone.run(alone.job("Make a backup of all apps", ("look", "repair")))
+    assert run["text"].startswith("Backed up all apps.") and "No new backup" not in run["text"], run["text"]
+
+
 @pytest.mark.skipif(not (REPO_ROOT / "scripts/ops/verify-backup.sh").exists(), reason="needs scripts/ops/verify-backup.sh")
 def test_the_weekly_backup_check_without_a_model(alone):
     (alone.home / ".pocket/memos").mkdir(parents=True)
@@ -680,6 +692,7 @@ def test_what_is_worth_a_message(facts):
                               ("backup", "The last backup was made on 2 December at 04:00, 23 days ago: the chat. There is no backup of Memos.", "The last backup is 23 days old. There is no backup of Memos."),
                               ("backup", "The last backup was made today at 04:00, 3 hours ago: the chat.", None), ("backup", "There is no backup yet. ", "There is no backup yet."),
                               ("proof", "The newest backups can all be read back. It was unpacked and its files and databases were looked at.", None), ("proof", "The newest backup of Memos did not pass the check.", "The newest backup of Memos did not pass the check."),
+                              ("proof", "The newest backups of the chat and Memos can be read back. There is none of Navidrome.", "There is no backup of Navidrome."),
                               ("open", "Yes: everybody can use status.example.org (Gatus), without a sign-in. docs/APP_AUTH.md says how to close it.", "Yes: everybody can use status.example.org (Gatus), without a sign-in."), ("open", "No.", None)):
         assert facts.worth(kind, line) == short, line
 

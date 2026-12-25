@@ -681,7 +681,9 @@ def test_the_last_line_after_a_repair(a):
             "def line(before, after): return jobs.Jobs._line([p(x) for x in before], [p(x) for x in after], done)\n"
             "assert line(['memos'], []) == 'Restarted Memos. Everything works again.'\n"
             "assert line(['gatus', 'memos'], ['gatus']) == 'Restarted Memos. That helped. Something else is wrong: Gatus is not running.'\n"
-            "assert line(['gatus', 'memos'], ['gatus', 'memos']) == 'Restarted Memos. Still wrong: Memos is not running. And 1 more.'\n")
+            "assert line(['gatus', 'memos'], ['gatus', 'memos']) == 'Restarted Memos. Still wrong: Memos is not running. And 1 more.'\n"
+            "assert line(['gatus'], ['gatus']) == 'Restarted Memos. Something else is wrong: Gatus is not running.'\n"
+            "assert line([], ['gatus']) == 'Restarted Memos. Wrong now: Gatus is not running.'\n")
     r = subprocess.run([sys.executable, "-c", code], cwd=a.root / "scripts/assistant", env={**a.env, "PYTHONDONTWRITEBYTECODE": "1"}, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
 
