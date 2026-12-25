@@ -927,6 +927,7 @@ def _secret_values():
                 _scan_env_file(os.path.join(SECRETS, fn), vals, name_filtered=False)
     except OSError:
         pass
+    vals |= {json.dumps(v, ensure_ascii=a)[1:-1] for v in vals for a in (True, False)}         # as they stand in a line of JSON
     return sorted(vals, key=len, reverse=True)
 
 
@@ -5591,7 +5592,7 @@ def _log_list(files, name, want, t0, t1, level, words, deadline):
         whole = _log_mask(x["text"], x["before"], vals)
         if words and words.lower() not in whole.lower():    # it was only in what is masked
             continue
-        x["show"] = _log_plain(whole)
+        x["show"] = _log_mask(_log_plain(whole), "", vals)              # again: JSON may have written a password or a control character in another way
         same = (x["name"], x["level"], _log_same(x["show"]))
         if out and out[-1]["same"] == same and x["near"] is not None and not words:
             out[-1]["n"] += 1

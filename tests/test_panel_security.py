@@ -336,6 +336,13 @@ def test_an_address_without_a_password_stays_as_it_is(line):
     assert A.redact_secrets(line) == line
 
 
+def test_a_password_is_masked_as_json_writes_it(monkeypatch, tmp_path):
+    (tmp_path / "env").write_text('MY_PASSWORD=Kiwi"42\\pïne\nDOMAIN=ci.example.org\n', encoding="utf-8")
+    monkeypatch.setattr(A, "ENV_FILE", str(tmp_path / "env"))
+    for text in (json.dumps({"msg": 'sent Kiwi"42\\pïne'}), json.dumps({"msg": 'sent Kiwi"42\\pïne'}, ensure_ascii=False), 'sent Kiwi"42\\pïne'):
+        assert "Kiwi" in text and "Kiwi" not in A.redact_secrets(text) and "sent " in A.redact_secrets(text)
+
+
 def test_rotation_signs_out_other_sessions_only(monkeypatch):
     mine, csrf = signed_in()
     stolen, _ = signed_in()

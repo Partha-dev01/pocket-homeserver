@@ -2,6 +2,7 @@
 
 The panel runs against a throwaway tree. The lines are the ones the programs really write, as far as they are known to this project.
 """
+import html
 import json
 import os
 import re
@@ -428,6 +429,18 @@ def test_control_characters_change_nothing_around_them():
     for path in ("/logs", "/logs/memos", "/logs/memos?plain=1", "/logs/memos?part=around&at=memos:0"):
         text = signed_in().get(path).text
         assert not re.search("[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e]", text) and "gnp.exe" in text and "one two" in text, path
+
+
+def test_what_json_hides_is_masked_too(monkeypatch):
+    """In a JSON line a quote or a control character stands as an escape. The line was masked first and unpacked then."""
+    monkeypatch.setattr(A, "_secret_values", lambda: ['Kiwi"42/pine'])
+    said = json.dumps({"ts": NOW - 60, "level": "error", "logger": "x", "msg": 'sent Kiwi"42/pine \u202egnp\x1b[31m\x9b'})
+    assert "\\u001b" in said and 'Kiwi\\"42' in said
+    write("caddy", said)
+    for path in ("/logs", "/logs/caddy", "/logs/caddy?q=sent", "/logs/caddy?level=bad"):
+        text = html.unescape(signed_in().get(path).text)
+        assert "gnp" in text and 'Kiwi"42' not in text, path
+        assert not (odd := re.findall("[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e]", text)), (path, odd)
 
 
 def test_four_at_once_on_fifty_megabytes():
