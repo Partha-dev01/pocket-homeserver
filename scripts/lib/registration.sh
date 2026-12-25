@@ -84,3 +84,21 @@ first_account_token() {
 
 # matrix_admin COMMAND... — send a command to the server's admin room, print its answer.
 matrix_admin() { python3 "${POCKET_ROOT}/scripts/lib/matrix_admin.py" "$@"; }
+
+# cancel_invites — delete the invites nobody has used. Closing registration alone does not:
+# the server keeps them, and takes them again as soon as registration is opened in any way.
+# rc 1, with the reason in INVITES_LEFT, if the server could not be asked.
+cancel_invites() {
+  local old token
+  INVITES_LEFT="the administrator's chat account is not set up here (bash scripts/bootstrap/create-admin.sh)"
+  [ -s "${DATA_DIR}/secrets/admin-credentials.env" ] || return 1
+  INVITES_LEFT="the homeserver does not answer"
+  matrix_answers 30 || return 1
+  INVITES_LEFT="the admin room does not list them"
+  old="$(matrix_admin token list 2>/dev/null)" && grep -q 'registration token' <<<"${old}" || return 1
+  INVITES_LEFT="the server did not cancel all of them"
+  for token in $(sed -n 's/^- `\([^` ]*\)` --- Token created by .*/\1/p' <<<"${old}"); do
+    matrix_admin token revoke "${token}" >/dev/null 2>&1 || return 1
+  done
+  INVITES_LEFT=""
+}

@@ -196,6 +196,50 @@ def test_closing_ends_unused_invites_for_good(phone):
     assert phone.register("bob", new)[0] == 200
 
 
+def test_a_shared_token_does_not_bring_old_invites_back(phone):
+    """The server keeps an unused invite when registration is closed, and took it again as soon as a shared token opened it."""
+    old, = phone.invite()
+    r = phone.ok(CLOSE)
+    assert old not in json.loads(phone.db.read_text())["invites"] and "cancelled" in r.stderr
+    phone.ok(ROTATE)
+    phone.wait()
+    assert phone.setting() == "open" and phone.register("eve", old)[0] == 401 and "eve" not in phone.users()
+
+
+def test_a_shared_token_ends_what_an_older_version_left(phone):
+    """Registration was closed before the scripts cancelled anything."""
+    old, = phone.invite()
+    phone.lib('. "$POCKET_ROOT/scripts/lib/registration.sh"; set_registration closed; export DATA_DIR; matrix_admin server reload-config')
+    assert phone.register()[0] == 403 and old in json.loads(phone.db.read_text())["invites"]
+    phone.ok(ROTATE)
+    phone.wait()
+    assert phone.register("eve", old)[0] == 401
+
+
+def test_a_new_shared_token_leaves_the_invites_that_work_now(phone):
+    now, = phone.invite()
+    phone.ok(ROTATE)
+    phone.wait()
+    assert phone.register("bob", now)[0] == 200
+
+
+@pytest.mark.parametrize("why", ["no administrator", "stopped"])
+def test_old_invites_that_can_not_be_cancelled_are_named(phone, why):
+    phone.invite()
+    creds = phone.creds.read_text()
+    if why == "stopped":
+        phone.lib("unsupervise matrix")
+    else:
+        phone.creds.unlink()
+    r = phone.ok(CLOSE)
+    assert phone.setting() == "closed" and "could not be cancelled" in r.stderr and "close-registration.sh" in r.stderr
+    assert "invites are cancelled" not in r.stderr
+    phone.creds.write_text(creds)                                      # what the script says is left to do
+    if why == "stopped":
+        phone.start()
+    assert "invites are cancelled" in phone.ok(CLOSE).stderr and json.loads(phone.db.read_text())["invites"] == []
+
+
 def test_a_rerun_of_the_installer_keeps_invites_valid(phone):
     token, = phone.invite()
     phone.ok("steps/40-install-matrix.sh")

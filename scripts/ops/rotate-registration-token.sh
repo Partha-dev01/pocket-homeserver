@@ -54,6 +54,13 @@ umask 077
 mkdir -p "${SECRETS_DIR}"
 chmod 700 "${SECRETS_DIR}" 2>/dev/null || true
 
+# Closed until now: an unused invite of before must not come back with the new token.
+WAS="$(registration_state)"
+if [ "${WAS}" = "closed" ] && ! cancel_invites; then
+  warn "unused invites of before could not be cancelled: ${INVITES_LEFT}. With the new token they work again."
+  warn "To cancel them, first solve that, then: bash scripts/ops/close-registration.sh, and rotate the token once more"
+fi
+
 OLD="$(cat "${TOKEN_FILE}" 2>/dev/null || true)"
 NEW="$(openssl rand -hex 16)"
 

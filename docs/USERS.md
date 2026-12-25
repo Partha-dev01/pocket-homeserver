@@ -40,10 +40,13 @@ return it in its reply — pocket-homeserver never puts a password on a command 
 - An invite works once. It has no end date, because the server can limit how often an
   invite works or how long, not both. (`INVITE_TOKEN_DAYS` in an old `.env` has no effect.)
 - `bash scripts/ops/close-registration.sh` closes registration and cancels unused invites
-  for good. Existing accounts are not affected.
+  for good. Existing accounts are not affected. If the chat server is stopped, or the
+  administrator's account is not set up here, the script can't cancel them and says so. They
+  don't work while registration is closed; run it again later to cancel them.
 - `bash scripts/ops/rotate-registration-token.sh` makes **one token for many people**.
   Anybody who gets hold of it can create an account until you close registration. Prefer
-  invites.
+  invites. If registration was closed, unused invites of before are cancelled first; invites
+  that work at that moment go on working beside the token.
 
 ## How it works
 

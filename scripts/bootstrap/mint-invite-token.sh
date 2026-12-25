@@ -11,8 +11,9 @@
 # invite is still refused. The server reads the new setting without a restart, so
 # this never starts a server that a panic stopped.
 #
-# Closing registration cancels the invites nobody has used. Those are deleted here
-# before invites work again, otherwise a new one would bring the old ones back.
+# Closing registration cancels the invites nobody has used. If the server could not be
+# asked then, they are deleted here before invites work again: a new one would bring the
+# old ones back.
 #
 # An invite has no expiry date: the server can limit the uses of a token or its age,
 # not both. It stays valid until it is used or registration is closed.
@@ -50,10 +51,7 @@ reload() {
 state="$(registration_state)"
 [ -n "${state}" ] || die "Matrix is not installed yet (${MATRIX_TOML} is missing in the userland)"
 if [ "${state}" = "closed" ]; then
-  old="$(matrix_admin token list)" || die "the admin room does not list the old invites, so nothing was changed"
-  for token in $(sed -n 's/^- `\([^` ]*\)` --- Token created by .*/\1/p' <<<"${old}"); do
-    matrix_admin token revoke "${token}" >/dev/null || die "could not cancel an old invite, so nothing was changed"
-  done
+  cancel_invites || die "the old invites could not be cancelled, so nothing was changed: ${INVITES_LEFT}"
   say "registration was closed — allowing invites, and nothing else"
   set_registration invites
 fi
