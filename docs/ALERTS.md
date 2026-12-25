@@ -68,8 +68,12 @@ storage, checks the databases and deletes the folder. Nothing is stopped and you
 not touched. For the chat it checks that every data file of the database is there and has its
 full size.
 
-- **proven**: the backup can be read and its databases are without damage. It doesn't start the
-  app, so it can't promise that a different version of the app accepts the data.
+- **proven**: the backup can be read, the files that the app can't do without are in it, and its
+  databases are without damage. Radicale, SnappyMail and Syncthing keep no database that matters:
+  for them the script says that the files are there and that nobody looked into them. It doesn't
+  start the app, so it can't promise that a different version of the app accepts the data.
+- **failed**: the checksum is wrong, the archive can't be read, or a database is missing, empty
+  or damaged. The app on the phone may have the same fault: look at it, and keep the older backups.
 - **checksum only**: the backup is encrypted and its key is not on this phone, as it should be.
   The settings and keys are always encrypted. To prove such a backup, copy your private key file
   to the phone, add `--key=FILE` to the command, and delete the file again.

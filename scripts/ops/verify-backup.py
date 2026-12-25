@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """verify-backup.py: the part of ops/verify-backup.sh that looks into unpacked files.
 
-    app DIR [FILE]   check every SQLite database below DIR; FILE has to be there
-    chat DIR         check that the Matrix server's database (RocksDB) is complete
-    json             turn "name TAB result TAB detail TAB archive" lines into the state for alerts.py
+    app DIR NAME   check that what the app NAME needs is there, and every database below DIR
+    chat DIR       check that the Matrix server's database (RocksDB) is complete
+    needs          print for each app what has to be there
+    json           turn "name TAB result TAB detail TAB archive" lines into the state for alerts.py
 
 app and chat print what they found and exit with 1 if something is damaged or missing.
 DIR must be a copy: opening a database can change it.
 """
+import fnmatch
 import json
 import os
 import re
@@ -17,6 +19,34 @@ import struct
 import sys
 import time
 import urllib.parse
+
+
+# Without these files a backup is worth nothing. "*" stands for one folder: at least one, and one for each account.
+# A backup that lost its database is a good archive all the same, so somebody has to know what belongs in it.
+NEEDS = {
+    "adguard": ("AdGuardHome.yaml",),                       # the databases beside it hold statistics and sign-ins
+    "audiobookshelf": ("config/absdatabase.sqlite",),
+    "filebrowser": ("filebrowser.db",),
+    "forgejo": ("data/forgejo.db", "app.ini"),              # app.ini has the key for what is encrypted in the database
+    "freshrss": ("users/*/db.sqlite",),
+    "kavita": ("kavita.db",),
+    "linkding": ("db.sqlite3",),
+    "maddy": ("imapsql.db", "credentials.db"),
+    "memos": ("memos_prod.db",),
+    "navidrome": ("navidrome.db",),
+    "radicale": ("users.htpasswd",),
+    "settings": ("env",),
+    "sites-forms": ("sites-forms.db",),
+    "snappymail": ("_data_/_default_/configs/application.ini",),
+    "syncthing": ("config.xml", "cert.pem", "key.pem"),     # its index can be made again
+    "trilium": ("document.db",),
+    "vaultwarden": ("db.sqlite3",),
+    "vikunja": ("vikunja.db",),
+    "wallabag": ("db/wallabag.sqlite",),
+}
+ACCOUNTS = {"freshrss": "users/*/config.php"}               # stands beside the database of each account
+UPLOADS = {"memos": "assets/"}                              # keeps the names that people gave their files
+DATABASE = re.compile(r"\.(db|sqlite3?)$", re.I)
 
 
 class Damaged(Exception):
@@ -61,32 +91,129 @@ def check_sqlite(path):
         bad = [line for line in found if line != "ok" and not line.startswith(NO_DAMAGE)]
         if bad:
             raise Damaged(bad[0].splitlines()[-1])
+        return db.execute("SELECT count(*) FROM sqlite_master").fetchone()[0]
     except sqlite3.DatabaseError as e:
         raise Damaged(str(e)) from None
     finally:
         db.close()
 
 
-def check_app(root, needed=None):
-    databases, files = 0, list(regular_files(root))
-    if needed and not (os.path.isfile(os.path.join(root, needed)) and os.path.getsize(os.path.join(root, needed))):
-        raise Damaged(f"{needed} is missing in it, or empty")
-    for path in files:
+# ── Bolt ─────────────────────────────────────────────────────────────────────
+# File Browser and AdGuard. Pages of one size: two that name the root of the tree, then branches and leaves. A leaf can
+# hold a tree of its own. There is no checksum over the data, so the tree is followed to its end. Format: page.go, bucket.go
+# and meta.go in go.etcd.io/bbolt.
+def bolt_root(data):
+    """(root page, size of a page, number of pages) from the newer one of the two first pages, or None if both are bad."""
+    found = []
+    for at in [0] + [4096 << i for i in range(5)] + [1024, 2048]:
+        if len(data) < at + 80:
+            continue
+        magic, version, size, _, root, _, _, pages, change = struct.unpack_from("<IIIIQQQQQ", data, at + 16)
+        said, right = struct.unpack_from("<Q", data, at + 72)[0], 0xCBF29CE484222325
+        for byte in data[at + 16:at + 72]:                  # FNV-1a
+            right = (right ^ byte) * 0x100000001B3 & 0xFFFFFFFFFFFFFFFF
+        if magic == 0xED0CDAED and version == 2 and said == right and at in (0, size):
+            found.append((change, root, size, pages))
+    return max(found)[1:] if found else None
+
+
+def check_bolt(data):
+    """Returns how many entries it has."""
+    root, size, pages = bolt_root(data)
+    todo, seen, entries = [root], set(), 0
+
+    def follow(at, end):
+        """The pages that the one from `at` to `end` names."""
+        nonlocal entries
+        _, kind, items, _ = struct.unpack_from("<QHHI", data, at)
+        if kind not in (1, 2):
+            raise Damaged("a page of it is not whole")
+        for item in range(at + 16, at + 16 + 16 * items, 16):
+            if kind == 1:
+                pos, key, child = struct.unpack_from("<IIQ", data, item)
+                value = 0
+            else:
+                tree, pos, key, value = struct.unpack_from("<IIII", data, item)
+            begin = item + pos + key
+            if begin + value > end:
+                raise Damaged("a page of it is not whole")
+            if kind == 1:
+                yield child
+            elif not tree & 1:
+                entries += 1
+            else:
+                child = struct.unpack_from("<Q", data, begin)[0]
+                if child:
+                    yield child
+                else:                                       # a small tree stands in the leaf itself
+                    yield from follow(begin + 16, begin + value)
+    try:
+        while todo:
+            page = todo.pop()
+            number, _, _, more = struct.unpack_from("<QHHI", data, page * size)
+            if number != page or page in seen or not 1 < page < pages or (page + more + 1) * size > len(data):
+                raise Damaged("a page of it is missing")
+            seen.add(page)
+            todo += follow(page * size, (page + more + 1) * size)
+    except (struct.error, RecursionError):
+        raise Damaged("it ends too early") from None
+    return entries
+
+
+# ── What an app keeps ────────────────────────────────────────────────────────
+def only_zeros(path):
+    with open(path, "rb") as f:
+        return not any(any(piece) for piece in iter(lambda: f.read(1 << 20), b""))
+
+
+def check_database(path):
+    """Returns whether there is anything in it."""
+    with open(path, "rb") as f:
+        head = f.read(80)
+        if head.startswith(b"SQLite format 3\0"):
+            return check_sqlite(path)
+        if len(head) == 80:
+            f.seek(0)
+            data = f.read()
+            if bolt_root(data):
+                return check_bolt(data)
+    raise Damaged("it is empty" if not head else "it holds only zeros" if only_zeros(path) else None)
+
+
+def check_app(root, app):
+    found = {os.path.relpath(path, root).replace(os.sep, "/"): path for path in regular_files(root)}
+    if not found:
+        raise Damaged("the archive holds no files")
+    needed = set()
+    for name in NEEDS[app]:
+        some = {path for path in found if fnmatch.fnmatchcase(path, name) and path.count("/") == name.count("/")}
+        some |= {os.path.dirname(path) + "/" + os.path.basename(name) for path in found if app in ACCOUNTS and fnmatch.fnmatchcase(path, ACCOUNTS[app])}
+        needed |= some or {name}
+    for name in sorted(needed):
+        if name not in found:
+            raise Damaged(f"{name} is not in it")
+    databases = 0
+    for name, path in sorted(found.items(), key=lambda x: (x[0] not in needed, x[0])):
         if not os.path.exists(path):                    # a -wal file, gone with its database closed
             continue
-        with open(path, "rb") as f:
-            if f.read(16) != b"SQLite format 3\0":
-                continue
-        databases += 1
+        is_one = DATABASE.search(name) and not name.startswith(UPLOADS.get(app, "\0"))
+        if not is_one:
+            with open(path, "rb") as f:
+                is_one = f.read(16) == b"SQLite format 3\0"
+        if not is_one:
+            if name in needed and only_zeros(path):
+                raise Damaged(f"{name} is empty")
+            continue
         try:
-            check_sqlite(path)
+            filled = check_database(path)
         except Damaged as e:
-            raise Damaged(f"the database {os.path.relpath(path, root)} is damaged: {e}") from None
-    if not files:
-        raise Damaged("the archive holds no files")
-    if not databases:
-        return f"{count(len(files), 'file')}, no SQLite database among them"
-    return f"{count(len(files), 'file')}, {count(databases, 'database')} without damage"
+            raise Damaged(f"the database {name} is damaged: {e}" if e.args[0] else f"{name} has the name of a database, but its beginning is wrong") from None
+        if name in needed and not filled:
+            raise Damaged(f"the database {name} holds nothing")
+        databases += 1
+    if databases:
+        return f"{count(len(found), 'file')}, {count(databases, 'database')} without damage"
+    return f"{count(len(found), 'file')}, {' and '.join(sorted(needed))} among them. {'It' if app == 'settings' else 'This app'} keeps no database, and nobody looked into the files"
 
 
 # ── RocksDB ──────────────────────────────────────────────────────────────────
@@ -221,7 +348,9 @@ def as_json():
 def main():
     if sys.argv[1:] == ["json"]:
         return as_json()
-    if len(sys.argv) not in (3, 4) or sys.argv[1] not in ("app", "chat"):
+    if sys.argv[1:] == ["needs"]:
+        return print("\n".join(f"{app}: {', '.join(names)}" for app, names in NEEDS.items()))
+    if not (len(sys.argv) == 4 and sys.argv[1] == "app" and sys.argv[3] in NEEDS or len(sys.argv) == 3 and sys.argv[1] == "chat"):
         sys.exit(__doc__)
     try:
         print((check_chat if sys.argv[1] == "chat" else check_app)(*sys.argv[2:]))

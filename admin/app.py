@@ -4379,7 +4379,7 @@ def _backup_things(files, cfg):
         for f in mine:
             f["test"] = result if tested == f["file"] else None
         row = {"kind": kind, "label": _backup_label(kind), "icon": _BACKUP_ICONS.get(kind) or SERVICES.get(kind, ("", "archive"))[1], "files": mine, "needed": needed and not skipped,
-               "newest": newest, "seen": "" if mine else _when(str(made.get("time"))), "days": 35 if kind == "system" else cfg["days"], "proven": result == "proven",
+               "newest": newest, "seen": "" if mine else _when(str(made.get("time"))), "days": 35 if kind == "system" else cfg["days"], "proven": result == "proven", "blind": result == "proven" and "keeps no database" in detail,
                # a proof is about one archive; a newer one has its own to come
                "older": bool(result in ("proven", "failed") and tested and mine and tested != mine[0]["file"]), "sealed": result == "checksum only", "last": last}
         row["late"] = bool(newest and time.time() - newest > row["days"] * 86400)
@@ -4452,6 +4452,9 @@ def _backup_answer(files, rows, cfg):
     if not saved and not any(r["seen"] for r in want):
         return "down", "No.", "There is no backup yet. Make the first one now.", [p for p in points if "no backup yet" not in p[1]]
     proven, before = sum(r["proven"] for r in saved), sum(r["proven"] and r["older"] for r in saved)
+    blind = [r for r in want if r["files"] and r["blind"]]
+    if blind:
+        points.append(("no", f"{names(blind)}: {'keeps' if len(blind) == 1 else 'keep'} no database. The files are there, and nobody has looked into them."))
     if broken or missing:
         return "down", "Not everything.", "", points
     if locked:
@@ -4651,7 +4654,7 @@ def _backup_more_html(f, files, row, cfg, busy):
     i = next((n for n, x in enumerate(mine) if x["id"] == f["id"]), 0)
     test = _watch()["tests"].get(f["kind"], {})
     checked = _when(str(test.get("checked")))
-    proof = {"proven": f"Read back without a fault{', ' + checked if checked else ''}", "failed": f"Can't be read back: {e(test.get('detail') or 'no reason given')}",
+    proof = {"proven": f"Read back without a fault{', ' + checked if checked else ''}{': ' + e(test['detail']) if test.get('detail') else ''}", "failed": f"Can't be read back: {e(test.get('detail') or 'no reason given')}",
              "checksum only": "Encrypted, and the key is not on this phone, as it should be. Only the checksum was compared"}.get(f.get("test"))
     if not proof:
         proof = ("Not tested. The test covers the chat, the apps and the settings, not this" if f["bucket"] == "rootfs" else

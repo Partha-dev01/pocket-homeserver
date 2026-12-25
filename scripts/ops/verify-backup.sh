@@ -10,7 +10,8 @@
 # storage, check the databases in it, delete it again. The live data is not touched and
 # nothing is stopped. It needs free space for one unpacked backup at a time.
 #
-# "proven" means: the files are there and the databases are without damage. An encrypted
+# "proven" means: what the app can't do without is there, and the databases are without
+# damage. For an app that keeps no database it says so: nobody looked into its files. An encrypted
 # backup whose key is not on this phone can't be proven here; only its checksum is compared.
 # Exit code 0: nothing failed. The result is kept for ops/alerts.sh, which reports a backup
 # that failed and shows when each one was last proven. See docs/ALERTS.md.
@@ -30,7 +31,7 @@ KEEP_FREE_KB=$((300 * 1024))          # what the running server keeps while we u
 names=() all=""
 for arg in "$@"; do
   case "$arg" in
-    -h|--help) sed -n '3,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '3,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --key=*) BACKUP_AGE_IDENTITY="${arg#--key=}" ;;
     chat|settings) names+=("$arg") ;;
     *) is_data_app "$arg" || die "unknown name '$arg'. Known: chat ${POCKET_DATA_APPS[*]} settings"; names+=("$arg") ;;
@@ -79,12 +80,9 @@ room_for() {
   return 1
 }
 
-# The file without which an archive is worth nothing, where we know it.
-needed_file() { case "$1" in settings) echo env ;; sites-forms) echo sites-forms.db ;; esac; }
-
 # prove NAME ARCHIVE — sets RESULT and DETAIL.
 prove() {
-  local name="$1" arc="$2" plain need err kind=app
+  local name="$1" arc="$2" plain need err look
   RESULT=failed DETAIL=""
   if [ -z "$arc" ]; then RESULT=missing DETAIL="there is no backup"; return; fi
   if [ -f "$arc.sha256" ]; then
@@ -112,8 +110,9 @@ prove() {
   fi
   [ "$plain" = "$arc" ] || rm -f "$plain"
   chmod -R u+rwX "$SCRATCH/files"
-  [ "$name" != chat ] || kind=chat
-  if DETAIL="$(python3 "$CHECK" "$kind" "$SCRATCH/files" $(needed_file "$name") 2>&1)"; then RESULT=proven; fi
+  look=(app "$SCRATCH/files" "$name")
+  [ "$name" != chat ] || look=(chat "$SCRATCH/files")
+  if DETAIL="$(python3 "$CHECK" "${look[@]}" 2>&1)"; then RESULT=proven; fi
   DETAIL="$(tail -n 1 <<<"$DETAIL" | tr '\t' ' ')"
   [ -f "$arc.sha256" ] || DETAIL="$DETAIL (there is no checksum file)"
 }

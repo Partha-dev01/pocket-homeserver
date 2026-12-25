@@ -41,9 +41,9 @@ def store(tmp_path, monkeypatch):
             f.write_text("x" * 100)
             return f.name
 
-        def health(self, **tests):
+        def health(self, details={}, **tests):
             (tmp_path / "health.json").write_text(json.dumps({"version": 1, "checked": utc(NOW, "%Y-%m-%dT%H:%M:%SZ"), "problems": [], "restore_test": {"items": {
-                k.replace("_", "-"): {"result": r, "archive": a, "detail": "", "checked": "2026-12-20T04:00:00Z", **({"proven": "2026-12-20T04:00:00Z"} if r == "proven" else {})} for k, (r, a) in tests.items()}}}))
+                k.replace("_", "-"): {"result": r, "archive": a, "detail": details.get(k, ""), "checked": "2026-12-20T04:00:00Z", **({"proven": "2026-12-20T04:00:00Z"} if r == "proven" else {})} for k, (r, a) in tests.items()}}}))
     (tmp_path / "env").write_text("DOMAIN=ci.example.org\nBACKUP_AGE_RECIPIENT=age1example\n")
     return Store()
 
@@ -68,6 +68,17 @@ def test_yes_only_if_everything_was_read_back(store):
     assert answer()[0] == "Yes."
     store.data.add("vaultwarden")                           # it has data and no backup
     assert answer()[0] == "Not everything." and "Vaultwarden" in page("/backups")
+
+
+def test_the_page_says_what_was_looked_at(store):
+    """An app without a database: its files are there, more nobody knows."""
+    store.data.add("radicale")
+    chat, dav, keys = store.add("chat", 1), store.add("radicale", 1), store.add("settings", 1, ".tar.zst.age")
+    details = {"chat": "all 7 data files of the database are complete, 1 uploaded file", "radicale": "9 files, users.htpasswd among them. This app keeps no database, and nobody looked into the files"}
+    store.health(details, chat=("proven", chat), radicale=("proven", dav), settings=("proven", keys))
+    text = page("/backups")
+    assert answer()[0] == "Yes." and re.search(r"<li data-s=no>.*?#bk-radicale.*?keeps no database. The files are there, and nobody has looked into them", text) and "#bk-chat" not in re.search(r"<ul class=pts>.*?</ul>", text, re.S)[0]
+    assert details["radicale"] in signed_in().get(f"/backups?part=more&at=apps/{dav}").text and "all 7 data files" in signed_in().get(f"/backups?part=more&at=db/{chat}").text
 
 
 def test_a_proof_belongs_to_one_archive(store):
