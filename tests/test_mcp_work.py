@@ -96,6 +96,21 @@ def test_only_one_at_a_time_and_a_new_server_still_knows(box):
         "the backup of the system", "the backup of the chat"]
 
 
+def test_what_has_just_begun_is_not_cut_off(box, monkeypatch):
+    """On a busy computer the command line of a new process is empty for up to 50 ms."""
+    script(box, "ops/backup-db.sh", "sleep 1\n")
+    real = M._cmdline
+    monkeypatch.setattr(M, "_cmdline", lambda pid: "")
+    M.pocket_backup_db()
+    assert M._works()[0]["state"] == "running"
+    monkeypatch.setattr(M, "_cmdline", real)
+    assert ended()[0]["state"] == "done"
+    monkeypatch.setattr(M, "_cmdline", lambda pid: "another program with this number")
+    (box.state / next(f.name for f in box.state.glob("mcp-work-*.end"))).unlink()
+    monkeypatch.setattr(M, "_pid_alive", lambda pid: True)
+    assert M._works()[0]["state"] == "cut off"
+
+
 def test_old_records_are_removed(box, monkeypatch):
     monkeypatch.setattr(M, "_WORK_KEEP", 2)
     script(box, "ops/backup-db.sh", "true\n")

@@ -541,8 +541,10 @@ def _works():
         base = os.path.join(STATE, fn[:-5])
         try:
             work = json.loads(_read_file(base + ".json"))
-            # In this order: it can end between the two looks.
-            alive = _pid_alive(work["pid"]) and work["id"] in _cmdline(work["pid"])
+            # In this order: it can end between the two looks. A program that has just been started has no
+            # command line for some milliseconds, and it is not cut off.
+            line = _cmdline(work["pid"])
+            alive = _pid_alive(work["pid"]) and (not line or work["id"] in line)
             end = _read_file(base + ".end").split()
             if len(end) == 2:
                 work["exit_code"], work["ended"] = int(end[0]), int(end[1])
