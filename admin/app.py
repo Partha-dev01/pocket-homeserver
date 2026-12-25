@@ -5255,7 +5255,7 @@ _LOG_TIME = re.compile(r'(\d{4})[-/](\d\d)[-/](\d\d)[T ](\d\d):(\d\d):(\d\d)(?:[
                        r'|([A-Z][a-z]{2}) +(\d{1,2}) (\d\d):(\d\d):(\d\d) (\d{4})')
 _LOG_LEVEL = re.compile(r'"level": ?"(\w+)"|\blevel=(\w+)|^\[([x!+*])\] '
                         r'|(?<![\w/.=-])(TRACE|DEBUG|INFO|NOTICE|WARN|WARNING|ERROR|CRITICAL|FATAL|PANIC|TRC|DBG|INF|WRN|ERR|FTL)(?![\w/.=-])'
-                        r'|\[(debug|info|notice|warn|warning|error|crit|critical|alert|emerg|fatal|[TDIWEFC])\]'
+                        r'|\[(debug|info|notice|warn|warning|error|crit|critical|alert|emerg|fatal|Verbose|Debug|Information|Warning|Error|Fatal|[TDIWEFC])\]'
                         r'|^(PHP (?:Fatal|Parse) error|Traceback \(most recent call last\)|panic: |fatal error: )|^(PHP Warning)|"status": ?(\d)\d\d\b')
 _LOG_BAD = frozenset("error err fatal ftl critical crit panic emerg alert e f c x".split())
 _LOG_WARN = frozenset("warn warning wrn w !".split())
@@ -5305,6 +5305,8 @@ def _log_level(line):
         return None
     if m[6] or m[8] == "5":
         return 2
+    if m[5] == "Fatal" and "This is not an error" in line:      # Kavita, about each step while it brings its database up to date
+        return 0
     word = (m[1] or m[2] or m[3] or m[4] or m[5] or "").lower()
     return 2 if word in _LOG_BAD else 1 if word in _LOG_WARN or m[7] else 0
 

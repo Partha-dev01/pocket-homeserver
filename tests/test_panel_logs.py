@@ -108,6 +108,10 @@ def test_a_line_without_a_time_gets_none(line):
     ('{"level":"error","ts":1766567553.1,"msg":"INFO"}', 2), ('{"level":"info","ts":1766567553.1,"msg":"ERROR"}', 0), ("2025-12-24T09:12:33Z ERR Failed", 2), ("2025-12-24T09:12:33Z WRN x", 1),
     ("2025/12/24 09:12:33 a.go:1:b() [E] x", 2), ("2025/12/24 09:12:33 a.go:1:b() [I] ERROR x", 0), ('time="x" level=warning msg="y"', 1), ("[x] no room", 2), ("[!] careful", 1), ("[+] done", 0),
     ("PHP Fatal error:  Uncaught", 2), ("Traceback (most recent call last):", 2), ("panic: runtime error", 2), ("nothing said here, 0 errors", None), ("GET /ERROR/x", None),
+    # Kavita. While it brings its database up to date it calls each step fatal, so that people see it.
+    ("[Kavita] [2026-12-25 10:14:16.251 +00:00  15] [Error] Kavita.Server.Program There is no such table", 2), ("[Kavita] [2026-12-25 10:14:16.251 +00:00  1] [Warning] x", 1),
+    ("[Kavita] [2026-12-25 10:14:16.251 +00:00  1] [Information] x", 0), ("[Kavita] [2026-12-25 10:14:16.251 +00:00  9] [Fatal] Host terminated unexpectedly", 2),
+    ("[Kavita] [2026-12-25 10:14:16.251 +00:00  9] [Fatal] Kavita.Server.ManualMigrations.MigrationService Running MigrateMangaFilePath migration - Completed. This is not an error", 0),
     ("[2025-12-24T09:12:33Z] supervise:memos exited rc=1 after 2s (rapid fail #1) — retry in 5s", 2)])
 def test_the_level_of_a_line(line, level):
     again = A._LOG_RESPAWN.match(line)
