@@ -206,6 +206,17 @@ def test_without_room_nothing_is_unpacked(phone):
     assert phone.items()["memos"]["result"] == "no space"
 
 
+def test_a_df_that_says_nothing_is_not_a_full_phone(phone):
+    """Android's own df leaves out storage it has no line for, and ends without an error."""
+    phone.app()
+    assert phone.run("backup-apps.sh").returncode == 0
+    df = phone.bin / "df"
+    df.write_text("#!/bin/sh\nexit 0\n")
+    df.chmod(0o755)
+    phone.verify("memos")
+    assert phone.items()["memos"]["result"] == "proven"
+
+
 def test_no_backup_and_an_unknown_name(phone):
     phone.app()
     out = phone.verify(ok=False)

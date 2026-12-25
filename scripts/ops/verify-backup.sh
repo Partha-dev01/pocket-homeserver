@@ -64,7 +64,12 @@ SCRATCH="$HOME/.pocket/.verify-$$"
 trap 'empty "$SCRATCH"' EXIT
 trap 'exit 130' INT TERM HUP
 
-free_kb() { df -Pk "$HOME/.pocket" | awk 'NR==2 {print $4}'; }
+# Android's own df prints nothing for storage it has no line for. Then the kernel is asked directly.
+free_kb() {
+  local kb; kb="$(df -Pk "$HOME/.pocket" 2>/dev/null | awk 'NR==2 {print $4}')"
+  [ -n "$kb" ] || kb="$(python3 -c 'import os, sys; s = os.statvfs(sys.argv[1]); print(s.f_bavail * s.f_frsize // 1024)' "$HOME/.pocket")"
+  printf '%s\n' "$kb"
+}
 mb() { printf '%s MB' "$(( ($1 + 1023) / 1024 ))"; }
 # room_for KB — rc 1, with DETAIL, if that much doesn't fit.
 room_for() {
