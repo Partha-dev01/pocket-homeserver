@@ -3461,8 +3461,9 @@ def render(title, body_html, hide_nav=False):
         nav = _nav_html(request.path)
         nav = f'<nav class=nav aria-label="Pages" data-sig={_signed(nav)["sig"]}>{nav}</nav>'
         hidden = f'<input type=hidden name=_csrf value="{e(new_csrf())}">'
+        here = request.full_path.rstrip("?") if request.method == "GET" else "/"        # the pages send no Referer
         actions = ('<div class=acts>'
-                   f'<form class=theme method=post action=/theme>{hidden}<button class=bare title="Light or dark" aria-label="Light or dark">{_ico("theme")}</button></form>'
+                   f'<form class=theme method=post action=/theme>{hidden}<input type=hidden name=back value="{e(here)}"><button class=bare title="Light or dark" aria-label="Light or dark">{_ico("theme")}</button></form>'
                    f'<form method=post action=/logout>{hidden}<button class=bare type=submit title="Log out" aria-label="Log out">{_ico("leave")}</button></form></div>')
     flashes = ""
     for cat, msg in session.pop("_flashes", []):
@@ -3700,7 +3701,10 @@ def theme_toggle():
     nxt = request.form.get("to")            # the script knows which one the browser shows now
     if nxt not in ("auto", "dark", "light"):
         nxt = {"auto": "dark", "dark": "light"}.get(cur, "auto")
-    resp = make_response(redirect(request.referrer or url_for("dashboard")))
+    back = request.form.get("back", "")
+    if not re.fullmatch(r"/(?!/)[^\\\x00-\x20]*", back):         # a path of this panel, nothing else
+        back = url_for("dashboard")
+    resp = make_response(redirect(back))
     resp.set_cookie("theme", nxt, max_age=60*60*24*365, samesite="Strict", httponly=False)
     return resp
 
@@ -3762,7 +3766,7 @@ def dashboard():
             for c in ("status", "users", "private-list", "invite-token", "whoami")
         )
         bot_widget = (f'<section class="box settle"><h2><span class=chip>{_ico("terminal")}</span>Ask the admin bot</h2><p>{_bbtns}</p>'
-                      "<p class=small>These only read. The bot answers in its room, open Element to see it.</p></section>")
+                      "<p class=small>!invite-token makes a new invite, the others only read. The bot answers in its room, open Element to see it.</p></section>")
     tools = f"""<section class="box settle" style="--i:6"><h2><span class=chip>{_ico("wrench")}</span>When something is wrong</h2>
 <ul class=doing>
 <li><p>Look for the cause<small>The doctor script checks everything and changes nothing</small></p>{action_btn("run-doctor", "Run the doctor", "small")}</li>
@@ -4210,6 +4214,13 @@ function note(at, title, text) {
 }
 function unnote() { if (tip) tip.classList.remove("show"); }
 addEventListener("scroll", unnote, {passive: true});
+function room(box, span) {                  // the words above the lines never touch: from "now" to the left, what has no room is left out
+  var tr = $(".axis .track", box); if (!tr) return;
+  var w = tr.clientWidth - 28, edge = tr.clientWidth - $(".nowl", tr).offsetWidth;
+  $$(".tk", tr).forEach(function (t) { t.classList.remove("tight"); });
+  $$(".tk.is", tr).map(function (t) { return {t: t, x: 14 + w * (1 - parseFloat(t.style.getPropertyValue("--x")) / span), h: t.offsetWidth / 2}; }).sort(function (a, b) { return b.x - a.x; })
+    .forEach(function (o) { if (o.x + o.h + 4 > edge) o.t.classList.add("tight"); else edge = o.x - o.h; });
+}
 function copies(root) {
   if (!navigator.clipboard) return;
   $$(".cmd", root).forEach(function (c) {
@@ -4580,7 +4591,8 @@ def _backup_ticks(days, ranges):
             ts = (day - i * step) * 86400
             x = (time.time() - ts) / 3600
             if .03 * r * 24 < x < 1.03 * r * 24:           # the script moves them to the local midnight and hides what doesn't fit
-                out += f'<time class="tk{" is" if r == days and .06 * r * 24 < x < .97 * r * 24 else ""}" data-r={r} datetime="{_iso(ts)}" style="--x:{x:.2f}">{time.strftime("%d %b", time.gmtime(ts)).lstrip("0")}</time>'
+                odd = r / step > 5 and (i % 2 or x < .14 * r * 24)      # left out on a phone without JavaScript, where seven don't fit
+                out += f'<time class="tk{" odd" if odd else ""}{" is" if r == days and .06 * r * 24 < x < .97 * r * 24 else ""}" data-r={r} datetime="{_iso(ts)}" style="--x:{x:.2f}">{time.strftime("%d %b", time.gmtime(ts)).lstrip("0")}</time>'
     return out
 
 
@@ -4879,11 +4891,11 @@ _PAGES_CSS_PARTS.append(r"""
 .tl .say { min-width:0; line-height:1.3 } .tl .say b { display:block; color:var(--text-dim); font-size:var(--fs-xs); font-weight:600 } .tl .say small { display:block } .tl[data-b=down] .say b { color:var(--danger) } .tl[data-b=warn] .say b { color:var(--warning) }
 .tl .run button { width:36px; height:36px; min-height:0; padding:0; border-radius:var(--r-md) } .tl .run span { position:absolute; clip-path:inset(50%) }
 .track { position:relative; align-self:stretch; min-height:44px; overflow-x:clip; overflow-y:visible } .track>* { position:absolute } .tk,.nowl { bottom:2px; left:calc(14px + (100% - 28px)*(1 - var(--x)/var(--span))); transform:translateX(-50%); color:var(--text-muted); font-size:var(--fs-xs); font-style:normal; font-variant-numeric:tabular-nums; white-space:nowrap; opacity:0; transition:opacity var(--dur) }
-.nowl { --x:0; left:auto; right:0; transform:none; opacity:1; color:var(--text-dim); font-weight:600 } .tlbox .tk.is { opacity:1 }
+.nowl { --x:0; left:auto; right:0; transform:none; opacity:1; color:var(--text-dim); font-weight:600 } .tlbox .tk.is { opacity:1 } .tk.tight { visibility:hidden } @media (max-width:480px) and (scripting:none) { .tk.odd { visibility:hidden } }
 .seg { top:50%; height:2px; margin-top:-1px; border-radius:2px; background:color-mix(in srgb,var(--accent) 42%,var(--border)); left:calc(14px + (100% - 28px)*(1 - var(--x)/var(--span))); width:calc((100% - 28px)*var(--w)/var(--span)); transform-origin:0 50% } .seg.tail { background:linear-gradient(90deg,color-mix(in srgb,var(--accent) 42%,var(--border)),var(--border)) }
 .seg.hole { background:repeating-linear-gradient(90deg,color-mix(in srgb,var(--warning) 85%,transparent) 0 5px,transparent 5px 10px) }
 .bp { top:50%; left:calc(14px + (100% - 28px)*(1 - var(--x)/var(--span))); display:grid; place-items:center; width:12px; height:12px; margin:-6px 0 0 -6px; border-radius:50%; color:var(--on-accent); background:var(--accent); box-shadow:0 0 0 2px var(--surface); transition:transform var(--dur) var(--ease),box-shadow var(--dur) var(--ease),opacity var(--dur) var(--ease) }
-.bp::after { content:""; position:absolute; inset:-16px -5px } .bp:hover { transform:scale(1.35); text-decoration:none; z-index:3 } .bp:focus-visible { border-radius:50%; outline-offset:3px } .bp.out { visibility:hidden }
+.bp::after { content:""; position:absolute; inset:-16px -5px } .bp:hover { transform:scale(1.35); text-decoration:none; z-index:3 } .bp:focus-visible { border-radius:50%; outline-offset:3px } .bp.out { visibility:hidden } .bp { translate:var(--dx,0) }
 .bp[data-s=ok],.bp[data-s=bad] { width:22px; height:22px; margin:-11px 0 0 -11px; z-index:1 } .bp[data-s=bad] { color:var(--on-danger); background:var(--danger) } .bp .ic { width:14px; height:14px; stroke-width:2.4 } .bp.go { background:color-mix(in srgb,var(--accent) 22%,var(--surface)); box-shadow:0 0 0 2px var(--surface),inset 0 0 0 1.5px var(--accent-dim); color:var(--accent-bright) }
 .bp.on { z-index:4; box-shadow:0 0 0 3px var(--surface),0 0 0 5px var(--accent-bright),0 0 22px 6px color-mix(in srgb,var(--accent) 45%,transparent) } .bp[data-s=bad].on { box-shadow:0 0 0 3px var(--surface),0 0 0 5px var(--danger),0 0 22px 6px color-mix(in srgb,var(--danger) 45%,transparent) }
 .bp.thin:not([data-s=ok],[data-s=bad]) { width:4px; height:16px; margin:-8px 0 0 -2px; border-radius:2px; box-shadow:0 0 0 1px var(--surface) } .bp.thin:not([data-s=ok],[data-s=bad])::after { inset:-14px 0 }
@@ -4907,7 +4919,7 @@ _PAGES_CSS_PARTS.append(r"""
 @media (max-width:980px) { .tl,.axis { grid-template-columns:minmax(0,1fr) auto 44px; gap:0 var(--s-3) } .tl .track { grid-area:2/1/3/-1 } .axis .track { grid-column:1/-1 } .tl { padding-top:var(--s-3) } .tl .say { text-align:right; max-width:11.5rem } .mcols { grid-template-columns:minmax(0,1fr); gap:var(--s-2) } }
 @media (max-width:720px) { .answer { grid-template-columns:minmax(0,1fr) } .nums { justify-content:space-between; gap:var(--s-3); padding:var(--s-3) 0 0; border-top:1px solid var(--border) } .nums div { text-align:left } .nums { grid-area:auto } .answer .chip.big { width:44px; height:44px } .answer>.does form,.answer>.does button { width:100% } .answer>.does p { flex-basis:100% }
   .tl .run button,.more-in .st { width:44px; height:44px } .segs a { padding:.75em 1em } .fold>summary { min-height:52px; padding:var(--s-3) var(--s-4) } .fold>:not(summary) { margin-inline:var(--s-4) } .jlog summary { min-height:44px; line-height:44px } .cmd button { width:44px; height:44px } .cmd pre:has(+button) { padding-right:60px } .more-in { padding-inline:var(--s-3) } .facts>div { grid-template-columns:5.4rem minmax(0,1fr) } .bp::after { inset:-18px -4px } }
-@media (max-width:480px) { .tl .say { max-width:8.2rem } }
+@media (max-width:480px) { .tl .say { max-width:8.2rem } #bk-lines .who :is(b,small) { white-space:normal } }
 """)
 _PAGES_JS_PARTS.append(r"""
 /* ===== Backups ===== */
@@ -4921,6 +4933,9 @@ function dress(root) {                     // tab stops, ranges and local days f
     var ps = $$(".bp", row), stop = $(".bp.on", row) || ps.filter(function (p) { return hours(p) <= span(); }).pop();
     var near = 14 * span() / Math.max(1, $(".track", row).clientWidth - 28), x = ps.map(hours);       // closer than 14 px: thin marks
     ps.forEach(function (p, i) { p.classList.toggle("out", x[i] > span()); p.classList.toggle("thin", x[i - 1] - x[i] < near || x[i] - x[i + 1] < near); p.tabIndex = p === stop ? 0 : -1; });
+    var w = $(".track", row).clientWidth - 28, edge = Infinity, by = ps.map(function () { return 0; });        // one that would lie on another stands beside it, so that both can be chosen
+    for (var i = ps.length - 1; i >= 0; i--) if (x[i] <= span()) { var at = w * (1 - x[i] / span()), half = ps[i].dataset.s === "ok" || ps[i].dataset.s === "bad" ? 12 : ps[i].classList.contains("thin") ? 3 : 7, to = Math.min(at, edge - half); by[i] = to - at; edge = to - half; }
+    ps.forEach(function (p, i) { p.style.setProperty("--dx", (edge > -8 ? Math.round(by[i]) : 0) + "px"); });       // so many that they don't fit: each where it belongs
   });
   early();
 }
@@ -4930,6 +4945,7 @@ function ticks() {
     var x = (box.dataset.now * 1000 - l) / 36e5; t.textContent = day(l); t.style.setProperty("--x", x);
     t.classList.toggle("is", t.dataset.r === box.dataset.days && x > .06 * span() && x < .97 * span());       // whole words only, at both ends
   });
+  room(box, span());
 }
 function range(d) {
   if (box.dataset.days === String(d)) return;
@@ -5060,7 +5076,7 @@ setInterval(function () { var t = $(".jt", job); if (!t || D.hidden) return; var
 localTimes(); ticks(); dress(box); live(); busy();
 var log = $("pre", job); if (log) log.scrollTop = 1e6;
 if (job.dataset.state === "running") { seen = job.dataset.kinds.split(" ").join(); poll = setTimeout(ask, 1200); }
-var wide = 0; addEventListener("resize", function () { clearTimeout(wide); wide = setTimeout(function () { dress(box); }, 150); });
+var wide = 0; addEventListener("resize", function () { clearTimeout(wide); wide = setTimeout(function () { dress(box); room(box, span()); }, 150); });
 var first = true; try { first = !sessionStorage.bk; sessionStorage.bk = 1; } catch (_) {}
 if (first && !still()) { box.classList.add("begin"); setTimeout(function () { box.classList.remove("begin"); }, 1500); }
 })();
@@ -5185,7 +5201,7 @@ def tokens_page():
     elif reg_full:
         reg_display = "•" * len(reg_full)
     else:
-        reg_display = "(no token — rotate one in the danger zone to open registration)"
+        reg_display = ""
 
     revealed = False
     msg_html = ""
@@ -5205,6 +5221,9 @@ def tokens_page():
 
     if revealed:
         action_html = '<p class=small>Token revealed for this view only — refresh hides it.</p>'
+    elif not reg_full:
+        action_html = ('<p>There is no token: registration is closed, or open with invites only. '
+                       '<a href="/confirm/rotate-reg-token">Make a token</a> to let in everybody who has it.</p>')
     else:
         action_html = f"""
 <form method=post>
@@ -5217,7 +5236,7 @@ def tokens_page():
     body = f"""
 <div class=box>
 <h2>Registration token (shared invite code)</h2>
-<pre>{e(reg_display)}</pre>
+{f"<pre>{e(reg_display)}</pre>" if reg_display else ""}
 {msg_html}
 {action_html}
 <p class=small>Distribute privately to invited users; never post it publicly. Rotate it from the <a href="/danger">danger zone</a> if it leaks.</p>
@@ -5729,7 +5748,8 @@ def _logs_strips_html(rows, name, hours, t0, t1, step, rest, chosen, keep):
         x = (t1 - t) / 3600
         if x > .05 * span:
             words = time.strftime("%d %b" if hours == 168 else "%H:%M", time.gmtime(t)).lstrip("0" if hours == 168 else "")
-            ticks += f'<a class="tk is" data-t={t} style="--x:{x:.2f}" href="{e(_log_url(name, **{**keep, "from": t, "to": t + every}))}" title="Only what was written from here on">{words}</a>'
+            odd = hours * 3600 / every > 5 and ((t1 // every - t // every) % 2 or x < .14 * span)
+            ticks += f'<a class="tk is{" odd" if odd else ""}" data-t={t} style="--x:{x:.2f}" href="{e(_log_url(name, **{**keep, "from": t, "to": t + every}))}" title="Only what was written from here on">{words}</a>'
         t -= every
     show = [r for r in rows if r["bad"] or r["again"] or r["stuck"] or r["undated"] or r["name"] == name]
     show += [r for r in rows if r not in show][:max(0, 8 - len(show))]
@@ -5957,6 +5977,7 @@ function dress() {
     var t = +a.dataset.t, off = -new Date(t * 1000).getTimezoneOffset() * 60; t = Math.floor((t + off) / every) * every - off; if (t < s.dataset.t0) t += Math.ceil((s.dataset.t0 - t) / every) * every;
     var x = (s.dataset.t1 - t) / 3600; a.style.setProperty("--x", x); a.classList.toggle("is", x > .05 * span && x < .965 * span && !had[t]); had[t] = 1; a.textContent = every === 86400 ? day(new Date(t * 1000)) : clock(new Date(t * 1000)); a.href = link({from: t, to: t + every});
   });
+  room(s, span);
   $$(".track", s).forEach(function (t) { var c = $(".cur", t); if (!c) return; c.tabIndex = 0; c.setAttribute("role", "slider"); c.setAttribute("aria-valuemin", 0); c.setAttribute("aria-valuemax", count() - 1); point(t, count() - 1, true); });
   var list = $("#lg-list"), last = ""; list.toggleAttribute("data-one", !$(".ls", list) && !!$(".ln", list));
   $$(".dd", list).forEach(function (d) { d.remove(); });
@@ -6081,6 +6102,7 @@ D.addEventListener("change", function (e) { if (e.target.id === "lg-s") ask(true
 D.addEventListener("submit", function (e) { if (!e.target.matches("form.lf[action]")) return; e.preventDefault(); clearTimeout(typing); ask(true); });
 
 $("#lg-answer")._was = undefined; dress(); again();
+var wide = 0; addEventListener("resize", function () { clearTimeout(wide); wide = setTimeout(function () { room(strips(), parseFloat(strips().style.getPropertyValue("--span"))); }, 150); });
 if (location.hash === "#lg-open" && $("#lg-open")) $("#lg-open").scrollIntoView({block: "center"});
 var first = true; try { first = !sessionStorage.lg; sessionStorage.lg = 1; } catch (_) {}
 if (first && !still()) { var box = strips(); box.classList.add("begin"); setTimeout(function () { box.classList.remove("begin"); }, 1400); }
@@ -6858,7 +6880,7 @@ def sites_new():
 
 _PAGES_CSS_PARTS.append(r"""
 /* ----- Sites: visitors as bars, versions as points on the line below them ----- */
-#st-lines .tl { min-height:72px } #st-lines .tl .track { min-height:58px } #st-lines :is(.bp,.seg) { top:46px } #st-lines .tl .track::after { display:none } #st-lines .early { top:13px } #st-lines .bp { translate:var(--dx,0) } #st-lines .bp::after { inset:-2px -3px -16px } #st-lines.live .track::after,#st-lines .tl.live .track::after { display:block; left:auto; background:linear-gradient(90deg,transparent,var(--accent-bright)) no-repeat; background-size:32% 100%; top:46px; height:2px } #st-lines .tl.live .track::before { top:46px }
+#st-lines .tl { min-height:72px } #st-lines .tl .track { min-height:58px } #st-lines :is(.bp,.seg) { top:46px } #st-lines .tl .track::after { display:none } #st-lines .early { top:13px } #st-lines .bp::after { inset:-2px -3px -16px } #st-lines.live .track::after,#st-lines .tl.live .track::after { display:block; left:auto; background:linear-gradient(90deg,transparent,var(--accent-bright)) no-repeat; background-size:32% 100%; top:46px; height:2px } #st-lines .tl.live .track::before { top:46px }
 #st-lines .who { color:inherit } #st-lines .who:hover { text-decoration:none } #st-lines .who:hover b { color:var(--accent-bright) } #st-lines .tl[data-b=down] .say b { color:var(--danger) } #st-lines .tl[data-b=ok] .say b { color:var(--text-dim) } .go2 { width:36px; height:36px; min-height:0; padding:0; border-color:transparent; background:none; color:var(--text-dim) }
 .vb { bottom:calc(100% - 36px); left:calc(14px + (100% - 28px)*(1 - var(--x)/var(--span))); width:calc((100% - 28px)*var(--w)/var(--span) - 2px); height:calc(34px*var(--h)); min-height:3px; border-radius:3px 3px 0 0; background:color-mix(in srgb,var(--mark) 45%,var(--surface)); transform-origin:50% 100%; transition:background-color var(--dur-fast) } .vb::after { content:""; position:absolute; inset:auto -1px 0; height:36px } .vb:hover,.vb.at { background:var(--mark) } .vb.out { visibility:hidden } .tl .vb { max-width:none }
 #st-lines .unread { left:14px; top:0; bottom:auto; height:36px; width:calc((100% - 28px)*max(0,1 - var(--x)/var(--span))) } .begin .vb { animation:upgrow .6s var(--ease) both; animation-delay:calc(.15s + .5s*(1 - var(--x)/var(--span))) } @keyframes upgrow { from { transform:scaleY(0) } }
@@ -6895,6 +6917,7 @@ function span() { return +box().dataset.days * 24; }
 function dress() {
   var b = box(); localTimes($("#st-answer")); if (!b) return; localTimes($(".morebox", b) || make("i"));
   $$(".tk", b).forEach(function (t) { var u = new Date(t.dateTime), l = new Date(u.getUTCFullYear(), u.getUTCMonth(), u.getUTCDate()), x = (b.dataset.now * 1000 - l) / 36e5; t.textContent = day(l); t.style.setProperty("--x", x); t.classList.toggle("is", t.dataset.r === b.dataset.days && x > .06 * span() && x < .97 * span()); });
+  room(b, span());
   $$(".tl", b).forEach(function (row) {
     var ps = $$(".bp", row), stop = $(".bp.on", row) || ps[ps.length - 1], n = 0, a = $(".early", row);
     ps.forEach(function (p) { var out = hours(p) > span(); n += out; p.classList.toggle("out", out); p.tabIndex = p === stop && !out ? 0 : -1; });
@@ -8954,7 +8977,7 @@ def honeypot_hits():
                     cur.pop(k, None)
                 else:
                     cur[k] = v
-            return "?" + urlencode(cur) if cur else ""
+            return "?" + urlencode(cur) if cur else "/honeypot/hits"       # not "": that is this address again
 
         active = []
         for label, key, val in (("search", "q", q), ("rule", "rule", rule),
