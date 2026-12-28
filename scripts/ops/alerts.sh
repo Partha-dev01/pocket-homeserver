@@ -91,12 +91,25 @@ battery() {
   timeout -k 5 "${TERMUX_API_WAIT_SECS:-15}" termux-battery-status 2>/dev/null </dev/null | tr -d '\n\t'
 }
 
+# The newest archive of an app, and if the app's data is not in it: what is missing, and the last archive that has it.
+app_backup() {
+  local arc good; arc="$(latest_archive "${BACKUP_DIR}/apps" "$1-")"
+  if [ "$(holds_of "$arc")" != no ]; then fact backup "$1" "$arc" "$(holds_of "$arc")"; return; fi
+  good="$(newest_with_data "${BACKUP_DIR}/apps" "$1-")"
+  fact backup "$1" "$arc" no "$(head -n 1 "${arc%.age}.holds" | cut -f 2 -s)" "${good##*/}"
+}
+
 backups() {
-  local app
+  local app good
   fact backup chat "$(latest_archive "${BACKUP_DIR}/db" db-)"
   for app in "${POCKET_DATA_APPS[@]}"; do
     case " ${BACKUP_APPS_SKIP:-} " in *" $app "*) continue ;; esac
-    if app_has_data "$app"; then fact backup "$app" "$(latest_archive "${BACKUP_DIR}/apps" "$app-")"; fi
+    if app_has_data "$app"; then app_backup "$app"
+    elif app_gone "$app"; then
+      good="$(newest_with_data "${BACKUP_DIR}/apps" "$app-")"
+      [ -f "${good%.age}.keep" ] || keep_for_gone "$app" 2>/dev/null
+      fact backup "$app" "$good" gone "its folder is empty or gone. If you removed the app yourself: $(app_switch "$app")=false in .env" "${good##*/}"
+    fi
   done
   # The settings and keys are only saved encrypted, so only with a key.
   if [ -n "${BACKUP_AGE_RECIPIENT:-}" ] && [ -f "${POCKET_ROOT}/scripts/ops/backup-settings.sh" ]; then

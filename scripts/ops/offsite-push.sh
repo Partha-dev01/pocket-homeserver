@@ -103,9 +103,15 @@ prune_remote() {  # prune_remote <subdir> <keep> [name-prefix]
     < <(python3 "${S3PY}" list "${RPREFIX}${subdir}/${prefix}" 2>/dev/null | grep -E '\.tar\.zst\.age$' | sort)
   n=${#keys[@]}
   [ "${n}" -gt "${keep}" ] || return 0
+  if [ -n "${prefix}" ] && [ "$(holds_of "$(latest_archive "${BACKUP_DIR}/${subdir}" "${prefix}")")" = no ]; then
+    warn "remote retention (${subdir}/${prefix}): nothing is deleted, because the newest backup is without the app's data"
+    return 0
+  fi
   drop=$(( n - keep ))
   say "remote retention (${subdir}/${prefix}): keep ${keep}, deleting ${drop} older"
   for (( i = 0; i < drop; i++ )); do
+    k="${BACKUP_DIR}/${subdir}/${keys[$i]##*/}"
+    [ ! -f "${k%.age}.keep" ] || continue         # the phone keeps it as well
     python3 "${S3PY}" delete "${keys[$i]}"          >/dev/null 2>&1 || true
     python3 "${S3PY}" delete "${keys[$i]}.sha256"   >/dev/null 2>&1 || true
   done

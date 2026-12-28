@@ -14,6 +14,8 @@
 # "proven" means: what the app can't do without is there, and the databases are without
 # damage. For an app that keeps no database it says so: nobody looked into its files. An encrypted
 # backup whose key is not on this phone can't be proven here; only its checksum is compared.
+# "no data" means: the app has never run, so there was nothing to save.
+# What was found is noted beside the archive as well: the rotation keeps an older one instead of a damaged one.
 # Exit code 0: nothing failed. The result is kept for ops/alerts.sh, which reports a backup
 # that failed and shows when each one was last proven. See docs/ALERTS.md.
 
@@ -52,7 +54,7 @@ elif [ "${#names[@]}" -eq 0 ]; then
   all=all names=(chat)
   for app in "${POCKET_DATA_APPS[@]}"; do
     case " ${BACKUP_APPS_SKIP:-} " in *" $app "*) continue ;; esac
-    if app_has_data "$app"; then names+=("$app"); fi
+    if app_has_data "$app" || app_gone "$app"; then names+=("$app"); fi
   done
   # The settings and keys are only saved encrypted, so only with a key.
   if [ -n "${BACKUP_AGE_RECIPIENT:-}" ] && [ -f "${POCKET_ROOT}/scripts/ops/backup-settings.sh" ]; then
@@ -70,7 +72,7 @@ ionice -c3 -p "$$" >/dev/null 2>&1 || true
 empty() { [ ! -e "$1" ] || { chmod -R u+rwX "$1" 2>/dev/null; rm -rf "$1"; }; }
 mkdir -p "$HOME/.pocket"
 shopt -s nullglob
-for old in "$HOME"/.pocket/.verify-*; do kill -0 "${old##*-}" 2>/dev/null || empty "$old"; done
+for old in "$HOME"/.pocket/.verify-*; do _shows "${old##*-}" verify-backup || empty "$old"; done
 shopt -u nullglob
 SCRATCH="$HOME/.pocket/.verify-$$"
 trap 'empty "$SCRATCH"' EXIT
@@ -91,10 +93,10 @@ room_for() {
   return 1
 }
 
-# prove NAME ARCHIVE — sets RESULT and DETAIL.
+# prove NAME ARCHIVE — sets RESULT and DETAIL, and SAW: what the check of the unpacked files ended with.
 prove() {
   local name="$1" arc="$2" plain need err look
-  RESULT=failed DETAIL=""
+  RESULT=failed DETAIL="" SAW=""
   if [ -z "$arc" ]; then RESULT=missing DETAIL="there is no backup"; return; fi
   if [ -f "$arc.sha256" ]; then
     ( verify_sidecar "$arc" ) || { DETAIL="the checksum is wrong: the file changed after the backup"; return; }
@@ -123,7 +125,8 @@ prove() {
   chmod -R u+rwX "$SCRATCH/files"
   look=(app "$SCRATCH/files" "$name")
   [ "$name" != chat ] || look=(chat "$SCRATCH/files")
-  if DETAIL="$(python3 "$CHECK" "${look[@]}" 2>&1)"; then RESULT=proven; fi
+  SAW=0; DETAIL="$(python3 "$CHECK" "${look[@]}" 2>&1)" || SAW=$?
+  [ "$SAW" -ne 0 ] || RESULT=proven
   DETAIL="$(tail -n 1 <<<"$DETAIL" | tr '\t' ' ')"
   [ -f "$arc.sha256" ] || DETAIL="$DETAIL (there is no checksum file)"
 }
@@ -133,22 +136,42 @@ for name in "${names[@]}"; do
   if [ "$name" = chat ]; then arc="$(latest_archive "${BACKUP_DIR}/db" db-)"; else arc="$(latest_archive "${BACKUP_DIR}/apps" "$name-")"; fi
   if [ -n "$archive" ]; then
     # An older one that is fine must not take away the alarm about the newest one, so it has a place of its own.
-    [ "$(basename "$archive")" = "$(basename "$arc")" ] || section=archive_test
+    # A copy from somewhere else says nothing about the file here, although it has the same name.
+    [ "$archive" -ef "${arc:-/}" ] || section=archive_test
+    dir=apps; [ "$name" != chat ] || dir=db
+    [ "$archive" -ef "${BACKUP_DIR}/$dir/$(basename "$archive")" ] || section=""
     arc="$archive"
   fi
   say "$name: ${arc:-no backup}"
   prove "$name" "$arc"
   empty "$SCRATCH"
+  # The rotation has to know, and later nobody can look into an encrypted one.
+  why="the backup $(basename "$arc") can't be used: $DETAIL"
+  case "${section:+$SAW}" in
+    0) note_beside "$arc" holds yes || true ;;
+    1|3) if [ "$section" = restore_test ] && ! keep_before "$name" "$arc" "$why" && [ "$SAW" -eq 3 ] && never_ran "$name"; then
+           RESULT="no data" DETAIL="$DETAIL, and no older backup had it: the app has not run yet"
+           note_beside "$arc" holds none$'\t'"$DETAIL" || true
+         elif [ "$(holds_of "$arc")" != no ]; then note_beside "$arc" holds broken$'\t'"$DETAIL" || true; fi ;;
+  esac
   case "$RESULT" in
     proven) ok "$name: proven: $DETAIL" ;;
+    "no data") warn "$name: nothing to prove: $DETAIL" ;;
     "checksum only") warn "$name: checksum is right, but NOT proven: $DETAIL" ;;
     *) warn "$name: NOT proven ($RESULT): $DETAIL"; bad=1 ;;
   esac
+  if [ -z "$archive" ] && is_data_app "$name" && app_gone "$name"; then
+    warn "$name: the app on this phone HAS NO DATA any more: $(app_data_dir "$name") is empty or not there. Its backups are kept. If you removed the app yourself, write $(app_switch "$name")=false into .env"
+    keep_for_gone "$name"
+    bad=1
+  fi
   [ "$section" = restore_test ] || name="$(basename "$arc")"
   results+="$name"$'\t'"$RESULT"$'\t'"$DETAIL"$'\t'"$(basename "$arc")"$'\n'
 done
 
-printf '%s' "$results" | python3 "$CHECK" json | python3 "${POCKET_ROOT}/scripts/ops/alerts.py" record "$section" $all \
+if [ -z "$section" ]; then say "this file is not in ${BACKUP_DIR}, so the result is only shown here"
+else printf '%s' "$results" | python3 "$CHECK" json | python3 "${POCKET_ROOT}/scripts/ops/alerts.py" record "$section" $all \
   || warn "the result could not be saved for ops/alerts.sh"
+fi
 [ "$bad" -eq 0 ] || die "not every backup could be proven, see above"
 ok "nothing failed"

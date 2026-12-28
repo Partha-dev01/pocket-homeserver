@@ -35,7 +35,13 @@ done
 [ -n "$app" ] || die "usage: ops/restore-app.sh <app> [--from=<archive>] [--key=<file>] [--confirm=RESTORE-APP]"
 is_data_app "$app" || die "unknown app '$app' — known: ${POCKET_DATA_APPS[*]}"
 
-[ -n "$from" ] || from="$(latest_archive "${BACKUP_DIR}/apps" "${app}-")"
+if [ -z "$from" ]; then
+  from="$(latest_archive "${BACKUP_DIR}/apps" "${app}-")" newest="$from"
+  case "$(holds_of "$from")" in no|none|broken) from="$(newest_with_data "${BACKUP_DIR}/apps" "${app}-")" ;; esac
+  if [ -z "$from" ]; then from="$newest"; elif [ "$from" != "$newest" ]; then
+    warn "the newest backup, $(basename "$newest"), is without the app's data, so this is the newest one that has it. For another one: --from=<archive>"
+  fi
+fi
 [ -n "$from" ] && [ -f "$from" ] || die "no backup of '$app' in ${BACKUP_DIR}/apps — pass --from=<archive>"
 case "$(basename "$from")" in
   "${app}-"*) ;;

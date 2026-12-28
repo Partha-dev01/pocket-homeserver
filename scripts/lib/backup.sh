@@ -111,6 +111,106 @@ latest_archive() {
   if [ -f "${newest}.age" ]; then printf '%s\n' "${newest}.age"; else printf '%s\n' "${newest}"; fi
 }
 
+# ── What an archive holds ────────────────────────────────────────────────────
+# An app that has lost its database makes a good archive all the same, and the rotation would delete the older ones
+# with the database in favour of it. So backup-apps.sh looks into each archive while it is readable, and notes beside
+# it, in ARCHIVE.holds (without .age), what it saw:
+#   yes     what the app can't do without is in it (scripts/ops/verify-backup.py has the list)
+#   no      it isn't, and an older archive had it, or nobody can say
+#   none    it isn't, and it never was: the app has not run yet
+#   broken  verify-backup.sh has read all of it, and it is damaged
+# After a tab comes the reason. No file: from a version before this one, or a run that was killed; nobody knows.
+# ARCHIVE.keep, with the reason in it, stands beside an archive that the rotation must leave alone.
+note_beside() { printf '%s\n' "$3" > "${1%.age}.$2.part" && mv -f "${1%.age}.$2.part" "${1%.age}.$2"; }      # ARCHIVE KIND TEXT
+holds_of() {
+  local said=""
+  [ -z "$1" ] || [ ! -f "${1%.age}.holds" ] || read -r said _ < "${1%.age}.holds" || true
+  printf '%s\n' "$said"
+}
+
+# look_into APP PATH: does this archive, or this folder, hold what APP needs? Prints what it saw. rc 0 yes, 1 no,
+# 3 no, and there is no trace of a database, 2 the archive can't be read to its end, 4 nobody can say: it is encrypted,
+# or a program is missing for it.
+look_into() {
+  local rc=0
+  case "$2" in *.age) echo "it is encrypted"; return 4 ;; esac
+  python3 "${POCKET_ROOT}/scripts/ops/verify-backup.py" holds "$1" "$2" 2>/dev/null || rc=$?
+  case "$rc" in 0|1|2|3) return "$rc" ;; *) return 4 ;; esac
+}
+
+# archives_of DIR PREFIX: the archives there with a name that the scripts give, oldest first, without .age. A file that
+# somebody put there under a name of their own is not ours to count or to delete.
+archives_of() {
+  local f time='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}-[0-9]{2}Z\.tar\.zst$'
+  shopt -s nullglob
+  for f in "$1/$2"*.tar.zst "$1/$2"*.tar.zst.age; do
+    f="${f%.age}"; if [[ "${f#"$1/$2"}" =~ $time ]]; then printf '%s\n' "$f"; fi
+  done | sort -u
+  shopt -u nullglob
+}
+
+# keep_before NAME ARCHIVE WHY: the rotation must leave the newest archive alone that is older than ARCHIVE and has the
+# data of NAME (an app, chat or settings). Those that nobody can look into are kept as well, back to one that surely
+# has it. rc 1 if there is none.
+keep_before() {
+  local name="$1" new="${2%.age}" why="$3" old file saw rc kept=1 dir prefix="$1-"
+  dir="$(dirname "$2")"
+  [ "$name" != chat ] || prefix=db-
+  while IFS= read -r old; do
+    [[ "$old" < "$new" ]] || continue
+    case "$(holds_of "$old")" in
+      no|none|broken) continue ;;
+      yes) rc=0 ;;
+      *) rc=0
+         if is_data_app "$name"; then
+           file="$old"; [ -f "$file" ] || file="$old.age"
+           say "looking into $(basename "$file"): does it have the data of $name?"
+           saw="$(look_into "$name" "$file")" || rc=$?
+           case "$rc" in
+             0) note_beside "$old" holds yes ;;
+             1|3) note_beside "$old" holds "no"$'\t'"$saw"; continue ;;
+             2) note_beside "$old" holds "broken"$'\t'"$saw"; continue ;;
+           esac
+         fi ;;
+    esac
+    [ -f "$old.keep" ] || note_beside "$old" keep "$why"
+    kept=0
+    [ "$rc" -ne 0 ] || break
+  done < <(archives_of "$dir" "$prefix" | sort -r)
+  return "$kept"
+}
+
+# newest_with_data DIR PREFIX: like latest_archive, but not one that is known to lack the data.
+newest_with_data() {
+  local f found=""
+  while IFS= read -r f; do
+    case "$(holds_of "$f")" in no|none|broken) ;; *) found="$f" ;; esac
+  done < <(archives_of "$1" "$2")
+  [ -n "$found" ] || return 0
+  if [ -f "$found.age" ]; then printf '%s\n' "$found.age"; else printf '%s\n' "$found"; fi
+}
+
+# app_gone APP: it had data once, for there are backups with it, and now its folder is empty or not there. Not if .env switches
+# the app off: then somebody has removed it.
+app_switch() { case "$1" in snappymail) echo ENABLE_EMAIL ;; sites-forms) echo ENABLE_SITES_FORMS ;; *) module_switches "$1" ;; esac; }
+app_gone() {
+  local f switch; switch="$(app_switch "$1")"
+  if app_has_data "$1"; then return 1; fi
+  case "${!switch:-}" in [Ff]alse|FALSE|[Nn]o|NO|[Oo]ff|OFF|0) return 1 ;; esac
+  while IFS= read -r f; do case "$(holds_of "$f")" in no|none) ;; *) return 0 ;; esac; done < <(archives_of "${BACKUP_DIR}/apps" "$1-")
+  return 1
+}
+# Its backups must outlive what the app makes at its next start: an empty database, saved every night.
+keep_for_gone() { keep_before "$1" "${BACKUP_DIR}/apps/$1-$(date -u +%FT%H-%MZ).tar.zst" "on $(date -u +%F) the folder of the app was empty or gone" || true; }
+
+# never_ran APP: there never was any data: its folder has no trace of a database, and nothing that belongs to it runs.
+never_ran() {
+  local svc rc=0
+  while IFS= read -r svc; do if _service_group "$svc" >/dev/null; then return 1; fi; done < <(app_services "$1")
+  look_into "$1" "$(app_data_dir "$1")" >/dev/null || rc=$?
+  [ "$rc" -eq 3 ]
+}
+
 # encrypt_archive FILE [OUT] — encrypt FILE for BACKUP_AGE_RECIPIENT, into FILE.age or OUT. It
 # gets that name when it is complete. Android can end all of this at any moment, and half an
 # archive called .age would be the newest backup: for the restore, the rotation and the

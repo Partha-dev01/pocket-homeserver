@@ -36,6 +36,7 @@ for example without internet, it goes out in the next round.
 | `service` | doesn't run, crashes again and again, or (chat and the web server) doesn't answer twice in a row | |
 | `interrupted` | a restore was cut off in the middle, and nothing starts until it has run again | |
 | `tunnel` | not connected to Cloudflare | |
+| `lost` | the database of an app is gone or empty, or its whole folder is ([what to do](BACKUPS.md#when-an-app-has-lost-its-data)) | |
 | `backup` | no new backup of the chat, an app or the settings for too long | `ALERT_BACKUP_DAYS` (2, 8 or 32, from your backup schedule) |
 | `restore` | the last test of a backup failed (below) | |
 | `exposed` | an app without a login is open to everybody (below) | |
@@ -65,7 +66,9 @@ bash scripts/ops/verify-backup.sh --archive=FILE # this archive instead of the n
 ```
 
 On the panel's page Backups each archive has a button for this. An older archive that is fine
-doesn't end the alert about a newest one that isn't.
+doesn't end the alert about a newest one that isn't. Only a test that says *proven* ends it: after
+*no space* or *checksum only* nobody knows yet, and the message on the page says so. With encrypted
+backups that means one test with your private key.
 
 It takes the newest backup, compares the checksum, unpacks it into a scratch folder on internal
 storage, checks the databases and deletes the folder. Nothing is stopped and your live data is
@@ -81,6 +84,7 @@ full size.
 - **checksum only**: the backup is encrypted and its key is not on this phone, as it should be.
   The settings and keys are always encrypted. To prove such a backup, copy your private key file
   to the phone, add `--key=FILE` to the command, and delete the file again.
+- **no data**: the app has never run, so there was nothing to save.
 - **no space**: it needs room for one unpacked backup plus 300 MB, and says how much.
 
 The full system backup (`rootfs-…`) is not covered. `alerts.sh status` shows when each backup

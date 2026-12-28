@@ -29,7 +29,7 @@ ENV = os.environ
 FILE = ENV.get("POCKET_HEALTH_FILE") or os.path.expanduser("~/.pocket/health/health.json")
 SEND_SECS = 30
 DAY = 86400
-KINDS = ("power", "battery_low", "battery_hot", "card", "disk", "interrupted", "service", "tunnel", "backup", "restore", "exposed")
+KINDS = ("power", "battery_low", "battery_hot", "card", "disk", "interrupted", "service", "tunnel", "lost", "backup", "restore", "exposed")
 LABELS = {"matrix": "chat (Matrix)", "caddy": "the web server (Caddy)", "adminweb": "the admin panel",
           "phone": "the internal storage", "card": "the storage for your data", "system": "the whole system",
           "settings": "the settings and keys", "snappymail": "the webmail", "sites-forms": "messages from site forms"}
@@ -145,27 +145,44 @@ def check_tunnel(facts):
         yield "tunnel", None if state == "stopped" else "maybe" if state == "unknown" else not connected, state
 
 
+def made(path):
+    found = re.search(r"-(\d{4}-\d\d-\d\dT\d\d)-(\d\d)Z\.tar", os.path.basename(path))
+    return f"{found[1]}:{found[2]}:00Z" if found else None
+
+
 def check_backups(facts, state, now):
     days = {"weekly": 8, "monthly": 32}.get(ENV.get("BACKUP_DB_CADENCE") or "daily", 2)
     if ENV.get("ENABLE_BACKUP_DAEMON") != "true":
         days = 8
     days = limit("ALERT_BACKUP_DAYS", days)
     before, state["backups"] = state.get("backups", {}), {}
-    for name, path in facts.get("backup", []):
-        found = re.search(r"-(\d{4}-\d\d-\d\dT\d\d)-(\d\d)Z\.tar", os.path.basename(path))
-        last = f"{found[1]}:{found[2]}:00Z" if found else None
+    for name, path, *inside in facts.get("backup", []):
+        last = made(path)
+        if inside:                                      # yes, no and why, none: see lib/backup.sh. Empty: nobody has looked
+            holds, why, good = (*inside, "", "")[:3]
+            yield f"lost:{name}", {"no": True, "gone": True, "": None}.get(holds, False), why + (f". Kept: the backup of {made(good)[:10]}" if made(good) else ". No older backup has it")
         # Without any backup the time runs from the first round that missed it.
         since = last or before.get(name, {}).get("missing_since") or iso(now)
         state["backups"][name] = {"file": os.path.basename(path), "time": last} if last else {"missing_since": since}
         age = now - epoch(since)
         late = age > DAY * (35 if name == "system" else days)
         # A hard panic has stopped the scheduled backups as well.
-        yield f"backup:{name}", None if facts["panic"][0][0] == "hard" else late, last
+        yield f"backup:{name}", None if facts["panic"][0][0] == "hard" or inside[:1] == ["gone"] else late, last
 
 
-def check_results(state):
+# The last test of a backup failed, and the next one could not say whether the newer backup is good.
+NOT_TESTED = {"no space": "there is not enough free space to unpack it", "missing": "there is none",
+              "checksum only": "it is encrypted, so only its checksum was compared. Once with your private key: bash scripts/ops/verify-backup.sh --key=FILE"}
+
+
+def check_results(state, lost, was):
     for name, item in state.get("restore_test", {}).get("items", {}).items():
-        yield f"restore:{name}", item.get("result") == "failed", None
+        # If the app's data is not even in it, one message is enough.
+        pid, result = f"restore:{name}", item.get("result")
+        if name in lost:
+            item["lost"] = item.get("checked")              # so this test is no news when there is data again
+        old = item.get("lost", 0) == item.get("checked")
+        yield pid, None if name in lost or old else result == "failed" or (result != "proven" and pid in was), None if result == "failed" else NOT_TESTED.get(result, "it was not tested")
     for host, item in state.get("exposure", {}).get("addresses", {}).items():
         yield f"exposed:{host}", {"open": True, "no answer": None}.get(item.get("result"), False), None
 
@@ -203,8 +220,13 @@ def start_text(kind, problems):
     if kind == "backup":
         last = min((p["value"] for p in problems if p["value"]), default=None)
         return f"No new backup for too long: {who}. " + (f"The oldest is from {last[:10]}." if last else "There is none yet.")
+    if kind == "lost":
+        return ("An app has lost its data: " + "; ".join(f"{names_of([p])} ({p['value']})" for p in problems)
+                + ". Before you start or update the app: docs/BACKUPS.md, \"When an app has lost its data\".")
     if kind == "restore":
-        return f"The last test of a backup failed: {who}. For the reason: bash scripts/ops/verify-backup.sh"
+        failed, open_ = ([p for p in problems if bool(p.get("value")) == later] for later in (False, True))
+        return " ".join(([f"The last test of a backup failed: {names_of(failed)}. For the reason: bash scripts/ops/verify-backup.sh"] if failed else [])
+                        + [f"A backup of {names_of([p])} failed the test, and nobody knows whether the newest one is good: {p['value']}." for p in open_])
     return f"Open to everybody on the internet, without a sign-in: {who}."
 
 
@@ -222,6 +244,7 @@ def end_text(kind, problems, now):
         "service": f"Works again: {who}. It was broken for {lasted}.",
         "tunnel": f"The tunnel to Cloudflare is connected again, after {lasted}.",
         "backup": f"There is a new backup again: {who}.",
+        "lost": f"There is data again: {who}. If the app looks empty, it began anew, and what you had is in the older backup, which is kept.",
         "restore": f"The test of the backup passed again: {who}.",
         "exposed": f"No longer open to everybody: {who}.",
     }[kind]
@@ -325,7 +348,7 @@ def compare(state, facts, now, alerts):
         state["tunnel"] = facts["tunnel"][0][0]
     for (answer,) in facts.get("interrupted", []):
         checks.append(("interrupted", answer == "yes", None))
-    checks += check_results(state)
+    checks += check_results(state, {pid[5:] for pid, wrong, _ in checks if wrong and pid.startswith("lost:")}, was)
     suspects, state["suspects"] = set(state.get("suspects", [])), []
     for pid, wrong, value in checks:
         p = old.pop(pid, None)
@@ -348,7 +371,7 @@ def compare(state, facts, now, alerts):
         elif p:
             ended.append({**p, "over": iso(now), "value": value, **({"waiting": True} if alerts and p["kind"] not in muted else {})})
     if not known:
-        problems += [p for p in old.values() if p["kind"] in ("service", "tunnel", "backup", "interrupted")]
+        problems += [p for p in old.values() if p["kind"] in ("service", "tunnel", "backup", "lost", "interrupted")]
     # The rest of `old` belongs to apps and addresses that are not there any more.
     for p in problems:
         p["muted"] = p["kind"] in muted
@@ -488,6 +511,9 @@ def doctor():
             ("warn", "the checks for alerts haven't run for an hour. They need the watchdog: bash scripts/steps/75-install-boot.sh")
     if state.get("message", {}).get("error"):
         yield "warn", f"the last alert was not sent: {state['message']['error']}"
+    for p in state.get("problems", []):
+        if p["kind"] == "lost":
+            yield "fail", p["text"]
     tests = state.get("restore_test", {}).get("items", {})
     for name, test in sorted(tests.items()):
         if test["result"] == "failed":

@@ -348,6 +348,24 @@ def test_a_backup_that_is_too_old_or_missing(quick):
     assert "There is a new backup again: chat, memos, the whole system." in quick.messages()
 
 
+@pytest.mark.parametrize("result, words", [("no space", "not enough free space"), ("checksum only", "--key=FILE"), ("missing", "there is none"), ("not checked", "it was not tested")])
+def test_only_a_proof_ends_the_problem_of_a_failed_test(quick, result, words):
+    """After a failed test, one that could not run was reported as "passed again"."""
+    def tested(result):
+        state = quick.saved() if quick.file.exists() else {}
+        state["restore_test"] = {"items": {"memos": {"result": result}}}
+        quick.file.parent.mkdir(parents=True, exist_ok=True)
+        quick.file.write_text(json.dumps(state))
+        quick.check()
+        return quick.messages()
+    assert tested(result) == "" and quick.problems() == set()                   # it never failed
+    assert "The last test of a backup failed: memos." in tested("failed")
+    assert tested(result) == "" and quick.problems() == {"restore:memos"}
+    (text,) = [p["text"] for p in quick.saved()["problems"]]
+    assert "nobody knows whether the newest one is good" in text and words in text
+    assert "The test of the backup passed again: memos." in tested("proven")
+
+
 def test_the_age_of_the_other_backups(quick):
     """The webmail, the messages from site forms, and the settings, which exist only with a key."""
     (quick.data / "snappymail").mkdir()

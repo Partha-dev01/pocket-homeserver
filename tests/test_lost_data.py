@@ -1,0 +1,440 @@
+"""tests/test_lost_data.py: an app that has lost its database must not push its last good backup out of the rotation.
+
+The real backup, rotation, proof, restore and alert scripts. Up to v1.1.1 such an app was backed up without a word, and
+after BACKUP_KEEP_APPS more backups no archive with the data was left.
+"""
+import re
+import shutil
+import subprocess
+
+import pytest
+
+from fake_userland import REPO_ROOT
+from test_panel_status import A, page, panel, signed_in  # noqa: F401
+from test_verify_backup import APPS, Phone, needs_age, needs_zstd, small_database
+
+pytestmark = needs_zstd
+DATABASES = {"vaultwarden": "db.sqlite3", "forgejo": "data/forgejo.db"}
+
+
+class Server(Phone):
+    """night(app, 5): the backup of 5 January."""
+    def seed(self, app="vaultwarden"):
+        d = self.home / ".pocket" / app
+        small_database(d / DATABASES[app])
+        (d / "app.ini").write_text("x")
+        return d / DATABASES[app]
+
+    def night(self, day, app="vaultwarden", rc=0):
+        r = self.run("backup-apps.sh", app)
+        assert r.returncode == rc, r.stderr
+        for f in self.folder.glob(f"{app}-20*"):
+            if "-2026-01-" not in f.name:
+                f.rename(f.with_name(re.sub(r"\d{4}-\d\d-\d\dT\d\d-\d\dZ", f"2026-01-{day:02}T04-00Z", f.name)))
+        return r.stderr
+
+    @property
+    def folder(self):
+        return self.data / "backups/apps"
+
+    def days(self, app="vaultwarden", end=".tar.zst"):
+        return [int(f.name[len(app) + 9:len(app) + 11]) for f in sorted(self.folder.glob(f"{app}-2026-01-*{end}"))]
+
+    def note(self, day, kind="holds", app="vaultwarden"):
+        f = self.folder / f"{app}-2026-01-{day:02}T04-00Z.tar.zst.{kind}"
+        return f.read_text().strip() if f.exists() else None
+
+    def rotate(self):
+        assert self.run("rotate-backups.sh").returncode == 0
+
+
+@pytest.fixture()
+def server(tmp_path):
+    s = Server(tmp_path)
+    s.conf(BACKUP_KEEP_APPS=2)
+    return s
+
+
+def gone(f):
+    f.unlink()
+
+
+def empty(f):
+    f.write_bytes(b"")
+
+
+def zeros(f):
+    f.write_bytes(bytes(f.stat().st_size))
+
+
+@pytest.mark.parametrize("damage", [gone, empty, zeros], ids=lambda f: f.__name__)
+def test_the_last_backup_with_the_database_stays(server, damage):
+    db = server.seed()
+    for day in range(1, 4):
+        server.night(day)
+    assert server.days() == [2, 3], "a healthy app: the newest two, as always"
+    damage(db)
+    for day in range(4, 8):
+        said = server.night(day, rc=1)
+    server.rotate()
+    assert "SAVED, BUT WITHOUT ITS DATA: db.sqlite3" in said and "vaultwarden" in said
+    assert server.days() == [3, 6, 7]
+    assert server.note(3).startswith("yes") and "2026" in server.note(3, "keep") and server.note(7).startswith("no\tdb.sqlite3")
+
+
+def test_it_stays_when_the_app_begins_anew(server):
+    """The app makes an empty database at its next start, and from then on every backup looks healthy."""
+    db = server.seed()
+    server.night(1)
+    db.unlink()
+    server.night(2, rc=1)
+    server.seed()
+    for day in range(3, 6):
+        assert "WITHOUT" not in server.night(day)
+    server.rotate()
+    assert server.days() == [1, 4, 5]
+    server.folder.joinpath("vaultwarden-2026-01-01T04-00Z.tar.zst").unlink()            # the owner has seen it and doesn't want it
+    server.rotate()
+    assert not list(server.folder.glob("*01-01T*holds")) and not list(server.folder.glob("*.keep"))
+
+
+def test_two_losses_keep_one_backup_each(server):
+    for day in (1, 5):
+        db = server.seed()
+        server.night(day)
+        db.unlink()
+        server.night(day + 1, rc=1)
+        server.night(day + 2, rc=1)
+    assert server.days() == [1, 5, 6, 7]
+
+
+@pytest.mark.parametrize("lost_on", [3, 5])
+def test_archives_from_before_nobody_noted_anything(server, lost_on):
+    """The update to this version: the archives are there, without a note. Some of them may lack the database already."""
+    db = server.seed()
+    server.conf(BACKUP_KEEP_APPS=9)
+    for day in range(1, 5):
+        if day == lost_on:
+            db.unlink()
+        server.night(day, rc=int(day >= lost_on))
+    for f in [*server.folder.glob("*.holds"), *server.folder.glob("*.keep")]:
+        f.unlink()
+    db.unlink(missing_ok=True)
+    server.conf(BACKUP_KEEP_APPS=2)
+    server.night(5, rc=1)
+    server.rotate()
+    assert (2 if lost_on == 3 else 4) in server.days() and server.days()[-2:] == [4, 5]
+
+
+@needs_age
+def test_encrypted_ones_that_nobody_can_look_into_are_kept(server, tmp_path):
+    subprocess.run(["age-keygen", "-o", str(tmp_path / "key")], check=True, capture_output=True)
+    pub = re.search(r"public key: (\S+)", (tmp_path / "key").read_text())[1]
+    server.conf(BACKUP_KEEP_APPS=2, BACKUP_AGE_RECIPIENT=pub)
+    db = server.seed()
+    for day in (1, 2):
+        server.night(day)
+    assert server.days(end=".age") == [1, 2] and server.note(2).startswith("yes"), "looked into before it was encrypted"
+    for f in server.folder.glob("*.holds"):
+        f.unlink()
+    db.unlink()
+    for day in range(3, 6):
+        server.night(day, rc=1)
+    assert server.days(end=".age") == [1, 2, 4, 5]
+    server.seed()
+    for day in range(6, 9):
+        server.night(day)
+    assert server.days(end=".age") == [1, 2, 7, 8]
+
+
+@pytest.mark.parametrize("left", ["no folder", "empty folders"])
+def test_the_whole_folder_is_gone(server, left):
+    """Such an app left every list: no backup, no test, no message, and the next database pushed the old ones out."""
+    db = server.seed()
+    for day in (1, 2):
+        server.night(day)
+    shutil.rmtree(db.parent)
+    if left == "empty folders":
+        (db.parent / "attachments").mkdir(parents=True)
+    assert "vaultwarden: ITS DATA IS GONE" in server.run("backup-apps.sh").stderr and server.run("backup-apps.sh").returncode == 1
+    assert server.run("backup-apps.sh", "vaultwarden").returncode == 1 and server.days() == [1, 2]
+    said = server.verify(ok=False)
+    assert "vaultwarden: proven" in said and "vaultwarden: the app on this phone HAS NO DATA any more" in said and "ENABLE_VAULTWARDEN=false" in said
+    server.seed()
+    for day in range(3, 6):
+        server.night(day)
+    assert server.days() == [2, 4, 5]
+
+
+def test_an_app_that_its_owner_removed(server):
+    db = server.seed()
+    server.night(1)
+    shutil.rmtree(db.parent)
+    server.conf(ENABLE_VAULTWARDEN="false")
+    assert server.run("backup-apps.sh").returncode == 0 and "vaultwarden" not in server.verify(ok=None)
+    server.conf(ENABLE_VAULTWARDEN="true")
+    server.folder.joinpath("vaultwarden-2026-01-01T04-00Z.tar.zst").unlink()
+    r = server.run("backup-apps.sh")                        # just switched on, there never was a backup
+    assert r.returncode == 0 and "vaultwarden" not in r.stderr
+
+
+@pytest.mark.parametrize("app", ["vikunja", "linkding", "kavita", "forgejo", "wallabag"])
+def test_an_app_that_never_ran_is_not_an_alarm(server, app):
+    """What an installer leaves that ended before the first start. Nothing is lost, there was nothing."""
+    d = server.home / ".pocket" / app
+    d.mkdir(parents=True)
+    (d / "app.ini" if app == "forgejo" else d / "settings.json").write_text("{}")
+    for day in range(1, 4):
+        said = server.night(day, app)
+    assert "has not run yet" in said and "WITHOUT" not in said and server.days(app) == [2, 3] and server.note(3, app=app).startswith("none")
+    assert not list(server.folder.glob("*.keep"))
+    assert "nothing to prove" in server.verify(app) and server.items()[app]["result"] == "no data"
+
+
+def test_an_app_that_runs_without_its_database_is_an_alarm(server):
+    """For example a database that is somewhere else, behind a link: it was never in any backup."""
+    db = server.seed()
+    db.rename(server.tmp / "elsewhere.db")
+    db.symlink_to(server.tmp / "elsewhere.db")
+    assert "db.sqlite3 is only a link" in server.night(1, rc=1)
+    server.verify("vaultwarden", ok=False)
+    assert server.items()["vaultwarden"]["result"] == "failed"
+
+
+def test_files_of_the_owner_are_not_counted_and_not_deleted(server):
+    server.seed()
+    server.night(1)
+    own = [server.folder / n for n in ("vaultwarden-0-before-the-trip.tar.zst", "vaultwarden-copy-2026-01-01T04-00Z.tar.zst", "vaultwarden-old.tar.zst", "notes.txt")]
+    for f in own:
+        f.write_text("mine")
+    for day in range(2, 5):
+        server.night(day)
+    assert all(f.read_text() == "mine" for f in own) and server.days() == [3, 4]
+    server.folder.joinpath("vaultwarden-2026-01-03T04-00Z.tar.zst.keep").write_text("")   # a wish of the owner
+    server.night(5), server.night(6)
+    assert server.days() == [3, 5, 6]
+
+
+def test_without_a_look_nothing_grows_for_ever(server):
+    """python3 is broken, for example after half an update: nobody knows what is in the archives. As many again are kept, not all."""
+    server.seed()
+    (server.bin / "python3").write_text("#!/bin/sh\nexit 127\n")
+    (server.bin / "python3").chmod(0o755)
+    for day in range(1, 7):
+        assert "nobody could look into" in server.night(day)
+    assert server.days() == [3, 4, 5, 6]
+
+
+def test_without_zstd_nobody_says_that_the_data_is_missing(server):
+    server.seed()
+    server.night(1)
+    (arc,) = server.folder.glob("*.zst")
+    (server.tmp / "few").mkdir()
+    (server.tmp / "few/python3").symlink_to(shutil.which("python3"))
+    r = subprocess.run([shutil.which("python3"), str(REPO_ROOT / "scripts/ops/verify-backup.py"), "holds", "vaultwarden", str(arc)], env={"PATH": str(server.tmp / "few")}, capture_output=True)
+    assert r.returncode == 4
+
+
+def test_a_copy_that_the_card_did_not_keep(server):
+    """tar said that all is well, and the file ends in the middle."""
+    server.seed()
+    server.night(1)
+    (server.bin / "tar").write_text('#!/bin/bash\n%s "$@" || exit\nfor a in "$@"; do [[ "$a" != *.tmp ]] || truncate -s -40 "$a"; done\n' % shutil.which("tar"))
+    (server.bin / "tar").chmod(0o755)
+    r = server.run("backup-apps.sh", "vaultwarden")
+    assert r.returncode == 1 and "can't be read back" in r.stderr and server.days() == [1] and len(list(server.folder.glob("*.zst*"))) == 3
+
+
+def test_a_run_that_was_killed_before_it_wrote_its_note(server):
+    db = server.seed()
+    server.night(1)
+    db.unlink()
+    server.night(2, rc=1)
+    for f in (*server.folder.glob("*02T04*.holds"), *server.folder.glob("*.keep")):
+        f.unlink()                                          # Android killed it after the archive got its name
+    for day in range(3, 6):
+        server.night(day, rc=1)
+    assert 1 in server.days() and server.note(1, "keep")
+
+
+def test_a_restore_takes_the_newest_one_with_the_data(server):
+    db = server.seed()
+    server.night(1)
+    before = db.read_bytes()
+    db.unlink()
+    server.night(2, rc=1)
+    r = server.run("restore-app.sh", "vaultwarden")
+    assert "2026-01-01T04-00Z" in r.stderr and "is without the app's data" in r.stderr and not db.exists()
+    assert server.run("restore-app.sh", "vaultwarden", "--confirm=RESTORE-APP").returncode == 0 and db.read_bytes() == before
+
+
+def test_a_proof_that_fails_keeps_the_one_before(server):
+    """Damage in the middle of a database, which the short look at its beginning can't see."""
+    db = server.seed()
+    server.night(1)
+    raw = db.read_bytes()
+    db.write_bytes(raw[:8192] + b"\xff" * 8192 + raw[16384:])
+    server.night(2)
+    assert server.note(2).startswith("yes")
+    server.verify("vaultwarden", ok=False)
+    assert server.note(2).startswith("broken") and server.note(1, "keep")
+    for day in range(3, 6):
+        server.night(day)
+    assert server.days() == [1, 4, 5]
+
+
+def test_the_chat_too(server):
+    """Its archives have no note, and nobody can look into one quickly: they count as good until a proof fails."""
+    folder = server.data / "backups/db"
+    folder.mkdir(parents=True)
+    names = [f"db-2026-01-0{day}T04-00Z.tar.zst" for day in range(1, 6)]
+    for name in names[:4]:
+        (folder / name).write_text("x")
+    server.rotate()
+    assert sorted(f.name for f in folder.iterdir()) == names[1:4]
+    rocks = server.chat()
+    (rocks / "000019.sst").unlink()
+    subprocess.run(["tar", "--zstd", "-cf", str(folder / names[4]), "-C", str(rocks.parent), "db"], check=True)
+    server.verify("chat", ok=False)
+    for day in range(6, 9):
+        (folder / f"db-2026-01-0{day}T04-00Z.tar.zst").write_text("x")
+    server.rotate()
+    assert [f.name[11:13] for f in sorted(folder.glob("*.zst"))] == ["04", "06", "07", "08"]
+
+
+def test_every_app_is_looked_into(server):
+    """The short look and the long proof agree on what a healthy app is, for all of them."""
+    for app in APPS:
+        arc = server.archive_of(app)
+        r = subprocess.run(["python3", str(REPO_ROOT / "scripts/ops/verify-backup.py"), "holds", app, str(arc)], capture_output=True, text=True)
+        assert r.returncode == 0 and "in it" in r.stdout, (app, r.stdout, r.stderr)
+    arc.write_bytes(arc.read_bytes()[:-9])
+    assert subprocess.run(["python3", str(REPO_ROOT / "scripts/ops/verify-backup.py"), "holds", app, str(arc)], capture_output=True).returncode == 2
+
+
+# ── What the owner is told ───────────────────────────────────────────────────
+@pytest.fixture()
+def see(server, monkeypatch):
+    for k, v in {"BACKUP_DIR": server.data / "backups", "HEALTH_FILE": server.state, "ENV_FILE": server.tmp / "env", "DATA_DIR": server.data}.items():
+        monkeypatch.setattr(A, k, str(v))
+    monkeypatch.setattr(A, "refresh_switches", lambda: None)
+    monkeypatch.setattr(A, "_app_has_data", lambda a: (server.home / ".pocket" / a).exists())
+    server.conf(BACKUP_KEEP_APPS=2, BACKUP_APPS_SKIP="settings", ALERT_BACKUP_DAYS=99999)
+    server.pack("db", "db", ["-C", str(server.chat().parent), "db"])
+
+    def look():
+        text = page("/backups")
+        return re.search(r"<p class=ans>(.*?)</p>", text)[1], re.sub("<[^>]+>", "", re.search(r"<ul class=pts>(.*?)</ul>|$", text, re.S)[0]), text
+    return look
+
+
+def test_the_page_says_it_and_foretells_the_rotation(server, see):
+    db = server.seed()
+    for day in (1, 2):
+        server.night(day)
+    server.verify()
+    assert see()[0] == "Yes."
+    db.unlink()
+    for day in (3, 4):
+        server.night(day, rc=1)
+    answer, points, text = see()
+    assert answer == "Not everything." and "Vaultwarden: the app on this phone has lost its data" in points
+    assert re.search(r"without its data</b><small>db.sqlite3 is not in it. The one of .*? has it, and is kept", text)
+    files = A._backup_files()
+    kept = next(f for f in files if f["keep"])
+    assert "-01-02T" in kept["file"] and "Until you delete it" in signed_in().get(f"/backups?part=more&at={kept['id']}").text
+    server.seed()                                           # the app began anew
+    for day in (5, 6, 7):
+        server.night(day)
+        now, _ = A._backup_rotation(A._backup_files(), A._backup_settings()["keep"])
+        left = {f["id"] for f in A._backup_files()}
+        server.rotate()
+        assert left - {f["id"] for f in A._backup_files()} == now
+    server.verify()
+    answer, points, _ = see()
+    assert answer == "Yes." and "Vaultwarden: an older backup is kept for you" in points and server.days() == [2, 6, 7]
+
+
+def test_the_page_when_the_whole_folder_is_gone(server, see):
+    db = server.seed()
+    server.night(1)
+    server.verify()
+    assert see()[0] == "Yes."
+    shutil.rmtree(db.parent)
+    answer, points, text = see()
+    assert answer == "Not everything." and "Vaultwarden: the app on this phone has lost its data" in points
+    assert re.search(r"its data is gone</b><small>If you removed the app yourself: ENABLE_VAULTWARDEN=false in .env. The one of", text)
+    A._SWITCHES["ENABLE_VAULTWARDEN"] = "false"
+    try:
+        assert see()[0] == "Yes." and "vaultwarden-2026-01-01" in see()[2]
+    finally:
+        del A._SWITCHES["ENABLE_VAULTWARDEN"]
+
+
+def test_the_newest_is_deleted_and_the_one_before_is_bad(server, see):
+    server.seed()
+    for day in (1, 2):
+        server.night(day)
+    old, new = sorted(server.folder.glob("vaultwarden-*.zst"))
+    old.write_bytes(old.read_bytes()[:-300])
+    server.verify()
+    server.verify(f"--archive={old}", ok=False)
+    assert see()[0] == "Yes."
+    new.unlink()
+    assert see()[0] == "Not everything."
+
+
+def test_the_page_is_calm_about_an_app_that_never_ran(server, see):
+    (server.home / ".pocket/vikunja").mkdir(parents=True)
+    (server.home / ".pocket/vikunja/settings.json").write_text("{}")
+    server.night(1, "vikunja")
+    server.verify()
+    answer, points, _ = see()
+    assert answer == "Yes." and "no data yet. The app has not run" in points
+
+
+def test_a_copy_from_elsewhere_proves_nothing_about_the_file_here(server):
+    server.seed()
+    server.night(1)
+    (arc,) = server.folder.glob("vaultwarden-*.zst")
+    copy = server.tmp / "downloads" / arc.name
+    copy.parent.mkdir()
+    shutil.copy(arc, copy)
+    arc.write_bytes(b"rubbish")
+    server.verify("vaultwarden", ok=False)
+    before = server.state.read_text()
+    assert "vaultwarden: proven" in server.verify(f"--archive={copy}") and server.state.read_text() == before
+    assert not list(copy.parent.glob("*.holds"))
+    link = server.tmp / "same.d"
+    link.symlink_to(server.folder)                          # another way to the same file is the same file
+    assert "only shown here" not in server.verify(f"--archive={link / arc.name}", ok=False)
+
+
+def test_one_message_when_the_data_is_gone_and_one_when_there_is_some_again(server):
+    sent = server.tmp / "sent"
+    server.conf(BACKUP_KEEP_APPS=2, ENABLE_ALERTS="true", POCKET_ALERT_CMD=f"cat >/dev/null; printf %s \\\"\\$POCKET_ALERT_TEXT\\\" >> {sent}",
+                ALERT_SKIP="service tunnel backup power disk", BACKUP_APPS_SKIP="settings")
+
+    def told():
+        server.run("alerts.sh", "check")
+        text = sent.read_text() if sent.exists() else ""
+        sent.unlink(missing_ok=True)
+        return text
+    db = server.seed()
+    server.night(1)
+    told()
+    db.unlink()
+    server.night(2, rc=1)
+    server.verify("vaultwarden", ok=False)
+    text = told()
+    assert text.startswith("An app has lost its data: vaultwarden (db.sqlite3 is not in it. Kept: the backup of 2026-01-01)") and "last test" not in text
+    server.night(3, rc=1)
+    assert told() == ""
+    db = server.seed()
+    server.night(4)
+    text = told()
+    assert text.startswith("There is data again: vaultwarden. If the app looks empty, it began anew") and "last test" not in text
+    shutil.rmtree(db.parent)
+    text = told()
+    assert text.startswith("An app has lost its data: vaultwarden (its folder is empty or gone. If you removed the app yourself: ENABLE_VAULTWARDEN=false in .env. Kept: the backup of 2026-01-04)")
+    assert server.note(4, "keep"), "before the app begins anew"

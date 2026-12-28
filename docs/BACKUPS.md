@@ -111,6 +111,50 @@ backup and deletes older archives. Set the numbers in `.env`:
 | `BACKUP_KEEP_ROOTFS` | `4` | full backups |
 | `BACKUP_KEEP_APPS` | `7` | backups of each app, and of the settings |
 
+Some stay longer:
+
+- **The last ones with the app's data.** Each backup is looked into while it is made: is the app's
+  database there, and does it begin like one? As long as none of the newest seven has it, as many
+  older ones stay. This is noted beside the archive, in a small file that ends in `.holds`.
+- **The one from before a loss.** If a backup is without the app's data, or fails the
+  [test](#prove-that-they-can-be-read-back), the newest one before it stays until you delete it. The
+  file beside it that ends in `.keep` says why. To keep any other archive, make such a file yourself:
+  `touch FILE.tar.zst.keep` (without `.age`).
+- **Files with a name of your own** in these folders are neither counted nor deleted.
+
+### When an app has lost its data
+
+The page Backups says *its data is gone* or *without its data*, `backup-apps.sh` ends with an error,
+and with alerts on you get a message. The app's database is missing, empty or not a database any
+more. A full card or a power cut can do that.
+
+1. **Don't start or update the app yet.** Many apps make a new, empty database at their next start.
+   They then look as if you had just installed them.
+2. **Bring the data back.** Without `--from=` this takes the newest backup that has it:
+
+   ```sh
+   bash scripts/ops/restore-app.sh vaultwarden                         # only looks
+   bash scripts/ops/restore-app.sh vaultwarden --confirm=RESTORE-APP
+   ```
+
+3. **Delete the backup that was kept** when everything is there again: on the page Backups, or the
+   archive with the files beside it in `${BACKUP_DIR}/apps`. Until then the page reminds you.
+
+- **You wanted to begin anew?** Start the app. The next backup has its new database, and the message
+  ends. The last backup with the old data still stays until you delete it.
+- **You removed the app?** Write `ENABLE_...=false` for it into `.env`. Its old backups stay until you
+  delete them.
+- **The app was started before you noticed?** Then its new, empty database is in the newest backups.
+  Restore the one that was kept, with `--from=FILE`.
+
+What this can't see: a database that was lost and made anew between two backups. Look into your apps
+after a crash or a full card, and compare the sizes on the page Backups. A backup that suddenly is
+much smaller than the one before is a reason to look.
+
+**From 1.1.1 or older:** those versions deleted the older backups without looking. Before you update,
+open each app once and see whether your data is there. If something is missing, copy
+`${BACKUP_DIR}/apps` somewhere else first, and set `BACKUP_KEEP_APPS=99` until you have it back.
+
 ## Prove that they can be read back
 
 ```sh
@@ -132,7 +176,7 @@ not deleted.
 **One app** (also in `./pocket.sh` → Backups & restore → *Restore one app's data*):
 
 ```sh
-bash scripts/ops/restore-app.sh memos                         # check the newest backup
+bash scripts/ops/restore-app.sh memos                         # check the newest backup with data in it
 bash scripts/ops/restore-app.sh memos --confirm=RESTORE-APP   # put it back
 ```
 

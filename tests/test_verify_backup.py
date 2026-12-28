@@ -137,6 +137,13 @@ class Phone:
         change(d)
         return self.pack("apps", app, ["-C", str(d), "."])
 
+    def live(self, *apps):
+        """The apps have data on this phone: backups without that mean that it was lost (test_lost_data.py)."""
+        for app in apps:
+            f = {"snappymail": self.data / "snappymail/x", "sites-forms": self.tmp / "state/sites-forms.db"}.get(app, self.home / ".pocket" / app / "x")
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text("x")
+
     def pack(self, folder, name, source):
         """What the backup scripts leave: an archive and its checksum."""
         out = self.data / "backups" / folder
@@ -234,6 +241,7 @@ def test_for_every_app_it_is_known_what_its_backup_must_hold():
 def test_a_good_backup_of_every_app_is_proven(phone):
     for app in APPS:
         phone.archive_of(app)
+    phone.live(*APPS)
     out = phone.verify(*APPS)
     for app, (sqlite, bolt, files) in APPS.items():
         n = len(sqlite) + len(bolt)
@@ -294,6 +302,7 @@ def test_what_somebody_uploaded_is_not_the_apps_database(phone):
         (d / "assets").mkdir()
         (d / "assets/1766567553_Thumbs.db").write_bytes(bytes.fromhex("d0cf11e0a1b11ae1") + bytes(500))
     phone.archive_of("memos", upload)
+    phone.live("memos")
     assert "memos: proven: 3 files, 1 database without damage" in phone.verify("memos")
 
 
@@ -321,6 +330,7 @@ def test_each_account_of_freshrss_has_a_database(phone):
 def test_a_bolt_database_that_begins_with_its_second_page(phone):
     """After a power cut Bolt takes the other one of its two beginnings. So the file is fine, for the app and for the proof."""
     phone.archive_of("filebrowser", lambda d: (d / "filebrowser.db").write_bytes(bytes(100) + BOLT[100:]))
+    phone.live("filebrowser")
     assert "filebrowser: proven: 2 files, 1 database without damage" in phone.verify("filebrowser")
 
 

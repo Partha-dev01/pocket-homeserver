@@ -68,6 +68,14 @@ def test_a_step_that_fails_does_not_hide(phone):
     assert rc == 1 and state["state"] == "failed" and [s["rc"] for s in state["steps"]] == [1, 0]
 
 
+def test_a_state_that_cannot_be_written(phone):
+    """On a full card the job ended without an error, and the page went on showing how yesterday's had ended."""
+    assert phone.run("--job=yesterday", "chat")[0] == 0
+    phone.state.with_name("backup-job.json.tmp").symlink_to("/dev/full")
+    rc, out, state = phone.run("--job=today", "chat")
+    assert rc == 1 and "nothing was started" in out and "ran" not in phone.log.read_text() and state["job"] == "yesterday" and not phone.lock.exists()
+
+
 def test_the_job_refuses_what_it_does_not_know(phone):
     for bad in ((), ("restore",), ("app:nothing",), ("app:$(id)",), ("--job=a b", "chat")):
         rc, _, state = phone.run(*bad)

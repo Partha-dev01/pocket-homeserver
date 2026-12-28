@@ -19,7 +19,9 @@
 # the rest, but the script then exits non-zero.
 #
 # Output:  ${BACKUP_DIR}/apps/<app>-<UTC>.tar.zst  (+ a .sha256 sidecar), or
-# .tar.zst.age when BACKUP_AGE_RECIPIENT is set. BACKUP_APPS_SKIP (space-separated)
+# .tar.zst.age when BACKUP_AGE_RECIPIENT is set. Beside it, in .holds, whether the app's
+# database is in it: if an app has lost its database, the script says so and ends with an error, and
+# the newest archive that still has it is never deleted by itself (docs/BACKUPS.md). BACKUP_APPS_SKIP (space-separated)
 # leaves apps out of an unnamed run. Restore with ops/restore-app.sh.
 
 set -euo pipefail
@@ -31,17 +33,18 @@ load_env
 require_var DATA_DIR "folder on your large volume / SD card"
 
 # ── Which apps? ──────────────────────────────────────────────────────────────
-apps=()
+apps=() gone=()
 if [ "$#" -gt 0 ]; then
   for app in "$@"; do
     is_data_app "$app" || die "unknown app '$app' — known: ${POCKET_DATA_APPS[*]}"
+    if app_gone "$app"; then gone+=("$app"); continue; fi
     app_has_data "$app" || die "no data for '$app' at $(app_data_dir "$app")"
     apps+=("$app")
   done
 else
   for app in "${POCKET_DATA_APPS[@]}"; do
     case " ${BACKUP_APPS_SKIP:-} " in *" $app "*) say "skipping $app (BACKUP_APPS_SKIP)"; continue ;; esac
-    if app_has_data "$app"; then apps+=("$app"); fi
+    if app_has_data "$app"; then apps+=("$app"); elif app_gone "$app"; then gone+=("$app"); fi
   done
 fi
 every=1; [ "$#" -eq 0 ] || every=0
@@ -57,7 +60,7 @@ settings() {
   fi
   bash "${POCKET_ROOT}/scripts/ops/backup-settings.sh"
 }
-if [ "${#apps[@]}" -eq 0 ]; then
+if [ "${#apps[@]}" -eq 0 ] && [ "${#gone[@]}" -eq 0 ]; then
   ok "no app data to back up"
   settings || die "the settings and keys were not saved"
   bash "${POCKET_ROOT}/scripts/ops/rotate-backups.sh" >/dev/null 2>&1 || true
@@ -90,10 +93,10 @@ trap 'exit 130' INT TERM
 rm -f "${DEST_DIR}"/*.tar.zst.tmp "${DEST_DIR}"/*.part      # from a backup that Android killed
 
 TS="$(date -u +%FT%H-%MZ)"
-failed=()
+failed=() lost=()
 
 backup_one() {
-  local app="$1" dir dest stage rc=0
+  local app="$1" dir dest stage rc=0 saw look=0 holds=""
   dir="$(app_data_dir "$app")" stage=""
   dest="${DEST_DIR}/${app}-${TS}.tar.zst"
   TMP="${dest}.tmp"
@@ -111,6 +114,15 @@ backup_one() {
     return 1
   fi
 
+  # Later nobody can look into an encrypted one.
+  saw="$(look_into "$app" "${TMP}")" || look=$?
+  if [ "$look" -eq 2 ]; then
+    rm -f "${TMP}"; TMP=""
+    warn "${app}: the copy can't be read back, so it was thrown away. Is the card full or damaged?"
+    return 1
+  fi
+  rm -f "${dest}.holds"                 # of an archive from the same minute
+
   if [ "$encrypt" -eq 1 ]; then
     # Never fall back to plaintext once the operator has asked for encryption.
     if ! encrypt_archive "${TMP}" "${dest}.age"; then
@@ -124,16 +136,35 @@ backup_one() {
     mv -f "${TMP}" "${dest}"
   fi
   TMP=""
+  case "$look" in
+    0) holds=yes ;;
+    1|3) if keep_before "$app" "${dest}" "the backup of ${TS} is without the data: ${saw}" || [ "$look" -eq 1 ] || ! never_ran "$app"; then holds=no; else holds=none; fi ;;
+    *) warn "${app}: nobody could look into the archive (are python3 and zstd there?), so older ones are kept as well" ;;
+  esac
+  [ -z "$holds" ] || note_beside "${dest}" holds "${holds}"$'\t'"${saw}"
   write_sidecar "${dest}"
   ok "${app}: ${dest} ($(wc -c < "${dest}") bytes)"
+  case "$holds" in
+    no) lost+=("$app")
+        warn "${app}: SAVED, BUT WITHOUT ITS DATA: ${saw}. Older backups that have it, if there are any, are kept. See 'When an app has lost its data' in docs/BACKUPS.md" ;;
+    none) warn "${app}: ${saw}. No older backup had it either: the app has not run yet, so there is nothing to lose" ;;
+  esac
 }
 
 for app in "${apps[@]}"; do
   backup_one "$app" || { warn "backup of ${app} FAILED"; failed+=("$app"); }
 done
 
+for app in "${gone[@]}"; do
+  keep_for_gone "$app"
+  lost+=("$app")
+  warn "${app}: ITS DATA IS GONE: $(app_data_dir "$app") is empty or not there. Its backups are kept. If you removed the app yourself, write $(app_switch "$app")=false into .env. If not, see 'When an app has lost its data' in docs/BACKUPS.md"
+done
+
 settings || failed+=(settings)
 bash "${POCKET_ROOT}/scripts/ops/rotate-backups.sh" >/dev/null 2>&1 || true
 
+[ "${#lost[@]}" -eq 0 ] || warn "these apps have lost their data: ${lost[*]} (see above)"
 [ "${#failed[@]}" -eq 0 ] || die "app backup finished with failures: ${failed[*]}"
+[ "${#lost[@]}" -eq 0 ] || exit 1
 ok "ops/backup-apps done — ${#apps[@]} app(s): ${apps[*]}"

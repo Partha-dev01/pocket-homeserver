@@ -2047,7 +2047,7 @@ def _alerts_html(rows):
                 '<a href="/problems">Open problems</a></div>')
     found = _watch_problems(loud=True)
     if found:
-        cls = "err" if any(p["kind"] in ("card", "interrupted", "restore", "exposed") for p in found) else "warn"
+        cls = "err" if any(p["kind"] in ("card", "interrupted", "lost", "restore", "exposed") for p in found) else "warn"
         text = "<br>".join(f'<strong>{e(p["text"])}</strong> <small>since {_when(p["since"]) or "?"}</small>' for p in found[:2])
         text += f"<br><small>and {len(found) - 2} more</small>" if len(found) > 2 else ""
         out += (f'<div class="flash {cls} row" role=status>{_ico("alert")}<span class=grow>{text}</span>'
@@ -4366,6 +4366,16 @@ def _app_has_data(app_):
     return any(files for _, _, files in os.walk(path))
 
 
+def _app_switch(app_):
+    """As app_switch in scripts/lib/backup.sh."""
+    return _FLAGS.get({"maddy": "email", "snappymail": "email"}.get(app_, app_), "")
+
+
+def _app_gone(app_, mine):
+    """As app_gone there: it has backups and no data any more, and .env doesn't say that it was switched off."""
+    return not _app_has_data(app_) and _switch(_app_switch(app_), "") not in ("false", "no", "off", "0") and any(f["holds"] not in ("no", "none") for f in mine)
+
+
 def _backup_label(kind):
     return _BACKUP_NAMES.get(kind) or (SERVICES[kind][0] if kind in SERVICES else kind)
 
@@ -4382,7 +4392,13 @@ def _backup_files():
         return None
     for bucket in BACKUP_BUCKETS:
         d, some = os.path.join(BACKUP_DIR, bucket), []
-        for fn in _listdir(d):
+        names = set(_listdir(d))
+
+        def note(fn, kind):
+            """What lib/backup.sh wrote beside an archive ("What an archive holds")."""
+            name = f"{fn.removesuffix('.age')}.{kind}"
+            return read_file(os.path.join(d, name)).strip() or "kept" if name in names else ""
+        for fn in names:
             if not _SAFE_BKP_NAME.fullmatch(fn):
                 continue
             try:
@@ -4395,27 +4411,35 @@ def _backup_files():
             except ValueError:
                 ts = int(st.st_mtime)
             prefix = fn[:m.start()] if m else re.split(r"-?\d|\.", fn)[0]
+            holds, _, why = note(fn, "holds").partition("\t")
             some.append({"bucket": bucket, "file": fn, "id": f"{bucket}/{fn}", "kind": {"db": "chat", "rootfs": "system"}.get(bucket) or prefix or fn, "ts": ts,
-                         "size": st.st_size, "locked": fn.endswith(".age"), "open": "inflight" in fn, "sum": os.path.isfile(os.path.join(d, fn + ".sha256"))})
+                         "holds": holds, "why": why, "keep": note(fn, "keep"), "size": st.st_size, "locked": fn.endswith(".age"), "open": "inflight" in fn, "sum": os.path.isfile(os.path.join(d, fn + ".sha256"))})
         out += sorted(some, key=lambda f: -f["ts"])[:_BACKUP_MAX]
     return sorted(out, key=lambda f: -f["ts"])
 
 
 def _backup_rotation(files, keep):
     """What ops/rotate-backups.sh deletes: (now, at the end of the next backup of the same thing), as sets of ids. It keeps
-    the newest by name, and an encrypted archive counts as one with its readable twin."""
-    known, groups = {*_data_apps(), "settings"}, {}
+    the newest by name, and an encrypted archive counts as one with its readable twin. If none of those has the app's data,
+    as many older ones stay that may have it, and what has a .keep beside it always stays."""
+    apps, groups = set(_data_apps()), {}
     for f in files:
-        if f["bucket"] != "apps" or f["kind"] in known:
-            groups.setdefault((f["bucket"], f["kind"]), {}).setdefault(f["file"].removesuffix(".age"), []).append(f["id"])
+        ours = {"db": "db", "rootfs": "rootfs"}.get(f["bucket"], f["kind"])
+        if (f["bucket"] != "apps" or f["kind"] in apps or f["kind"] == "settings") and re.match(re.escape(ours) + r"-\d{4}-\d\d-\d\dT\d\d-\d\dZ\.tar", f["file"]):
+            groups.setdefault((f["bucket"], f["kind"]), {}).setdefault(f["file"].removesuffix(".age"), []).append(f)
     now, after = set(), set()
-    for (bucket, _), bases in groups.items():
-        names = sorted(bases)
-        for i, name in enumerate(names):
-            if i < len(names) - keep[bucket]:
-                now.update(bases[name])
-            if i < len(names) + 1 - keep[bucket]:
-                after.update(bases[name])
+    for (bucket, kind), bases in groups.items():
+        names, unknown = sorted(bases, reverse=True), "" if kind in apps else "yes"
+        said = [bases[name][0]["holds"] or unknown for name in names]
+        for stay, more, out in ((keep[bucket], [], now), (keep[bucket] - 1, said[:1] if said[0] in ("no", "none") else ["yes"], after)):
+            spare = 0 if "yes" in said[:stay] + more else keep[bucket]
+            for name, holds in list(zip(names, said))[stay:]:
+                if bases[name][0]["keep"]:
+                    continue
+                if holds in ("yes", "") and spare:
+                    spare -= 1
+                    continue
+                out.update(f["id"] for f in bases[name])
     return now, after
 
 
@@ -4436,7 +4460,9 @@ def _backup_things(files, cfg):
     for kind in kinds:
         mine = [f for f in files if f["kind"] == kind and not f["open"]]
         made, test = watch["backups"].get(kind, {}), watch["tests"].get(kind)
-        needed = kind in ("chat", "settings") or (kind in apps and _app_has_data(kind))
+        test = mine and _backup_test(mine[0]) or test       # the newest one was deleted: what about the one that is left?
+        gone = kind in apps and _app_gone(kind, mine)
+        needed = kind in ("chat", "settings") or (kind in apps and (gone or _app_has_data(kind)))
         if not (mine or needed or made or test or kind == "system"):
             continue
         skipped = kind in cfg["skip"]
@@ -4457,6 +4483,12 @@ def _backup_things(files, cfg):
             row.update(bad="warn", say="in no backup", more="only saved encrypted, and there is no key yet")
         elif skipped and not mine:
             row.update(bad="no", say="left out", more="BACKUP_APPS_SKIP in .env")
+        elif gone or mine and mine[0]["holds"] == "no":
+            good = next((f for f in mine if f["holds"] == "yes"), None)
+            row.update(bad="down", say="its data is gone" if gone else "without its data", more=(f"If you removed the app yourself: {_app_switch(kind)}=false in .env" if gone else e(mine[0]["why"]))
+                       + (f". The one of {_when_ts(good['ts'])} has it, and is kept" if good else ""))
+        elif mine and mine[0]["holds"] == "none":
+            row.update(bad="no", say="no data yet", more="the app has not run, so there was nothing to save")
         elif result == "failed" and row["older"]:
             row.update(bad="warn", say="not proven", more="an older one could not be read back. Prove the newest")
         elif result == "failed":
@@ -4494,18 +4526,22 @@ def _backup_answer(files, rows, cfg):
     """"Could I get everything back today?" as (state, answer, what it rests on, points with a link to their row)."""
     if files is None:
         return "down", "Not now.", f"The folder with the backups can't be read: {e(BACKUP_DIR)}. Is the memory card loose?", []
-    want = [r for r in rows if r["needed"]]
+    void = [r for r in rows if r["needed"] and r["say"] == "no data yet"]
+    want = [r for r in rows if r["needed"] and r not in void]
     points = []
 
     def names(some):
         out = [f'<a href="#bk-{e(r["kind"])}">{e(r["label"])}</a>' for r in some[:4]]
         return ", ".join(out) + (f" and {len(some) - 4} more" if len(some) > 4 else "")
+    lost = [r for r in want if r["say"] in ("without its data", "its data is gone")]
     broken = [r for r in want if r["say"] == "can't be read back"]
     locked = [r for r in want if r["kind"] == "settings" and r["say"] == "in no backup"]
     missing = [r for r in want if not r["files"] and not r["seen"] and r not in locked and r not in broken]
-    late = [r for r in want if r["late"] and r not in broken]
-    sealed = [r for r in want if r["files"] and r["sealed"]]
-    open_ = [r for r in want if r["files"] and not r["proven"] and r not in broken + sealed]
+    late = [r for r in want if r["late"] and r not in broken + lost]
+    sealed = [r for r in want if r["files"] and r["sealed"] and r not in lost]
+    open_ = [r for r in want if r["files"] and not r["proven"] and r not in broken + lost + sealed]
+    if lost:
+        points.append(("down", f"{names(lost)}: the app on this phone has lost its data, so the newest backups are without it. Before you start or update the app: docs/BACKUPS.md, “When an app has lost its data”."))
     if broken:
         points.append(("down", f"{names(broken)}: the last test failed, so the newest backup is worth nothing."))
     if missing:
@@ -4521,11 +4557,16 @@ def _backup_answer(files, rows, cfg):
         points.append(("no", f"{names(blind)}: {'keeps' if len(blind) == 1 else 'keep'} no database. The files are there, and nobody has looked into them."))
     if sealed:
         points.append(("no", f"{names(sealed)}: encrypted, so here only the checksum could be compared. To read them back you need your private key: docs/BACKUPS.md."))
+    kept = [r for r in want if r not in lost and any(f["keep"] for f in r["files"])]
+    if kept:
+        points.append(("no", f"{names(kept)}: an older backup is kept for you, because a later one was without the data. If the app is as you know it, you can delete that backup."))
+    if void:
+        points.append(("no", f"{names(void)}: no data yet. {'The app has' if len(void) == 1 else 'These apps have'} not run, so there was nothing to save."))
     saved = [r for r in want if r["files"]]
     if not saved and not any(r["seen"] for r in want):
         return "down", "No.", "There is no backup yet. Make the first one now.", [p for p in points if "no backup yet" not in p[1]]
     proven, before = sum(r["proven"] for r in saved), sum(r["proven"] and r["older"] for r in saved)
-    if broken or missing:
+    if lost or broken or missing:
         return "down", "Not everything.", "", points
     if locked:
         return "warn", "Almost everything.", "", points
@@ -4715,7 +4756,7 @@ def _last_good(f, files):
     if f["open"]:
         return ""
     others = [x for x in files if x["kind"] == f["kind"] and x["id"] != f["id"] and not x["open"]]
-    label, said = _backup_label(f["kind"]), [_backup_test(x).get("result") for x in others]
+    label, said = _backup_label(f["kind"]), ["failed" if x["holds"] in ("no", "none", "broken") else _backup_test(x).get("result") for x in others]
     if not others:
         return f"This is the only backup of {label}. Without it there is no way back."
     if _backup_test(f).get("result") == "proven" and "proven" not in said:
@@ -4738,7 +4779,7 @@ def _backup_more_html(f, files, row, cfg, busy):
         proof = "Not tested. The test covers the chat, the apps and the settings, not this" if f["bucket"] == "rootfs" else f"Not proven: {e(test.get('detail') or 'no reason given')}" if test else "Not tested yet"
     after = len(mine) - i                       # how many new ones until it goes
     left = cfg["keep"][f["bucket"]] - i
-    stays = ("" if f["bucket"] == "apps" and f["kind"] not in {*_data_apps(), "settings"} else
+    stays = (f"Until you delete it: {e(f['keep'])}" if f["keep"] else "" if f["bucket"] == "apps" and f["kind"] not in {*_data_apps(), "settings"} else
              "Goes when the next one is made" if f["id"] in gone and after else f"Kept until {_n(left, 'newer one')} {'is' if left == 1 else 'are'} there")
     step = "".join(f'<a class="btn small st" href="/backups?at={urllib.parse.quote(mine[n]["id"], safe="")}#bk-more" data-id="{e(mine[n]["id"])}" aria-label="{w}">{_ico("chevron", c)}</a>' if 0 <= n < len(mine) else
                    f'<span class="btn small st" aria-hidden=true>{_ico("chevron", c)}</span>' for n, w, c in ((i + 1, "the one before", "l"), (i - 1, "the one after", "r")))
@@ -4758,6 +4799,7 @@ def _backup_more_html(f, files, row, cfg, busy):
 <div><dt>Encrypted</dt><dd>{"yes, only your private key opens it" if f["locked"] else "no, whoever has the file can read it"}</dd></div>
 <div><dt>Tested</dt><dd class="{'err' if f.get('test') == 'failed' else ''}">{proof}</dd></div>
 <div><dt>Checksum</dt><dd>{"there" if f["sum"] else "missing"}</dd></div>
+{f"<div><dt>Data</dt><dd class=err>missing: {e(f['why'])}</dd></div>" if f["holds"] in ("no", "none") else ""}
 {f"<div><dt>How long</dt><dd>{stays}</dd></div>" if stays else ""}
 <div><dt>File</dt><dd class=mono>{e(f["file"])}</dd></div></dl>
 {f'<p class="small keepit">{_ico("shield")}{e(warn)}</p>' if warn else ""}
@@ -4789,7 +4831,7 @@ def _backup_space_html(files, rows, cfg):
 <p class=big>{human_bytes(total)}<small>{room}</small></p>
 {f"<ul class=bars2>{bars}</ul>" if bars else ""}
 <h3>What goes next</h3>{rest}
-<p class=small>Kept are the newest {keep["db"]} of the chat, {keep["apps"]} of each app and of the settings, {keep["rootfs"]} of the whole system. Change it in <code>.env</code>: <code>BACKUP_KEEP_DB</code>, <code>BACKUP_KEEP_APPS</code>, <code>BACKUP_KEEP_ROOTFS</code>.</p>
+<p class=small>Kept are the newest {keep["db"]} of the chat, {keep["apps"]} of each app and of the settings, {keep["rootfs"]} of the whole system, and older ones as long as the newer ones are without the app's data. Change it in <code>.env</code>: <code>BACKUP_KEEP_DB</code>, <code>BACKUP_KEEP_APPS</code>, <code>BACKUP_KEEP_ROOTFS</code>.</p>
 {f'<p class=small>{_n(len(now), "archive")} could go right now.</p>' if now else ""}{action_btn("rotate-backups", "Delete the old ones now", "small")}
 </section>"""
 
@@ -5168,6 +5210,10 @@ def backups_delete():
             for side in (real + ".sha256", real + ".age.sha256"):
                 if os.path.isfile(side):
                     os.unlink(side)
+            base = real.removesuffix(".age")
+            for note in (base + ".holds", base + ".keep") if not os.path.exists(base) and not os.path.exists(base + ".age") else ():
+                if os.path.isfile(note):
+                    os.unlink(note)
             log_audit("backup-delete", bucket=bucket, file=fn, ok=True)
             flash_msg(f"deleted {fn}", "ok")
         except Exception as ex:
@@ -8207,7 +8253,7 @@ def _watch_html():
     on = watch["fresh"] or ENABLE.get("alerts") or _switch("ENABLE_ASSISTANT") == "true"
     rows, buttons = "", ""
     for p in found:
-        page_ = {"backup": '<a href="/backups">Backups</a>', "restore": '<a href="/backups">Backups</a>'}.get(p["kind"], '<a href="/stats">Stats</a>')
+        page_ = {"backup": '<a href="/backups">Backups</a>', "lost": '<a href="/backups">Backups</a>', "restore": '<a href="/backups">Backups</a>'}.get(p["kind"], '<a href="/stats">Stats</a>')
         muted = ". You get no message about it: ALERT_SKIP in .env" if p.get("muted") else ""
         rows += f'<li><p><b>{e(p["text"])}</b><small>since {_when(p["since"]) or "?"}{muted}</small></p>{page_}</li>'
     if watch["fresh"]:

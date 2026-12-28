@@ -3,11 +3,13 @@
 
     app DIR NAME   check that what the app NAME needs is there, and every database below DIR
     chat DIR       check that the Matrix server's database (RocksDB) is complete
+    holds NAME X   check only the beginning of what the app NAME needs, in X: an archive (.tar.zst), or the app's own folder
     needs          print for each app what has to be there
     json           turn "name TAB result TAB detail TAB archive" lines into the state for alerts.py
 
-app and chat print what they found and exit with 1 if something is damaged or missing.
-DIR must be a copy: opening a database can change it.
+app, chat and holds print what they found and exit with 1 if something is damaged or missing, with 3 if nothing of
+the app's own is there at all, holds with 2 if the archive can't be read to its end and 4 if it could not look.
+DIR must be a copy: opening a database can change it. holds opens none.
 """
 import fnmatch
 import json
@@ -16,7 +18,9 @@ import re
 import sqlite3
 import stat
 import struct
+import subprocess
 import sys
+import tarfile
 import time
 import urllib.parse
 
@@ -50,7 +54,16 @@ DATABASE = re.compile(r"\.(db|sqlite3?)$", re.I)
 
 
 class Damaged(Exception):
-    pass
+    code = 1
+
+
+class Absent(Damaged):
+    """No database, and no trace of one: lost, or the app has never run."""
+    code = 3
+
+
+class Unreadable(Damaged):
+    code = 2
 
 
 def count(n, what):
@@ -180,18 +193,96 @@ def check_database(path):
     raise Damaged("it is empty" if not head else "it holds only zeros" if only_zeros(path) else None)
 
 
-def check_app(root, app):
-    found = {os.path.relpath(path, root).replace(os.sep, "/"): path for path in regular_files(root)}
-    if not found:
-        raise Damaged("the archive holds no files")
+def is_needed(app, path):
+    return any(fnmatch.fnmatchcase(path, name) and path.count("/") == name.count("/") for name in NEEDS[app])
+
+
+def needed_in(found, app):
+    """The files that have to be there. Raises if one of them isn't."""
     needed = set()
     for name in NEEDS[app]:
         some = {path for path in found if fnmatch.fnmatchcase(path, name) and path.count("/") == name.count("/")}
         some |= {os.path.dirname(path) + "/" + os.path.basename(name) for path in found if app in ACCOUNTS and fnmatch.fnmatchcase(path, ACCOUNTS[app])}
         needed |= some or {name}
+    gone = sorted(needed - set(found))
+    if gone:
+        # An installer writes settings before the app makes its database, so only a database says that the app has run.
+        own = {name for name in needed if DATABASE.search(name)} or needed
+        raise (Damaged if own & set(found) else Absent)(f"{gone[0]} is not in it")
+    return needed
+
+
+def beginning(f, name):
+    """What is wrong with a needed file, as far as its first part shows it."""
+    head = f.read(70000)                                    # the second page of a Bolt database can begin at 64 KB
+    if not head:
+        return "is empty"
+    if DATABASE.search(name) and not head.startswith(b"SQLite format 3\0") and not bolt_root(head) or not any(head):
+        while not any(head):
+            head = f.read(1 << 20)
+            if not head:
+                return "holds only zeros"
+        return "has the name of a database, but its beginning is wrong" if DATABASE.search(name) else ""
+    return ""
+
+
+LINK = "is only a link, and what it leads to is not in it"
+
+
+def in_folder(root, app):
+    found = {}
+    for folder, _, names in os.walk(root):
+        for path in (os.path.join(folder, name) for name in names):
+            name = os.path.relpath(path, root).replace(os.sep, "/")
+            if os.path.islink(path):
+                if is_needed(app, name):
+                    found[name] = LINK
+            elif is_needed(app, name):
+                with open(path, "rb") as f:
+                    found[name] = beginning(f, name)
+            else:
+                found[name] = ""
+    return found
+
+
+def in_archive(archive, app):
+    """Read an archive from front to back, without unpacking it to the disk."""
+    found = {}
+    with subprocess.Popen(["zstd", "-dcq", "--", archive], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as zstd:
+        try:
+            with tarfile.open(fileobj=zstd.stdout, mode="r|") as tar:
+                while member := tar.next():
+                    tar.members = []                        # it would remember each of 100,000 files
+                    name = os.path.normpath(member.name)
+                    if member.isreg():
+                        found[name] = beginning(tar.extractfile(member), name) if is_needed(app, name) else ""
+                    elif member.islnk():
+                        found[name] = found.get(os.path.normpath(member.linkname), "")
+                    elif member.issym() and is_needed(app, name):
+                        found[name] = LINK
+            while zstd.stdout.read(1 << 20):
+                pass
+        except (tarfile.TarError, EOFError, OSError):
+            raise Unreadable("the archive can't be read to its end") from None
+    if zstd.returncode:
+        raise Unreadable("the archive can't be read to its end")
+    return found
+
+
+def holds(app, where):
+    found = (in_folder if os.path.isdir(where) else in_archive)(where, app)
+    needed = needed_in(found, app)
     for name in sorted(needed):
-        if name not in found:
-            raise Damaged(f"{name} is not in it")
+        if found[name]:
+            raise Damaged(f"{name} {found[name]}")
+    return f"{' and '.join(sorted(needed))} {'is' if len(needed) == 1 else 'are'} in it"
+
+
+def check_app(root, app):
+    found = {os.path.relpath(path, root).replace(os.sep, "/"): path for path in regular_files(root)}
+    if not found:
+        raise Damaged("the archive holds no files")
+    needed = needed_in(found, app)
     databases = 0
     for name, path in sorted(found.items(), key=lambda x: (x[0] not in needed, x[0])):
         if not os.path.exists(path):                    # a -wal file, gone with its database closed
@@ -350,13 +441,19 @@ def main():
         return as_json()
     if sys.argv[1:] == ["needs"]:
         return print("\n".join(f"{app}: {', '.join(names)}" for app, names in NEEDS.items()))
-    if not (len(sys.argv) == 4 and sys.argv[1] == "app" and sys.argv[3] in NEEDS or len(sys.argv) == 3 and sys.argv[1] == "chat"):
+    known = len(sys.argv) > 3 and sys.argv[3 if sys.argv[1] == "app" else 2] in NEEDS
+    if not (len(sys.argv) == 4 and sys.argv[1] in ("app", "holds") and known or len(sys.argv) == 3 and sys.argv[1] == "chat"):
         sys.exit(__doc__)
     try:
-        print((check_chat if sys.argv[1] == "chat" else check_app)(*sys.argv[2:]))
+        print({"chat": check_chat, "app": check_app, "holds": holds}[sys.argv[1]](*sys.argv[2:]))
     except Damaged as e:
         print(e)
-        sys.exit(1)
+        sys.exit(e.code)
+    except Exception as e:                                  # zstd is missing, no memory: that says nothing about the data
+        if sys.argv[1] != "holds":
+            raise
+        print(e)
+        sys.exit(4)
 
 
 if __name__ == "__main__":

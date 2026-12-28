@@ -18,6 +18,7 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 OPS = REPO_ROOT / "scripts" / "ops"
 
+DB = "SQLite format 3\0"                    # how the database of an app begins; without one it counts as lost
 needs_zstd = pytest.mark.skipif(not shutil.which("zstd"), reason="zstd not installed")
 needs_age = pytest.mark.skipif(not shutil.which("age-keygen"), reason="age not installed")
 
@@ -83,7 +84,7 @@ def test_every_app_with_its_own_data_is_backed_up():
 
 @needs_zstd
 def test_backup_then_restore_round_trip(box):
-    d = box.seed("vaultwarden", **{"db.sqlite3": "original", "rsa_key.pem": "key"})
+    d = box.seed("vaultwarden", **{"db.sqlite3": DB + "original", "rsa_key.pem": "key"})
     os.chmod(d, 0o700)
     r = box.ops("backup-apps.sh")
     assert r.returncode == 0, r.stderr
@@ -97,7 +98,7 @@ def test_backup_then_restore_round_trip(box):
 
     r = box.ops("restore-app.sh", "vaultwarden", "--confirm=RESTORE-APP")
     assert r.returncode == 0, r.stderr
-    assert (d / "db.sqlite3").read_text() == "original"
+    assert (d / "db.sqlite3").read_text() == DB + "original"
     assert (d / "rsa_key.pem").read_text() == "key"
     assert d.stat().st_mode & 0o777 == 0o700
     (aside,) = d.parent.glob("vaultwarden.before-restore-*")
@@ -108,7 +109,7 @@ def test_backup_then_restore_round_trip(box):
 def test_app_is_stopped_during_the_copy_and_running_again_after(box):
     """The app writes constantly. Its last line must be complete and match the
     marker it writes on shutdown, which proves the copy came after the stop."""
-    d = box.seed("memos", seed="x")
+    d = box.seed("memos", **{"memos_prod.db": DB})
     app = box.home / "memos.sh"
     app.write_text('#!/bin/bash\ncd "$1"; rm -f stopped\n'
                    'trap "sleep 1; echo yes > stopped; exit 0" TERM\n'
@@ -154,13 +155,14 @@ def test_one_failing_app_does_not_stop_the_rest(box):
 
 @needs_zstd
 def test_retention_is_per_app_and_skip_list_is_respected(box):
-    box.conf(BACKUP_KEEP_APPS=2, BACKUP_APPS_SKIP="kavita")
+    box.conf(BACKUP_KEEP_APPS=2, BACKUP_APPS_SKIP="kavita", ENABLE_RADICALE="false")
     box.seed("kavita", db="x")
-    box.seed("memos", db="x")
+    box.seed("memos", **{"memos_prod.db": DB})
     box.apps.mkdir(parents=True)
     for day in range(1, 5):
         for app in ("memos", "radicale"):
             (box.apps / f"{app}-2026-01-0{day}T04-00Z.tar.zst").write_text("old")
+            (box.apps / f"{app}-2026-01-0{day}T04-00Z.tar.zst.holds").write_text("yes\n")
     assert box.ops("backup-apps.sh").returncode == 0
     assert not box.archives("kavita")
     assert len(box.archives("memos")) == 2

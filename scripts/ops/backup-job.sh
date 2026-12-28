@@ -76,7 +76,8 @@ run() {
 bad=0
 for i in "${!steps[@]}"; do
   current="${steps[$i]}"
-  state running
+  # Otherwise the page would go on showing how the job before this one ended.
+  if ! state running && [ "$i" -eq 0 ]; then die "nothing was started: ${STATEFILE} can't be written. Is the card full?"; fi
   if [ -n "$(panic_mode)" ]; then
     warn "a panic began, so this step was left out: ${current}" 2>>"${LOG}"
     results[$i]=1 bad=1
@@ -88,6 +89,6 @@ for i in "${!steps[@]}"; do
   [ "$rc" -eq 0 ] || bad=1
 done
 current=""
-if [ "$bad" -eq 0 ]; then state "done" "$(date -u +%FT%TZ)"; else state failed "$(date -u +%FT%TZ)"; fi
+if [ "$bad" -eq 0 ]; then state "done" "$(date -u +%FT%TZ)"; else state failed "$(date -u +%FT%TZ)"; fi || { warn "the end of the job could not be written into ${STATEFILE}. Is the card full?"; bad=1; }
 say "backup job ${job} (${steps[*]}): $([ "$bad" -eq 0 ] && echo done || echo failed), see ${LOG}"
 exit "$bad"
