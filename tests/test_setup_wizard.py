@@ -109,6 +109,7 @@ def test_an_older_file_is_not_switched_on_by_enter(tmp_path):
 def test_the_assistant_is_off_until_somebody_says_yes(tmp_path):
     envf, r = wizard(tmp_path)
     assert value(envf, "ENABLE_ASSISTANT") == "false" and "page Assistant" not in r.stderr.split("next:")[1]
+    assert all(w in r.stderr for w in ("- no model:", "- on this phone:", "- on a computer at home", "- at a provider, with your own key", "never here"))
     r = again(envf, **{"Enable the assistant": "y"})
     assert value(envf, "ENABLE_ASSISTANT") == "true" and "page Assistant" in r.stderr.split("next:")[1]
     envf.write_text(envf.read_text().replace("ASSISTANT_CTX=8192", "ASSISTANT_CTX=16384"))

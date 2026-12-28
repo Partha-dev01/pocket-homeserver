@@ -22,9 +22,9 @@ KEY = "key-of-the-panel-4711"
 JSON = {"Accept": "application/json"}
 POSTS = ["/assistant/chat", "/assistant/answer", "/assistant/stop", "/assistant/chat/c-1/delete", "/assistant/jobs", "/assistant/jobs/morning/change",
          "/assistant/jobs/morning/switch", "/assistant/jobs/morning/run", "/assistant/jobs/morning/stop", "/assistant/jobs/morning/delete",
-         "/assistant/pause", "/assistant/model", "/assistant/connect/test", "/assistant/switch-on"]
+         "/assistant/pause", "/assistant/model", "/assistant/model/names", "/assistant/model/key", "/assistant/connect/test", "/assistant/switch-on"]
 GETS = ["/assistant", "/assistant/jobs", "/assistant/jobs/morning", "/assistant/runs/r-1", "/assistant/chat/c-1", "/assistant/skills", "/assistant/skills.zip",
-        "/assistant/connect", "/assistant/model"]
+        "/assistant/connect", "/assistant/model", "/assistant/model?way=provider"]
 
 
 @pytest.fixture
@@ -375,18 +375,98 @@ def until_job(fake, ident):
 # ── model, skills, other clients ─────────────────────────────────────────────
 
 def test_the_model_changes_only_with_the_password(fake):
-    form = {"where": "provider", "address": "https://api.example.com/v1", "name": "big", "key": "sk-secret-value", "do": "save"}
+    form = {"where": "provider", "provider": "other", "address": "https://api.example.com/v1", "name": "big", "key": "sk-secret-value", "agree": "1", "do": "save"}
     for pw in ("", "wrong"):
         post("/assistant/model", password=pw, **form)
+        assert post("/assistant/model/names", JSON, password=pw, **form).status_code == 403
     assert not [s for s in fake.seen if s[1].startswith("/model")]
     post("/assistant/model", **{"password": T.PW}, **form)
     assert sent(fake, "POST", "/model")[0]["key"] == "sk-secret-value"
+    assert post("/assistant/model/names", JSON, **{"password": T.PW}, **form).get_json()["names"] == ["model-large-2", "model-small-2"]
     text = page("/assistant/model") + page("/assistant") + audit()
     assert "sk-secret-value" not in text and "api.example.com" in text and "One is stored" in text
     post("/assistant/model", **{"password": T.PW}, **{**form, "key": ""})
     assert sent(fake, "POST", "/model")[1]["key"] is None                  # empty keeps the stored one
-    post("/assistant/model", **{"password": T.PW}, forget="1", **form)
-    assert sent(fake, "POST", "/model")[2]["key"] == ""
+    assert "Remove the key" in page("/assistant/model") and "Remove the key" not in page("/assistant/model?way=network")
+    post("/assistant/model/key")
+    assert sent(fake, "DELETE", "/model/key") and not fake.model["key_set"] and "Remove the key" not in page("/assistant/model") and "assistant-model-key-removed" in audit()
+
+
+def saved(fake, **form):
+    """What the engine gets when the form is saved."""
+    fake.seen.clear()
+    post("/assistant/model", **{"password": T.PW, "do": "save"}, **form)
+    got = sent(fake, "POST", "/model")
+    return got[0] if got else None
+
+
+def test_four_ways_side_by_side_and_none_chosen_beforehand(fake):
+    fake.model = {k: None for k in fake.model}
+    text = page("/assistant/model")
+    ways = re.findall(r'<li class="way glass settle( on)?"[^>]*>(.*?)</li>', text, re.S)
+    assert len(ways) == 4 and not any(on for on, _ in ways) and "<form method=post class" not in text
+    for _, way in ways:                         # the same seven questions for each
+        assert re.findall(r"<dt>(.*?)</dt>", way) == ["Good at", "Not good at", "What leaves the phone", "What it costs", "How fast", "What you need", "When it is away"]
+        assert all(re.findall(r"<dd>(.*?)</dd>", way))
+    for way in ("none", "phone", "network", "provider"):
+        text = page(f"/assistant/model?way={way}")
+        assert text.count('<li class="way glass settle on"') == 1 and " checked" not in text
+    assert page("/assistant/model?way=nonsense").count("settle on") == 0
+    assert text.count("<span>Read more</span>") == 4 and ">Choose<" not in text.split("<ul class=ways>")[1].split("</ul>")[0], "looking at one does not choose it"
+    assert not sent(fake, "POST", "/model")
+
+
+def test_without_a_model_is_a_choice(fake):
+    assert saved(fake, where="none")["where"] == "none"
+    text = page("/assistant")
+    assert "It works without a model, as you chose" in text and "Plain code answers, without a model. Nothing leaves the phone." in text and "The model doesn" not in text
+    assert not sent(fake, "POST", "/model/test"), "there is nothing to test"
+
+
+def test_the_address_of_a_computer_is_completed(fake):
+    for program, typed, whole in (("ollama", "192.168.1.20", "http://192.168.1.20:11434/v1"), ("lmstudio", "pc.local", "http://pc.local:1234/v1"), ("llamacpp", "192.168.1.20:9931", "http://192.168.1.20:9931/v1"),
+                                  ("ollama", "http://192.168.1.20:11434/v1", "http://192.168.1.20:11434/v1"), ("other", "192.168.1.20", "192.168.1.20")):
+        assert saved(fake, where="network", program=program, address=typed, name="m")["address"] == whole
+    text = page("/assistant/model")
+    assert "OLLAMA_CONTEXT_LENGTH=8192" in text and "Serve on Local Network" in text and "--host 0.0.0.0" in text
+
+
+def test_what_leaves_the_phone_is_said_before_it_leaves(fake):
+    text = page("/assistant/model?way=provider")
+    said, button = text.index("What leaves your phone"), text.index("value=save>")
+    assert said < text.index("name=agree") < button and all(w in text[said:button] for w in ("lines of logs", "IP addresses", "your files, photos, mails", "who has a chat account"))
+    from fake_assistant import listed
+    for p in listed()["PROVIDERS"]:
+        assert all(A.e(p[k]) in text for k in ("name", "company", "says", "prices", "data"))
+    assert saved(fake, where="provider", provider="mistral", name="m", key="sk-secret-value")["agree"] is False
+    assert not sent(fake, "POST", "/model/test") and "before you have agreed" in page("/assistant/model?way=provider")
+    got = saved(fake, where="provider", provider="mistral", name="m", key="sk-secret-value", agree="1", limit="50.000")
+    assert (got["agree"], got["limit"], got["provider"]) == (True, 50000, "mistral")
+    text = page("/assistant")
+    assert "go to <b>Mistral AI</b>, model <b>m</b>" in text and "Today: 12,400 tokens of 50,000." in text
+    assert text.index("go to <b>Mistral AI") < text.index("Its model"), "at the field for the question"
+
+
+def test_a_draft_comes_back_without_the_key(fake):
+    """Something was wrong: what was typed is there again, the key is not."""
+    saved(fake, where="provider", provider="other", address="http://api.example.com", name="big", key="sk-secret-value", agree="1", limit="70000")
+    text = page("/assistant/model?way=provider")
+    assert 'value="big"' in text and 'value="http://api.example.com"' in text and 'value="70,000"' in text and "sk-secret-value" not in text and "must begin with https" in text
+
+
+def test_the_limit_is_a_number(fake):
+    for typed, number in (("200 000", 200000), ("1,000,000", 1000000), ("", None), ("many", "many")):
+        assert saved(fake, where="provider", provider="groq", name="m", key="sk-secret-value", agree="1", limit=typed)["limit"] == number
+
+
+def test_whether_this_phone_has_the_memory(fake):
+    for verdict, words in (("none", "This phone is too small"), ("tight", "It will be tight"), ("fits", "has the memory for it"), ("unknown", "does not tell")):
+        fake.phone["verdict"] = verdict
+        text = page("/assistant/model?way=phone")
+        assert words in text and "298fcb5fe7a77ccc79745ae24751560c5ac56874caff4bb39b1f2055bd72b8bb" in text and "Apache 2.0" in text
+        assert "not found" in text and "value=save" not in text, "without the program and the file there is nothing to choose"
+    fake.phone.update(program=True, model="m.gguf", size=2_583_221_408)
+    assert "value=save" in page("/assistant/model?way=phone")
 
 
 def test_a_slow_test_holds_no_request_and_runs_once(fake, monkeypatch):

@@ -49,24 +49,101 @@ carried out without a model.
 English, and the model says them in your language. An order gets the English sentence to write
 instead, with or without a model: a small model guesses what you mean, and asks for the wrong thing.
 
-## Choose a model
+## Choose a model, or none
 
-It must support **tools** (also called function calling). The test on the page tells you
-whether it does. All three ways use the OpenAI format.
+There are four ways. The page **Assistant**, under *Its model*, shows them side by side, and
+nothing is chosen beforehand. You can change your mind at any time. Under each answer the chat
+says which model gave it, and where; under the field for your question it says where the next
+one goes. **What the assistant may do is the same for all four** and is checked by plain code.
 
-| Where | What you need | What leaves your house |
-|---|---|---|
-| On this phone | a `llama-server` from llama.cpp and a model file (GGUF): `LLAMA_SERVER_BIN` and `MODEL_PATH` in `.env`, as for the [chat bot](CHATBOTS.md). The bot itself can stay off | nothing |
-| On a computer at home | Ollama (`http://ADDRESS:11434/v1`), LM Studio (`http://ADDRESS:1234/v1`) or `llama-server`. The program must listen for other computers, not only for its own | nothing; it goes through your home network |
-| At a provider | an `https` address and a key | your questions, and what the assistant reads to answer them: names of apps, versions, log lines. Logs can contain names and IP addresses |
+| | Without a model | On this phone | On a computer at home | At a provider, with your key |
+|---|---|---|---|---|
+| **Good at** | short questions in English about the state of your server, clear orders, the ready-made jobs. It never guesses | questions in your own words and in other languages | the same, with a larger model if the computer is strong | large models that fit on no phone. We have not tested how well they answer here |
+| **Not good at** | other languages, questions in your own words | being right, see below | a small model makes the same mistakes there | keeping things at home. It can be wrong too |
+| **What leaves the phone** | nothing | nothing | your questions and what the assistant reads for them, to that computer. Plain `http`: somebody in the same Wi-Fi could read along | the same, to that company: names of apps, versions, lines of logs with names and addresses |
+| **What it costs** | nothing | battery and heat | the electricity of that computer | that company's price for every question |
+| **How fast** | a few seconds | about 30 seconds, up to 3 minutes, on a PC with four cores. A phone is probably slower | depends on the computer | depends on the company |
+| **What you need** | nothing more | 12 GB of memory, a model file, `llama-server` | Ollama, LM Studio or llama.cpp | an account and a key |
+| **When it is away** | can't be | if the memory runs out, Android ends programs, in the worst case your server | what needs no model is still answered, and a job says that the model was missing | the same, also when your limit or credit is used up |
 
-- **On this phone:** the model is loaded for a question and leaves the memory after ten
-  minutes. If the chat bot runs, its model is used, because two don't fit. Set `CTX_SIZE=8192`
-  for the bot then; its usual 2048 is too small for the assistant.
-- **Ollama** can give a model too little room (its context length). Start it with
-  `OLLAMA_CONTEXT_LENGTH=8192` or more, otherwise it forgets the question.
-- **The key** is stored in `~/.pocket/assistant/model.key`, readable only by you. It is never
-  shown again and never logged. If you change the address to another host, it is deleted.
+A model must support **tools** (also called function calling). The test on the page tells you
+whether it does.
+
+### On this phone
+
+We measured one model: Qwen3.5-4B, Q4_0, on 25 December 2026, on a PC with four processor cores. Of
+twenty questions an owner would ask, it answered **11 right, 7 half right and 2 wrong**. Of 24
+other questions, one answer was dangerous: it called a backup good that nobody had checked. It
+took 4.1 to 5.9 GB of memory. So we recommend **no model on a phone with less than 12 GB**, and
+on a larger one to try it, not to trust it. The page compares this with the memory of your phone
+before anything is loaded.
+
+Nothing is downloaded by itself. The file has 2,583,221,408 bytes and the licence Apache 2.0
+([page](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF)):
+
+```sh
+curl -L -o Qwen3.5-4B-Q4_0.gguf https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_0.gguf
+echo "298fcb5fe7a77ccc79745ae24751560c5ac56874caff4bb39b1f2055bd72b8bb  Qwen3.5-4B-Q4_0.gguf" | sha256sum -c
+```
+
+You also need `llama-server`, built for your phone ([CHATBOTS.md](CHATBOTS.md)). Put both paths
+into `.env` as `LLAMA_SERVER_BIN` and `MODEL_PATH` and run the install step again. The bot itself
+can stay off. The model is loaded for a question and leaves the memory after ten minutes. If the
+chat bot runs, its model is used, because two don't fit. Set `CTX_SIZE=8192` for the bot then; its
+usual 2048 is too small for the assistant.
+
+### On a computer at home
+
+The program must listen for other computers, not only for its own, and give the model room for
+8192 tokens or more, otherwise it forgets the question:
+
+- **Ollama**, port 11434: Set two environment variables for Ollama: `OLLAMA_HOST=0.0.0.0:11434`, so that it listens for other computers, and `OLLAMA_CONTEXT_LENGTH=8192`, because its usual 4096 is too small. Start Ollama again, and get a model that can use tools. ([its guide](https://docs.ollama.com/faq))
+- **LM Studio**, port 1234: Load a model that can use tools, with a context length of 8192 or more. Start the server and switch on “Serve on Local Network”. ([its guide](https://lmstudio.ai/docs/developer/core/server/serve-on-network))
+- **llama.cpp**, port 8080: Start it with `llama-server -m MODEL.gguf --host 0.0.0.0 --port 8080 -c 8192 --jinja`. ([its guide](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md))
+
+On the page choose the program and enter the number or name of the computer; port and path are
+added. *Show its models* asks for the list. Before anything is sent, the assistant checks that the
+address which answers is in your own network or your Tailscale, and refuses any other. Plain
+`http` is not encrypted. With the computer's Tailscale address it is ([TAILSCALE.md](TAILSCALE.md)).
+
+### At a provider
+
+You need an account there and a key. These can be chosen by name; what they say about your data
+was read on 2026-12-28 on their own pages, and they can change it:
+
+| Provider | Address | What it says about your data | Its pages |
+|---|---|---|---|
+| OpenAI (OpenAI) | `https://api.openai.com/v1` | OpenAI says it does not train its models with it unless you agree, and keeps it for up to 30 days to find abuse. | [prices](https://developers.openai.com/api/docs/pricing), [data](https://developers.openai.com/api/docs/guides/your-data), [key](https://platform.openai.com/api-keys) |
+| Claude (Anthropic) | `https://api.anthropic.com/v1` | Anthropic says it does not train its models with it unless you agree. | [prices](https://platform.claude.com/docs/en/about-claude/pricing), [data](https://privacy.claude.com/en/articles/7996868-is-my-data-used-for-model-training), [key](https://platform.claude.com/docs/en/get-api-key) |
+| Gemini (Google) | `https://generativelanguage.googleapis.com/v1beta/openai` | With a free key, Google uses it to improve its products, people may read it, and Google itself says to send nothing personal. With a paid key it does not. | [prices](https://aistudio.google.com/docs/pricing), [data](https://aistudio.google.com/docs/terms), [key](https://aistudio.google.com/apikey) |
+| Mistral (Mistral AI) | `https://api.mistral.ai/v1` | Mistral says it may train its models with it, above all in the free mode. You can switch that off in your account there. | [prices](https://docs.mistral.ai/inference/pricing), [data](https://help.mistral.ai/en/articles/347617-do-you-use-my-user-data-to-train-your-artificial-intelligence-models), [key](https://docs.mistral.ai/getting-started/quickstarts/studio/activate-and-generate-api-key) |
+| Groq (Groq) | `https://api.groq.com/openai/v1` | Groq says it does not train its models with it, and may keep it for up to 30 days to find faults and abuse. | [prices](https://console.groq.com/docs/models), [data](https://console.groq.com/docs/your-data), [key](https://console.groq.com/keys) |
+| OpenRouter (OpenRouter) | `https://openrouter.ai/api/v1` | OpenRouter passes it on to another company that runs the model. It says it does not keep the text itself; the other company has its own rules. | [prices](https://openrouter.ai/pricing), [data](https://openrouter.ai/docs/guides/privacy/data-collection), [key](https://openrouter.ai/keys) |
+| DeepSeek (DeepSeek) | `https://api.deepseek.com` | DeepSeek says it stores data in the People's Republic of China and may train its models with it. You can object by e-mail. | [prices](https://api-docs.deepseek.com/quick_start/pricing/), [data](https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html), [key](https://platform.deepseek.com/) |
+| Grok (SpaceXSI (xAI)) | `https://api.grok.com/v1` | Its makers say they do not train models with it unless you agree, and delete it after 30 days. | [prices](https://docs.grok.com/docs/models), [data](https://docs.grok.com/developers/faq/security), [key](https://console.x.ai/team/default/api-keys) |
+
+*Another one* takes any `https` address that speaks the OpenAI format "chat completions".
+
+- **What is sent with every question:** your question and the ones before it in the same chat, and
+  what the assistant reads to answer it: names and versions of apps, the state of the phone, lines
+  of logs. Logs can hold names, web addresses and the IP addresses of your visitors. Jobs that ask
+  a model send the same, also while you sleep.
+- **What is never sent:** files, photos, mails, chats and backups, which the assistant can't read
+  at all; what says something about people (who signed in to the panel, who has a chat account, who
+  tried to break in); and passwords and keys, as far as they can be recognised in a log.
+- Nothing is sent before you have ticked that you agree, for each company again.
+- **It can cost money.** Set a limit of tokens for each day. It is checked before each request, for
+  the chat, the jobs and the test together, and begins again at midnight. A provider that doesn't
+  tell how many tokens it counted is counted by the length of the text. In our test one question
+  took about 3,000 tokens without a look and 14,000 with a look at a log.
+- What comes back is text from outside, however good the model is. A job may only do what you have
+  ticked for it, and restarts only what plain code finds broken, the same service at most twice an
+  hour.
+
+**The key** is typed once, with the password of the panel. It is kept in
+`~/.pocket/assistant/model.key`, readable only by you, and goes only to the address it was entered
+for. It is never shown again, and it is in no log, chat or backup. *Remove the key* deletes the
+file; delete it at the company too if you no longer need it.
 
 ## What it may do
 
@@ -129,9 +206,10 @@ Clock times are in the time zone from `TZ` in `.env`.
 ## Files, memory, problems
 
 - `~/.pocket/assistant/`: the chats (the last 50), runs (the last 30 of each job), jobs and
-  keys. `backup-apps.sh` saves the chats, runs, jobs and which model you chose, and
-  `bash scripts/ops/restore-app.sh assistant` brings them back ([BACKUPS.md](BACKUPS.md)). The
-  keys are in no backup: on a new phone the install step makes a new one for the panel, and you
+  keys. `backup-apps.sh` saves the chats, runs, jobs and which model you chose, **but only
+  encrypted**, because they can hold lines of your logs. Without a key for backups they are in
+  none, and the page Backups says so. `bash scripts/ops/restore-app.sh assistant` brings them back
+  ([BACKUPS.md](BACKUPS.md)). The keys are in no backup: on a new phone the install step makes a new one for the panel, and you
   enter the key of a provider again. The log is `assistant.log` in the log folder. It contains no
   questions and no keys.
 - The service takes about 30 MB of memory. The tools (the MCP server) take about as much again
@@ -144,6 +222,8 @@ Clock times are in the time zone from `TZ` in `.env`.
 - **"The model can't be reached"**: is the computer on, and does its program listen on the
   network? Try `curl http://ADDRESS:PORT/v1/models` in Termux.
 - **"This model can't use tools"**: choose another one.
+- **"... is not in your home network, so nothing was sent"**: the name leads to an address on the
+  internet. Enter the number of the computer, for example `192.168.1.20`.
 - **"The MCP server is not installed"**: run the install step again and read what it prints.
 
 Switch it off: `ENABLE_ASSISTANT=false` in `.env`, then

@@ -1,5 +1,6 @@
-"""The language model: any server that speaks the OpenAI format (llama.cpp, Ollama, LM Studio, providers)."""
+"""The language model: on this phone, on a computer at home, or at a provider. formats.py knows how each of them is spoken to."""
 import http.client
+import ipaddress
 import json
 import os
 import re
@@ -12,10 +13,14 @@ import time
 import urllib.parse
 
 import base
+import formats
+import providers
 
 PORT = int(base.env("LLAMA_SERVER_PORT", "8081"))
 CTX = int(base.env("ASSISTANT_CTX", "8192"))
 IDLE = 600
+MOST = {"provider": 8192}           # tokens of one answer. Models of providers think first, and that counts too
+AT_LEAST, AT_MOST = 1000, 100_000_000
 
 
 class Stopped(Exception):
@@ -25,31 +30,53 @@ class Stopped(Exception):
 # ── Which model ──────────────────────────────────────────────────────────────
 class Choice:
     """The owner's choice. The key has a file of its own and leaves this class only as a header."""
-    def __init__(self, where=None, address=None, name=None, key=""):
+    def __init__(self, where=None, address=None, name=None, key="", provider=None, limit=None, agreed=False, none=False):
         self.where, self.address, self.name, self.key = where, address, name, key
+        # none: the owner wants no model, and need not be asked again. agreed: has read what is sent to this provider.
+        self.provider, self.limit, self.agreed, self.none = provider, limit, agreed, none
         base.hide(key)
 
     @classmethod
     def saved(cls):
         c = base.load("model.json", {})
-        return cls(c.get("where"), c.get("address"), c.get("name"), base.read_text("model.key").strip())
+        if c.get("where") == "none":
+            return cls(none=True)
+        return cls(c.get("where"), c.get("address"), c.get("name"), base.read_text("model.key").strip(), c.get("provider"), c.get("limit"), c.get("agreed") is True)
+
+    @property
+    def known(self):
+        return providers.BY_ID.get(self.provider, {}) if self.where == "provider" else {}
+
+    @property
+    def format(self):
+        return formats.FORMATS[self.known.get("format", "chat")]
 
     @classmethod
-    def from_request(cls, body):
-        """Checked. Raises Problem."""
+    def from_request(cls, body, only_names=False):
+        """Checked. Raises Problem. `only_names`: to ask for the list of models, before one is chosen."""
         def bad(text, todo=None):
             return base.Problem("bad_request", text, todo)
         where, key, old = body.get("where"), body.get("key"), cls.saved()
         if where is None:
             return cls()
+        if where == "none":
+            return cls(none=True)
         if where not in ("phone", "network", "provider"):
             raise bad("Choose where the model runs: on this phone, on another computer, or at a provider.")
         if key is not None and (not isinstance(key, str) or len(key) > 500 or not re.fullmatch(r"[\x21-\x7e]*", key.strip())):
             raise bad("The key has characters that a key can't have.", "Copy it again, without spaces or line breaks.")
         if where == "phone":
             return cls("phone", f"http://127.0.0.1:{PORT}/v1", base.one_line(os.path.basename(base.env("MODEL_PATH", "model")), 100))
-        address, name = body.get("address"), body.get("name")
-        if not isinstance(address, str) or not isinstance(name, str) or not name.strip():
+        address, name, provider, limit = body.get("address"), body.get("name"), None, None
+        if where == "provider":
+            provider = body.get("provider") or providers.OTHER
+            if provider != providers.OTHER and provider not in providers.BY_ID:
+                raise bad("This provider is not in the list.", "Choose “Another one” and enter its address.")
+            address = providers.BY_ID[provider]["address"] if provider != providers.OTHER else address
+            limit = body.get("limit")
+            if limit is not None and (type(limit) is not int or not AT_LEAST <= limit <= AT_MOST):
+                raise bad(f"The limit must be a number of tokens from {AT_LEAST:,} to {AT_MOST:,}, or empty for none.")
+        if not isinstance(address, str) or not only_names and (not isinstance(name, str) or not name.strip()):
             raise bad("The address and the name of the model are needed.")
         address = address.strip().rstrip("/")
         try:
@@ -62,50 +89,129 @@ class Choice:
             raise bad("This is not an address of a model.", "It looks like http://192.168.1.20:11434/v1")
         if where == "provider" and url.scheme != "https":
             raise bad("The address of a provider must begin with https.")
-        if key is None:
-            # A key belongs to the host it was given for.
-            same = old.address and urllib.parse.urlsplit(old.address)[:2] == url[:2]
-            key = old.key if same else ""
-        return cls(where, address, base.one_line(name, 100), key.strip())
+        # A key and a yes belong to the host they were given for.
+        same = bool(old.address) and urllib.parse.urlsplit(old.address)[:2] == url[:2]
+        key = (old.key if same else "") if key is None else key.strip()
+        if where == "provider" and 0 < len(key) < 12:
+            raise bad("This is too short for a key.", "Copy all of it.")          # and base.hide could not mask it
+        if provider in providers.BY_ID and not key:
+            raise bad(f"{providers.BY_ID[provider]['name']} needs your key.", "Paste it into the field.")
+        agreed = body.get("agree") is True or same and old.where == "provider" and old.provider == provider and old.agreed
+        choice = cls(where, address, base.one_line(name or "", 100), key, provider, limit, agreed)
+        if where == "provider" and not agreed and not only_names:
+            raise base.Problem("not_agreed", f"Nothing is sent to {choice.company()} before you have agreed to it.", "Read what is sent, and tick the box.")
+        return choice
 
     def save(self):
-        base.save("model.json", {"where": self.where, "address": self.address, "name": self.name})
-        base.write_private("model.key", self.key)
+        base.save("model.json", {"where": "none"} if self.none else {
+            "where": self.where, "address": self.address, "name": self.name, "provider": self.provider, "limit": self.limit, "agreed": self.agreed})
+        if self.key:
+            base.write_private("model.key", self.key)
+        else:
+            forget_key()
 
     def host(self):
         return urllib.parse.urlsplit(self.address).hostname if self.address else None
 
+    def company(self):
+        return self.known.get("company") or self.host()
+
     def leaves(self):
         if self.where == "provider":
+            host = f" ({self.host()})" if self.company() != self.host() else ""
             return ("Your questions and what the assistant reads to answer them (names of apps, versions, log lines) "
-                    f"are sent to {self.host()}.")
+                    f"are sent to {self.company()}{host}.")
         if self.where == "network":
             return f"Your questions and what the assistant reads to answer them go to {self.host()} in your network."
         return None
 
+    def by(self):
+        """Who answered, for the line under an answer."""
+        return {"where": self.where, "name": self.name, "at": self.company() if self.where != "phone" else None}
+
+
+def forget_key():
+    try:
+        os.unlink(base.path("model.key"))
+    except FileNotFoundError:
+        pass
+
+
+# ── The owner's limit for a provider ─────────────────────────────────────────
+class Meter:
+    """Tokens that went to a provider and came back today, on the owner's clock. Written down before the request goes out, with a
+    guess, and put right by what the provider counted: whoever ends this program in the middle does not get them for free."""
+    FILE, LOCK = "usage.json", threading.Lock()
+
+    @classmethod
+    def today(cls):
+        d, day = base.load(cls.FILE, {}), time.strftime("%Y-%m-%d")
+        good = d.get("day") == day and all(type(d.get(k)) is int for k in ("tokens", "requests"))
+        return d if good else {"day": day, "tokens": 0, "requests": 0}
+
+    @classmethod
+    def begin(cls, choice, guess):
+        with cls.LOCK:
+            d = cls.today()
+            if choice.limit and d["tokens"] + guess > choice.limit:
+                raise base.Problem("limit_reached", f"Your limit for today is {choice.limit:,} tokens: {d['tokens']:,} are used, and this needs about {guess:,}.",
+                                   "It begins again at midnight. You can change it on this page, under Model. What needs no model still works.")
+            base.save(cls.FILE, {**d, "tokens": d["tokens"] + guess, "requests": d["requests"] + 1})
+        return d["day"], guess
+
+    @classmethod
+    def end(cls, begun, real):
+        day, guess = begun
+        with cls.LOCK:
+            d = cls.today()
+            if d["day"] == day:
+                base.save(cls.FILE, {**d, "tokens": max(0, d["tokens"] - guess + real)})
+
+
+def guess_tokens(text):
+    """About three characters each, which is rather too many than too few."""
+    return len(text) // 3 + 1
+
 
 # ── One request ──────────────────────────────────────────────────────────────
+def at_home(sock):
+    """Is the other end of this connection in the owner's own network, or in their Tailscale? A name can lead anywhere, so this is asked
+    before anything is sent."""
+    try:
+        there = ipaddress.ip_address(sock.getpeername()[0].partition("%")[0])
+        here = ipaddress.ip_address(sock.getsockname()[0].partition("%")[0])
+    except ValueError:
+        return False
+    there, here = getattr(there, "ipv4_mapped", None) or there, getattr(here, "ipv4_mapped", None) or here
+    if there.is_loopback or there.is_link_local or there.is_private or there.version == 4 and there in ipaddress.ip_network("100.64.0.0/10"):
+        return True
+    # At home, computers have public IPv6 addresses too. The first half is the same for all of one network.
+    return there.version == 6 == here.version and int(there) >> 64 == int(here) >> 64
+
+
 class Client:
     def __init__(self, choice):
-        self.choice, self.conn = choice, None
+        self.choice, self.conn, self.keep = choice, None, None
 
     def request(self, method, path, body=None, limit=30, stop=None):
         c, url = self.choice, urllib.parse.urlsplit(self.choice.address)
         kind = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
         more = {"context": ssl.create_default_context()} if url.scheme == "https" else {}
-        headers = {"Content-Type": "application/json", "User-Agent": "pocket-homeserver"}
-        if c.key:
-            headers["Authorization"] = "Bearer " + c.key
+        headers = {"Content-Type": "application/json", "User-Agent": "pocket-homeserver", **c.format.headers(c.key)}
         self.conn = kind(url.hostname, url.port, timeout=10, **more)
         try:
             self.conn.connect()
         except (OSError, http.client.HTTPException) as e:
             raise base.Problem("model_unreachable", f"The model at {url.hostname} can't be reached ({reason(e)}).", todo(c)) from None
+        if c.where == "network" and not at_home(self.conn.sock):
+            self.close()
+            raise base.Problem("not_at_home", f"{url.hostname} is not in your home network, so nothing was sent.", "Is it a provider? Then choose “At a provider”.")
         if stop and stop():
             self.cut()
             raise Stopped
         self.conn.sock.settimeout(limit)
-        self.conn.request(method, url.path.rstrip("/") + path, json.dumps(body).encode() if body is not None else None, headers)
+        # Redirects are not followed: the key would go to an address that nobody has chosen.
+        self.conn.request(method, url.path.rstrip("/") + path, body, headers)
         return self.conn.getresponse()
 
     def cut(self):
@@ -118,12 +224,18 @@ class Client:
             pass
 
     def names(self):
+        """The models that this address offers. Raises Problem."""
+        c = self.choice
         try:
-            r = self.request("GET", "/models", limit=10)
-            data = json.loads(r.read(1_000_000)) if r.status == 200 else {}
-            return [base.one_line(m["id"], 100) for m in data.get("data", []) if isinstance(m, dict) and isinstance(m.get("id"), str)][:100]
-        except (base.Problem, OSError, http.client.HTTPException, ValueError, AttributeError, TypeError):
-            return []
+            r = self.request("GET", "/models" + ("?limit=1000" if c.format is formats.Messages else ""), limit=20)
+            said = r.read(16_000_000 if r.status == 200 else 20_000)
+            if r.status != 200:
+                raise refusal(c, r.status, said, listing=True)
+            return formats.names(json.loads(said), c.known)
+        except (OSError, http.client.HTTPException) as e:
+            raise base.Problem("model_unreachable", f"The list of models did not come ({reason(e)}).", todo(c)) from None
+        except ValueError:
+            raise base.Problem("model_failed", "The list of models could not be read.", "Enter the name of the model yourself.") from None
         finally:
             self.close()
 
@@ -131,32 +243,53 @@ class Client:
         if self.conn:
             self.conn.close()
 
-    def chat(self, messages, tools, on_text, limit, stop, most=1024):
-        """One answer: (text, calls). `calls` is a list of {id, name, arguments (text)}."""
-        c = self.choice
-        body = {"model": c.name, "messages": messages, "stream": True, "temperature": 0.2, "max_tokens": most}
-        if tools:
-            body["tools"] = tools
-        if c.where != "provider":
-            # Thinking aloud costs a small machine minutes. Servers that don't know this ignore it.
-            body["chat_template_kwargs"] = {"enable_thinking": False}
+    def chat(self, messages, tools, on_text, limit, stop, most=None, final=False):
+        """One answer: (text, calls). `calls` is a list of {id, name, arguments (text)}. `final`: the model may not call anything now.
+        What this server wants to get back with the results is in `self.keep` afterwards."""
+        c, form, begun, used = self.choice, self.choice.format, None, None
+        away = c.where == "provider"
+        if away and not c.agreed:
+            raise base.Problem("not_agreed", f"Nothing is sent to {c.company()} before you have agreed to it.", "Open Model on this page.")
+        # clean_all: somebody may have pasted a key into a question, or a program may have written one into its log.
+        body = base.clean_all(form.body(c, messages, tools, most or MOST.get(c.where, 1024), final))
+        sent = json.dumps(body)
+        if away:
+            begun = Meter.begin(c, guess_tokens(sent))
+            used = (begun[1], 0)
+        text = formats.Text(on_text)
+
+        def alive():
+            if stop():
+                raise Stopped
+            if time.monotonic() > end:
+                raise TimeoutError
         try:
-            r = self.request("POST", "/chat/completions", body, limit, stop)
+            r = self.request("POST", form.path, sent.encode(), limit, stop)
             said = b"" if r.status == 200 else r.read(20_000)
-            if r.status == 400 and c.where == "provider" and b"max_tokens" in said:
-                # Newer models of OpenAI want another name, and their own temperature.
-                self.close()
+            if r.status == 400 and away and form is formats.Chat and b"max_tokens" in said:
+                self.close()                # the newer name for the same thing
                 body["max_completion_tokens"] = body.pop("max_tokens")
-                del body["temperature"]
-                r = self.request("POST", "/chat/completions", body, limit, stop)
+                r = self.request("POST", form.path, json.dumps(body).encode(), limit, stop)
                 said = b"" if r.status == 200 else r.read(20_000)
             if r.status != 200:
+                used = (0, 0)               # a request that is refused costs nothing
                 raise refusal(c, r.status, said)
-            if "event-stream" not in (r.getheader("Content-Type") or ""):
-                return whole(json.loads(r.read(5_000_000)), on_text)
-            return self.stream(r, on_text, stop, time.monotonic() + limit)
-        except base.Problem:
+            end = time.monotonic() + limit
+            if "event-stream" in (r.getheader("Content-Type") or ""):
+                calls, self.keep, count = form.stream(r, text, alive)
+            else:
+                calls, self.keep, count = formats.Chat.whole(json.loads(r.read(5_000_000)), text)
+            out = text.end()
+            used = count or (used and (used[0], guess_tokens(text.raw + json.dumps(calls))))
+            return out, calls
+        except base.Problem as e:
+            if e.code == "model_unreachable":
+                used = (0, 0)
             raise
+        except Stopped:
+            raise
+        except formats.Failed as e:
+            raise refusal(c, 0, str(e).encode()) from None
         except (OSError, http.client.HTTPException, ValueError, KeyError, IndexError, TypeError, AttributeError) as e:
             if stop():
                 raise Stopped from None
@@ -167,95 +300,9 @@ class Client:
             raise base.Problem("model_failed", f"The connection to the model broke ({reason(e)}).", todo(c)) from None
         finally:
             self.close()
-
-    @staticmethod
-    def stream(r, on_text, stop, end):
-        text, calls, ended = Text(on_text), {}, False
-        for line in r:
-            if stop():
-                raise Stopped
-            if time.monotonic() > end:
-                raise TimeoutError
-            if not line.startswith(b"data:"):
-                continue
-            data = line[5:].strip()
-            if data == b"[DONE]":
-                ended = True
-                break
-            msg = json.loads(data)
-            if msg.get("error"):
-                raise base.Problem("model_failed", "The model stopped with an error.", "Ask again. If it happens again, choose another model.")
-            for choice in msg.get("choices") or []:
-                delta = choice.get("delta") or {}
-                if isinstance(delta.get("content"), str):
-                    text.add(delta["content"])
-                for part in delta.get("tool_calls") or []:
-                    collect(calls, part)
-                ended = ended or bool(choice.get("finish_reason"))
-        if not ended:
-            raise ConnectionError("it ended in the middle")
-        return text.end(), [calls[k] for k in sorted(calls)]
-
-
-def collect(calls, part):
-    """Pieces of a call belong together by `index`. Some servers send 0 for every call: a new id then begins a new one."""
-    f, i = part.get("function") or {}, part.get("index")
-    if not isinstance(i, int):
-        i = max(calls, default=-1) + 1 if part.get("id") or f.get("name") else max(calls, default=0)
-    elif i in calls and part.get("id") and calls[i]["id"] and part["id"] != calls[i]["id"] and f.get("name"):
-        i = max(calls) + 1
-    call = calls.setdefault(i, {"id": "", "name": "", "arguments": ""})
-    call["id"] = call["id"] or str(part.get("id") or "")
-    if f.get("name") and not call["name"]:
-        call["name"] = str(f["name"])
-    args = f.get("arguments")
-    if isinstance(args, dict):
-        args = json.dumps(args)
-    call["arguments"] += args or ""
-
-
-def whole(msg, on_text):
-    m, calls, text = msg["choices"][0]["message"], {}, Text(on_text)
-    text.add(m.get("content") or "")
-    for i, part in enumerate(m.get("tool_calls") or []):
-        collect(calls, {**part, "index": i})
-    return text.end(), [calls[k] for k in sorted(calls)]
-
-
-class Text:
-    """Passes text on as it comes, without <think> parts. An answer that begins like a call that
-    the server did not understand is held back until its end."""
-    CALL = re.compile(r"^\s*(?:```(?:json)?\s*)?(?:<\|?tool_call|<function|\[TOOL_|\{\s*\"(?:name|function|tool)\"\s*:)")
-
-    def __init__(self, on_text):
-        self.on_text, self.raw, self.sent = on_text, "", 0
-
-    def visible(self, done):
-        out = re.sub(r"<think>.*?(</think>\s*|$)", "", self.raw, flags=re.S)
-        if not done:
-            # The beginning of a mark may be all that has come so far.
-            cut = out.rfind("<")
-            if cut >= 0 and "<think>".startswith(out[cut:]):
-                out = out[:cut]
-        return out.lstrip()
-
-    def add(self, piece):
-        self.raw += piece
-        out = self.visible(False)
-        if not self.sent and (not out or out[0] in "<{[`"):
-            return
-        if len(out) > self.sent:
-            self.on_text(out[self.sent:])
-            self.sent = len(out)
-
-    def end(self):
-        out = self.visible(True)
-        if not self.sent and self.CALL.search(out):
-            raise base.Problem("no_tools", "This model can't use tools: it writes them down as text instead of calling them.",
-                               "Choose a model that supports tools (function calling). docs/ASSISTANT.md names some.")
-        if len(out) > self.sent:
-            self.on_text(out[self.sent:])
-        return out.strip()
+            if begun:
+                # Cut off in the middle: what had come by then counts too.
+                Meter.end(begun, sum(used) if used[1] or not used[0] else used[0] + guess_tokens(text.raw))
 
 
 def reason(e):
@@ -280,25 +327,34 @@ def todo(c):
     return "Check the phone's internet connection and the address."
 
 
-def refusal(c, status, said):
-    """The words of a server can hold parts of the key, so only known cases are translated."""
-    text = said.decode("utf-8", "replace").lower()
-    if status in (401, 403):
-        return base.Problem("key_refused", f"{c.host()} did not accept the key.", "Enter the key again.")
+def refusal(c, status, said, listing=False):
+    """The words of a server can hold parts of the key, so only known cases are translated. Status 0: a fault in the middle of an answer."""
+    text, who = said.decode("utf-8", "replace").lower(), c.company() if c.where == "provider" else c.host()
+    if status in (401, 403) or "invalid_api_key" in text or "api key not valid" in text or "authentication_error" in text:
+        return base.Problem("key_refused", f"{who} did not accept the key." if c.key else f"{who} wants a key.", "Enter the key again." if c.key else "Enter it on this page, under Model.")
+    if status == 402 or "insufficient_quota" in text or "credit balance" in text or "insufficient balance" in text:
+        return base.Problem("model_failed", f"{who} says: the credit is used up.", "Look at your account there.")
     if "does not support tools" in text or "--jinja" in text or ("tool" in text and "support" in text):
         return base.Problem("no_tools", f"The model {c.name} can't use tools.",
                             "Choose a model that supports tools (function calling). docs/ASSISTANT.md names some.")
-    if "context length" in text or "context_length" in text or ("exceed" in text and "context" in text):
+    if "context length" in text or "context_length" in text or "prompt is too long" in text or status == 413 or ("exceed" in text and "context" in text):
         return base.Problem("model_failed", "The question and what was read are too long for this model.",
                             "Give the model more room (context size, at least 8192), or start a new chat.")
-    if status == 404:
+    if status == 404 and listing:
+        return base.Problem("model_failed", f"{c.host()} has no list of models, or the address is not complete.", "The address usually ends with /v1. You can also enter the name of the model yourself.")
+    if status == 404 or "model_not_found" in text:
         return base.Problem("model_failed", f"{c.host()} has no model {c.name}, or the address is not complete.",
-                            "The address usually ends with /v1. The test lists the names of the models.")
-    if status == 429:
-        return base.Problem("model_failed", f"{c.host()} says: too many requests, or the credit is used up.", "Try again later.")
+                            "The address usually ends with /v1. The list on the page Model has the names of the models.")
+    if status == 429 or "rate_limit" in text:
+        return base.Problem("model_failed", f"{who} says: too many requests, or the credit is used up.", "Try again later.")
+    if status in (503, 529) or "overloaded" in text:
+        return base.Problem("model_failed", f"{who} has too much to do at the moment.", "Try again in some minutes.")
     if 300 <= status < 400:
         return base.Problem("model_failed", f"{c.host()} sends the request to another address.", "Enter the final address, with https.")
-    return base.Problem("model_failed", f"The model answered with error {status}.", "Try again. If it happens again, look into the log of the model's program.")
+    if not status:
+        return base.Problem("model_failed", "The model stopped with an error.", "Ask again. If it happens again, choose another model.")
+    return base.Problem("model_failed", f"The model answered with error {status}.", "Try again. If it happens again, choose another model." if c.where == "provider" else
+                        "Try again. If it happens again, look into the log of the model's program.")
 
 
 def few_cores(status="/proc/self/status", present="/sys/devices/system/cpu/present"):
@@ -316,6 +372,40 @@ def few_cores(status="/proc/self/status", present="/sys/devices/system/cpu/prese
 
 
 # ── A model on this phone ────────────────────────────────────────────────────
+GB = 1 << 30
+# Qwen3.5-4B took 4.1 to 4.6 GB here (docs/ASSISTANT.md), and the server wants the rest.
+ENOUGH, TIGHT = 11 * GB, 7 * GB            # of memory in all. A phone "with 12 GB" shows a little less
+
+
+# llama-server keeps up to 8 GB of old prompts otherwise. As a variable, because an older one stops at an option that it doesn't know.
+NO_OLD_PROMPTS = "LLAMA_ARG_CACHE_RAM"
+
+
+def inside(path, distro):
+    """A path inside the Debian system as this program sees it."""
+    root = os.path.join(os.environ.get("PREFIX", "/usr"), "var/lib/proot-distro/installed-rootfs", distro) if distro else ""
+    return root + path if root and path.startswith("/") and os.path.isdir(root) else path
+
+
+def phone(meminfo="/proc/meminfo"):
+    """Whether a model fits into this phone, before one is loaded: memory in bytes, what is set up, and a verdict (none, tight, fits, unknown)."""
+    def size(path):
+        try:
+            return os.path.getsize(path) if path else None
+        except OSError:
+            return None
+    try:
+        with open(meminfo, encoding="utf-8") as f:
+            found = {k: int(v) * 1024 for k, v in re.findall(r"(?m)^(\w+):\s+(\d+) kB", f.read())}
+    except (OSError, ValueError):
+        found = {}
+    distro = os.environ.get("EXOBOT_PROOT_DISTRO", "debian").strip()
+    binary, model = base.env("LLAMA_SERVER_BIN"), base.env("MODEL_PATH")
+    total, free, needs = found.get("MemTotal"), found.get("MemAvailable"), size(inside(model, distro))
+    return {"total": total, "free": free, "program": bool(binary) and size(inside(binary, distro)) is not None, "model": os.path.basename(model) or None, "size": needs,
+            "bot": base.env("ENABLE_EXOBOT") == "true", "verdict": "unknown" if not total else "fits" if total >= ENOUGH else "tight" if total >= TIGHT else "none"}
+
+
 def descendants(pid):
     parents = {}
     for p in filter(str.isdigit, os.listdir("/proc")):
@@ -397,9 +487,10 @@ class PhoneModel:
                         "-t", base.env("N_THREADS", "2"), "-tb", base.env("N_THREADS_BATCH", str(os.cpu_count() or 4)), "--no-webui"]
                 distro = os.environ.get("EXOBOT_PROOT_DISTRO", "debian").strip()
                 if distro:
-                    argv = ["proot-distro", "login", distro, "--", *argv]
+                    argv = ["proot-distro", "login", distro, "--", "env", f"{NO_OLD_PROMPTS}=0", *argv]
                 try:
-                    self.child = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    self.child = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                                  env={**os.environ, NO_OLD_PROMPTS: "0"})
                     base.save("phone.json", {"pid": self.child.pid, "model": model})
                 except OSError as e:
                     raise base.Problem("model_unreachable", f"The model could not be started ({e.strerror}).", todo(Choice("phone"))) from None

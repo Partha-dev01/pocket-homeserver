@@ -10150,17 +10150,20 @@ def _assistant_notices(status, st, csrf):
     if mcp.get("ok") is False:
         out += _notice("err", "plug", f"<strong>It can't see your server.</strong> {e(mcp.get('error') or 'The MCP server did not start.')}",
                        '<a href="/assistant/connect">Test it</a>')
-    if model.get("where") and (model.get("reachable") is False or model.get("tools") is False):
+    if model.get("where") not in (None, "none") and (model.get("reachable") is False or model.get("tools") is False):
         what = "The model doesn't answer." if model.get("reachable") is False else "This model can't use tools, so it can't look at your server."
         out += _notice("err", "bot", f"<strong>{what}</strong> {e(model.get('error') or '')}", '<a href="/assistant/model">Choose a model</a>')
     return out
 
 
-_WHERE = {"phone": "on this phone", "network": "on another computer at home", "provider": "at a provider, over the internet"}
+_WHERE = {"phone": "on this phone", "network": "on a computer at home", "provider": "at a provider, over the internet"}
 
 
 def _model_card(model):
     where = model.get("where")
+    if where == "none":
+        return (f'<section class=box><h2><span class=chip>{_ico("bot")}</span>Its model<a class="btn small push" href="/assistant/model">Change</a></h2>'
+                "<p>It works without a model, as you chose. Plain code answers short questions in English about the state of your server.</p></section>")
     if not where:
         return (f'<section class=box><h2><span class=chip>{_ico("bot")}</span>Its model<a class="btn small primary push" href="/assistant/model">Choose</a></h2>'
                 "<p>No model is chosen. Questions about the state of your server and the ready-made jobs need none.</p><p class=small>With a model it also understands other questions and explains what it finds.</p></section>")
@@ -10170,9 +10173,27 @@ def _model_card(model):
              "doesn't answer" if not good else "answers" + (f", the last time in {max(1, round(sec))} s" if sec else ""))
     leaves = (f'<p class=small>{e(model["leaves"])}</p>' if model.get("leaves") else
               '<p class=small>What you ask and what it reads stay at home.</p>')
+    if where == "provider":
+        limit = model.get("limit")
+        leaves += (f'<p class=small>Today: {model.get("used") or 0:,} tokens' + (f" of {limit:,}." if limit else ", without a limit.") + "</p>"
+                   + (f'<div class=mem role=img aria-label="{100 * (model.get("used") or 0) // limit} percent of the limit are used"><i class=used style="--w:{min(100, 100 * (model.get("used") or 0) / limit):.0f}%"></i></div>' if limit else ""))
     return f"""<section class=box><h2><span class=chip>{_ico("bot")}</span>Its model<a class="btn small push" href="/assistant/model">Change</a></h2>
-<p class=mname><b>{e(model.get("name") or "")}</b><small>{_WHERE.get(where, "")}</small></p>
+<p class=mname><b>{e(model.get("name") or "")}</b><small>{"at " + e(model["company"]) if where == "provider" and model.get("company") else _WHERE.get(where, "")}</small></p>
 <p class=st data-s={"up" if good else "down"}><i class=dot></i>{words}</p>{leaves}</section>"""
+
+
+def _goes_to(model):
+    """Under the field: where the next question goes, before it is sent."""
+    where, name_ = model.get("where"), f'<b>{e(model.get("name") or "")}</b>'
+    if where == "provider":
+        icon, says = "globe", f'Your question and what the assistant reads for it go to <b>{e(model.get("company") or "")}</b>, model {name_}.'
+    elif where == "network":
+        icon, says = "home", f'{name_} on a computer in your home network answers.'
+    elif where == "phone":
+        icon, says = "phone", f"{name_} on this phone answers. Nothing leaves it."
+    else:
+        icon, says = "shield", "Plain code answers, without a model. Nothing leaves the phone."
+    return f'<p class=goes>{_ico(icon)}<span>{says} <a href="/assistant/model">Change</a></span></p>'
 
 
 def _may_card(levels):
@@ -10249,7 +10270,7 @@ def _first_steps():
                   "<code>scripts/steps/91-install-assistant.sh</code> in Termux.</p>")
     steps = ((1, "Switch it on", "It is a small program on this phone. It waits for your questions and runs the jobs you give it.", switch),
              (2, "Ask something", "Is everything all right? When was the last backup made? It looks by itself, and asks you before it changes anything.", ""),
-             (3, "Choose a model", "For all other questions and for reports in words. It can run on this phone, on another computer at home, or at a provider.", ""))
+             (3, "Choose a model", "For all other questions and for reports in words. On this phone, on a computer at home, or at a provider with your key. You can also stay without one.", ""))
     items = "".join(f'<li class="app glass{" next" if n == 1 else ""}"><div class=hd><span class="chip big">{n}</span>'
                     f'<div><h2>{title}</h2></div></div><p>{text}</p>{end}</li>' for n, title, text, end in steps)
     return f"""<p class="lede first">It looks after this server with you: it answers questions, finds faults, and does regular jobs while you are away.
@@ -10303,13 +10324,13 @@ def assistant_chat():
 <section class="glass chat" id=chat aria-label="Chat" data-chat="{e(cur)}" data-usual="{e(usual)}" data-change="{e(json.dumps(change))}" data-log="{e(json.dumps(log))}">
 <div id=log class=log>
 <form class=hello id=hello method=post action="/assistant/chat"{" hidden" if log["events"] else ""}>{hidden}<span class="chip big">{_ico("bot")}</span>
-<h2>Ask your server something</h2><p>It looks by itself. Before it changes anything, it asks you.{"" if model.get("where") else " Without a model it understands short questions in English about the state of your server."}</p><div class=tries>{tries}</div></form></div>
+<h2>Ask your server something</h2><p>It looks by itself. Before it changes anything, it asks you.{"" if model.get("where") not in (None, "none") else " Without a model it understands short questions in English about the state of your server."}</p><div class=tries>{tries}</div></form></div>
 <noscript><p class="flash warn">The chat needs JavaScript. <a href="/assistant/jobs">Jobs</a>, <a href="/assistant/skills">skills</a> and
 <a href="/assistant/connect">connecting your own AI</a> work without it.</p></noscript>
 <form id=say class=say method=post action="/assistant/chat">{hidden}<div class=field>
 <textarea name=text rows=1 maxlength=4000 placeholder="Your question" aria-label="Your question" required></textarea>
 <button class="primary go" type=submit aria-label="Send" title="Send">{_ico("up")}</button>
-<button class=halt type=button aria-label="Stop the answer" title="Stop the answer" hidden><i></i></button></div></form>
+<button class=halt type=button aria-label="Stop the answer" title="Stop the answer" hidden><i></i></button></div>{_goes_to(model)}</form>
 <div class=sr id=said role=status></div></section>
 <div class=side>{_model_card(model)}{_may_card(levels)}{_chats_card(chats if code == 200 else [], cur, csrf)}</div></div>"""
     return _assistant_page("assistant", body)
@@ -10792,10 +10813,138 @@ def assistant_connect_test():
     return redirect(url_for("assistant_connect") + "#test")
 
 
-_PLACES = (("phone", "phone", "On this phone", "Nothing leaves the phone. A model that fits on it is small: it answers slowly, often after a minute, and it makes mistakes."),
-           ("network", "server", "On another computer at home", "Nothing leaves your home. Works with Ollama, LM Studio and llama.cpp. That computer has to be on when you ask."),
-           ("provider", "globe", "At a provider on the internet", "Quick and good. Your questions, and what the assistant reads to answer them (names of apps, versions, lines of logs), "
-            "are sent to the provider. That may cost money."))
+# The four ways to a model, with the same questions answered for each. Numbers are our own measurements (docs/ASSISTANT.md).
+_ASKED = ("Good at", "Not good at", "What leaves the phone", "What it costs", "How fast", "What you need", "When it is away")
+_WAYS = (
+    ("none", "shield", "Without a model", (
+        "Short questions in English about the state of your server, clear orders, and the ready-made jobs. Plain code answers, and it never guesses.",
+        "Other languages, and questions in your own words. It tells you what it did not understand.",
+        "Nothing.", "Nothing.", "A few seconds.", "Nothing more. This works now.", "It can't be away.")),
+    ("phone", "phone", "On this phone", (
+        "Questions in your own words and in other languages, and everything stays on the phone.",
+        "Being right. In our test a model of this size got 11 of 20 questions right, 7 half right and 2 wrong. One of 24 more answers was dangerous: it called a backup good that nobody had checked.",
+        "Nothing.", "No money, but battery and heat.", "About 30 seconds for an answer, up to 3 minutes. That was a PC; a phone is probably slower.",
+        "A phone with 12 GB of memory, a model file of 2.6 GB, and llama.cpp, which you build yourself.",
+        "If the memory runs out, Android ends programs, in the worst case your server. What needs no model is still answered.")),
+    ("network", "home", "On a computer at home", (
+        "The same as on the phone. A strong computer can run a larger model, and the phone stays cool.",
+        "A small model makes the same mistakes there as on the phone.",
+        "Your questions and what the assistant reads for them go to that computer, through your home network and no further. The way there is not encrypted: somebody in the same Wi-Fi could read along.", "The electricity of that computer.",
+        "That depends on the computer. With four processor cores it was about 30 seconds.", "A computer with Ollama, LM Studio or llama.cpp that is on when you ask.",
+        "If it is off, only what needs no model is answered. A job then says that the model was missing.")),
+    ("provider", "globe", "At a provider, with your key", (
+        "Large models that fit on no phone, in many languages. We have not tested how well they answer here.",
+        "Keeping things at home. It can be wrong too.",
+        "Your questions, and what the assistant reads for them: names of apps, versions, lines of logs with names and addresses. All of it goes to the company you choose.",
+        "You pay that company for every question, at its prices. You can set a limit for each day.", "That depends on the company and the model.", "An account there and a key.",
+        "Without internet, or when your limit or your credit is used up, only what needs no model is answered.")),
+)
+_WAY = {w[0]: w for w in _WAYS}
+
+
+def _gb(n):
+    return f"{n / (1 << 30):.1f} GB" if n else "?"
+
+
+def _file_size(n):
+    """As shops and download pages count: a file of 2.6 GB is 2.4 of what memory is counted in."""
+    return f"{n / 1e9:.1f} GB"
+
+
+def _way_cards(chosen, now):
+    """Side by side on a wide screen, one below the other on a phone, where the one you tap opens."""
+    out = ""
+    for i, (key, icon, title, says) in enumerate(_WAYS):
+        rows = "".join(f'<div{" class=main" if q in ("What leaves the phone", "What it costs") else ""}><dt>{q}</dt><dd>{x}</dd></div>' for q, x in zip(_ASKED, says))
+        out += (f'<li class="way glass settle{" on" if key == chosen else ""}" style="--i:{i}"><h3><span class="chip big">{_ico(icon)}</span><span>{title}{"<small>chosen now</small>" if key == now else ""}</span></h3>'
+                f'<dl>{rows}</dl><details class=rest><summary aria-label="All seven answers: {title}"><span>Read more</span><span>Less</span>{_ico("chevron", "chev")}</summary></details>'
+                f'<a class="btn{" primary" if key == chosen else ""}" href="/assistant/model?way={key}#way"{" aria-current=true" if key == chosen else ""} aria-label="Look at it: {title}">'
+                f'{"This one, below" if key == chosen else "Look at it"}</a></li>')
+    return f'<ul class=ways>{out}</ul>'
+
+
+def _model_password(button, more=""):
+    return (f'<label for=m-pw>Admin password</label><input id=m-pw type=password name=password autocomplete=current-password required>'
+            f'<p class=small>The model reads what the assistant sees. That is why only you may choose it.</p><div class=go><button class=primary type=submit name=do value=save>{button}</button>{more}</div>')
+
+
+def _phone_way(phone, file):
+    """Does it fit, before anything is loaded; the way to a model file; what is set up now."""
+    total, free, verdict = phone.get("total"), phone.get("free"), phone.get("verdict")
+    words = {"fits": ("up", "This phone has the memory for it.", "Try it, and look at the page Dashboard while it answers."),
+             "tight": ("found", "It will be tight.", "The model alone took 4.1 to 5.9 GB in our test, and your server needs the rest. Android may end programs, in the worst case your server."),
+             "none": ("down", "This phone is too small for the model that we have tested.", "It took 4.1 to 5.9 GB. A smaller model fits, but we can recommend none: they were wrong too often."),
+             }.get(verdict, ("found", "This phone does not tell how much memory it has.", "The model alone took 4.1 to 5.9 GB in our test."))
+    used = max(0, min(100, 100 * (total - free) / total)) if total and free else 0
+    need = min(100 - used, 100 * 5.9 * (1 << 30) / total) if total else 0
+    bar = (f'<div class=mem role=img aria-label="Of {_gb(total)} of memory, {_gb(total - free)} are in use now, and the model would take up to 5.9 GB more"><i class=used style="--w:{used:.0f}%"></i><i class=need style="--w:{need:.0f}%"></i></div>'
+           f'<p class=memkey><span><i class=used></i>in use now: {_gb(total - free)}</span><span><i class=need></i>the model, up to 5.9 GB</span><span>in all: {_gb(total)}</span></p>') if total and free else ""
+    have = [("The program llama-server", phone.get("program"), "LLAMA_SERVER_BIN"), (f'The model file{": " + phone["model"] if phone.get("model") else ""}{" (" + _file_size(phone["size"]) + ")" if phone.get("size") else ""}',
+                                                                                          bool(phone.get("size")), "MODEL_PATH")]
+    lines = "".join(f'<li class=st data-s={"up" if ok else "down"}><i class=dot></i><span>{e(what)}{"" if ok else f": not found. It is set with <code>{where}</code> in <code>.env</code>"}</span></li>' for what, ok, where in have)
+    cmd = f'curl -L -o {file["file"]} {file["address"]}\necho "{file["sha256"]}  {file["file"]}" | sha256sum -c'
+    ready = all(ok for _, ok, _ in have) or phone.get("bot")
+    return f"""<section class=box><h2><span class=chip>{_ico("memory")}</span>Does it fit?</h2>{bar}<p class=st data-s={words[0]}><i class=dot></i><span><b>{words[1]}</b> {words[2]}</span></p></section>
+<section class=box><h2><span class=chip>{_ico("down")}</span>The model file</h2>
+<p>We have measured one model: <b>{e(file["name"])}</b>, {_file_size(file["bytes"])}, licence {e(file["licence"])}, from <a href="{e(file["page"])}" rel=noreferrer target=_blank>Hugging Face</a>. Nothing is downloaded by itself. In Termux, in the folder where it shall be:</p>
+<div class=copy><pre>{e(cmd)}</pre><button class=small type=button data-copy hidden>Copy</button></div><p class=small>The second line compares the checksum. It must say OK.</p></section>
+<section class=box><h2><span class=chip>{_ico("check")}</span>What is set up</h2><ul class=have>{lines}</ul>
+<p class=small>{"The chat bot runs already, and its model is used: two models do not fit. " if phone.get("bot") else ""}How to build llama-server for your phone: docs/CHATBOTS.md. After a change in <code>.env</code> run <code>scripts/steps/91-install-assistant.sh</code>.</p>
+{_model_password("Save, load it and test it") if ready else "<p>When both are there, you can choose it here.</p>"}</section>"""
+
+
+def _pick(kind, one, label, info, on, icon=""):
+    return (f'<div class=opt><label><input type=radio name={kind} value="{e(one)}"{" checked" if on else ""} required><span>{e(label)}</span></label><div class=info>{info}</div></div>')
+
+
+def _names_field(value, names, holder):
+    some = "".join(f'<option value="{e(n)}">' for n in names)
+    return (f'<label for=m-name>Name of the model</label><div class=names><input id=m-name type=text name=name value="{e(value or "")}" placeholder="{holder}" list=m-names autocomplete=off autocapitalize=none spellcheck=false>'
+            f'<datalist id=m-names>{some}</datalist><button type=button id=m-list hidden>{_ico("search")}Show its models</button></div><p class=small id=m-said role=status></p>')
+
+
+def _network_way(programs, model, now, names, stored):
+    here = now.get("address") or "" if now.get("where") == "network" else ""
+    port = re.search(r":(\d+)(?:/|$)", here)
+    picks = "".join(_pick("program", p["id"], p["name"], f'<p>On that computer:</p><ol>{"".join(f"<li>{e(s)}</li>" for s in p["steps"])}</ol><p class=small><a href="{e(p["where"])}" rel=noreferrer target=_blank>Its own guide</a>, port {p["port"]}</p>',
+                          bool(port and int(port[1]) == p["port"])) for p in programs)
+    picks += _pick("program", "other", "Something else", "<p>Any program that speaks the OpenAI format. Enter the whole address, for example <code>http://192.168.1.20:8000/v1</code>.</p>",
+                   bool(here) and not (port and int(port[1]) in [p["port"] for p in programs]))
+    return f"""<section class=box><h2><span class=chip>{_ico("server")}</span>Which program runs there?</h2><div class=opts role=radiogroup aria-label="Program">{picks}</div></section>
+<section class=box><label for=m-adr>Address of that computer</label><input id=m-adr type=text name=address value="{e(here)}" placeholder="192.168.1.20" autocomplete=off autocapitalize=none spellcheck=false inputmode=url required>
+<p class=small>Its number or name in your home network. Port and path are added. An address outside of your network is refused. The way there is plain <code>http</code>, so somebody in the same Wi-Fi could read along; with its Tailscale address it is encrypted.</p>
+{_names_field(now.get("name") if here else "", names, "qwen3:4b")}
+<label for=m-key>Key <small>{"One is stored. Leave this empty to keep it." if stored else "Only if that program asks for one."}</small></label><input id=m-key type=password name=key autocomplete=off>
+{_model_password("Save and test", '<button type=submit name=do value=test>Only test</button>')}</section>"""
+
+
+def _provider_way(c, model, now, names, stored):
+    mine = now.get("provider") if now.get("where") == "provider" else None
+
+    def info(p):
+        links = "".join(f'<a href="{e(p[k])}" rel=noreferrer target=_blank>{word}</a>' for k, word in (("key", "Make a key"), ("prices", "Its prices"), ("data", "What it does with your data")))
+        return f'<p>{e(p["says"])}</p><p class=links>{links}</p><p class=small>Your questions go to {e(p["company"])}, {e(re.sub(r"^https://|/.*$", "", p["address"]))}. These pages were read on {e(c.get("checked") or "")}; the company can change them.</p>'
+    picks = "".join(_pick("provider", p["id"], p["name"], info(p), p["id"] == mine) for p in c.get("providers") or [])
+    own = now.get("address") or "" if mine == "other" else ""
+    picks += _pick("provider", "other", "Another one", '<p>Any company whose service speaks the OpenAI format “chat completions”. Read its pages on prices and on data before.</p>'
+                   f'<label for=m-adr>Its address</label><input id=m-adr type=text name=address value="{e(own)}" placeholder="https://api.example.com/v1" autocomplete=off autocapitalize=none spellcheck=false inputmode=url>', mine == "other")
+    agreed = model.get("where") == "provider" and model.get("agreed")
+    limit = now.get("limit") if mine else 200000
+    return f"""<section class=box><h2><span class=chip>{_ico("globe")}</span>Which company?</h2><div class=opts role=radiogroup aria-label="Company">{picks}</div></section>
+<section class=box><h2><span class="chip warn">{_ico("share")}</span>What leaves your phone</h2><div class=sent><div><h3>This is sent with every question</h3><ul>
+<li>your question, and the ones before it in the same chat</li><li>what the assistant reads to answer it: names and versions of your apps, the state of the phone, <b>lines of logs</b></li>
+<li>logs can hold names, web addresses and the IP addresses of your visitors</li><li>the same from every job that asks a model, also while you sleep</li></ul></div>
+<div><h3>This is never sent</h3><ul><li>your files, photos, mails, chats and backups: the assistant has no way to read them</li><li>passwords and keys, as far as they can be recognised in a log. They are masked before</li>
+<li>what says something about people: who signed in to this panel, who has a chat account, who tried to break in</li></ul></div></div>
+<p>What comes back is text from outside, however good the model is. Nothing is done because it says so: in the chat you are asked before each change, and a job may only do what you have ticked for it, restarts only what plain code finds broken, and the same service at most twice an hour. Your limit for the day stops jobs too.</p>
+<label class=tickbox><input type=checkbox name=agree value=1><span>I have read this. My questions may go to the company that I have chosen above, and it may charge me for them.{f" <small>You agreed for {e(model.get('company') or '')} already.</small>" if agreed else ""}</span></label></section>
+<section class=box><h2><span class=chip>{_ico("key")}</span>Your key there</h2>
+<label for=m-key>Key <small>{"One is stored. Leave this empty to keep it for the same company." if stored and mine else ""}</small></label><input id=m-key type=password name=key autocomplete=off>
+<p class=small>It is kept in one file on this phone, readable only by the assistant. It is never shown again, and it is in no log and in no backup.</p>
+{_names_field(now.get("name") if mine else "", names, "as the company calls it")}
+<label for=m-limit>Limit for each day, in tokens</label><input id=m-limit type=text name=limit inputmode=numeric value="{f"{limit:,}" if isinstance(limit, int) else e(limit or "")}" placeholder="no limit" autocomplete=off>
+<p class=small>A token is about three quarters of an English word. In our test one question took about 3,000 without a look and 14,000 with a look at a log, reckoned from what is sent: the assistant sends its instructions and what it has read along each time. After the limit, nothing is sent until midnight. Empty: no limit.</p>
+{_model_password("Save and test", '<button type=submit name=do value=test>Only test</button>')}<p class=small>The test sends one question to the company: “How full is the battery of the phone?”</p></section>"""
 
 
 @app.route("/assistant/model", methods=["GET", "POST"])
@@ -10808,61 +10957,110 @@ def assistant_model():
     status, st = _assistant_state()
     if not status:
         return _assistant_page("model", _assistant_notices(status, st, csrf))
-    model, t, seen, names = st.get("model") or {}, _LATER.get("model"), "", ""
-    now = {k: model.get(k) for k in ("where", "address", "name")}
+    model, t, seen, names = st.get("model") or {}, _LATER.get("model"), "", []
+    now = {k: model.get(k) for k in ("where", "address", "name", "provider", "limit")}
     if t:
         now = t["draft"] or now
         if t["busy"]:
             seen = _waiting(t["at"], "The model is being tested. On a phone that can take some minutes.")
         else:
             code, r = t["got"]
-            good = code == 200 and r.get("ok")
+            good, names = code == 200 and r.get("ok"), r.get("names") or []
             words = r.get("text") or r.get("error") or ""
             seen = f'<p class=st data-s={"up" if good else "down"}><i class=dot></i><span><b>{e(words)}</b> {e(r.get("todo") or "")}</span></p>'
             if good and t["saved"]:
                 seen += '<div class=go><a class="btn primary" href="/assistant">Ask your server something</a></div>'
-            names = "".join(f'<option value="{e(n)}">' for n in r.get("names") or [])
         seen = f'<section class=box id=test{" data-fresh=2" if t["busy"] else ""}><h2><span class=chip>{_ico("pulse")}</span>{"Your choice is saved" if t["saved"] else "Only a test, nothing is saved yet"}</h2>{seen}</section>'
-    where = now.get("where") or "network"
-    cards = "".join(f"""<label class="place glass"><input type=radio name=where value={k}{" checked" if k == where else ""}><span class="chip big">{_ico(icon)}</span><span><b>{name}</b><span>{about}</span></span></label>"""
-                    for k, icon, name, about in _PLACES)
-    stored = model.get("key_set")
-    return _assistant_page("model", f"""<p class=back><a href="/assistant">Chat</a></p><h2 class=cluster>Which model shall answer?</h2>{seen}
-<form method=post class="block model" action="/assistant/model"><input type=hidden name=_csrf value="{e(csrf)}"><div class=places>{cards}</div>
-<section class="box g-adr"><label for=m-adr>Address</label><input id=m-adr type=text name=address value="{e(now.get("address") or "" if where != "phone" else "")}" placeholder="http://192.168.1.20:11434/v1" autocomplete=off spellcheck=false>
-<label for=m-name>Name of the model</label><input id=m-name type=text name=name value="{e(now.get("name") or "" if where != "phone" else "")}" placeholder="qwen3:4b" list=m-names autocomplete=off spellcheck=false><datalist id=m-names>{names}</datalist>
-<label for=m-key>Key <small>{"One is stored. Leave this empty to keep it." if stored else "Only if the address asks for one."}</small></label><input id=m-key type=password name=key autocomplete=off>
-<p class=small>The key is kept in a file on this phone and is never shown again.</p>
-{'<label class=tickbox><input type=checkbox name=forget value=1><span>Delete the stored key</span></label>' if stored else ""}</section>
-<section class=box><label for=m-pw>Admin password</label><input id=m-pw type=password name=password autocomplete=current-password required>
-<p class=small>The model reads what the assistant sees. That is why only you may choose it.</p>
-<div class=go><button class=primary type=submit name=do value=save>Save and test</button><button type=submit name=do value=test>Only test</button></div></section></form>""")
+    way = request.args.get("way") if request.args.get("way") in _WAY else now.get("where")         # before the first choice: none of them
+    stored, below = model.get("key_set"), ""
+    if way:
+        code, c = _engine("GET", "/choices")
+        if code != 200:
+            return _assistant_page("model", _notice("err", "alert", e(c["error"])))
+        form = (f'<section class=box><p>You can use the assistant as it is. {"A stored key is deleted. " if stored else ""}You can choose a model later at any time.</p>{_model_password("Use no model")}</section>' if way == "none" else
+                _phone_way(c.get("phone") or {}, c["phone_model"]) if way == "phone" else
+                _network_way(c.get("programs") or [], model, now, names, stored and model.get("where") == "network") if way == "network" else
+                _provider_way(c, model, now, names, stored and model.get("where") == "provider"))
+        below = f"""<h2 class=cluster id=way>{_WAY[way][2]}</h2><form method=post class="block model" action="/assistant/model"><input type=hidden name=_csrf value="{e(csrf)}"><input type=hidden name=where value={way}>{form}</form>"""
+        if stored and way == model.get("where"):
+            below += (f'<section class=box><h2><span class=chip>{_ico("cross")}</span>Remove the key</h2><p>It is deleted from this phone. The company still knows it: delete it there too if you no longer need it.</p>'
+                      f'<form method=post action="/assistant/model/key" class=drop><input type=hidden name=_csrf value="{e(csrf)}"><button type=submit>Remove the key</button></form></section>')
+    return _assistant_page("model", f"""<p class=back><a href="/assistant">Chat</a></p><header class=jobs-head><div><h2 class=cluster>Which model shall answer?</h2>
+<p class=lede>Four ways to compare. Nothing changes before you save one, and you can change your mind at any time. What the assistant may do is the same for all of them, and plain code checks it: it looks by itself, asks you before it changes something, and never deletes.</p></div></header>
+{seen}{_way_cards(way, model.get("where"))}{below}""")
+
+
+def _model_draft(f):
+    """What the form says, without the key. Port and path of the program at home are added here."""
+    where = f.get("where")
+    draft = {"where": where, "address": None, "name": None, "provider": None, "limit": None}
+    if where in ("network", "provider"):
+        address = (f.get("address") or "").strip()[:500]
+        if where == "network" and address and f.get("program") in _PROGRAM_PORTS and "://" not in address:
+            host = address.split("/")[0]
+            address = f'http://{host}{"" if re.search(r":[0-9]+$", host) else ":" + str(_PROGRAM_PORTS[f["program"]])}/v1'
+        draft.update(address=address, name=(f.get("name") or "").strip()[:200])
+    if where == "provider":
+        limit = re.sub(r"[\s.,_']", "", f.get("limit") or "")
+        draft.update(provider=(f.get("provider") or "")[:40], limit=int(limit) if re.fullmatch(r"[0-9]{1,12}", limit) else limit or None)
+    return draft
+
+
+_PROGRAM_PORTS = {"ollama": 11434, "lmstudio": 1234, "llamacpp": 8080}          # as in scripts/assistant/providers.py
 
 
 def _save_model():
     if not csrf_ok(): abort(403)
-    f, back = request.form, url_for("assistant_model")
-    where = f.get("where")
-    if where not in ("phone", "network", "provider"):
+    f, where = request.form, request.form.get("where")
+    if where not in _WAY:
         abort(400)
+    back = url_for("assistant_model", way=where)
     if not f.get("password") or not confirm_password(f["password"]):
         log_audit("assistant-model", ok=False, reason="bad-password")
         flash_msg("Wrong admin password. The model was not changed.", "err")
         return redirect(back)
-    draft = {"where": where, "address": None, "name": None}
-    if where != "phone":
-        draft.update(address=(f.get("address") or "").strip()[:500], name=(f.get("name") or "").strip()[:200])
-    body = {**draft, "key": "" if f.get("forget") else (f.get("key") or "").strip() or None}
+    draft = _model_draft(f)
+    body = {**draft, "key": (f.get("key") or "").strip() or None, "agree": f.get("agree") == "1"}
     if f.get("do") == "save":
         status, got = _engine("POST", "/model", body, 15)
-        log_audit("assistant-model", where=where, address=draft["address"], name=draft["name"], ok=0 < status < 400)      # never the key
+        log_audit("assistant-model", **{k: v for k, v in draft.items() if v}, ok=0 < status < 400)      # never the key
         if not 0 < status < 400:
             flash_msg(f'{got["error"]} {got.get("todo") or ""}', "err")
-            _LATER.pop("model", None)
+            _LATER["model"] = {"busy": False, "at": 0, "got": (status, got), "draft": draft, "saved": False} if where in ("network", "provider") else None
             return redirect(back)
+        if where == "none":
+            _LATER.pop("model", None)
+            flash_msg("The assistant now works without a model.", "ok")
+            return redirect(url_for("assistant_chat"))
         body = {}
     _later("model", lambda: _engine("POST", "/model/test", body, 310), draft=draft, saved=not body)
     return redirect(back)
+
+
+@app.route("/assistant/model/names", methods=["POST"])
+@login_required
+def assistant_model_names():
+    """For the button "Show its models": the key goes to that address and nowhere else, and is not kept."""
+    _assistant_on()
+    if not csrf_ok(): abort(403)
+    f = request.form
+    if not f.get("password") or not confirm_password(f["password"]):
+        return json_response({"error": "Enter your admin password first.", "todo": "The field is below."}, 403)
+    status, got = _engine("POST", "/model/names", {**_model_draft(f), "limit": None, "key": (f.get("key") or "").strip() or None}, 35)
+    return json_response(got, status or 502)
+
+
+@app.route("/assistant/model/key", methods=["POST"])
+@login_required
+def assistant_model_key():
+    _assistant_on()
+    if not csrf_ok(): abort(403)
+    status, got = _engine("DELETE", "/model/key")
+    ok = 0 < status < 400
+    log_audit("assistant-model-key-removed", ok=ok)
+    _LATER.pop("model", None)
+    flash_msg("The key is deleted." if ok else f'{got["error"]} {got.get("todo") or ""}', "ok" if ok else "err")
+    return redirect(url_for("assistant_model"))
 
 
 _ASSISTANT_CSS = r"""
@@ -10947,10 +11145,23 @@ form.mad { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--s-3); ma
 .skills .words { margin:0 var(--s-5) var(--s-5) calc(40px + var(--s-4) + var(--s-5)); max-width:76ch; color:var(--text-dim); white-space:pre-wrap } .skills .words:has(>*) { white-space:normal } .skills .words b { color:var(--text) }
 .client ol { margin:0; padding-left:1.3em; color:var(--text-dim) } .clients { margin-top:var(--s-4) } .cardgrid.clients { grid-template-columns:repeat(auto-fit,minmax(min(440px,100%),1fr)) } .copy { position:relative; margin-top:var(--s-3) } .copy pre { margin:0; padding:var(--s-3) 5.5rem var(--s-3) var(--s-4); color:var(--text); font-size:var(--fs-xs) } .copy button { position:absolute; right:6px; top:6px } .copy button[hidden] { display:none }
 #test .st { display:flex; align-items:baseline; gap:.8em; font-size:var(--fs-sm); margin:0 } #test .may li { display:flex; align-items:center; gap:var(--s-3); padding:var(--s-2) 0 } #test .may small { display:block; line-height:1.45 }
-.places { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:var(--s-4) } .place { display:grid; grid-template-columns:auto minmax(0,1fr); gap:var(--s-3); padding:var(--s-4) var(--s-5) var(--s-5); cursor:pointer; transition:border-color var(--dur) var(--ease),background-color var(--dur) var(--ease) } .place:hover { border-color:var(--accent-dim) }
-.place input { position:absolute; opacity:0; pointer-events:none } .place b { display:block; margin:.45em 0 var(--s-2); font-size:var(--fs-base); font-weight:600; line-height:1.3 } .place span>span { color:var(--text-dim); font-size:var(--fs-sm); line-height:1.5 } .place:has(:checked) { border-color:var(--accent-bright); background:color-mix(in srgb,var(--accent) 9%,var(--surface)) } .place:has(:focus-visible) { outline:2px solid var(--accent-bright); outline-offset:2px }
+.ways { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:0 var(--s-4); margin:var(--s-4) 0; padding:0; list-style:none }
+.way { display:grid; grid-template-rows:subgrid; grid-row:span 9; gap:0; padding:var(--s-4); transition:border-color var(--dur) var(--ease),background-color var(--dur) var(--ease) } .way:hover { border-color:var(--accent-dim) }
+.way.on { border-color:var(--accent-bright); background:color-mix(in srgb,var(--accent) 9%,var(--surface)) }
+.way h3 { display:flex; align-items:center; gap:var(--s-3); margin-bottom:var(--s-2); font-size:var(--fs-base); line-height:1.3 } .way h3 small { display:block; color:var(--accent-bright); font-size:var(--fs-xs); font-weight:500 }
+.way dl { display:grid; grid-template-rows:subgrid; grid-row:span 7; margin:0 } .way dl>div { padding:var(--s-3) 0; border-top:1px solid color-mix(in srgb,var(--border) 70%,transparent) } .way dt { color:var(--text-muted); font-size:var(--fs-xs) }
+.way dd { margin:2px 0 0; color:var(--text-dim); font-size:var(--fs-sm); line-height:1.5 } .way .main dd { color:var(--text) } .way .rest { display:none } .way .btn { justify-self:stretch; justify-content:center; margin-top:var(--s-3) }
+.opts { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(11rem,100%),1fr)); gap:var(--s-2); margin-top:var(--s-3) } .opt { min-width:0; border:1px solid var(--border); border-radius:var(--r-md); transition:border-color var(--dur) var(--ease) }
+.opt label:has([type=radio]) { display:flex; align-items:center; gap:var(--s-3); min-height:44px; margin:0; padding:var(--s-2) var(--s-3); font-weight:600; cursor:pointer } .opt [type=radio] { flex:none; width:18px; height:18px; margin:0; accent-color:var(--accent) }
+.opt:hover { border-color:var(--accent-dim) } .opt .info { display:none; padding:0 var(--s-4) var(--s-4) calc(18px + 2*var(--s-3)); color:var(--text-dim); font-size:var(--fs-sm) } .opt .info ol { margin:0; padding-left:1.3em } .opt .info label { display:block; margin:var(--s-3) 0 var(--s-1); font-weight:600 }
+.opt:has([type=radio]:checked) { grid-column:1/-1; border-color:var(--accent-bright); background:color-mix(in srgb,var(--accent) 7%,transparent) } .opt:has([type=radio]:checked) .info { display:block } .links { display:flex; flex-wrap:wrap; gap:var(--s-1) var(--s-5) } .links a { font-weight:600 }
+.box .sent h3 { margin-top:0; color:var(--text); font-size:var(--fs-sm); text-transform:none; letter-spacing:0 } .sent { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--s-3) var(--s-6); margin-bottom:var(--s-3) } .sent ul { margin:0; padding-left:1.2em; color:var(--text-dim); font-size:var(--fs-sm); line-height:1.55 } .sent b { color:var(--text) } .model .tickbox small { display:block }
+.names { display:flex; flex-wrap:wrap; gap:var(--s-2); width:min(34rem,100%) } .names :is(input,select) { flex:1 1 14rem; min-width:0; margin:0 } .names [hidden] { display:none } #m-said:empty { display:none }
+.mem { display:flex; height:12px; margin:var(--s-3) 0 var(--s-2); border-radius:6px; background:var(--surface-2); overflow:hidden } .mem i { width:var(--w); min-width:0 } i.used { background:var(--accent-dim) } i.need { background:repeating-linear-gradient(135deg,var(--warning) 0 5px,color-mix(in srgb,var(--warning) 45%,transparent) 5px 9px) }
+.memkey { display:flex; flex-wrap:wrap; gap:var(--s-1) var(--s-5); color:var(--text-dim); font-size:var(--fs-xs) } .memkey i { display:inline-block; width:10px; height:10px; margin-right:.5em; border-radius:3px } .have { display:grid; gap:var(--s-2); margin:0; padding:0; list-style:none } .model .st { display:flex; align-items:baseline; gap:.8em; font-size:var(--fs-sm) }
+.goes { display:flex; align-items:baseline; gap:var(--s-2); margin:var(--s-2) var(--s-2) 0; color:var(--text-muted); font-size:var(--fs-xs); line-height:1.4 } .goes .ic { flex:none; width:13px; height:13px; align-self:center } .goes span { min-width:0; overflow-wrap:anywhere } .goes b { color:var(--text-dim); font-weight:600 }
+.by { display:flex; align-items:center; gap:var(--s-2); margin:0; color:var(--text-muted); font-size:var(--fs-xs); overflow-wrap:anywhere } .by .ic { flex:none; width:13px; height:13px }
 .model .box>label:not(.tickbox) { display:block; margin:var(--s-4) 0 var(--s-1); font-weight:600 } .model label small { color:var(--text-muted); font-weight:400 } .model .box>label:first-child { margin-top:0 } .model .box>input { width:min(34rem,100%); margin:0 } .model .box p { margin:var(--s-2) 0 0 } .go:has(>.btn),.model .box .go { margin-top:var(--s-4) } .model .tickbox { margin-top:var(--s-3) }
-.model:has([value=phone]:checked) .g-adr { display:none }
 
 /* beside it */
 .mname { display:grid; margin:0; line-height:1.35 } .mname b { font-family:var(--font-mono); font-weight:600; overflow-wrap:anywhere } .mname small { color:var(--text-muted); font-size:var(--fs-xs) }
@@ -10964,13 +11175,14 @@ form.mad { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--s-3); ma
 .chats>li { display:flex; align-items:center; gap:var(--s-2) } .chats a { flex:1; min-width:0; padding:var(--s-2) 0; color:var(--text) } .chats a:hover { text-decoration:none } .chats a:hover b,.chats .on b { color:var(--accent-bright) } .chats b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:500 }
 .twice button { width:34px; height:34px; min-height:0; padding:0 } .twice button span { display:none } .twice.sure button { width:auto; padding:0 .8em; color:var(--danger) } .twice.sure button .ic { display:none } .twice.sure button span { display:inline }
 @media (prefers-reduced-motion:no-preference) { .parts .at { view-transition-name:part } ::view-transition-group(part) { animation-duration:320ms; animation-timing-function:var(--ease) } }
+@media (min-width:721px) and (max-width:1080px) { .ways { grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--s-4) } .way { grid-row:auto; grid-template-rows:none; align-content:start } .way dl { grid-row:auto; grid-template-rows:none; align-content:start } .way .btn { align-self:end } }
 @media (max-width:720px) {
   .as-head { margin-bottom:var(--s-3) } .as-head h1 { font-size:var(--fs-md) } .parts { width:100%; margin:0; display:grid; grid-template-columns:repeat(4,1fr) } .part { padding:0 2px; line-height:44px }
   .chat { min-height:calc(100svh - var(--nav-h) - 196px); padding:var(--s-4) var(--s-3) 0 } .say { bottom:calc(62px + env(safe-area-inset-bottom)); margin-inline:calc(-1*var(--s-3)); padding:var(--s-3) var(--s-3) }
   .it { grid-template-columns:28px minmax(0,1fr); gap:var(--s-2) } .it>.chip { width:28px; height:28px } .it>.body { padding-top:2px } .me { max-width:88% } .looks summary { min-height:44px; gap:var(--s-2) } .seen { padding-left:var(--s-3) }
   .qu { margin-left:-36px; padding:var(--s-4) } .qu dl { grid-template-columns:minmax(0,1fr); gap:0 } .qu dd+dt { margin-top:var(--s-2) } .qu .does { display:grid; grid-template-columns:1fr 1fr } .qu .does button { min-width:0; min-height:48px } .qu .fine { grid-column:1/-1 }
   .job { padding:var(--s-4) } .job .hd { gap:var(--s-3) } .job :is(dl,.end,.edit),.job .edit { margin-left:0 } .mad .line { line-height:2.9 } .mad select,.mad input[type=text] { min-height:44px } .tickbox { min-height:44px } .edit>summary { min-height:44px } .job .end>form,.job .end>.btn { flex:1 1 auto } .job .end>form button { width:100% }
-  .skills summary { gap:var(--s-3); padding:var(--s-4) } .skills .words { margin:0 var(--s-4) var(--s-4) } .places { grid-template-columns:minmax(0,1fr); gap:var(--s-3) } .place { padding:var(--s-3) var(--s-4) var(--s-4) } .copy pre { padding:var(--s-3) var(--s-3) 60px }  .copy button { top:auto; bottom:8px } .jobs-head>form,.jobs-head>form button,.jobs-head>.btn { width:100% } .back a { display:inline-block; line-height:44px } .back { margin:0 }
+  .skills summary { gap:var(--s-3); padding:var(--s-4) } .skills .words { margin:0 var(--s-4) var(--s-4) } .ways { grid-template-columns:minmax(0,1fr); gap:var(--s-3) } .way { display:block; padding:var(--s-3) var(--s-4) var(--s-4) } .way dl { display:block } .way:not(.on):not(:has(.rest[open])) dl>div:not(.main) { display:none } .way:not(.on) .rest { display:block } .rest summary { display:flex; align-items:center; gap:var(--s-2); min-height:44px; color:var(--accent-bright); font-size:var(--fs-sm); font-weight:600; cursor:pointer; list-style:none } .rest summary::-webkit-details-marker { display:none } .rest .chev { width:14px; height:14px; transition:transform var(--dur) var(--ease) } .rest[open] .chev { transform:rotate(180deg) } .rest:not([open]) span:nth-of-type(2),.rest[open] span:first-of-type { display:none } .way .rest+.btn { margin-top:0 } .way .btn { width:100% } .sent { grid-template-columns:minmax(0,1fr) } .opt .info { padding-left:var(--s-4) } .copy pre { padding:var(--s-3) var(--s-3) 60px }  .copy button { top:auto; bottom:8px } .jobs-head>form,.jobs-head>form button,.jobs-head>.btn { width:100% } .back a { display:inline-block; line-height:44px } .back { margin:0 }
   .field button { width:44px; height:44px } .field textarea { height:44px; padding-block:11px } .tries button { min-height:48px } .twice button { width:44px; height:44px }
 }
 """
@@ -11108,8 +11320,9 @@ function Talk(log, change, live) {
     else if (e.type === "tool") tool(e);
     else if (e.type === "ask") ask(e);
     else if (e.type === "answered") { answered(e); if (turn) turn.words = null; }
-    else if (e.type === "error") { flush(); fold(); var b = put(el("div", "flash err")); b.appendChild(el("strong", "", e.text)); if (e.todo) b.appendChild(D.createTextNode(" " + e.todo)); if (e.code === "no_model" || e.code === "model_unreachable" || e.code === "no_tools" || e.code === "key_refused") { b.appendChild(D.createTextNode(" ")); var l = b.appendChild(el("a", "", "Choose a model")); l.href = "/assistant/model"; } }
-    else if (e.type === "done") { fold(); if (e.reason === "stopped") put(el("p", "aside", "You stopped it here.")); else if (e.reason === "limit") put(el("p", "aside", "It stopped here: " + (e.text || "the limit for one answer is reached") + ".")); }
+    else if (e.type === "error") { flush(); fold(); var b = put(el("div", "flash err")); b.appendChild(el("strong", "", e.text)); if (e.todo) b.appendChild(D.createTextNode(" " + e.todo)); if (e.code === "no_model" || e.code === "model_unreachable" || e.code === "no_tools" || e.code === "key_refused" || e.code === "limit_reached" || e.code === "not_agreed" || e.code === "not_at_home") { b.appendChild(D.createTextNode(" ")); var l = b.appendChild(el("a", "", "Choose a model")); l.href = "/assistant/model"; } }
+    else if (e.type === "done") { fold(); if (turn && "by" in e) { flush(); var who = put(el("p", "by")); who.appendChild(ico(e.by ? {phone: "phone", network: "home", provider: "globe"}[e.by.where] || "bot" : "shield"));
+        who.appendChild(D.createTextNode(e.by ? "Answered by " + e.by.name + (e.by.where === "phone" ? " on this phone" : e.by.where === "network" ? " on your computer " + e.by.at : " at " + e.by.at) : "Answered by plain code, without a model")); } if (e.reason === "stopped") put(el("p", "aside", "You stopped it here.")); else if (e.reason === "limit") put(el("p", "aside", "It stopped here: " + (e.text || "the limit for one answer is reached") + ".")); }
   };
   self.busy = function (on, words, idle) {
     if (!on) { if (turn) { turn.box.classList.remove("busy"); if (turn.doing) turn.doing.remove(); turn.doing = null; } return; }
@@ -11207,6 +11420,31 @@ D.addEventListener("submit", function (e) {
   var f = e.target; if (!f.classList.contains("twice") || f.classList.contains("sure")) return;
   e.preventDefault(); f.classList.add("sure"); setTimeout(function () { f.classList.remove("sure"); }, 4000);
 });
+/* the models that an address offers, to choose from */
+var list = $("#m-list");
+if (list) (function () {
+  var form = list.closest("form"), field = $("#m-name"), said = $("#m-said"), pw = $("#m-pw"), pick = null;
+  list.hidden = false;
+  function plain() { if (pick) { pick.remove(); pick = null; field.hidden = false; field.disabled = false; } }
+  list.addEventListener("click", function () {
+    var who = $("[name=provider],[name=program]", form), on = $("[name=provider]:checked,[name=program]:checked", form);
+    if (who && !on) { said.textContent = "Choose one above first."; who.focus(); return; }
+    if (!pw.value) { said.textContent = "Enter your admin password first, it is below."; pw.focus(); return; }
+    list.disabled = true; said.textContent = "Asking\u2026";
+    call("/assistant/model/names", new FormData(form)).then(function (d) {
+      list.disabled = false; var had = pick ? pick.value : field.value; plain();
+      if (!d.names.length) { said.textContent = "It answers, but names no models that can use tools. Enter the name yourself."; return; }
+      pick = el("select"); pick.name = "name"; pick.setAttribute("aria-label", "Name of the model");
+      d.names.forEach(function (n) { var o = pick.appendChild(el("option", "", n)); o.value = n; });
+      var own = pick.appendChild(el("option", "", "Another name\u2026")); own.value = "";
+      if (d.names.indexOf(had) >= 0) pick.value = had;
+      pick.addEventListener("change", function () { if (!pick.value) { plain(); field.focus(); } });
+      field.hidden = true; field.disabled = true; field.parentNode.insertBefore(pick, field); said.textContent = d.names.length + (d.names.length === 1 ? " model" : " models") + ". The test tells you whether the one you choose can use tools."; pick.focus();
+    }, function (x) { list.disabled = false; if (x !== 0) said.textContent = (x.error || "It did not answer.") + " " + (x.todo || ""); });
+  });
+  /* what was agreed to, typed or listed belongs to the company that was chosen then */
+  form.addEventListener("change", function (e) { if (e.target.name === "provider" || e.target.name === "program") { plain(); said.textContent = ""; var a = $("[name=agree]", form); if (a) a.checked = false; } });
+})();
 /* copy the lines for another program */
 $$("[data-copy]").forEach(function (b) {
   b.hidden = false;
@@ -11235,7 +11473,7 @@ function times(root) {
 fresh();
 })();
 """
-_ASSISTANT_JS = _ASSISTANT_JS.replace("ICONS[name]", "(" + json.dumps({k: _ico(k) for k in ("bot", "check", "cross", "lock", "search", "alert", "chevron")}) + ")[name]")
+_ASSISTANT_JS = _ASSISTANT_JS.replace("ICONS[name]", "(" + json.dumps({k: _ico(k) for k in ("bot", "check", "cross", "lock", "search", "alert", "chevron", "phone", "home", "globe", "shield")}) + ")[name]")
 _ASSISTANT_VER = hashlib.sha256((_ASSISTANT_CSS + _ASSISTANT_JS).encode("utf-8")).hexdigest()[:12]
 
 

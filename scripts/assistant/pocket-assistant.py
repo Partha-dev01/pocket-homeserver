@@ -23,6 +23,7 @@ import base                     # noqa: E402
 import jobs as jobs_            # noqa: E402
 import mcp_client               # noqa: E402
 import model                    # noqa: E402
+import providers                # noqa: E402
 import rules                    # noqa: E402
 import skills as skills_        # noqa: E402
 import talk                     # noqa: E402
@@ -56,8 +57,16 @@ class App:
     # ── answers ──
     def model_state(self):
         c, last = model.Choice.saved(), self.engine.last
-        return {"where": c.where, "name": c.name, "address": c.address, "key_set": bool(c.key), "reachable": last.get("reachable"),
-                "tools": last.get("tools"), "seconds": last.get("seconds"), "error": last.get("error"), "leaves": c.leaves(), "checked": last.get("checked")}
+        used = model.Meter.today()
+        return {"where": "none" if c.none else c.where, "name": c.name, "address": c.address, "key_set": bool(c.key), "reachable": last.get("reachable"),
+                "tools": last.get("tools"), "seconds": last.get("seconds"), "error": last.get("error"), "leaves": c.leaves(), "checked": last.get("checked"),
+                "provider": c.provider, "company": c.company() if c.where == "provider" else None, "limit": c.limit, "agreed": c.agreed, "used": used["tokens"], "requests": used["requests"]}
+
+    def choices(self):
+        """All that the page needs to explain the choice before it is made."""
+        shown = ("id", "name", "company", "address", "key", "prices", "data", "says")
+        return {"providers": [{k: p[k] for k in shown} for p in providers.PROVIDERS], "checked": providers.CHECKED, "programs": providers.PROGRAMS,
+                "phone": model.phone(), "phone_model": providers.PHONE_MODEL}
 
     def state(self):
         levels = {level: [{"name": n, "title": t.title, "offered": bool(self.skills.all()) if n == "pocket_skill" else self.mcp.has(n)}
@@ -86,6 +95,20 @@ class App:
         base.save("last.json", {})
         return self.model_state()
 
+    def forget_key(self):
+        """The file goes, and nothing else changes. Not while an answer uses it."""
+        if self.chats.now and self.chats.now.running or self.jobs.now and self.jobs.now.running:
+            raise Problem("busy", "The key is in use.", "Wait for the end of the answer, or stop it.", 409)
+        model.forget_key()
+        return self.model_state()
+
+    def model_names(self, body):
+        """The models at this address, to choose from. Only the key goes there, no question."""
+        choice = model.Choice.from_request(body, only_names=True)
+        if choice.where not in ("network", "provider"):
+            raise Problem("bad_request", "Only a computer or a provider has a list of models.")
+        return {"names": model.Client(choice).names()}
+
     def test_model(self, body):
         choice = model.Choice.from_request(body) if body else model.Choice.saved()
         if not choice.where:
@@ -97,11 +120,15 @@ class App:
         try:
             if choice.where == "phone":
                 model.PHONE.ready(never, lambda text: None)
-            out["names"] = client.names()
+            try:
+                out["names"] = client.names() if choice.where != "phone" else []
+            except Problem as e:
+                if e.code != "model_failed":        # some servers have no list, and answer all the same
+                    raise
             tool = {"type": "function", "function": {"name": "read_battery", "description": "The charge of the phone's battery in percent.",
                                                      "parameters": {"type": "object", "properties": {}, "required": []}}}
             text, calls = client.chat([{"role": "system", "content": "Answer from what the tools say. Never guess."},
-                                       {"role": "user", "content": "How full is the battery of the phone?"}], [tool], lambda piece: None, 280, never, most=300)
+                                       {"role": "user", "content": "How full is the battery of the phone?"}], [tool], lambda piece: None, 280, never, most=None if choice.where == "provider" else 300)
             out.update(reachable=True, tools=any(c["name"] == "read_battery" for c in calls))
             out["ok"] = out["tools"]
             out["text"] = "It answers and can use tools." if out["tools"] else "It answers, but it did not use the tool it needed."
@@ -173,6 +200,12 @@ class App:
                 return 200, {"paused": jobs.pause(body.get("on"))}
             case ("POST", "model", None, None):
                 return 200, self.set_model(body)
+            case ("POST", "model", "names", None):
+                return 200, self.model_names(body)
+            case ("DELETE", "model", "key", None):
+                return 200, self.forget_key()
+            case ("GET", "choices", None, None):
+                return 200, self.choices()
             case ("POST", "model", "test", None):
                 return 200, self.test_model(body)
             case ("GET", "skills", None, None):

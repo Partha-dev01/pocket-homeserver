@@ -381,9 +381,14 @@ printf '\n'; say "── Assistant in the admin panel (optional) ─────
 ENABLE_ASSISTANT=false
 if [ "$ENABLE_ADMIN" = "true" ]; then
   say "Ask your server questions on a page of the panel. It looks by itself, and asks you"
-  say "before it changes something. You choose the language model on that page later: on this"
-  say "phone, on a computer at home, or at a provider. Small models make mistakes."
-  say "See docs/ASSISTANT.md."
+  say "before it changes something. It works at once without a language model. On that page"
+  say "you can choose one, later and with everything explained:"
+  say "  - no model: short questions in English, clear orders, ready-made jobs. Nothing leaves the phone"
+  say "  - on this phone: needs about 12 GB of memory, is slow and often wrong. Nothing leaves the phone"
+  say "  - on a computer at home (Ollama, LM Studio, llama.cpp): stays in your home network"
+  say "  - at a provider, with your own key: costs money, and your questions and lines of your"
+  say "    logs go to that company"
+  say "A key is entered on that page only, never here. See docs/ASSISTANT.md."
   ask_yn ENABLE_ASSISTANT "Enable the assistant?" n
 else
   ASKED[ENABLE_ASSISTANT]=1

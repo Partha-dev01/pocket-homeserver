@@ -4,7 +4,9 @@ It speaks the contract of scripts/assistant over HTTP on the loopback and has no
 written down here. `pace` stretches them to the speed of a phone (1) or lets them come at once (0).
 """
 import json
+import os
 import re
+import runpy
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -39,6 +41,16 @@ CLIENTS = [
      "copy": "ssh -p 8022 phone.example.org pocket-homeserver/scripts/mcp/run-mcp.sh"}]
 
 
+def listed():
+    """The real list of providers and programs, from the checkout beside this file or, in the demo, from its copy."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    for root in (os.path.dirname(here), os.path.join(here, "repo")):
+        path = os.path.join(root, "scripts", "assistant", "providers.py")
+        if os.path.exists(path):
+            return runpy.run_path(path)
+    raise FileNotFoundError("scripts/assistant/providers.py")
+
+
 class FakeAssistant:
     def __init__(self, port=0, key="test-key", pace=0.0, broken=lambda: True, repair=lambda: None, zone=0):
         self.key, self.pace, self.broken, self.repair, self.zone = key, pace, broken, repair, zone      # zone: seconds before UTC, the panel's process runs in UTC
@@ -49,6 +61,8 @@ class FakeAssistant:
         self.chats, self.runs, self.jobs, self.seen, self.problems = {}, {}, {}, [], []
         self.test = {"ok": True, "reachable": True, "tools": True, "name": "qwen3:4b", "names": ["qwen3:4b", "gemma3:1b"], "ms": 3100,
                      "text": "It answers and can use tools.", "todo": None}
+        self.names = 200, {"names": ["model-large-2", "model-small-2"]}
+        self.phone = {"total": 7_900_000_000, "free": 3_100_000_000, "program": False, "model": None, "size": None, "bot": False, "verdict": "tight"}
         for ident, name, task, when in READY:
             self.jobs[ident] = {"id": ident, "name": name, "task": task, "ready": True, "when": {"at": None, "day": None, "hours": None, **when},
                                 "may": ["look"], "window": None, "tell": "found", "on": False, "next": None, "running": None, "blocked": None, "last": None}
@@ -106,6 +120,10 @@ class FakeAssistant:
         self.add(c, "answered", id=ident, allow=self.answers[ident], by="owner")
         return self.answers[ident]
 
+    def by(self):
+        m = self.model
+        return None if m["where"] in (None, "none") else {"where": m["where"], "name": m["name"], "at": m.get("company") or re.sub(r"^https?://|[:/].*$", "", m["address"] or "")}
+
     def play(self, c, text):
         try:
             self.nap(c, 1.6)
@@ -126,7 +144,7 @@ class FakeAssistant:
                     self.say(c, "Almost everything is fine. One thing is not:\n\n- **FreshRSS** keeps crashing since this evening\n\nThe phone has enough memory and storage, and the last backup is from today. Shall I look at FreshRSS?")
                 else:
                     self.say(c, "Everything is fine.\n\n- All apps are running\n- The phone has 1.3 GB of memory and 67 GB of storage left\n- The last backup is from today, 03:00")
-            self.add(c, "done", reason="end", text="")
+            self.add(c, "done", reason="end", text="", by=self.by())
         except InterruptedError:
             self.add(c, "done", reason="stopped", text="")
         with self.lock:                     # as the service does it: the pieces of a finished answer become one, with the number of the last
@@ -286,12 +304,29 @@ class FakeAssistant:
                 j["blocked"] = "All jobs are paused." if d["on"] else None
             return 200, {"paused": self.paused}
         if path == "/model":
-            if d["where"] == "provider" and not (d["address"] or "").startswith("https://"):
-                return 400, {"error": "A provider needs an address that begins with https.", "todo": "Copy it from the provider's page.", "code": "bad_request"}
-            self.model.update(where=d["where"], name=d["name"] or "qwen2.5-3b-instruct", address=d["address"] or "http://127.0.0.1:8081/v1", reachable=True, error=None, seconds=6.4,
-                              key_set=bool(d["key"]) or (d["key"] is None and bool(self.model["key_set"])),
-                              leaves="Your questions and what the assistant reads to answer them (names of apps, versions, log lines) are sent to api.example.com." if d["where"] == "provider" else None)
+            known, company = next((p for p in listed()["PROVIDERS"] if p["id"] == d.get("provider")), {}), None
+            if d["where"] == "provider":
+                d["address"] = known.get("address") or d["address"]
+                if not (d["address"] or "").startswith("https://"):
+                    return 400, {"error": "The address of a provider must begin with https.", "todo": None, "code": "bad_request"}
+                company = known.get("company") or re.sub(r"^https://|/.*$", "", d["address"])
+                if not d.get("agree") and not (self.model.get("agreed") and self.model.get("company") == company):
+                    return 400, {"error": f"Nothing is sent to {company} before you have agreed to it.", "todo": "Read what is sent, and tick the box.", "code": "not_agreed"}
+            none = d["where"] == "none"
+            self.model.update(where=d["where"], name=None if none else d["name"] or "Qwen3.5-4B-Q4_0.gguf", address=None if none else d["address"] or "http://127.0.0.1:8081/v1", reachable=True, error=None, seconds=6.4,
+                              key_set=bool(d["key"]) or (d["key"] is None and not none and bool(self.model.get("key_set"))), provider=d.get("provider"), limit=d.get("limit"), agreed=bool(company), company=company,
+                              used=12400, leaves=f"Your questions and what the assistant reads to answer them (names of apps, versions, log lines) are sent to {company}." if company else None)
             return 200, self.model
+        if path == "/model/key":
+            self.model["key_set"] = False
+            return 200, self.model
+        if path == "/model/names":
+            time.sleep(self.pace)
+            return self.names
+        if path == "/choices":
+            have = listed()
+            return 200, {"providers": [{k: p[k] for k in ("id", "name", "company", "address", "key", "prices", "data", "says")} for p in have["PROVIDERS"]], "checked": have["CHECKED"],
+                         "programs": have["PROGRAMS"], "phone": self.phone, "phone_model": have["PHONE_MODEL"]}
         if path == "/model/test":
             time.sleep(3 * self.pace)
             return 200, self.test

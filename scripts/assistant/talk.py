@@ -26,6 +26,7 @@ class Talk:
         self.lock, self.stop, self.answers, self.cut, self.changes = threading.RLock(), threading.Event(), {}, None, []
         self.question, self.heard, self.orders = "", [], 0        # what tools have answered in this answer, and how many lines were kept from the model
         self.known, self.asked_model, self.few = "", False, None  # what plain code has answered already, whether a model was asked, and with how few cores
+        self.by = None                                            # the model that has answered: where, name, at (whose)
         self.worth, self.guessed = [], False                     # what of that is worth a message; did a model want to change something for a question in another language?
 
     # ── events ──
@@ -205,13 +206,13 @@ class Engine:
         change. `allowed(name, args)` raises Refused for what a job may not do now. `job`: (its id, its task, the
         services that are broken) for plain code; `task` is what a model gets. Never raises."""
         try:
-            talk.question, talk.heard, talk.orders, talk.known, talk.asked_model, talk.few, talk.worth, talk.guessed = task, [], 0, "", False, None, [], False
+            talk.question, talk.heard, talk.orders, talk.known, talk.asked_model, talk.few, talk.worth, talk.guessed, talk.by = task, [], 0, "", False, None, [], False, None
             reason, text = self._answer(talk, who, task, levels, ask, calls, minutes, allowed, job)
             for note in self.notes(talk):
                 talk.add("text", text="\n\n" + note)
-            talk.add("done", reason=reason, text=text)
+            talk.add("done", reason=reason, text=text, by=talk.by)
         except Stopped:
-            talk.add("done", reason="stopped", text=None)
+            talk.add("done", reason="stopped", text=None, by=talk.by)
         except Problem as e:
             if e.code.startswith("model") or e.code in ("no_tools", "key_refused"):
                 self.remember(error=e.text, reachable=False if e.code == "model_unreachable" else True,
@@ -330,7 +331,7 @@ class Engine:
                 messages.append({"role": "user", "content": "Stop looking now. Answer with what you know so far, and say what is still open."})
             began = time.monotonic()
             try:
-                text, wanted = self.think(talk, choice, messages, None if last else tools, max(left, 90), who)
+                text, wanted, keep = self.think(talk, choice, messages, tools, max(left, 90), last)
             except Problem as e:
                 spent += time.monotonic() - began
                 if e.code not in ("no_tools", "model_failed") or not (last or used or self.last.get("tools")):
@@ -342,7 +343,7 @@ class Engine:
                     continue
                 if not last:
                     raise Problem("model_failed", "The model's answer could not be used.", "Ask again in other words, or choose another model.") from None
-                text, wanted = "", []
+                text, wanted, keep = "", [], None
             else:
                 spent += time.monotonic() - began
             if last:
@@ -356,12 +357,14 @@ class Engine:
                 nudged = True
                 messages.append({"role": "user", "content": "Please answer now, in one or two sentences."})
                 continue
-            wanted = wanted[:max(1, calls - used)]
             for i, c in enumerate(wanted):
                 c["id"] = c["id"] or f"call{used}_{i}"
             messages.append({"role": "assistant", "content": text, "tool_calls": [
-                {"id": c["id"], "type": "function", "function": {"name": c["name"][:80], "arguments": c["arguments"] if is_object(c["arguments"]) else "{}"}} for c in wanted]})
+                {"id": c["id"], "type": "function", "function": {"name": c["name"][:80], "arguments": c["arguments"] if is_object(c["arguments"]) else "{}"}} for c in wanted], **({"keep": keep} if keep else {})})
             for c in wanted:
+                if used >= calls:           # each call needs an answer, or a provider refuses the next request
+                    messages.append({"role": "tool", "tool_call_id": c["id"], "content": "Not done: this answer has reached its limit of looks."})
+                    continue
                 used += 1
                 began, talk.waited = time.monotonic(), 0.0
                 said = self.use(talk, who, c, choice, levels, ask, allowed, seen)
@@ -372,9 +375,10 @@ class Engine:
                 said, orders = rules.for_model(c["name"], said)
                 talk.orders += orders
                 messages.append({"role": "tool", "tool_call_id": c["id"], "content": rules.framed(c["name"][:80], said, room) + hint})
-            shorten(messages, room)
+            if choice.where != "provider":  # those have room, and some refuse their own signed thoughts once an earlier line has changed
+                shorten(messages, room)
 
-    def think(self, talk, choice, messages, tools, limit, who):
+    def think(self, talk, choice, messages, tools, limit, final):
         client, stop = model.Client(choice), talk.stop.is_set
         while not model.USING.acquire(timeout=0.3):
             talk.doing = "Waits until a job has finished with the model" if talk.kind == "chat" else "Waits until the chat has finished with the model"
@@ -393,9 +397,10 @@ class Engine:
                 first or first.append(time.monotonic())
                 talk.doing = "Writing"
                 talk.add("text", text=piece)
-            text, calls = client.chat(messages, tools, on_text, limit, stop)
+            talk.by = choice.by()
+            text, calls = client.chat(messages, tools, on_text, limit, stop, final=final)
             self.remember(reachable=True, seconds=round(time.monotonic() - began, 1), error=None, **({"tools": True} if calls else {}))
-            return text, calls
+            return text, calls, client.keep
         finally:
             talk.cut = None
             model.PHONE.used = time.monotonic()

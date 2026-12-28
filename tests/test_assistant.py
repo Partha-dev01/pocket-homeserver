@@ -732,7 +732,7 @@ def test_ready_made_jobs(a):
 # ── A model that misbehaves ──────────────────────────────────────────────────
 def test_a_model_that_never_stops_asking(a):
     events = a.answer("!forever")
-    assert events[-1] | {"n": 0, "t": 0} == {"n": 0, "t": 0, "type": "done", "reason": "limit", "text": "It looked 12 times, which is the limit for one answer."}
+    assert events[-1] | {"n": 0, "t": 0, "by": 0} == {"n": 0, "t": 0, "by": 0, "type": "done", "reason": "limit", "text": "It looked 12 times, which is the limit for one answer."}
     # The same look a third time is not done again.
     assert len(tools(events, "running")) == 12 and "asked exactly this twice" in tools(events, "failed")[0]["result"]
 
@@ -861,7 +861,7 @@ def test_the_model_key_stays_with_its_host(a):
         assert a.ok("POST", "/model", {"where": "network", "address": address, "name": "x"})["key_set"] is False
     finally:
         other.shutdown()
-    assert (a.folder / "model.key").read_text() == ""
+    assert not (a.folder / "model.key").exists()
 
 
 @pytest.mark.parametrize("body", [
@@ -874,7 +874,7 @@ def test_wrong_model_settings(a, body):
 
 
 def test_what_leaves_the_house(a):
-    leaves = a.ok("POST", "/model", {"where": "provider", "address": "https://api.example.com/v1", "name": "x", "key": MODEL_KEY})["leaves"]
+    leaves = a.ok("POST", "/model", {"where": "provider", "address": "https://api.example.com/v1", "name": "x", "key": MODEL_KEY, "agree": True})["leaves"]
     assert "api.example.com" in leaves and "log lines" in leaves
     assert a.use_model()["leaves"].endswith("in your network.")
 

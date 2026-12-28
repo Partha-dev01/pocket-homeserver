@@ -432,7 +432,7 @@ class Jobs:
             line = " ".join(both[::-1] if "problems" in (facts.READY.get(job["id"]) or ["problems"]) else both)
         state = "found" if after or changed or t.worth else "ok"
         if end["type"] == "error":
-            if end["code"] in ("no_model", "model_unreachable", "model_failed", "no_tools", "key_refused"):
+            if end["code"] in ("no_model", "model_unreachable", "model_failed", "no_tools", "key_refused", "limit_reached", "not_agreed", "not_at_home"):
                 return state, line + " Only the plain check ran: " + lower(end["text"])
             return "failed", (line + " " if changed else "") + end["text"]
         if end["reason"] == "stopped":
