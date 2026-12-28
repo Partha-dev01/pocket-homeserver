@@ -117,7 +117,7 @@ latest_archive() {
 # it, in ARCHIVE.holds (without .age), what it saw:
 #   yes     what the app can't do without is in it (scripts/ops/verify-backup.py has the list)
 #   no      it isn't, and an older archive had it, or nobody can say
-#   none    it isn't, and it never was: the app has not run yet
+#   none    it isn't, and it never was: as far as anybody can see, the app has never run
 #   broken  verify-backup.sh has read all of it, and it is damaged
 # After a tab comes the reason. No file: from a version before this one, or a run that was killed; nobody knows.
 # ARCHIVE.keep, with the reason in it, stands beside an archive that the rotation must leave alone.
@@ -203,10 +203,10 @@ app_gone() {
 # Its backups must outlive what the app makes at its next start: an empty database, saved every night.
 keep_for_gone() { keep_before "$1" "${BACKUP_DIR}/apps/$1-$(date -u +%FT%H-%MZ).tar.zst" "on $(date -u +%F) the folder of the app was empty or gone" || true; }
 
-# never_ran APP: there never was any data: its folder has no trace of a database, and nothing that belongs to it runs.
+# never_ran APP: its folder has no trace of a database, and no installer got as far as starting it.
 never_ran() {
   local svc rc=0
-  while IFS= read -r svc; do if _service_group "$svc" >/dev/null; then return 1; fi; done < <(app_services "$1")
+  while IFS= read -r svc; do if [ -f "${POCKET_STATE_DIR}/${svc}.cmd" ]; then return 1; fi; done < <(app_services "$1")
   look_into "$1" "$(app_data_dir "$1")" >/dev/null || rc=$?
   [ "$rc" -eq 3 ]
 }

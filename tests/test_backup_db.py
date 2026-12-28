@@ -80,7 +80,7 @@ def test_a_backup_that_is_killed_while_it_encrypts_does_not_count(box, script, f
     copies = box.data / "backups" / folder
     copies.mkdir(exist_ok=True)
     (box.home / ".pocket/memos").mkdir(parents=True)
-    (box.home / ".pocket/memos/memos_prod.db").write_text("notes")
+    (box.home / ".pocket/memos/memos_prod.db").write_text("SQLite format 3\0 notes")
     box.dotenv("BACKUP_AGE_RECIPIENT=age1example\n")
     stub = '#!/bin/bash\nwhile [ "$1" != -o ]; do shift; done\n'
     box.stub("age", stub + 'echo half > "$2"\nkill -KILL 0\n')          # Android ends all of them at once
@@ -102,7 +102,7 @@ def test_a_backup_that_is_killed_while_it_counts_the_checksum_is_not_called_dama
     copies = box.data / "backups" / folder
     copies.mkdir(exist_ok=True)
     (box.home / ".pocket/memos").mkdir(parents=True)
-    (box.home / ".pocket/memos/memos_prod.db").write_text("notes")
+    (box.home / ".pocket/memos/memos_prod.db").write_text("SQLite format 3\0 notes")
     if script == "backup-settings.sh":
         box.dotenv("BACKUP_AGE_RECIPIENT=age1example\n")
         box.stub("age", '#!/bin/bash\nwhile [ "$1" != -o ]; do shift; done\n{ echo age-encryption.org/v1; cat; } > "$2"\n')

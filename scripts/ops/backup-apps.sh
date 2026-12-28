@@ -147,7 +147,7 @@ backup_one() {
   case "$holds" in
     no) lost+=("$app")
         warn "${app}: SAVED, BUT WITHOUT ITS DATA: ${saw}. Older backups that have it, if there are any, are kept. See 'When an app has lost its data' in docs/BACKUPS.md" ;;
-    none) warn "${app}: ${saw}. No older backup had it either: the app has not run yet, so there is nothing to lose" ;;
+    none) warn "${app}: ${saw}. No older backup had it either. If the app has never run, there is nothing to lose. If you use it, its data is missing" ;;
   esac
 }
 

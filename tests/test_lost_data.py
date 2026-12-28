@@ -186,9 +186,18 @@ def test_an_app_that_never_ran_is_not_an_alarm(server, app):
     (d / "app.ini" if app == "forgejo" else d / "settings.json").write_text("{}")
     for day in range(1, 4):
         said = server.night(day, app)
-    assert "has not run yet" in said and "WITHOUT" not in said and server.days(app) == [2, 3] and server.note(3, app=app).startswith("none")
+    assert "If the app has never run, there is nothing to lose" in said and "WITHOUT" not in said and server.days(app) == [2, 3] and server.note(3, app=app).startswith("none")
     assert not list(server.folder.glob("*.keep"))
     assert "nothing to prove" in server.verify(app) and server.items()[app]["result"] == "no data"
+
+
+def test_an_app_that_was_installed_and_has_no_database_is_an_alarm(server):
+    """It was lost before the first backup. The app is not running now, but its installer had started it."""
+    server.seed().unlink()
+    (server.tmp / "state").mkdir(exist_ok=True)
+    (server.tmp / "state/vaultwarden.cmd").write_text("sleep\n60\n")
+    assert "WITHOUT ITS DATA" in server.night(1, rc=1)
+    server.verify("vaultwarden", ok=False)
 
 
 def test_an_app_that_runs_without_its_database_is_an_alarm(server):
@@ -390,7 +399,7 @@ def test_the_page_is_calm_about_an_app_that_never_ran(server, see):
     server.night(1, "vikunja")
     server.verify()
     answer, points, _ = see()
-    assert answer == "Yes." and "no data yet. The app has not run" in points
+    assert answer == "Yes." and "no backup has any data of it. That is fine if the app has never run" in points
 
 
 def test_a_copy_from_elsewhere_proves_nothing_about_the_file_here(server):

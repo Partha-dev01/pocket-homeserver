@@ -84,7 +84,8 @@ full size.
 - **checksum only**: the backup is encrypted and its key is not on this phone, as it should be.
   The settings and keys are always encrypted. To prove such a backup, copy your private key file
   to the phone, add `--key=FILE` to the command, and delete the file again.
-- **no data**: the app has never run, so there was nothing to save.
+- **no data**: not one backup has any data of this app, and its installer never got as far as starting
+  it. That is fine if you have never used it. If you have, its data was lost before the first backup.
 - **no space**: it needs room for one unpacked backup plus 300 MB, and says how much.
 
 The full system backup (`rootfs-…`) is not covered. `alerts.sh status` shows when each backup

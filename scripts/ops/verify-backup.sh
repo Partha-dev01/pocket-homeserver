@@ -14,7 +14,7 @@
 # "proven" means: what the app can't do without is there, and the databases are without
 # damage. For an app that keeps no database it says so: nobody looked into its files. An encrypted
 # backup whose key is not on this phone can't be proven here; only its checksum is compared.
-# "no data" means: the app has never run, so there was nothing to save.
+# "no data" means: not one backup has any, and it seems that the app has never run.
 # What was found is noted beside the archive as well: the rotation keeps an older one instead of a damaged one.
 # Exit code 0: nothing failed. The result is kept for ops/alerts.sh, which reports a backup
 # that failed and shows when each one was last proven. See docs/ALERTS.md.
@@ -150,7 +150,7 @@ for name in "${names[@]}"; do
   case "${section:+$SAW}" in
     0) note_beside "$arc" holds yes || true ;;
     1|3) if [ "$section" = restore_test ] && ! keep_before "$name" "$arc" "$why" && [ "$SAW" -eq 3 ] && never_ran "$name"; then
-           RESULT="no data" DETAIL="$DETAIL, and no older backup had it: the app has not run yet"
+           RESULT="no data" DETAIL="$DETAIL, and no older backup had it. That is fine if the app has never run. If you use it, its data is missing"
            note_beside "$arc" holds none$'\t'"$DETAIL" || true
          elif [ "$(holds_of "$arc")" != no ]; then note_beside "$arc" holds broken$'\t'"$DETAIL" || true; fi ;;
   esac

@@ -4488,7 +4488,7 @@ def _backup_things(files, cfg):
             row.update(bad="down", say="its data is gone" if gone else "without its data", more=(f"If you removed the app yourself: {_app_switch(kind)}=false in .env" if gone else e(mine[0]["why"]))
                        + (f". The one of {_when_ts(good['ts'])} has it, and is kept" if good else ""))
         elif mine and mine[0]["holds"] == "none":
-            row.update(bad="no", say="no data yet", more="the app has not run, so there was nothing to save")
+            row.update(bad="no", say="no data yet", more="and in no older one. Fine if the app has never run")
         elif result == "failed" and row["older"]:
             row.update(bad="warn", say="not proven", more="an older one could not be read back. Prove the newest")
         elif result == "failed":
@@ -4561,7 +4561,7 @@ def _backup_answer(files, rows, cfg):
     if kept:
         points.append(("no", f"{names(kept)}: an older backup is kept for you, because a later one was without the data. If the app is as you know it, you can delete that backup."))
     if void:
-        points.append(("no", f"{names(void)}: no data yet. {'The app has' if len(void) == 1 else 'These apps have'} not run, so there was nothing to save."))
+        points.append(("no", f"{names(void)}: no backup has any data of {'it' if len(void) == 1 else 'them'}. That is fine if {'the app has' if len(void) == 1 else 'these apps have'} never run. If you use {'it' if len(void) == 1 else 'one of them'}, its data is missing."))
     saved = [r for r in want if r["files"]]
     if not saved and not any(r["seen"] for r in want):
         return "down", "No.", "There is no backup yet. Make the first one now.", [p for p in points if "no backup yet" not in p[1]]

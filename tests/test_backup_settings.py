@@ -129,7 +129,7 @@ def test_the_whole_way_back_in_the_order_of_the_guide(old, key, tmp_path):
     for script in ("backup-db.sh", "backup-apps.sh", "backup-all.sh"):
         r = old.ops(script)
         assert r.returncode == 0, r.stderr
-    assert not [p for p in (old.data / "backups").rglob("*.tar.zst*") if ".age" not in p.name]
+    assert not [p for p in (old.data / "backups").rglob("*.tar.zst*") if ".age" not in p.name and p.suffix != ".holds"]
 
     new = Phone(tmp_path, "new", "card-B")
     (new.repo / "scripts/start-stack.sh").write_text("exit 0\n")
