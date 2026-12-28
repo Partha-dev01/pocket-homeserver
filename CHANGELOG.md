@@ -7,6 +7,22 @@ and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2
 
 ## [Unreleased]
 
+What is here belongs to 1.2.0 and is not released yet. After `git pull`, the new panel comes with
+`bash scripts/steps/70-install-admin.sh` and `bash scripts/ops/restart.sh adminweb`. Chat and apps go
+on running. Everybody has to sign in to the panel once more.
+
+### Changed
+
+- **The dashboard draws the way from the internet to your apps**: tunnel, web server, apps. The
+  light stops where something is broken. That part says what is wrong, with the restart button
+  next to it. *Check now* asks every app once and shows how long its answer took. A restart
+  only counts as done when the app answers again.
+- The panel has the look of the website, in dark and light, with line icons instead of emoji and
+  the new logo. Tables scroll inside their card on a phone. Everything works by keyboard, with
+  reduced motion and without JavaScript.
+- The health page is faster: the panel looks once for all running programs, not once for each
+  app, and several apps that hang delay it by one timeout instead of one each.
+
 ## [1.1.1] - 2026-12-25
 
 A security and repair release: **every install should update.** Some of it needs you, not
