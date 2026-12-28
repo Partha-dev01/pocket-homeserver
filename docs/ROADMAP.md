@@ -8,58 +8,102 @@ For the per-release detail (dates, commits, fixes), see the
 
 ## Planned
 
-**v1.2: you know when it's broken, and you can get your data back**
+**v1.3: you can ask your server**
 
-- messages when the phone is unplugged, hot or low on battery, when the storage is nearly
-  full, or when a service or the tunnel is down
-- a sign of life to an address of your choice, so that you notice a dead phone
-- a check that your backups can really be restored
-- a check which of your addresses answer without a sign-in
+- a page in the panel for questions such as "Why is my RSS reader down?" It looks by itself,
+  answers in plain words, and asks you before it changes anything
+- you choose where its language model runs: on the phone, on a computer at home, or at a
+  provider with your own key. The page says what leaves your house in each case. Questions
+  about the state of the server are also answered without a model
+- jobs, such as a report every morning. They work without a model too
+- AI clients that speak MCP can read the logs of installed apps, see which apps are there and
+  whether they answer, and back up their data ([MCP.md](MCP.md))
 
-**v1.3: AI clients can help more** ([docs/MCP.md](MCP.md))
+**v1.4: you see who tries your doors, and decide what happens to them**
 
-- reading the logs of installed apps, seeing which apps are installed and whether they answer,
-  and making backups of app data
+- a page that shows from which countries scanners come, what they asked for and what became of
+  them, instead of today's list
+- for each kind of request your choice: nothing, a note, an alert, a wait, a small task, or a
+  block that ends by itself
+- rules for countries, for the addresses you choose. All of this is off until you turn it on
+
+**v2.0: every page of the panel answers its question first**
+
+- apps: how much memory each one holds, and what one more would take, before you install it
+- health: heat, memory, load and battery over the last days, beside what happened then
+- users: who has an account, which invites still work, and a new invite with a message to send
+- calendar: the steps for each device, and which devices have signed in
 
 **Later, or perhaps never**
 
 - a photo gallery: the candidate can't be kept off the local network safely
-  ([docs/MEDIA.md](MEDIA.md))
+  ([MEDIA.md](MEDIA.md))
 - chat uploads on the SD card: the chat server has no setting for it
 
 ## Shipped
 
-- Architecture & security documentation
-- Config-driven script framework (library, `.env`, renderer, orchestrator)
-- Core stack install + bring-up (userland, cloudflared, Caddy, Matrix, Element)
-- Optional-app install scripts + the app-auth model (Cloudflare Access)
-- Optional Matrix-SSO auth gateway (advanced, single sign-on)
-- Web admin panel (health, controls, backups, danger zone)
-- Backups & recovery: the chat, each app's data, the settings and keys, and the whole Debian
-  system; retention, restore, the way to a new phone
-- Guided `setup.sh` wizard + zero-to-running setup guide
-- Interactive control panel (`pocket.sh`) + resumable, status-aware installs
-- Platform foundation: a central pinned-version manifest (`config/versions.env`), safe component updates with snapshot + verify-healthy + auto-rollback (`scripts/ops/update.sh`), a read-only `doctor` preflight, and CI gates (shellcheck, `py_compile`, leak scan, `install.sh --check`) ([docs/UPDATING.md](UPDATING.md))
-- Reboot survival + self-heal watchdog as install steps (Termux:Boot + JobScheduler)
-- A scheduled backup daemon (optional). Daily: the chat, the apps' data and the settings.
-  Monthly: the whole Debian system. Old ones are deleted
-- Optional honeypot / scanner-detection surface (alert-only; admin Security console)
-- Optional privacy & media filters (hide accounts from search; fix media content-type)
-- Scripted restore + credential rotation (dry-run restore; rotate tunnel/OIDC/admin-bot keys)
-- Optional Matrix bootstrap (hub Space/rooms + announcements)
-- Optional cloud-LLM Matrix chat bots (OpenAI-compatible; Groq free tier)
-- Optional on-phone LLM bot (advanced / BYO llama.cpp + GGUF; optional web UI)
-- Optional sticker picker (Maunium widget + import bot)
-- Optional operator admin bot (operator-only Matrix ops bot + panel widget)
-- Optional landing portal (apex service directory; cards generated from enabled apps)
-- Optional email + webmail (Maddy + R2-drain pipeline + SnappyMail + Matrix-SSO; advanced/BYO)
-- Optional MCP server (official MCP SDK; stdio over SSH + optional HTTP behind CF Access; read/operate/danger tiers)
-- Observability — metrics sampler + admin sparklines / 24h health strip / problems view + crash-loop alerts
-- Off-device encrypted backup (push age-ciphertext to any S3-compatible bucket)
-- Matrix user management in the panel (list/create/reset/suspend/deactivate)
-- Personal cloud: files & sync (Dufs + WebDAV / FileBrowser accounts / Syncthing P2P; [docs/FILES.md](FILES.md))
-- Productivity & security apps: Vaultwarden (password manager) / Radicale (CalDAV/CardDAV + QR connect-card) / Trilium (notes/wiki) / Wallabag (read-later) ([docs/VAULT.md](VAULT.md) · [docs/DAV.md](DAV.md) · [docs/NOTES.md](NOTES.md) · [docs/READLATER.md](READLATER.md))
-- Media apps: Navidrome (music/Subsonic) / Kavita (comics/ebooks) / Audiobookshelf (audiobooks/podcasts); Jellyfin docs-only ([docs/MEDIA.md](MEDIA.md))
-- Platform & networking: Forgejo (git forge) / AdGuard Home (DoH resolver) / BYO reverse-proxy / Tailscale (userspace mesh VPN) ([docs/FORGEJO.md](FORGEJO.md) · [docs/ADGUARD.md](ADGUARD.md) · [docs/PROXY_ROUTES.md](PROXY_ROUTES.md) · [docs/TAILSCALE.md](TAILSCALE.md))
-- In-panel app catalog (enable + install modules from the browser) + optional fail2ban-style rate-jail on the honeypot ([docs/ADMIN.md](ADMIN.md) · [docs/HONEYPOT.md](HONEYPOT.md))
-- Pocket Pages: static sites on your own subdomains, with rollback, forms and deploys by git push ([docs/SITES.md](SITES.md))
+**Install and run**
+
+- an installer that goes on where it stopped, a setup wizard, and a text menu for everything
+  (`./pocket.sh`) ([SETUP.md](SETUP.md))
+- a web panel: the way from the internet to your apps, health, logs, backups, sites, users, the
+  installation of apps, and a danger page with a typed confirmation ([ADMIN.md](ADMIN.md))
+- services that crash are started again, a watchdog looks after them about every 15 minutes,
+  and everything starts after a reboot once the phone is unlocked ([RESILIENCE.md](RESILIENCE.md))
+- updates of one app at a time: its data is saved first, and the old version comes back if the new
+  one doesn't run. All versions are pinned with their checksums ([UPDATING.md](UPDATING.md))
+- `doctor`, a check of the whole installation that changes nothing
+
+**Know when it's broken**
+
+- a message when the phone is unplugged, hot or low on battery, when its storage is nearly full,
+  or when a service or the tunnel is down, and another one when it is over
+  ([ALERTS.md](ALERTS.md), since v1.2)
+- a sign of life to an address of your choice, so that somebody notices a dead phone (since v1.2)
+- a page in the panel with all logs through time and a search, and one that says what is wrong and
+  since when
+- charts of the last 24 hours ([OBSERVABILITY.md](OBSERVABILITY.md))
+
+**Get your data back**
+
+- backups of the chat, of each app's data, of the settings and keys, and of the whole Debian
+  system, by hand or on a schedule. Old ones are deleted ([BACKUPS.md](BACKUPS.md))
+- a command and a button that unpack a backup and check the databases in it (since v1.2)
+- encrypted copies in any S3-compatible storage
+- restoring each of them, with a dry run first, and the way to a new phone
+- a script for each password, token and key that you want to replace
+  ([RESTORE_AND_ROTATION.md](RESTORE_AND_ROTATION.md))
+
+**Let people in, and keep others out**
+
+- chat accounts and invites, in the panel and on the command line ([USERS.md](USERS.md))
+- Cloudflare Access or one Matrix login in front of the apps ([APP_AUTH.md](APP_AUTH.md),
+  [MATRIX_AUTH_GW.md](MATRIX_AUTH_GW.md))
+- a check which of your addresses answer without a sign-in (since v1.2)
+- a honeypot that notices scanners, with an optional limit for each address
+  ([HONEYPOT.md](HONEYPOT.md)), and filters for the chat ([FILTERS.md](FILTERS.md))
+- a threat model that says what is protected and what isn't ([SECURITY.md](SECURITY.md))
+
+**Apps**
+
+- files: Dufs, FileBrowser, Syncthing, Pingvin Share ([FILES.md](FILES.md), [APPS.md](APPS.md))
+- notes, tasks and reading: Memos, Trilium, Vikunja, Linkding, FreshRSS, Wallabag
+  ([APPS.md](APPS.md), [NOTES.md](NOTES.md), [READLATER.md](READLATER.md))
+- passwords, calendar and contacts: Vaultwarden, Radicale ([VAULT.md](VAULT.md), [DAV.md](DAV.md))
+- music, books and audiobooks: Navidrome, Kavita, Audiobookshelf. For Jellyfin there is only a
+  description ([MEDIA.md](MEDIA.md))
+- tools: SearXNG, IT-Tools, Gatus ([APPS.md](APPS.md))
+- Pocket Pages: static sites on your own subdomains, with rollback, forms and deploys by git push
+  ([SITES.md](SITES.md))
+- Forgejo, AdGuard Home, Tailscale, and an address for a program of your own
+  ([FORGEJO.md](FORGEJO.md), [ADGUARD.md](ADGUARD.md), [TAILSCALE.md](TAILSCALE.md),
+  [PROXY_ROUTES.md](PROXY_ROUTES.md))
+- mail with webmail, and a start page with your apps ([EMAIL.md](EMAIL.md),
+  [WEBMAIL.md](WEBMAIL.md), [LANDING.md](LANDING.md))
+
+**Around the chat, and for AI clients**
+
+- bots with a model at a provider or on the phone ([CHATBOTS.md](CHATBOTS.md)), a bot that takes
+  commands only from you ([ADMINBOT.md](ADMINBOT.md)), stickers ([STICKERS.md](STICKERS.md)),
+  and rooms to start with ([BOOTSTRAP.md](BOOTSTRAP.md))
+- an MCP server with three levels: read, operate, danger ([MCP.md](MCP.md))
