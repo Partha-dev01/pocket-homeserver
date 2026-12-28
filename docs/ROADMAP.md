@@ -50,8 +50,8 @@ For the per-release detail (dates, commits, fixes), see the
   installation of apps, and a danger page with a typed confirmation ([ADMIN.md](ADMIN.md))
 - services that crash are started again, a watchdog looks after them about every 15 minutes,
   and everything starts after a reboot once the phone is unlocked ([RESILIENCE.md](RESILIENCE.md))
-- updates of one app at a time: its data is saved first, and the old version comes back if the new
-  one doesn't run. All versions are pinned with their checksums ([UPDATING.md](UPDATING.md))
+- updates of one app at a time. Its data is saved first, and for most of them the old version comes
+  back if the new one doesn't run ([UPDATING.md](UPDATING.md))
 - `doctor`, a check of the whole installation that changes nothing
 
 **Know when it's broken**

@@ -159,7 +159,7 @@ where something is broken, and the restart button is next to it.
 | hear about it when something breaks | menu 1 asks where to send messages: ntfy, healthchecks.io or Matrix. Menu 13 sends a test. You get one message when something starts and one when it is over: [what you hear about](docs/ALERTS.md) |
 | save your data | menu 6, or the page Backups of the panel: the chat, the apps, or the whole system. [Restoring](docs/BACKUPS.md) is in menu 6 too, not in the panel |
 | know that a backup can be read back | menu 6, *Prove the backups*, or the page Backups. It unpacks the newest ones and checks the databases in them. [What that proves, and what it doesn't](docs/ALERTS.md#can-i-get-my-data-back) |
-| update an app | menu 10 shows the versions and the command. The update saves the app's data first and goes back if the new version doesn't run. [The chat server can't go back](docs/UPDATING.md) |
+| update an app | menu 10 shows the versions and the command. The update saves the app's data first and goes back if the new version doesn't run. [Some can't go back](docs/UPDATING.md#tiers-how-a-rollback-behaves), among them the chat server and Vaultwarden |
 | take it off the internet at once | menu 8, or the danger page of the panel. It stays off, also after a reboot, until you start it again |
 
 <p align="center">
