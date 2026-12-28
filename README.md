@@ -102,13 +102,16 @@ Some apps are built on the phone. That can take 40 minutes or more for one app, 
 
 ## Before you start
 
-- **It is one phone.** If it breaks, loses its connection or runs out of power, everything on it is offline.
+- **It is one phone.** If it breaks, loses its connection or runs out of power, everything on it is offline,
+  and it can't tell you. A [heartbeat](docs/ALERTS.md#heartbeat-somebody-else-notices-when-the-phone-is-dead)
+  lets another service notice that it is silent.
 - **Backups are your job.** None are made until you start one or turn on the daily ones, and they are stored
   on the same phone. [Copy them somewhere else](docs/BACKUPS.md).
 - **Cloudflare can see the traffic.** HTTPS ends at Cloudflare, not on your phone. What is encrypted before it
   leaves your device stays unreadable there, such as encrypted chat rooms and the entries in Vaultwarden.
 - **Your addresses are public.** SearXNG, IT-Tools and Gatus have no login of their own. Put
-  [Cloudflare Access](docs/APP_AUTH.md) in front of them, and better in front of the rest too.
+  [Cloudflare Access](docs/APP_AUTH.md) in front of them, and better in front of the rest too. Menu 13 asks each
+  of your addresses without a sign-in and names the ones that are open.
 - **Android stops background programs.** What crashed is started again, and every 15 minutes or so a watchdog
   looks for what Android has stopped. After a reboot you have to unlock the phone once.
 - **Batteries age.** One that is always full ages faster and can swell. Keep the phone cool, look at its
@@ -120,7 +123,7 @@ Some apps are built on the phone. That can take 40 minutes or more for one app, 
 `./pocket.sh` is the menu, in Termux or over SSH. Each entry runs a script that you can also run by hand.
 
 <p align="center">
-<img src="docs/img/pocket-tui.gif" alt="Recording of a terminal. pocket.sh shows its menu with twelve entries. Somebody opens Status, which lists nine running services, then restarts Memos, then looks at the entry for chat accounts." width="100%">
+<img src="docs/img/pocket-tui.gif" alt="Recording of a terminal. pocket.sh shows its menu with thirteen entries. Somebody opens Status, which lists nine running services, then restarts Memos, then looks at the entries for chat accounts and for alerts." width="100%">
 <br><sub>The program is real. The domain and the services behind it are examples.</sub>
 </p>
 
@@ -128,22 +131,44 @@ Some apps are built on the phone. That can take 40 minutes or more for one app, 
 <summary>The menu as text</summary>
 
 ```text
- 1) Configure / reconfigure          7) View logs
- 2) Install / bring up the stack     8) Stop / panic
- 3) Re-run everything (force)        9) Rotate credentials
- 4) Status                          10) Update components
- 5) Restart a service               11) Doctor / diagnostics
- 6) Backups & restore               12) Chat accounts
+ 1) Configure / reconfigure          8) Stop / panic
+ 2) Install / bring up the stack     9) Rotate credentials
+ 3) Re-run everything (force)       10) Update components
+ 4) Status                          11) Doctor / diagnostics
+ 5) Restart a service               12) Chat accounts
+ 6) Backups & restore               13) Alerts
+ 7) View logs
 ```
 
 </details>
 
+The [web panel](docs/ADMIN.md) at `admin.example.org` shows the way from the internet to your apps. The light stops
+where something is broken, and the restart button is next to it.
+
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/panel-dashboard-dark.webp">
+  <img src="docs/img/panel-dashboard-light.webp" alt="The dashboard of the web panel. A line leads from the internet through the tunnel and the web server to 17 apps, all running. Below it are uptime, load, memory and temperature with their last 24 hours." width="100%">
+</picture>
+<br><sub>The real panel, with example data.</sub>
+</p>
+
 | When you want to | Do this |
 |:--|:--|
-| see if everything is well | open the [web panel](docs/ADMIN.md) at `admin.example.org`, or menu 11 |
-| save your data | menu 6: the chat, the apps, or the whole system. [Restoring](docs/BACKUPS.md) is there too |
+| see if everything is well | open the web panel, or menu 11 |
+| hear about it when something breaks | menu 1 asks where to send messages: ntfy, healthchecks.io or Matrix. Menu 13 sends a test. You get one message when something starts and one when it is over: [what you hear about](docs/ALERTS.md) |
+| save your data | menu 6, or the page Backups of the panel: the chat, the apps, or the whole system. [Restoring](docs/BACKUPS.md) is in menu 6 too, not in the panel |
+| know that a backup can be read back | menu 6, *Prove the backups*, or the page Backups. It unpacks the newest ones and checks the databases in them. [What that proves, and what it doesn't](docs/ALERTS.md#can-i-get-my-data-back) |
 | update an app | menu 10 shows the versions and the command. The update saves the app's data first and goes back if the new version doesn't run. [The chat server can't go back](docs/UPDATING.md) |
 | take it off the internet at once | menu 8, or the danger page of the panel. It stays off, also after a reboot, until you start it again |
+
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/panel-backups-dark.webp">
+  <img src="docs/img/panel-backups-light.webp" alt="The page Backups of the web panel. To the question whether you could get everything back today it answers: almost everything. It names what is missing: settings and keys are in no backup, and the newest backup of FreshRSS is older than 2 days. Below, each app has a line through the last week with a point for each backup and a check mark for each one that was read back." width="100%">
+</picture>
+<br><sub>The page Backups says what you could get back today, and what not. Example data.</sub>
+</p>
 
 If you use an AI client that speaks MCP, such as Claude Desktop or Claude Code, it can look after the server
 over SSH: it may only read until you allow more ([docs/MCP.md](docs/MCP.md)). It is off by default.
