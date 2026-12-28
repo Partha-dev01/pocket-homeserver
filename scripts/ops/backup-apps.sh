@@ -12,7 +12,8 @@
 # shared files) stays on the large volume and is not included here.
 #
 # A run for every app ends with ops/backup-settings.sh: .env and the keys, encrypted. Without
-# a key for that they are not saved, and a warning says so.
+# a key for that they are not saved, and a warning says so. The same goes for the assistant's
+# chats and jobs.
 #
 # Each app is stopped while its files are copied, then started again, one app at a
 # time. An app that was not running stays stopped. One app failing does not stop
@@ -39,12 +40,16 @@ if [ "$#" -gt 0 ]; then
     is_data_app "$app" || die "unknown app '$app' — known: ${POCKET_DATA_APPS[*]}"
     if app_gone "$app"; then gone+=("$app"); continue; fi
     app_has_data "$app" || die "no data for '$app' at $(app_data_dir "$app")"
+    ! no_key_for "$app" || die "nothing was saved: ${NO_KEY_FOR_CHATS}"
     apps+=("$app")
   done
 else
   for app in "${POCKET_DATA_APPS[@]}"; do
     case " ${BACKUP_APPS_SKIP:-} " in *" $app "*) say "skipping $app (BACKUP_APPS_SKIP)"; continue ;; esac
-    if app_has_data "$app"; then apps+=("$app"); elif app_gone "$app"; then gone+=("$app"); fi
+    if app_has_data "$app"; then
+      if no_key_for "$app"; then warn "NOT in any backup: the assistant's chats and jobs. They are only saved encrypted, and there is no key yet."
+      else apps+=("$app"); fi
+    elif app_gone "$app"; then gone+=("$app"); fi
   done
 fi
 every=1; [ "$#" -eq 0 ] || every=0
@@ -108,6 +113,7 @@ backup_one() {
   elif [ "$app" = assistant ]; then
     # Not stopped: it can be what the owner asked for this backup. It replaces each file in one
     # step; if that happens while tar reads it, tar says so with 1, and we take it again.
+    [ "$encrypt" -eq 1 ] || { warn "the assistant's chats and jobs are only saved encrypted, and age is not installed. Run: pkg install age"; TMP=""; return 1; }
     local parts try; mapfile -t parts < <(assistant_saved "${dir}")
     for try in 1 2 3; do
       rc=0; tar --zstd --exclude='*.tmp' -cf "${TMP}" -C "${dir}" "${parts[@]}" || rc=$?

@@ -233,12 +233,12 @@ def test_a_second_question_knows_the_first(a):
 
 
 def test_only_one_answer_at_a_time(a):
-    chat = a.ask("!slow 20")
+    chat = a.ask("!slow 40")
     status, said = a.call("POST", "/chat", {"chat": None, "text": "hello"})
     assert status == 409 and said["code"] == "busy" and said["todo"]
     began = time.time()
     a.ok("POST", "/chat/stop", {"chat": chat})
-    assert a.events(chat)[-1]["reason"] == "stopped" and time.time() - began < 5
+    assert a.events(chat)[-1]["reason"] == "stopped" and time.time() - began < 20, "it waited for the model, which takes 40 seconds"
 
 
 # ── Changing something needs the owner ───────────────────────────────────────

@@ -51,6 +51,7 @@ BOLT = zlib.decompress(base64.b85decode(
 # What each app leaves in its folder, as far as the proof depends on it: databases (SQLite), Bolt databases and other files.
 APPS = {
     "adguard": ([], ["data/stats.db", "data/sessions.db"], ["AdGuardHome.yaml"]),
+    "assistant": ([], [], ["jobs.json"]),
     "audiobookshelf": (["config/absdatabase.sqlite"], [], []),
     "filebrowser": ([], ["filebrowser.db"], []),
     "forgejo": (["data/forgejo.db"], [], ["app.ini"]),

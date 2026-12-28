@@ -230,6 +230,10 @@ def test_backups_on_the_clock_of_the_owner(facts, monkeypatch):
                          {"of": "vaultwarden", "newest": "apps/vaultwarden-2026-12-12T08-24Z.tar.zst", "age": "11 days", "size": "2 KB", "count": 3}], "data_without_a_backup": ["settings", "navidrome"]}
         assert facts.backup(d) == ("The last backup was made today at 00:50, 3 hours ago: the chat. The newest of the others: Vaultwarden 11 days ago. "
                                    "There is no backup of your settings and Navidrome.")
+        d.update(data_without_a_backup=["navidrome"], only_saved_with_a_key_and_there_is_none=["settings", "assistant"])
+        assert facts.missing(d) == ("There is no backup of Navidrome. Your settings and my chats and jobs are in no backup, because they are only saved encrypted and there is no key for "
+                                    "that yet. The page Backups says how to make one, once.")
+        assert facts.backup(d, "assistant").startswith("My chats and jobs are in no backup") and facts.backup(d, "navidrome") == "There is no backup of Navidrome."
         assert facts.backup(d, "vaultwarden") == "The newest backup of Vaultwarden was made on 12 December at 13:54, 11 days ago (2 KB). There are 3 in all."
         assert facts.backup(d, "navidrome") == "There is no backup of Navidrome."
         assert facts.when(now - 5 * 3600) == "yesterday at 23:30"
@@ -644,7 +648,7 @@ def test_a_morning_report_without_a_model(alone):
     for words in ("- FreshRSS is not running.", " are free (", "9 hours ago: the chat. The newest of the others: Memos 2 days ago.", "There is no update for your apps.", "FreshRSS: its log says that the memory ran out."):
         assert words in said, (words, said)
     assert 'Write "' not in said and "language model" not in said + run["text"] and run["events"][-1]["type"] == "done" and run["state"] == "found"
-    assert " is not running" in run["text"] and "There is no backup of your settings" in run["text"] and not alone.pid("freshrss") and not [t for t in tools(run["events"]) if t.get("refused")]
+    assert " is not running" in run["text"] and "Your settings and my chats and jobs are in no backup." in run["text"] and "are in no backup, because they are only saved encrypted and there is no key" in said and not alone.pid("freshrss") and not [t for t in tools(run["events"]) if t.get("refused")]
     sent = (alone.tmp / "sent").read_text()
     assert sent.startswith("Morning report: ") and "The newest of the others: Memos 2 days ago." in sent and " are free (" in sent
 

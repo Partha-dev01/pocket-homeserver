@@ -29,6 +29,7 @@ import urllib.parse
 # A backup that lost its database is a good archive all the same, so somebody has to know what belongs in it.
 NEEDS = {
     "adguard": ("AdGuardHome.yaml",),                       # the databases beside it hold statistics and sign-ins
+    "assistant": ("jobs.json",),                            # written before the first chat, see Jobs.keep in jobs.py
     "audiobookshelf": ("config/absdatabase.sqlite",),
     "filebrowser": ("filebrowser.db",),
     "forgejo": ("data/forgejo.db", "app.ini"),              # app.ini has the key for what is encrypted in the database

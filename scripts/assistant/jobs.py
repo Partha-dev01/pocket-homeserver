@@ -267,6 +267,12 @@ class Jobs:
     def save(self):
         base.save("jobs.json", {"paused": self.paused, "known": self.known, "runs": self.runs, "jobs": list(self.jobs.values())})
 
+    def keep(self):
+        """The first file of what is backed up: with it the backup of the assistant is complete, without it nobody has used it yet."""
+        with self.lock:
+            if not base.read_text("jobs.json"):
+                self.save()
+
     def pause_state(self):
         try:
             if rules.panic():

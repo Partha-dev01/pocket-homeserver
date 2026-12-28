@@ -40,7 +40,7 @@ The chat archives grow with the files people upload.
 | the Debian system, also internal storage | the chat with its uploaded files | `backup-db.sh` and `backup-all.sh` |
 | the Debian system | your Pocket Pages sites, sticker packs, and Pingvin's database | `backup-all.sh` only |
 | `${DATA_DIR}`, usually the SD card | large files: `music`, `books`, `audiobooks`, `files` (FileBrowser), `dufs`, `pingvin/uploads` | **nothing**: copy them yourself |
-| `~/.pocket/assistant` | the assistant's chats, its jobs with their reports, and which model it uses; not its keys | `backup-apps.sh` |
+| `~/.pocket/assistant` | the assistant's chats, its jobs with their reports, and which model it uses; not its keys | `backup-apps.sh`. Without a key: **nothing** |
 | `${DATA_DIR}/snappymail`, `${DATA_DIR}/state/sites-forms.db` | webmail settings and address books, messages sent through forms on your sites | `backup-apps.sh` |
 | `.env` in the `pocket-homeserver` folder | all your settings, with passwords | `backup-settings.sh`. Without a key: **nothing** |
 | `${DATA_DIR}/secrets`, `${DATA_DIR}/auth-gw` | passwords and keys of the panel, the bots, some apps and the sign-in gateway | `backup-settings.sh`. Without a key: **nothing** |
@@ -55,7 +55,9 @@ at that moment, the copy can be incomplete.
 
 Your settings and keys open everything on this server, so they are only saved encrypted.
 The key for that is a pair: the public half stays on the phone and can only lock, the
-private half opens and belongs somewhere else. In Termux:
+private half opens and belongs somewhere else. The assistant's chats and reports are only saved
+with that key too: they can hold lines of your logs, with names and IP addresses, and whoever
+has the memory card could read them. In Termux:
 
 1. `pkg install age`
 2. `age-keygen -o ~/pocket-backup-key.txt`. It prints a public key that starts with `age1`.

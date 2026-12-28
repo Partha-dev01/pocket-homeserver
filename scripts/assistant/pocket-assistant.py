@@ -80,6 +80,7 @@ class App:
         if self.chats.now and self.chats.now.running or self.jobs.now and self.jobs.now.running:
             raise Problem("busy", "The model is in use.", "Wait for the end of the answer, or stop it.", 409)
         choice = model.Choice.from_request(body)
+        self.jobs.keep()
         choice.save()
         self.engine.last = {}
         base.save("last.json", {})
@@ -131,6 +132,7 @@ class App:
             case ("GET", "state", None, None):
                 return 200, self.state()
             case ("POST", "chat", None, None):
+                jobs.keep()
                 return 202, {"chat": chats.ask(body.get("chat"), body.get("text"))}
             case ("POST", "chat", "answer", None):
                 chats.reply(str(body.get("chat")), body.get("id"), body.get("allow"))

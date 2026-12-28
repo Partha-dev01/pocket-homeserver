@@ -54,7 +54,7 @@ elif [ "${#names[@]}" -eq 0 ]; then
   all=all names=(chat)
   for app in "${POCKET_DATA_APPS[@]}"; do
     case " ${BACKUP_APPS_SKIP:-} " in *" $app "*) continue ;; esac
-    if app_has_data "$app" || app_gone "$app"; then names+=("$app"); fi
+    if app_has_data "$app"; then no_key_for "$app" || names+=("$app"); elif app_gone "$app"; then names+=("$app"); fi
   done
   # The settings and keys are only saved encrypted, so only with a key.
   if [ -n "${BACKUP_AGE_RECIPIENT:-}" ] && [ -f "${POCKET_ROOT}/scripts/ops/backup-settings.sh" ]; then
@@ -97,6 +97,7 @@ room_for() {
 prove() {
   local name="$1" arc="$2" plain need err look
   RESULT=failed DETAIL="" SAW=""
+  if [ -z "$arc" ] && no_key_for "$name"; then RESULT="no key" DETAIL="${NO_KEY_FOR_CHATS}"; return; fi
   if [ -z "$arc" ]; then RESULT=missing DETAIL="there is no backup"; return; fi
   if [ -f "$arc.sha256" ]; then
     ( verify_sidecar "$arc" ) || { DETAIL="the checksum is wrong: the file changed after the backup" SAW=2; return; }

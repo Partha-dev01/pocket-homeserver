@@ -495,6 +495,8 @@ def backup(d, app=None):
     if app:
         app = {"matrix": "chat", "webmail": "snappymail", "snappymail-fpm": "snappymail"}.get(app, app)
         one = next((b for b in rows if b["of"] == app), None)
+        if not one and app in (d.get("only_saved_with_a_key_and_there_is_none") or []):
+            return no_key([app])
         if not one:
             return f"There is no backup of {label(app)}." + ("" if app in (d.get("data_without_a_backup") or []) else " It may have no data of its own here.")
         return (f"The newest backup of {label(app)} was made {when(taken(one['newest']))}, {one['age']} ago ({one['size']}). "
@@ -509,7 +511,13 @@ def backup(d, app=None):
         for b in rows[1:]:
             ages.setdefault(b["age"], []).append(label(b["of"]))
         text += " The newest of the others: " + ", ".join(f"{listed(names)} {age} ago" for age, names in ages.items()) + "."
-    return text + (" " + missing(d) if d.get("data_without_a_backup") else "") + (f" {MAKE}" if old else "")
+    return text + (" " + missing(d) if d.get("data_without_a_backup") or d.get("only_saved_with_a_key_and_there_is_none") else "") + (f" {MAKE}" if old else "")
+
+
+def no_key(names):
+    """Of these there can be no backup, and nothing is broken."""
+    mine = [("my chats and jobs" if n == "assistant" else label(n)) for n in names]
+    return f"{upper(listed(mine))} are in no backup, because they are only saved encrypted and there is no key for that yet. The page Backups says how to make one, once."
 
 
 def working(d, app=None):
@@ -523,8 +531,10 @@ def working(d, app=None):
 def missing(d, app=None):
     if app:
         return backup(d, app)
-    names = d.get("data_without_a_backup") or []
-    return f"There is no backup of {listed(map(label, names))}." if names else "Everything that has data here has a backup. Music, books and shared files are never in one."
+    names, locked = d.get("data_without_a_backup") or [], d.get("only_saved_with_a_key_and_there_is_none") or []
+    if names or locked:
+        return " ".join(filter(None, [f"There is no backup of {listed(map(label, names))}." if names else "", no_key(locked) if locked else ""]))
+    return "Everything that has data here has a backup. Music, books and shared files are never in one."
 
 
 def updates(d, app=None):
@@ -1017,6 +1027,8 @@ def proof(how, said, app):
         return (f"The newest backup of {of} can be read back." if of else "The newest backups can all be read back.") + " It was unpacked and its files and databases were looked at."
     if "failed" not in str(done.get("state")):
         return f"The check ended without a result: {done.get('state')}."
+    if any(result == "no key" for _, result, _ in bad):
+        return no_key([n for n, result, _ in bad if result == "no key"]) + " So there is nothing to check."
     if of and none:
         return f"There is no backup of {of}, so there is nothing to check."
     good = [label(m[1]) for ln in lines_of(said) for m in [re.match(r"\[\+\] ([\w-]+): proven", ln)] if m]
@@ -1075,7 +1087,8 @@ def worth(kind, line):
     if kind not in ("backup", "missing"):
         return None
     m, old = re.search(r"There is no backup (?:yet|of [^.]+)", line), re.match(r"The last backup was made .*?, (\d+) days ago", line)
-    return " ".join(filter(None, [f"The last backup is {old[1]} days old." if old and int(old[1]) > 7 else None, m[0] + "." if m else None])) or None
+    locked = re.search(r"([A-Z][^.]* are in no backup), because they are only saved encrypted", line)
+    return " ".join(filter(None, [f"The last backup is {old[1]} days old." if old and int(old[1]) > 7 else None, m[0] + "." if m else None, locked[1] + "." if locked else None])) or None
 
 
 def job(ident, task, here):

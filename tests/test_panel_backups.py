@@ -136,6 +136,19 @@ def test_settings_without_a_key_are_named(store):
     assert answer()[0] == "Almost everything." and "only saved encrypted" in page("/backups")
 
 
+def test_the_assistants_chats_without_a_key_are_not_called_missing(store):
+    """They are only saved encrypted, as the settings are. Red would be wrong: nothing is broken."""
+    store.env.write_text("DOMAIN=ci.example.org\n")
+    store.add("chat", 0)
+    store.data.add("assistant")
+    head, why = answer()
+    text = page("/backups")
+    assert head == "Almost everything." and "there is no backup yet" not in text
+    assert re.search(r'<a href="#bk-assistant">[^<]+</a>, <a href="#bk-settings">[^<]+</a>: in no backup, because they are only saved encrypted', text)
+    store.env.write_text("DOMAIN=ci.example.org\nBACKUP_AGE_RECIPIENT=age1example\n")
+    assert "there is no backup yet" in page("/backups"), "with a key it is missing until the next backup"
+
+
 def test_an_old_backup_is_not_called_fine(store):
     store.env.write_text("BACKUP_AGE_RECIPIENT=age1x\nALERT_BACKUP_DAYS=3\n")
     store.health(chat=("proven", store.add("chat", 5)), settings=("proven", store.add("settings", 1, ".tar.zst.age")))
@@ -402,3 +415,11 @@ def test_empty_folders_are_no_data(tmp_path, monkeypatch):
     assert not A._app_has_data("linkding") and not A._app_has_data("memos")
     (tmp_path / ".pocket" / "linkding" / "favicons" / "x").write_text("x")
     assert A._app_has_data("linkding")
+    for name in ("run.sh", "panel.key"):                # an assistant that nobody has used yet
+        (tmp_path / ".pocket" / "assistant").mkdir(exist_ok=True)
+        (tmp_path / ".pocket" / "assistant" / name).write_text("x")
+    assert not A._app_has_data("assistant")
+    monkeypatch.setenv("ASSISTANT_HOME", str(tmp_path / "elsewhere"))
+    (tmp_path / "elsewhere").mkdir()
+    (tmp_path / "elsewhere/jobs.json").write_text("{}")
+    assert A._app_has_data("assistant")

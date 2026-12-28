@@ -1703,13 +1703,14 @@ def _size(n):
 
 
 def _data_apps():
-    """{app: has it data here} for the apps that ops/backup-apps.sh knows."""
+    """{app: has it data here} for the apps that ops/backup-apps.sh knows. "key": it has, but is only saved encrypted, and there is no key."""
     code = ('. "$1/lib/common.sh"; . "$1/lib/backup.sh"; load_env\n'
-            'for a in "${POCKET_DATA_APPS[@]}"; do if app_has_data "$a"; then echo "$a 1"; else echo "$a 0"; fi; done')
+            'for a in "${POCKET_DATA_APPS[@]}"; do if ! app_has_data "$a"; then echo "$a 0"; elif no_key_for "$a"; then echo "$a key"; else echo "$a 1"; fi; done; '
+            '[ -n "${BACKUP_AGE_RECIPIENT:-}" ] || echo "settings key"')
     try:
         p = subprocess.run(["bash", "-c", code, "_", SCRIPTS], capture_output=True, text=True, timeout=15,
                            stdin=subprocess.DEVNULL)
-        return {a: n == "1" for a, n in (ln.split() for ln in p.stdout.splitlines())}
+        return {a: n == "1" or n == "key" and n for a, n in (ln.split() for ln in p.stdout.splitlines())}
     except (OSError, subprocess.SubprocessError, ValueError):
         return {}
 
@@ -1739,9 +1740,13 @@ def pocket_backups_list(of: str = "") -> str:
         return _rows({"of": _backup_name(of), "backups": [{k: v for k, v in r.items() if k != "taken"} for r in rows]})
     doc = {"backups": [{"of": n, "newest": rows[0]["file"], "made": rows[0]["made"], "age": rows[0]["age"], "size": rows[0]["size"],
                         "encrypted": rows[0]["encrypted"], "count": len(rows)} for n, rows in sorted(found.items())]}
-    without = [n for n in ("chat", "settings") if n not in found] + [a for a, data in _data_apps().items() if data and a not in found]
+    apps = _data_apps()
+    locked = [a for a in ("settings", "assistant") if apps.get(a) == "key" and a not in found]
+    without = [n for n in ("chat", "settings") if n not in found and n not in locked] + [a for a, data in apps.items() if data and a not in found and a not in locked]
     if without:
         doc["data_without_a_backup"] = without
+    if locked:
+        doc["only_saved_with_a_key_and_there_is_none"] = locked
     return _rows(doc)
 
 

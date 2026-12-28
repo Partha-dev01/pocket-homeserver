@@ -4421,6 +4421,8 @@ def _app_has_data(app_):
     """As app_has_data in scripts/lib/backup.sh."""
     if app_ == "sites-forms":
         return os.path.isfile(SITES_FORMS_DB) and os.path.getsize(SITES_FORMS_DB) > 0
+    if app_ == "assistant":
+        return bool(read_file(os.path.join(_env("ASSISTANT_HOME") or os.path.expanduser("~/.pocket/assistant"), "jobs.json")))
     path = {"snappymail": os.path.join(DATA_DIR, "snappymail"), "syncthing": _env("POCKET_SYNCTHING_HOME")}.get(app_) or os.path.expanduser(f"~/.pocket/{app_}")
     return any(files for _, _, files in os.walk(path))
 
@@ -4542,7 +4544,7 @@ def _backup_things(files, cfg):
             result, detail = "gone", f"the one that was tested{' ' + last if last else ''} is no longer there"
             row.update(proven=False, blind=False)
         row["late"] = bool(newest and time.time() - newest > row["days"] * 86400)
-        if kind == "settings" and not cfg["key"] and not mine:
+        if kind in ("settings", "assistant") and not cfg["key"] and not mine and needed and not skipped:
             row.update(bad="warn", say="in no backup", more="only saved encrypted, and there is no key yet")
         elif skipped and not mine:
             row.update(bad="no", say="left out", more="BACKUP_APPS_SKIP in .env")
@@ -4609,7 +4611,7 @@ def _backup_answer(files, rows, cfg):
     lost = [r for r in want if r["say"] in ("without its data", "its data is gone")]
     broken = [r for r in want if r["say"] == "can't be read back"]
     smaller = [r for r in want if r["say"] == "much smaller than before"]
-    locked = [r for r in want if r["kind"] == "settings" and r["say"] == "in no backup"]
+    locked = [r for r in want if r["say"] == "in no backup"]
     missing = [r for r in want if not r["files"] and not r["seen"] and r not in locked and r not in broken]
     late = [r for r in want if r["late"] and r not in broken + lost]
     sealed = [r for r in want if r["files"] and r["sealed"] and r not in lost]
@@ -4919,9 +4921,9 @@ def _backup_space_html(files, rows, cfg):
 
 def _backup_care_html(cfg, busy):
     key = ('<li id=bk-key><p><b>A key is set, but backups are not encrypted</b><small>The program <code>age</code> is missing. In Termux: <code>pkg install age</code>. '
-           'Until then new backups can be read by whoever has the file, and your settings and keys are in none.</small></p></li>' if cfg["key"] and not shutil.which("age") else
+           'Until then new backups can be read by whoever has the file, and your settings and keys, and the chats with the assistant, are in none.</small></p></li>' if cfg["key"] and not shutil.which("age") else
            '<li id=bk-key><p><b>A key is set</b><small>Every new backup is encrypted. The private half belongs somewhere else than on this phone.</small></p></li>' if cfg["key"] else
-           '<li id=bk-key><p><b>Make a key, once</b><small>Your settings, passwords and keys are only saved encrypted, and there is no key yet. In Termux: <code>pkg install age</code>, then '
+           '<li id=bk-key><p><b>Make a key, once</b><small>Your settings, passwords and keys, and the chats with the assistant, are only saved encrypted, and there is no key yet. In Termux: <code>pkg install age</code>, then '
            '<code>age-keygen -o ~/pocket-backup-key.txt</code>. Write the public key it prints into <code>.env</code> as <code>BACKUP_AGE_RECIPIENT=age1…</code>, and move the file off the phone. See docs/BACKUPS.md.</small></p></li>')
     off = (f'<li><p><b>Copies off the phone</b><small>Sends the encrypted archives to your storage. The addresses and keys are in <code>{e(os.path.join(SECRETS, "offsite.env"))}</code>.</small></p>{_run_btn("offsite-push", "Send now", cls="small", off=busy)}</li>'
            if ENABLE.get("offsite") else

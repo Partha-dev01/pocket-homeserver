@@ -31,7 +31,7 @@ class Box:
         for d in (self.home, self.data, self.state, self.logs):
             d.mkdir()
         self.apps = self.data / "backups" / "apps"
-        self.envf = tmp / "env"
+        self.envf, self.path = tmp / "env", os.environ["PATH"]
         self.conf()
 
     def conf(self, **kw):
@@ -39,7 +39,7 @@ class Box:
 
     def env(self):
         keep = {k: v for k, v in os.environ.items() if not k.startswith(("BACKUP_", "POCKET_"))}
-        return {**keep, "HOME": str(self.home), "POCKET_ENV": str(self.envf),
+        return {**keep, "HOME": str(self.home), "PATH": self.path, "POCKET_ENV": str(self.envf),
                 "POCKET_STATE_DIR": str(self.state), "POCKET_LOG_DIR": str(self.logs)}
 
     def ops(self, script, *args):
@@ -115,16 +115,61 @@ def assistant(box, address="http://192.168.1.20:11434/v1"):
     return d
 
 
+@pytest.fixture()
+def with_key(box):
+    """A key for backups, and its private half on this phone, so that a test can look into the archive."""
+    if not (shutil.which("age-keygen") and shutil.which("zstd")):
+        pytest.skip("needs age and zstd")
+    subprocess.run(["age-keygen", "-o", str(box.home / "key")], check=True, capture_output=True)
+    box.conf(BACKUP_AGE_RECIPIENT=re.search(r"public key: (\S+)", (box.home / "key").read_text())[1], BACKUP_AGE_IDENTITY=box.home / "key")
+    return box
+
+
 @needs_zstd
-def test_the_assistants_chats_and_jobs_are_saved_without_its_keys(box):
+def test_without_a_key_the_assistants_chats_are_in_no_backup_and_everybody_says_why(box):
+    """The owner's decision of 2026-12-25: only encrypted. Chats hold lines of logs, and whoever has the card could read them."""
+    assistant(box)
+    box.seed("memos", **{"memos_prod.db": "x"})
+    r = box.ops("backup-apps.sh")
+    assert r.returncode == 0 and box.archives("memos") and not box.archives("assistant"), r.stderr
+    assert "NOT in any backup: the assistant's chats and jobs. They are only saved encrypted" in r.stderr
+    r = box.ops("backup-apps.sh", "assistant")
+    assert r.returncode and "only saved encrypted" in r.stderr and "backup-settings.sh" in r.stderr and not box.archives("assistant")
+    r = box.ops("verify-backup.sh", "assistant")
+    assert r.returncode and "assistant: NOT proven (no key): the assistant's chats and jobs are only saved encrypted" in r.stderr
+    assert "assistant" not in box.ops("verify-backup.sh").stderr, "the check of everything misses nothing that can't be there"
+
+
+@needs_age
+def test_without_the_program_age_the_chats_are_not_saved_in_clear(with_key):
+    """Other apps are then saved readable, with a warning. The chats never."""
+    box = with_key
+    assistant(box)
+    without = box.home / "without-age"
+    without.mkdir()
+    for folder in os.environ["PATH"].split(":"):
+        for f in Path(folder).iterdir() if Path(folder).is_dir() else ():
+            if not f.name.startswith("age") and not (without / f.name).is_symlink():
+                (without / f.name).symlink_to(f)
+    box.path = str(without)
+    r = box.ops("backup-apps.sh", "assistant")
+    assert r.returncode and "age is not installed" in r.stderr and not list(box.apps.glob("assistant-*")), r.stderr
+
+
+@needs_zstd
+def test_the_assistants_chats_and_jobs_are_saved_without_its_keys(with_key):
     """It goes on running meanwhile, because it can be what the owner asked for this backup."""
+    box = with_key
     assistant(box)
     box.sh("supervise assistant -- sleep 300")
     before = (box.state / "assistant.pid").read_text()
     r = box.ops("backup-apps.sh", "assistant")
     assert r.returncode == 0, r.stderr
     assert (box.state / "assistant.pid").read_text() == before and box.sh('_supervisor_alive "$POCKET_STATE_DIR/assistant.pid" assistant').returncode == 0
-    names = subprocess.run(["tar", "--zstd", "-tf", str(box.archives("assistant")[0])], capture_output=True, text=True, check=True).stdout.split()
+    assert not box.archives("assistant")
+    (arc,) = box.archives("assistant", "tar.zst.age")
+    opened = subprocess.run(["age", "-d", "-i", str(box.home / "key"), str(arc)], capture_output=True, check=True).stdout
+    names = subprocess.run(["tar", "--zstd", "-tf", "-"], input=opened, capture_output=True, check=True).stdout.decode().split()
     assert {n.rstrip("/") for n in names} == {"chats", "chats/c-1.json", "runs", "runs/r-1.json", "jobs.json", "model.json"}
     r = box.ops("verify-backup.sh", "assistant")
     assert r.returncode == 0 and "assistant: proven" in r.stderr, r.stderr
@@ -132,12 +177,15 @@ def test_the_assistants_chats_and_jobs_are_saved_without_its_keys(box):
 
 def test_an_assistant_that_was_never_used_has_nothing_to_save(box):
     box.seed("assistant", **{"run.sh": "x", "panel.key": "x"})
+    (box.home / ".pocket/assistant/chats").mkdir()
     assert "no data for 'assistant'" in box.ops("backup-apps.sh", "assistant").stderr
+    assert "assistant" not in box.ops("backup-apps.sh").stderr, "nothing about chats that nobody has"
 
 
 @needs_zstd
-def test_the_assistant_comes_back_with_the_keys_of_this_phone(box):
+def test_the_assistant_comes_back_with_the_keys_of_this_phone(with_key):
     """The launcher and the keys are not in the archive. A key belongs to the address it was given for: it must not go to the one in the archive."""
+    box = with_key
     d = assistant(box)
     box.sh("supervise assistant -- sleep 300")
     assert box.ops("backup-apps.sh", "assistant").returncode == 0

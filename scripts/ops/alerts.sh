@@ -109,7 +109,7 @@ backups() {
   fact backup chat "$(latest_archive "${BACKUP_DIR}/db" db-)"
   for app in "${POCKET_DATA_APPS[@]}"; do
     case " ${BACKUP_APPS_SKIP:-} " in *" $app "*) continue ;; esac
-    if app_has_data "$app"; then app_backup "$app"
+    if app_has_data "$app"; then no_key_for "$app" || app_backup "$app"
     elif app_gone "$app"; then
       good="$(newest_with_data "${BACKUP_DIR}/apps" "$app-")"
       [ -f "${good%.age}.keep" ] || keep_for_gone "$app" 2>/dev/null

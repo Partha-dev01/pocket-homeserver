@@ -178,16 +178,27 @@ def app(box):
 
 
 def test_an_app_is_backed_up_and_then_listed(app):
-    assert json.loads(M.pocket_backups_list()) == {"backups": [], "data_without_a_backup": ["chat", "settings", "memos"]}
+    assert json.loads(M.pocket_backups_list()) == {"backups": [], "data_without_a_backup": ["chat", "memos"], "only_saved_with_a_key_and_there_is_none": ["settings"]}
     M.pocket_backup_app("Memos")
     work, text = ended()
     assert work["state"] == "done", text
     doc = json.loads(M.pocket_backups_list())
-    assert doc["data_without_a_backup"] == ["chat", "settings"]
+    assert doc["data_without_a_backup"] == ["chat"]
     row = doc["backups"][0]
     assert row["of"] == "memos" and re.fullmatch(r"apps/memos-.*Z\.tar\.zst", row["newest"]) and row["count"] == 1
     assert re.fullmatch(r"\d minutes", row["age"]) and row["encrypted"] is False
     assert len(json.loads(M.pocket_backups_list(of="memos"))["backups"]) == 1
+
+
+def test_what_is_only_saved_with_a_key_is_not_called_missing(app):
+    """Settings and the assistant's chats are only saved encrypted. Without a key there can be no backup of them, and the list says that."""
+    folder = app.home / ".pocket/assistant"
+    folder.mkdir()
+    (folder / "panel.key").write_text("x")
+    assert json.loads(M.pocket_backups_list())["only_saved_with_a_key_and_there_is_none"] == ["settings"], "an assistant that was never used has nothing to save"
+    (folder / "jobs.json").write_text("{}")
+    doc = json.loads(M.pocket_backups_list())
+    assert doc["only_saved_with_a_key_and_there_is_none"] == ["settings", "assistant"] and doc["data_without_a_backup"] == ["chat", "memos"]
 
 
 @pytest.mark.parametrize("name", ["gatus", "../memos", "memos --confirm=RESTORE-APP", "chat; reboot", "vaultwarden"])

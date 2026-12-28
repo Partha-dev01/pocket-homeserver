@@ -45,9 +45,15 @@ assistant_saved() {
 app_has_data() {
   local dir; dir="$(app_data_dir "$1")"
   if [ "$1" = sites-forms ]; then [ -s "$dir" ]; return; fi
-  if [ "$1" = assistant ]; then [ -n "$(assistant_saved "$dir")" ]; return; fi
+  if [ "$1" = assistant ]; then [ -s "$dir/jobs.json" ]; return; fi       # its first file, once somebody uses it
   [ -d "$dir" ] && [ -n "$(find "$dir/" ! -type d -print -quit 2>/dev/null)" ]
 }
+
+# The assistant's chats hold lines of logs with names and addresses, and whoever has the card can
+# read a backup that isn't encrypted. So they are only saved with a key, like the settings.
+# rc 0: there is no key, so APP is in no backup, and that is no fault.
+no_key_for() { [ "$1" = assistant ] && [ -z "${BACKUP_AGE_RECIPIENT:-}" ]; }
+NO_KEY_FOR_CHATS="the assistant's chats and jobs are only saved encrypted, and there is no key for that yet. How to make one: bash scripts/ops/backup-settings.sh"
 
 # The supervised services that write to an app's data directory, one per line.
 app_services() {
