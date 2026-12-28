@@ -12,7 +12,7 @@ import zipfile
 
 import pytest
 
-from test_panel_status import A, LOGS, PW, REPO_ROOT, STATE, page, panel, signed_in  # noqa: F401
+from test_panel_status import A, LOGS, PROC_ALIVE, PW, REPO_ROOT, STATE, page, panel, signed_in  # noqa: F401
 
 NOW = int(time.time())
 
@@ -283,6 +283,64 @@ def test_a_file_over_the_limit_is_refused_before_it_is_read(store, starts, monke
     monkeypatch.setattr(A, "SITES_MAX_UPLOAD_MB", 0)
     r = send(store, body=b"PK" + b"x" * 100000)
     assert r.status_code == 302 and starts == [] and staged(store) == [] and "larger than" in page("/sites")
+
+
+def finished(site, began, state="done", kind="deploy"):
+    i = ident(5, "beef")
+    (STATE / f"site-job-{i}.json").write_text(json.dumps({"job": i, "kind": kind, "site": site, "state": state, "started": iso(NOW - 5), "ended": iso(NOW), "error": None, "began": began}))
+
+
+@pytest.mark.parametrize("way", ["form", "upload"])
+@pytest.mark.parametrize("kind, state", [("deploy", "done"), ("rollback", "done"), ("delete", "done"), ("deploy", "failed")])
+def test_the_newest_version_wins(store, starts, monkeypatch, way, kind, state):
+    """While a large file arrives, a newer version is published. The large one used to replace it, and both said "done"."""
+    real = A.confirm_password
+    # Somewhere between the beginning of the request and its end.
+    monkeypatch.setattr(A, "confirm_password", lambda pw: finished("shop", time.time_ns() // 1000, state, kind) or real(pw))
+    if way == "form":
+        send(store)
+        told = page("/sites")
+    else:
+        c = signed_in()
+        with c.session_transaction() as s:
+            given = s["csrf"]
+        r = c.post("/sites/upload?name=shop", data=b"PK", headers={"X-CSRF-Token": given, "X-Admin-Password": PW})
+        assert r.status_code == (409 if state == "done" else 200)
+        told = r.text
+    assert ("a newer one went online" in told) == (state == "done") and len(starts) == int(state != "done") and len(staged(store)) == len(starts)
+
+
+def test_a_job_is_there_from_the_first_moment(store, starts):
+    """The program needs a second to begin. Until then a second click found nothing that runs."""
+    send(store)
+    j = json.loads((STATE / f"site-job-{starts[0][1][3]}.json").read_text())
+    assert (j["site"], j["state"]) == ("shop", "running") and abs(j["began"] / 1e6 - time.time()) < 30
+    send(store)
+    assert len(starts) == 1 and "being published right now" in page("/sites")
+
+
+def test_a_program_that_never_began_is_not_publishing_for_ever(store, monkeypatch):
+    monkeypatch.setattr(A, "_proc_alive", PROC_ALIVE)     # the real one
+    old = ident(40)
+    text = re.search(r"<div id=st-job.*?</article>|<div id=st-job.*", page(f"/sites?job={old}"), re.S)[0][:900]
+    assert "cut off before the end" in text and "http-equiv=refresh" not in text
+
+
+def test_what_is_online_counts_not_the_list(store):
+    """Android killed the script after the new version went online and before the list was written."""
+    ids = store.add("shop", [3, 1], on=0)
+    (store.dir / "shop/current").symlink_to(f"releases/{ids[1]}")
+    (store.dir / "blog/releases" / ids[0]).mkdir(parents=True)
+    (store.dir / "blog/current").symlink_to(f"releases/{ids[0]}")
+    (store.dir / "half/releases" / (ids[0] + ".tmp")).mkdir(parents=True)
+    assert {s["name"]: (s["active"], len(s["versions"])) for s in A._sites_known()} == {"shop": (ids[1], 2), "blog": (ids[0], 1)}
+
+
+def test_a_failure_after_it_went_online_is_told_as_such(store):
+    store.add("shop", [3])
+    job("shop", 30, "failed", "registry update failed. The new version is online all the same, but not in the list of sites")
+    text = page("/sites?ask=1")
+    assert "Nothing that was online has changed" not in text and "The one before is still online" not in text
 
 
 def test_one_version_at_a_time(store, starts, monkeypatch):

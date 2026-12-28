@@ -38,6 +38,10 @@ validate_site_name "${SITE_NAME}"
 SITE_DIR="${SITES_ROOT}/${SITE_NAME}"
 [ -d "${SITE_DIR}" ] || die "no such site: ${SITE_NAME}"
 
+# The panel waits a minute for this script.
+trap sites_unlock EXIT
+SITES_LOCK_WAIT="${SITES_LOCK_WAIT:-45}"
+sites_lock || die "another site is being changed right now, or the storage is full. Nothing was changed: try again in a minute"
 ACTIVE="$(_site_active_release "${SITE_NAME}" 2>/dev/null || true)"
 [ -n "${ACTIVE}" ] || die "site '${SITE_NAME}' has no active release to roll back from"
 
@@ -55,6 +59,7 @@ fi
 JOB_ID="$(new_job_id)"
 DEPLOY_ERR=""
 DEPLOY_OK=0
+SWAPPED=0
 
 fail() {
   DEPLOY_ERR="$*"
@@ -64,7 +69,11 @@ fail() {
 
 cleanup_on_exit() {
   local rc=$?
+  set +e          # each of these for itself, also on a full card
   if [ "${DEPLOY_OK}" != 1 ]; then
+    # The list could not be written: put back what was online before.
+    if [ "${SWAPPED}" = 1 ] && atomic_swap "${SITE_NAME}" "${ACTIVE}"; then SWAPPED=0; fi
+    if [ "${SWAPPED}" = 1 ]; then sites_unlock unfinished; else sites_unlock; fi
     job_fail "${JOB_ID}" "${DEPLOY_ERR:-rollback failed unexpectedly (rc=${rc}) — see ${POCKET_LOG_DIR}/site-deploy-${JOB_ID}.log}"
   fi
   exit "${rc}"
@@ -74,6 +83,7 @@ trap cleanup_on_exit EXIT
 job_start "${JOB_ID}" rollback "${SITE_NAME}" "${TARGET_RELEASE}"
 job_log "${JOB_ID}" "rollback starting: site=${SITE_NAME} ${ACTIVE} -> ${TARGET_RELEASE}"
 
+SWAPPED=1
 atomic_swap "${SITE_NAME}" "${TARGET_RELEASE}" || fail "atomic pointer swap failed"
 job_log "${JOB_ID}" "current -> releases/${TARGET_RELEASE}"
 
@@ -81,8 +91,10 @@ BUILD="$(_site_meta_build "${SITE_NAME}")"
 SITE_URL="https://${SITE_NAME}.${DOMAIN}"
 registry_update_site "${SITE_NAME}" "${TARGET_RELEASE}" "${BUILD}" "${SITE_URL}" \
   || fail "registry update failed"
+SWAPPED=0
 job_log "${JOB_ID}" "registry updated (active_release=${TARGET_RELEASE})"
 
 DEPLOY_OK=1
 job_done "${JOB_ID}" "${TARGET_RELEASE}"
+sites_unlock
 ok "rolled back ${SITE_NAME}: ${ACTIVE} -> ${TARGET_RELEASE} (job ${JOB_ID})"

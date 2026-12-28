@@ -25,8 +25,11 @@ deterministically regardless of how pytest itself happens to be invoked.
 """
 import json
 import os
+import shutil
+import signal
 import subprocess
 import sys
+import time
 import zipfile
 from pathlib import Path
 
@@ -504,6 +507,140 @@ def test_deploy_rejects_name_with_trailing_newline(sites_env):
     assert result.returncode != 0
     assert not (sites_env["sites_root"] / bad_name).exists()
     assert not (sites_env["sites_root"] / "good").exists()
+
+
+# ── one after the other, the newest wins, the list is what is online ────────
+def spawn(sites_env, script, *args, **env):
+    return subprocess.Popen(["bash", str(SITES_DIR / script), *map(str, args)], env={**sites_env["env"], **env},
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+
+
+def staged(sites_env, name, text):
+    return make_dir_artifact(sites_env["staging"], name, index_html=text)
+
+
+def online(sites_env, name):
+    return (sites_env["sites_root"] / name / "current" / "index.html").read_text()
+
+
+def arrived(sites_env, job, site, began):
+    """The panel writes this when an upload has arrived; `began` is when it began to."""
+    (sites_env["state_dir"] / f"site-job-{job}.json").write_text(json.dumps({"job": job, "kind": "deploy", "site": site, "state": "running", "began": began}))
+    return ["--job", job]
+
+
+def test_many_sites_at_once_are_all_in_the_list(sites_env):
+    """Also before there is a list. Each run wrote the whole list, from what it had read before."""
+    runs = [spawn(sites_env, "site-deploy.sh", f"site{i}", staged(sites_env, f"a{i}", f"page {i}")) for i in range(8)]
+    for p in runs:
+        assert p.wait(timeout=100) == 0, p.stderr.read()
+    known = load_registry(sites_env)["sites"]
+    assert set(known) == {f"site{i}" for i in range(8)}
+    assert all(known[f"site{i}"]["active_release"] == active_release_id(sites_env, f"site{i}") and online(sites_env, f"site{i}") == f"page {i}" for i in range(8))
+    assert not (sites_env["state_dir"] / "sites.lock").exists() and not (sites_env["sites_root"] / ".changing").exists()
+
+
+def test_versions_of_one_site_at_once(sites_env):
+    now = time.time_ns() // 1000
+    runs = [spawn(sites_env, "site-deploy.sh", "shop", staged(sites_env, f"v{i}", f"version {i}"), *arrived(sites_env, f"20261201T00000{i}Z-000{i}", "shop", now + i)) for i in range(5)]
+    for p in runs:
+        p.wait(timeout=100)
+    assert online(sites_env, "shop") == "version 4"
+    assert load_registry(sites_env)["sites"]["shop"]["active_release"] == active_release_id(sites_env, "shop")
+
+
+def test_an_older_version_that_took_longer_is_not_put_online(sites_env):
+    now = time.time_ns() // 1000
+    assert deploy(sites_env, "shop", staged(sites_env, "new", "new, small")).returncode == 0
+    r = deploy(sites_env, "shop", staged(sites_env, "old", "old, large"), extra_args=arrived(sites_env, "20261201T000000Z-aaaa", "shop", now))
+    assert r.returncode == 1 and "a newer one went online" in r.stderr and online(sites_env, "shop") == "new, small"
+    assert len(release_dirs(sites_env, "shop")) == 1
+    job = json.loads((sites_env["state_dir"] / "site-job-20261201T000000Z-aaaa.json").read_text())
+    assert job["state"] == "failed" and "was not published" in job["error"]
+    assert deploy(sites_env, "other", staged(sites_env, "o", "x"), extra_args=arrived(sites_env, "20261201T000000Z-bbbb", "other", now)).returncode == 0
+
+
+@pytest.mark.parametrize("what", ["back", "deleted"])
+def test_going_back_and_deleting_count_too(sites_env, what):
+    for text in ("one", "two"):
+        assert deploy(sites_env, "shop", staged(sites_env, text, text)).returncode == 0
+    now = time.time_ns() // 1000
+    assert (rollback(sites_env, "shop") if what == "back" else delete(sites_env, "shop", ["--yes"])).returncode == 0
+    r = deploy(sites_env, "shop", staged(sites_env, "slow", "slow"), extra_args=arrived(sites_env, "20261201T000000Z-aaaa", "shop", now))
+    assert r.returncode == 1
+    if what == "back":
+        assert online(sites_env, "shop") == "one"
+    else:
+        assert not (sites_env["sites_root"] / "shop").exists() and "shop" not in load_registry(sites_env)["sites"]
+        assert deploy(sites_env, "shop", staged(sites_env, "again", "again")).returncode == 0      # but later one can
+
+
+def test_a_clock_that_was_wrong_locks_nobody_out(sites_env):
+    """The phone believed that it was 2040. Then it asked for the time."""
+    assert deploy(sites_env, "shop", staged(sites_env, "one", "one"), extra_args=arrived(sites_env, "20400101T000000Z-aaaa", "shop", 2208988800 * 10**6)).returncode == 0
+    assert deploy(sites_env, "shop", staged(sites_env, "two", "two")).returncode == 0 and online(sites_env, "shop") == "two"
+
+
+@pytest.mark.parametrize("first", [True, False], ids=["first version", "second version"])
+def test_a_list_that_cannot_be_written_changes_nothing(sites_env, first):
+    if not first:
+        assert deploy(sites_env, "shop", staged(sites_env, "one", "one")).returncode == 0
+    else:
+        assert site_list(sites_env).returncode == 0
+    (sites_env["sites_root"] / ".registry.json.tmp").mkdir()
+    r = deploy(sites_env, "shop", staged(sites_env, "two", "two"))
+    assert r.returncode == 1 and job_files(sites_env)[-1]["state"] in ("failed", "done")
+    if first:
+        assert not (sites_env["sites_root"] / "shop").exists()
+    else:
+        assert online(sites_env, "shop") == "one" and len(release_dirs(sites_env, "shop")) == 1
+        assert rollback(sites_env, "shop", active_release_id(sites_env, "shop")).returncode == 1 and online(sites_env, "shop") == "one"
+    (sites_env["sites_root"] / ".registry.json.tmp").rmdir()
+    assert deploy(sites_env, "shop", staged(sites_env, "three", "three")).returncode == 0 and online(sites_env, "shop") == "three"
+
+
+@pytest.mark.parametrize("script, args", [("site-deploy.sh", ["shop", "ART"]), ("site-rollback.sh", ["shop"]), ("site-delete.sh", ["shop", "--yes"])])
+def test_a_run_that_is_killed_while_it_holds_the_lock(sites_env, script, args):
+    """Android kills it between "online" and the list. The next run, for any site, puts the list right."""
+    for text in ("one", "two"):
+        assert deploy(sites_env, "shop", staged(sites_env, text, text)).returncode == 0
+    slow = sites_env["tmp_path"] / "bin"
+    slow.mkdir()
+    begun = sites_env["tmp_path"] / "begun"
+    # The list is written by a python3 that gets it as REGISTRY.
+    (slow / "python3").write_text(f'#!/bin/bash\nif [ -n "${{REGISTRY:-}}" ] && [ -L "{sites_env["sites_root"]}/shop/current" -o "{script}" = site-delete.sh ] && [ -e "{sites_env["sites_root"]}/.changing" ]; then touch "{begun}"; exec sleep 60; fi\nexec {shutil.which("python3")} "$@"\n')
+    (slow / "python3").chmod(0o755)
+    p = subprocess.Popen(["bash", str(SITES_DIR / script), *[str(staged(sites_env, "three", "three")) if a == "ART" else a for a in args]], start_new_session=True,
+                         env={**sites_env["env"], "PATH": f"{slow}:{os.environ['PATH']}"}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(400):
+        if begun.exists():
+            break
+        time.sleep(0.05)
+    assert begun.exists()
+    os.killpg(p.pid, signal.SIGKILL)
+    p.wait()
+    assert (sites_env["state_dir"] / "sites.lock").exists()
+    assert deploy(sites_env, "other", staged(sites_env, "o", "x")).returncode == 0
+    known = load_registry(sites_env)["sites"]
+    if script == "site-delete.sh":
+        assert set(known) == {"other"}
+    else:
+        assert set(known) == {"other", "shop"} and known["shop"]["active_release"] == active_release_id(sites_env, "shop")
+        assert online(sites_env, "shop") == ("three" if script == "site-deploy.sh" else "one")
+
+
+def test_somebody_waits_and_is_told(sites_env):
+    assert deploy(sites_env, "shop", staged(sites_env, "one", "one")).returncode == 0
+    holder = sites_env["tmp_path"] / "site-gc.sh"
+    holder.write_text("sleep 60\n")
+    p = subprocess.Popen(["bash", str(holder)])
+    (sites_env["state_dir"] / "sites.lock").write_text(f"{p.pid} site-gc.sh\n")
+    try:
+        r = subprocess.run(["bash", str(SITES_DIR / "site-delete.sh"), "shop", "--yes"], env={**sites_env["env"], "SITES_LOCK_WAIT": "1"}, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+        assert r.returncode == 1 and "Nothing was deleted" in r.stderr and online(sites_env, "shop") == "one"
+    finally:
+        p.kill()
+        p.wait()
 
 
 # ── hardening: --job id validation (site-deploy.sh) ─────────────────────────

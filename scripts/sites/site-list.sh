@@ -40,7 +40,11 @@ sites_root_init
 
 if [ "${REBUILD}" = 1 ]; then
   say "rebuilding the registry from the on-disk release tree at ${SITES_ROOT}"
+  trap sites_unlock EXIT
+  SITES_LOCK_WAIT="${SITES_LOCK_WAIT:-45}"
+  sites_lock || die "another site is being changed right now, or the storage is full. Try again in a minute"
   registry_rebuild
+  sites_unlock
   ok "registry rebuilt: ${REGISTRY}"
 fi
 

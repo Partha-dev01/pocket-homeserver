@@ -38,6 +38,8 @@ TARGET_NAME="${1:-}"
 
 sites_root_init
 
+trap sites_unlock EXIT
+sites_lock || die "another site is being changed right now, or the storage is full. Nothing was tidied up: try again in a minute"
 if [ -n "${TARGET_NAME}" ]; then
   validate_site_name "${TARGET_NAME}"
   [ -d "${SITES_ROOT}/${TARGET_NAME}" ] || die "no such site: ${TARGET_NAME}"

@@ -105,6 +105,7 @@ DEPLOY_ERR=""
 RELEASE_ID=""
 RELEASE_TMP=""
 DEPLOY_OK=0
+SWAPPED=0       # 1 while `current` says something else than the list of sites
 
 fail() {
   DEPLOY_ERR="$*"
@@ -114,6 +115,7 @@ fail() {
 
 cleanup_on_exit() {
   local rc=$?
+  set +e          # each of these for itself, also on a full card
   if [ "${DEPLOY_OK}" != 1 ]; then
     if [ -n "${SITES_BUILD_LOCK_HELD:-}" ]; then
       sites_build_lock_release
@@ -122,6 +124,21 @@ cleanup_on_exit() {
       job_log "${JOB_ID}" "cleaning up incomplete release: ${RELEASE_TMP}"
       rm -rf "${RELEASE_TMP}"
     fi
+    # The list could not be written: put back what was online before.
+    if [ "${SWAPPED}" = 1 ]; then
+      if { if [ -n "${WAS}" ]; then atomic_swap "${SITE_NAME}" "${WAS}"; else rm -f "${SITE_DIR}/current"; fi; }; then
+        SWAPPED=0
+        rm -rf "${RELEASES_DIR:?}/${RELEASE_ID}"
+        job_log "${JOB_ID}" "put back what was online before: ${WAS:-nothing}"
+      else
+        DEPLOY_ERR="${DEPLOY_ERR:-it could not be finished}. The new version is online all the same, but not in the list of sites"
+      fi
+    fi
+    # A first version that failed leaves nothing behind.
+    if [ -n "${RELEASES_DIR:-}" ] && [ ! -L "${SITE_DIR}/current" ] && rmdir "${RELEASES_DIR}" 2>/dev/null; then
+      rm -f "${SITE_DIR}/meta.json"; rmdir "${SITE_DIR}" 2>/dev/null
+    fi
+    if [ "${SWAPPED}" = 1 ]; then sites_unlock unfinished; else sites_unlock; fi
     job_fail "${JOB_ID}" "${DEPLOY_ERR:-deploy failed unexpectedly (rc=${rc}) — see ${POCKET_LOG_DIR}/site-deploy-${JOB_ID}.log}"
   fi
   exit "${rc}"
@@ -352,9 +369,17 @@ job_log "${JOB_ID}" "sanity check passed (index.html present, or --allow-no-inde
 # release whose bytes could vanish. Fall back to a global `sync` if the local
 # `sync` build lacks -f (harmless, just machine-wide).
 sync -f -- "${RELEASE_TMP}" 2>/dev/null || sync
+
+# From here on one script at a time, for all sites. Another upload may have been quicker.
+sites_lock || fail "another site was being changed all the time, or the storage is full. Try again"
+if site_overtaken "${JOB_ID}" "${SITE_NAME}"; then
+  fail "while this version was on its way, a newer one went online, or the site was set back or deleted. So this one was not published"
+fi
+WAS="$(_site_active_release "${SITE_NAME}" 2>/dev/null || true)"
 mv -T "${RELEASE_TMP}" "${RELEASES_DIR}/${RELEASE_ID}" || fail "fsync-rename of the release directory failed"
 job_log "${JOB_ID}" "release ${RELEASE_ID} materialized at ${RELEASES_DIR}/${RELEASE_ID}"
 
+SWAPPED=1
 atomic_swap "${SITE_NAME}" "${RELEASE_ID}" || fail "atomic pointer swap failed"
 job_log "${JOB_ID}" "current -> releases/${RELEASE_ID} (site is live)"
 
@@ -365,6 +390,7 @@ site_meta_write "${SITE_NAME}" "${BUILD_MODE}" "${PUBLISH_DIR_META}" \
 SITE_URL="https://${SITE_NAME}.${DOMAIN}"
 registry_update_site "${SITE_NAME}" "${RELEASE_ID}" "${BUILD_MODE}" "${SITE_URL}" \
   || fail "registry update failed"
+SWAPPED=0
 job_log "${JOB_ID}" "registry updated (active_release=${RELEASE_ID}, build=${BUILD_MODE})"
 
 # ── landing-regen hook — no-op until M2 ships scripts/landing/regen-landing.sh
@@ -382,5 +408,6 @@ job_log "${JOB_ID}" "post-deploy GC complete (keep=${SITES_KEEP_RELEASES:-5})"
 
 DEPLOY_OK=1
 job_done "${JOB_ID}" "${RELEASE_ID}"
+sites_unlock
 job_log "${JOB_ID}" "deploy done: ${SITE_URL} (release ${RELEASE_ID})"
 ok "deployed ${SITE_NAME} -> ${SITE_URL} (release ${RELEASE_ID}, job ${JOB_ID})"

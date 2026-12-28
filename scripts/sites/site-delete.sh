@@ -47,7 +47,13 @@ sites_root_init
 validate_site_name "${SITE_NAME}"
 
 SITE_DIR="${SITES_ROOT}/${SITE_NAME}"
-[ -d "${SITE_DIR}" ] || die "no such site: ${SITE_NAME}"
+# The panel waits a minute for this script.
+trap sites_unlock EXIT
+SITES_LOCK_WAIT="${SITES_LOCK_WAIT:-45}"
+if [ ! -d "${SITE_DIR}" ]; then
+  if sites_lock; then registry_remove_site "${SITE_NAME}" || true; fi      # half deleted, by a run that was killed
+  die "no such site: ${SITE_NAME}"
+fi
 
 if [ "${YES}" != 1 ]; then
   [ -t 0 ] \
@@ -59,6 +65,7 @@ if [ "${YES}" != 1 ]; then
     || die "confirmation did not match '${SITE_NAME}' — aborted, nothing was deleted"
 fi
 
+sites_lock || die "another site is being changed right now, or the storage is full. Nothing was deleted: try again in a minute"
 JOB_ID="$(new_job_id)"
 DEPLOY_ERR=""
 DEPLOY_OK=0
@@ -71,7 +78,9 @@ fail() {
 
 cleanup_on_exit() {
   local rc=$?
+  set +e          # each of these for itself, also on a full card
   if [ "${DEPLOY_OK}" != 1 ]; then
+    sites_unlock unfinished
     job_fail "${JOB_ID}" "${DEPLOY_ERR:-delete failed unexpectedly (rc=${rc}) — see ${POCKET_LOG_DIR}/site-deploy-${JOB_ID}.log}"
   fi
   exit "${rc}"
@@ -100,4 +109,5 @@ fi
 
 DEPLOY_OK=1
 job_done "${JOB_ID}" ""
+sites_unlock
 ok "deleted site '${SITE_NAME}' — host now 404s (wildcard vhost untouched, job ${JOB_ID})"

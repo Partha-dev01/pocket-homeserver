@@ -6422,9 +6422,22 @@ def _read_sites_registry():
     disagree."""
     try:
         with open(SITES_REGISTRY) as f:
-            return json.load(f)
+            reg = json.load(f)
+        sites = reg["sites"]
+        assert isinstance(sites, dict)
     except Exception:
-        return {"version": 1, "sites": {}}
+        reg = {"version": 1, "sites": {}}
+        sites = reg["sites"]
+    # Online is what `current` points to. If Android killed a run between that and the list, the list is behind.
+    for name in filter(SITE_SUB_RE.fullmatch, _listdir(SITES_ROOT)):
+        try:
+            on = os.path.basename(os.readlink(os.path.join(SITES_ROOT, name, "current")))
+        except OSError:
+            continue
+        s = sites.get(name) if isinstance(sites.get(name), dict) else {}
+        if s.get("active_release") != on:
+            sites[name] = {**s, "active_release": on, "releases": sorted(d for d in _listdir(os.path.join(SITES_ROOT, name, "releases")) if ".tmp" not in d)}
+    return reg
 
 
 def _route_collision(name):
@@ -6509,7 +6522,7 @@ def _sites_known():
 
 def _site_jobs():
     """{site: its newest job}, from the state files of the last days."""
-    out = {}
+    out, first = {}, {}
     for fn in sorted((f for f in _listdir(STATE) if f.startswith("site-job-") and f.endswith(".json")), reverse=True)[:200]:
         ident = fn[9:-5]
         try:
@@ -6517,8 +6530,11 @@ def _site_jobs():
                 j = json.load(f)
         except (OSError, ValueError):
             continue
-        if isinstance(j, dict) and _SITE_JOB_RE.fullmatch(ident) and SITE_SUB_RE.fullmatch(str(j.get("site"))) and j["site"] not in out:
-            out[j["site"]] = _site_job(ident, j)
+        if not (isinstance(j, dict) and _SITE_JOB_RE.fullmatch(ident) and SITE_SUB_RE.fullmatch(str(j.get("site")))):
+            continue
+        order = (ident[:16], j["began"] if isinstance(j.get("began"), int) else 0)      # two of the same second
+        if j["site"] not in out or order > first[j["site"]]:
+            out[j["site"]], first[j["site"]] = _site_job(ident, j), order
     return out
 
 
@@ -6529,12 +6545,12 @@ def _site_job(ident, j=None):
             with open(os.path.join(STATE, f"site-job-{ident}.json")) as f:
                 j = json.load(f)
             assert isinstance(j, dict)
-        except (OSError, ValueError, AssertionError):
-            j = {"state": "running"}
+        except (OSError, ValueError, AssertionError):       # not begun yet, or it ended before it could write this file
+            j = {"state": "running", "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(_release_ts(ident) or 0))}
     state = j.get("state") if j.get("state") in ("running", "done", "failed") else "failed"
     site = str(j.get("site") or "")
     age = _age(j.get("started"))
-    if state == "running" and age is not None and age > 10 and not _proc_alive(rf"site-(deploy|rollback|delete)\.sh {re.escape(site)}( |$)")[0]:
+    if state == "running" and age is not None and age > 10 and not _proc_alive(rf"site-(deploy|rollback|delete)\.sh {re.escape(site)}( |$)" if site else rf"--job {ident}( |$)")[0]:
         state = "stopped"
     text = _LOG_CONTROL.sub(" ", _LOG_ANSI.sub("", _tail(os.path.join(LOGS, f"site-deploy-{ident}.log"), 1 << 16)).replace("\r", ""))
     said = lambda *some: any(s in text for s in some)  # noqa: E731
@@ -6556,14 +6572,14 @@ def _site_job(ident, j=None):
 def _site_job_html(job):
     if not job:
         return '<div id=st-job data-state="" hidden></div>'
-    run = job["state"] == "running"
+    run, online = job["state"] == "running", "online all the same" in job["error"]
     what = {"rollback": "Going back", "delete": "Deleting"}.get(job["kind"], "Publishing")
-    word = {"running": what + (f' {job["site"]}' if job["site"] else ""), "done": f'{job["site"]} {"was deleted" if job["kind"] == "delete" else "is online"}', "failed": f'{job["site"]} was not published' if job["kind"] == "deploy" else f'{job["site"]}: {"deleting" if job["kind"] == "delete" else "going back"} did not work', "stopped": f'{job["site"]}: cut off before the end'}[job["state"]]
+    word = {"running": what + (f' {job["site"]}' if job["site"] else ""), "done": f'{job["site"]} {"was deleted" if job["kind"] == "delete" else "is online"}', "failed": f'{job["site"]} was not published' if job["kind"] == "deploy" else f'{job["site"]}: {"deleting" if job["kind"] == "delete" else "going back"} did not work', "stopped": f'{job["site"] or "The new version"}: cut off before the end'}[job["state"]]
     cls = {"running": "", "done": "ok", "failed": "down", "stopped": "warn"}[job["state"]]
     steps = "".join(f'<li data-s={s["state"]}><i class=sm></i>{e(s["word"])}</li>' for s in job["steps"])
     when = f'<span class=jt data-from="{e(job["started"])}">{human_seconds(job["seconds"])}</span>' if run else _when(job["ended"] or job["started"]) or "ended"
-    more = (f'<p class="small err">{e(job["error"])}{"" if job["error"].endswith(".") else "."}</p><p class=small>Nothing that was online has changed.</p>' if job["state"] == "failed" else
-            "<p class=small>Android or a restart ended it. Nothing that was online has changed. Publish it again.</p>" if job["state"] == "stopped" else "")
+    more = (f'<p class="small err">{e(job["error"])}{"" if job["error"].endswith(".") else "."}</p>{"" if online else "<p class=small>Nothing that was online has changed.</p>"}' if job["state"] == "failed" else
+            "<p class=small>Android or a restart ended it. Look below which version is online, and publish it again if it isn't the new one.</p>" if job["state"] == "stopped" else "")
     log = redact_secrets("\n".join(job["text"].strip().splitlines()[-40:])[-6000:])
     return (f'<div id=st-job class=jobbox data-state={job["state"]} data-job="{e(job["id"])}" data-site="{e(job["site"])}"><header><b class=jw>{e(word)}</b><span class="pill {cls}">{when}</span><ol>{steps}</ol></header>{more}'
             f'<details class=jlog{" open" if job["state"] == "failed" else ""}><summary>What it wrote</summary><pre tabindex=0>{e(log) or "nothing yet"}</pre></details>'
@@ -6649,7 +6665,7 @@ def _site_answer(sites, probes, jobs):
         j = jobs.get(s["name"])
         if j and j["state"] in ("failed", "stopped") and j["kind"] == "deploy":
             why = e(j["error"]) if j["state"] == "failed" else "Android or a restart ended it"
-            points.append(("warn", f'{row(s["name"])}: the last new version was not published, {_when(j["ended"] or j["started"]) or "lately"}. {why}{"" if why.endswith(".") else "."} The one before is still online.'))
+            points.append(("warn", f'{row(s["name"])}: the last new version was not published, {_when(j["ended"] or j["started"]) or "lately"}. {why}{"" if why.endswith(".") else "."}{"" if j["state"] == "stopped" or "online all the same" in why else " The one before is still online."}'))
     if not sites:
         return "no", "Nothing is published yet.", "A site is a zip file with an index.html. You drop it here, and it gets an address of its own.", []
     if mode == "hard":
@@ -6922,6 +6938,47 @@ def _site_refused(name):
     return "this site is being published right now" if j and j["state"] == "running" else ""
 
 
+_SITE_START_LOCK = threading.Lock()
+
+
+def _site_overtaken(name, began):
+    """As site_overtaken in scripts/sites/lib-sites.sh, which looks once more: has something that began later than `began`
+    (microseconds) been done with this site?"""
+    for fn in _listdir(STATE):
+        if fn.startswith("site-job-") and fn.endswith(".json"):
+            try:
+                j = json.loads(read_file(os.path.join(STATE, fn), "{}"))
+            except ValueError:
+                continue
+            if isinstance(j, dict) and j.get("site") == name and j.get("state") == "done" and isinstance(j.get("began"), int) and began < j["began"] <= time.time_ns() // 1000:
+                return True
+    return False
+
+
+def _site_start(name, staged, job, began, *build, queue=False):
+    """Publish what has arrived. Returns "" or why not. A body can take minutes to arrive, so the questions from its beginning
+    are asked again, and the job has its file before anybody else can ask. queue: behind one that is running (a push
+    can't be repeated by hand); the script lets the newest win."""
+    path = os.path.join(STATE, f"site-job-{job}.json")
+    with _SITE_START_LOCK:
+        why = "" if queue else _site_refused(name)
+        if why:
+            return why
+        if _site_overtaken(name, began):
+            return "while this version was on its way, a newer one went online, or the site was set back or deleted"
+        try:
+            os.makedirs(STATE, exist_ok=True)
+            with open(path + ".tmp", "w") as f:
+                json.dump({"job": job, "kind": "deploy", "site": name, "state": "running", "release": None, "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "ended": None, "error": None, "began": began}, f)
+            os.replace(path + ".tmp", path)
+        except OSError:
+            return "the storage is full or can't be written"
+        if not run_script_detached_argv(SITES_DEPLOY_SCRIPT, [name, staged, *build, "--job", job], f"site-deploy-{job}.log")[0]:
+            os.unlink(path)
+            return "it could not be started"
+    return ""
+
+
 @app.route("/sites/new", methods=["POST"])
 @login_required
 def sites_new():
@@ -6935,7 +6992,7 @@ def sites_new():
     if request.content_length > cap + 65536:
         flash_msg(f"The file is larger than {SITES_MAX_UPLOAD_MB} MB. Nothing was published.", "err")
         return redirect(url_for("sites_page", new=".") + "#st-new")
-    job = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + "-" + secrets.token_hex(2)
+    job, began = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + "-" + secrets.token_hex(2), time.time_ns() // 1000
     staged, opened = os.path.join(SITES_STAGING, f"upload-{job}.zip"), []
 
     def stream(total_content_length=None, content_type=None, filename=None, content_length=None):
@@ -6966,10 +7023,11 @@ def sites_new():
         size = os.path.getsize(staged) if up and opened else 0
         if not size or not up.filename.lower().endswith(".zip"):
             return no("choose a zip file", name)
-        started, _ = run_script_detached_argv(SITES_DEPLOY_SCRIPT, [name, staged, "--job", job], f"site-deploy-{job}.log")
+        why = _site_start(name, staged, job, began)
+        started = not why
         log_audit("sites-upload", name=name, job=job, bytes=size, started=started, way="form")
-        if not started:
-            return no("it could not be started", name)
+        if why:
+            return no(why, name)
         return redirect(url_for("sites_page", job=job) + "#st-job")
     finally:
         for f in opened:
@@ -7148,6 +7206,7 @@ if (box()) ask();
 @app.route("/sites/upload", methods=["POST"])
 @login_required
 def sites_upload():
+    began = time.time_ns() // 1000
     if not ENABLE.get("sites"):
         abort(404)
     if not csrf_ok_header():
@@ -7201,11 +7260,14 @@ def sites_upload():
         log_audit("sites-upload", name=name, ok=False, reason=str(ex))
         return json_response({"ok": False, "error": "upload incomplete or oversized"}, 400)
 
-    ok2, _logname = run_script_detached_argv(
-        SITES_DEPLOY_SCRIPT, [name, staged, "--job", job], f"site-deploy-{job}.log")
-    log_audit("sites-upload", name=name, job=job, bytes=written, started=ok2)
-    if not ok2:
-        return json_response({"ok": False, "error": "could not start the deploy"}, 500)
+    why = _site_start(name, staged, job, began)
+    log_audit("sites-upload", name=name, job=job, bytes=written, started=not why, **({"reason": why} if why else {}))
+    if why:
+        try:
+            os.unlink(staged)
+        except OSError:
+            pass
+        return json_response({"ok": False, "error": why}, 500 if "could not be started" in why else 409)
     return json_response({"ok": True, "job": job}, 200)
 
 
@@ -7303,7 +7365,7 @@ def sites_webhook_forgejo(name):
         log_audit("sites-webhook", name=name, ok=False, reason="bad-payload")
         return json_response({"ok": False, "error": "invalid repository/after in payload"}, 400)
 
-    now = time.time()
+    now, began = time.time(), time.time_ns() // 1000
     with _SITE_WEBHOOK_COOLDOWN_LOCK:
         last = _SITE_WEBHOOK_COOLDOWN.get(name, 0.0)
         if now - last < SITES_WEBHOOK_COOLDOWN_S:
@@ -7328,12 +7390,10 @@ def sites_webhook_forgejo(name):
 
     reg = _read_sites_registry()
     tier = reg.get("sites", {}).get(name, {}).get("build", "none")
-    ok2, _logname = run_script_detached_argv(
-        SITES_DEPLOY_SCRIPT, [name, staged, "--build", tier, "--job", job],
-        f"site-deploy-{job}.log")
-    log_audit("sites-webhook", name=name, job=job, ok=ok2, ref=ref, sha=after)
-    if not ok2:
-        return json_response({"ok": False, "error": "could not start the deploy"}, 500)
+    why = _site_start(name, staged, job, began, "--build", tier, queue=True)
+    log_audit("sites-webhook", name=name, job=job, ok=not why, ref=ref, sha=after, **({"reason": why} if why else {}))
+    if why:
+        return json_response({"ok": False, "error": why}, 500 if "could not be started" in why else 409)
     return json_response({"ok": True, "job": job}, 200)
 
 

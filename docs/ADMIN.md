@@ -220,7 +220,8 @@ Like the catalog, the page is a remote-change surface and is built fail-closed:
   staging path in 1 MiB chunks with a hard cap (`SITES_MAX_UPLOAD_MB`), never
   buffered in memory. Then the real `site-deploy.sh` runs **detached**, and the page
   shows its steps and its log. You can leave the page, it goes on. One version of a site
-  at a time. Without JavaScript a plain form does the same, with the same limits.
+  at a time: while one is being published, a second one is refused. If two are on their way, the one that you began last
+  wins, also if the other one takes longer to arrive. Without JavaScript a plain form does the same, with the same limits.
 - **Names** are DNS-label-validated against the same regex + reserved list the
   pipeline enforces, before they ever touch a path or argv.
 - **Going back** to an older version is one CSRF-checked POST, then the pipeline's

@@ -71,10 +71,80 @@ host_to_userland() {
 sites_root_init() {
   mkdir -p "${SITES_ROOT}" "${STAGING}"
   if [ ! -f "${REGISTRY}" ]; then
-    local tmp="${REGISTRY}.tmp"
+    # Two first uploads can come here at once: each has a file of its own, and neither takes away a list that has
+    # been written meanwhile.
+    local tmp="${REGISTRY}.$$.new"
     printf '{"version": 1, "sites": {}}\n' > "${tmp}"
-    mv -f "${tmp}" "${REGISTRY}"
+    mv -n "${tmp}" "${REGISTRY}" || true
+    rm -f "${tmp}"
   fi
+}
+
+# ── One script at a time changes what is online ─────────────────────────────
+# sites_lock — around everything that changes `current`, the releases or the list of sites, so that the list always
+# says what is online. Unpacking and building come before it: a large upload doesn't hold up the others. Waits
+# SITES_LOCK_WAIT seconds. The file .changing stands for as long: if a script finds one, the run before it was killed
+# half-way, and the list is made again from the folders.
+sites_lock() {
+  local i rc
+  for (( i = 0; i < ${SITES_LOCK_WAIT:-300} * 5; i++ )); do
+    rc=0; take_lock sites || rc=$?
+    case "${rc}" in
+      0) SITES_LOCK_HELD=1
+         if [ -e "${SITES_ROOT}/.changing" ]; then
+           warn "a run before this one was cut off, so the list of sites is read again from the folders"
+           registry_rebuild || return 1
+         fi
+         : > "${SITES_ROOT}/.changing" && return 0
+         return 1 ;;
+      2) warn "${STATE_UNWRITABLE}"; return 1 ;;
+    esac
+    sleep 0.2
+  done
+  warn "another site is being changed (${POCKET_STATE_DIR}/sites.lock)"
+  return 1
+}
+# sites_unlock [unfinished] — with an argument the next run looks after the list.
+sites_unlock() {
+  [ -n "${SITES_LOCK_HELD:-}" ] || return 0
+  [ -n "${1:-}" ] || rm -f "${SITES_ROOT}/.changing"
+  drop_lock sites
+  SITES_LOCK_HELD=""
+}
+
+# site_overtaken JOB SITE — rc 0 if something that began after JOB is done with SITE already: a newer version is online,
+# or the site was set back or deleted. The newest wins, not the one that takes longest. Beginnings are in the job files
+# (microseconds); one in the future is from a clock that has been set back since, and doesn't count.
+site_overtaken() {
+  python3 - "${POCKET_STATE_DIR}" "$1" "$2" <<'PY'
+import glob
+import json
+import os
+import sys
+import time
+
+state, job, site = sys.argv[1:4]
+
+
+def read(path):
+    try:
+        with open(path) as f:
+            found = json.load(f)
+        return found if isinstance(found, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+mine = read(os.path.join(state, f"site-job-{job}.json")).get("began")
+if not isinstance(mine, int):
+    sys.exit(1)
+for path in glob.glob(os.path.join(glob.escape(state), "site-job-*.json")):
+    other = read(path)
+    began = other.get("began")
+    if other.get("site") == site and other.get("state") == "done" and isinstance(began, int) and mine < began <= time.time_ns() // 1000:
+        sys.exit(0)
+sys.exit(1)
+PY
 }
 
 # ── §7 name validation ───────────────────────────────────────────────────────
@@ -315,6 +385,8 @@ sites_gc_site() {
   [ -n "${active}" ] && keepset["${active}"]=1
 
   local removed=0
+  # What a killed run had unpacked. A day is longer than any build.
+  find "${releases_dir}" -mindepth 1 -maxdepth 1 -name '*.tmp*' -mmin +1440 -exec rm -rf {} + 2>/dev/null || true
   for rel in "${all[@]}"; do
     if [ -z "${keepset[${rel}]:-}" ]; then
       say "GC: pruning ${name} release ${rel} (retention ${keep}, active=${active:-none})"
@@ -347,12 +419,19 @@ import datetime
 import json
 import os
 import sys
+import time
 
 job, kind, site, release, path = sys.argv[1:6]
 now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+try:                                    # the panel writes this file when an upload begins to arrive
+    with open(path) as f:
+        began = json.load(f).get("began")
+except (OSError, ValueError, AttributeError):
+    began = None
 doc = {
     "job": job, "kind": kind, "site": site, "state": "running",
     "release": release or None, "started": now, "ended": None, "error": None,
+    "began": began if isinstance(began, int) else time.time_ns() // 1000,
 }
 tmp = path + ".tmp"
 with open(tmp, "w") as f:
@@ -679,6 +758,8 @@ if os.path.isdir(sites_root):
         current = os.path.join(site_dir, "current")
         if os.path.islink(current):
             active = os.path.basename(os.readlink(current).rstrip("/"))
+        if not active and not releases:
+            continue  # its first version is only just being unpacked
 
         meta = {}
         meta_path = os.path.join(site_dir, "meta.json")
