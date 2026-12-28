@@ -107,9 +107,9 @@ Cloudflare for something other than Caddy are not known to it.
 ## The state, for programs
 
 Everything above is in one file, `~/.pocket/health/health.json` (only the Termux user can read
-it), also printed by `alerts.sh status --json`. The panel and the assistant read it. It holds no
-addresses of channels and no tokens. It is written in one step, so a reader never sees half of
-it. With `ENABLE_ASSISTANT=true` the rounds run and write it also without `ENABLE_ALERTS`.
+it), also printed by `alerts.sh status --json`. The panel reads it. It holds no addresses of
+channels and no tokens. It is written in one step, so a reader never sees half of it. The rounds
+write it with `ENABLE_ALERTS=true` or a `HEARTBEAT_URL`.
 
 - **Is it current?** `checked` is the time of the last round. If it is older than an hour, the
   watchdog doesn't run and nothing else here can be trusted.
@@ -150,7 +150,8 @@ All times are UTC, like `2026-12-23T04:00:00Z`. A field is missing until its che
 | `tunnel` | number of connections as text, or `down`, `crashing`, `stopped`, `unknown` |
 | `backups` | name: `file` and `time` of the newest one, or `missing_since`. `chat` is the Matrix server, `settings` your `.env` and keys, `system` the full backup |
 | `restore_test` | `time`, and `items`. Name: `result` (`proven`, `failed`, `missing`, `checksum only`, `not checked`, `no space`), `detail`, `archive`, `checked`, and `proven`, the last time it worked |
-| `exposure` | `time`, and `addresses`. Host: `app`, `detail`, and `result` (`open`, `unsure`, `app`, `login`, `gateway`, `access`, `refused`, `public`, `no answer`) |
+| `archive_test` | the same for older archives that were tested one by one. Name: the file of the archive |
+| `exposure` | `time`, and `addresses`. Host: `app`, `detail`, and `result` (`open`, `unsure`, `app`, `login`, `gateway`, `access`, `refused`, `public`, `no answer`). `unanswered`: it was open and has given no answer since. `seen`: when it was last seen open |
 | `message`, `heartbeat` | the last one: `sent`, `error`, and `time` or `last` |
 
 A program can send a text of its own through the owner's channel. It ends with 0 if the message

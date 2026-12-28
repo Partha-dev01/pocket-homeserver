@@ -8,9 +8,9 @@
 #   bash scripts/ops/alerts.sh check           # one round; scripts/watchdog.sh runs it every 15 minutes
 #   ... | bash scripts/ops/alerts.sh send      # send the text on stdin through the same channel
 #
-# Off unless .env has ENABLE_ALERTS=true (messages, sent with POCKET_ALERT_CMD), a
-# HEARTBEAT_URL, or ENABLE_ASSISTANT=true (it reads the state). This script collects the facts; alerts.py compares them with the last round, sends
-# at most one message, and keeps the result in ~/.pocket/health/health.json. That is on
+# Off unless .env has ENABLE_ALERTS=true (messages, sent with POCKET_ALERT_CMD) or a
+# HEARTBEAT_URL. This script collects the facts; alerts.py compares them with the last round,
+# sends at most one message, and keeps the result in ~/.pocket/health/health.json. That is on
 # internal storage, so that a memory card that is gone can be reported too.
 # See docs/ALERTS.md.
 

@@ -424,7 +424,7 @@ def test():
 
 
 def send_text():
-    """For other programs, for example the report of an assistant job."""
+    """For other programs, for example a report that a script of your own makes."""
     text = sys.stdin.read(4000).strip()
     if not text:
         error = "there is no text on stdin"

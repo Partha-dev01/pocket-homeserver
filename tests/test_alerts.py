@@ -195,7 +195,7 @@ def test_a_restore_that_was_cut_off(quick):
 
 
 def test_what_a_program_can_read(quick):
-    """docs/ALERTS.md promises these fields: the assistant starts jobs from them."""
+    """docs/ALERTS.md promises these fields."""
     quick.config("ENABLE_ASSISTANT=true", "ALERT_SKIP=power", on="false")
     quick.battery(**{**FINE, "plugged": "UNPLUGGED"})
     quick.stop("caddy")
