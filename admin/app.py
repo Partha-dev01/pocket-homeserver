@@ -2194,19 +2194,20 @@ def _tiles_html(s):
         crashes = f'<div class=cells role=img aria-label="last 24 hours: {said}">{cells}</div><p class="cap whole"><span>last 24 h, {said}</span></p>'
     else:
         crashes = '<div class="cells fill" aria-hidden=true>' + "<i></i>" * 48 + '</div><p class="cap whole"><span>one bar for each check since you opened this page</span></p>'
-    load = s.get("load", "?")
+    known = lambda x: "unknown" if x in ("", "?", None) else str(x)  # noqa: E731
+    load = known(s.get("load"))
     b = s.get("battery") or {}
     heat = s.get("max_temp") or (b.get("temp") if isinstance(b.get("temp"), (int, float)) else 0)
     used, total = s.get("mem_used", 0) / 1073741824, s.get("mem_total", 0) / 1073741824
     cores = s.get("cpu_cores", 0)
     return "<div class=tiles>" + "".join((
-        _tile(0, "clock", "Uptime", f'<span id=k-up>{e(" ".join(str(s.get("uptime", "?")).split()[:2]))}</span>', crashes),
+        _tile(0, "clock", "Uptime", f'<span id=k-up>{e(" ".join(known(s.get("uptime")).split()[:2]))}</span>', crashes),
         _tile(1, "gauge", "Load", f'<span id=k-load class=roll title="Average of 1, 5 and 15 minutes: {e(load)}">{e(load.split(" / ")[0])}</span>'
               + (f' <small>on {cores} cores</small>' if cores and cores != "?" else ""), _chart("c-load", h.get("l1"), h, 0, 2, "", 1)),
-        _tile(2, "memory", "Memory", f'<span id=k-ram class=roll>{used:.1f}</span> GB <small>of {total:.1f}, <span id=k-ram-pct>{s.get("mem_pct", 0)}</span> %</small>',
+        _tile(2, "memory", "Memory", f'<span id=k-ram class=roll>{used:.1f}</span>&nbsp;GB <small>of {total:.1f}, <span id=k-ram-pct>{s.get("mem_pct", 0)}</span> %</small>' if total else "unknown",
               _chart("c-mem", h.get("mem"), h, 0, 100, " %")),
-        _tile(3, "heat", "Temperature", (f'<span id=k-temp class=roll>{heat:.0f}</span> °C' if heat else "unknown")
-              + f' <small id=k-batt>{_battery_words(b)}</small>', _chart("c-temp", h.get("temp"), h, 20, 60, " °C")))) + "</div>"
+        _tile(3, "heat", "Temperature", (f'<span id=k-temp class=roll>{heat:.0f}</span>&nbsp;°C' if heat else "unknown")
+              + (f' <small id=k-batt>{_battery_words(b)}</small>' if heat or b else " <small>not readable</small>"), _chart("c-temp", h.get("temp"), h, 20, 60, " °C")))) + "</div>"
 
 
 def _battery_words(b):
@@ -2234,8 +2235,10 @@ def _net_html(net):
 
 
 def _readings_html(s):
-    rows = [("Phone", f'{e(s.get("device", "?"))}<small>Android {e(s.get("android", "?"))}</small>', ""),
-            ("Processor", f'{e(s.get("cpu_model", "?"))}<small>{s.get("cpu_cores", "?")} cores, {e(s.get("cpu_freq", "?"))}</small>', "")]
+    read = lambda k: "" if s.get(k) in (None, "", 0, "?") else str(s[k])  # noqa: E731
+    small = lambda *words: f"<small>{e(', '.join(w for w in words if w))}</small>" if any(words) else ""  # noqa: E731
+    rows = [("Phone", e(read("device") or "unknown") + small(read("android") and "Android " + read("android")), ""),
+            ("Processor", e(read("cpu_model") or "unknown") + small(read("cpu_cores") and read("cpu_cores") + " cores", read("cpu_freq")), "")]
     for d in s.get("storage", []):
         label = {"data volume": "Data", "home": "Termux home"}.get(d["label"], d["label"])
         rows.append((label, f'{human_bytes(d["avail"])} free<small>{human_bytes(d["used"])} of {human_bytes(d["total"])} used</small>', _bar(d["pct"])))
@@ -2477,8 +2480,8 @@ main { padding-block:var(--s-5) var(--s-8) }
 .tile { display:flex; flex-direction:column; min-width:0; padding:var(--s-4) var(--s-4) var(--s-3) }
 .tile .lbl { display:flex; align-items:center; gap:var(--s-2); color:var(--text-dim); font-size:var(--fs-xs); font-weight:600; letter-spacing:.1em; text-transform:uppercase }
 .tile .lbl .ic { width:16px; height:16px; color:var(--accent-bright) }
-.tile .val { margin-top:var(--s-1); font-size:var(--fs-lg); font-weight:700; line-height:1.25; letter-spacing:var(--tracking-tight); font-variant-numeric:tabular-nums; white-space:nowrap }
-.tile .val small { margin-left:.2em; color:var(--text-dim); font-size:var(--fs-sm); font-weight:500; letter-spacing:0 }
+.tile .val { margin-top:var(--s-1); font-size:var(--fs-lg); font-weight:700; line-height:1.25; letter-spacing:var(--tracking-tight); font-variant-numeric:tabular-nums }
+.tile .val small { display:inline-block; margin-left:.2em; color:var(--text-dim); font-size:var(--fs-sm); font-weight:500; letter-spacing:0 }
 .dg { position:relative; display:inline-block; clip-path:inset(0) } .dg b { visibility:hidden; font-weight:inherit }
 .dg i { position:absolute; left:0; top:0; white-space:pre; font-style:normal; transition:transform .7s var(--ease) }
 .chart { position:relative; height:46px; margin-top:var(--s-2); touch-action:pan-y }
@@ -2522,6 +2525,7 @@ main { padding-block:var(--s-5) var(--s-8) }
 .read dt { color:var(--text-dim) } .read dd span[title] { display:inline-block } .read dd { margin:0; text-align:right; font-variant-numeric:tabular-nums; line-height:1.45; overflow-wrap:anywhere } .read dd small { display:block; color:var(--text-muted); font-size:var(--fs-xs) } .read .bar { grid-column:1/-1 }
 .doing { display:grid; gap:var(--s-3); margin:var(--s-3) 0 0; padding:0; list-style:none } .doing li { display:flex; align-items:center; justify-content:space-between; gap:var(--s-3) } .doing p { margin:0; line-height:1.35 } .doing small { display:block; color:var(--text-muted); font-size:var(--fs-xs) }
 .foot { display:flex; align-items:center; justify-content:space-between; gap:var(--s-2) var(--s-4); flex-wrap:wrap; margin:var(--s-4) 0 0; padding:var(--s-3) var(--s-5); color:var(--text-dim); font-size:var(--fs-xs) }
+.ver { margin:var(--s-5) 0 0; color:var(--text-muted); font-size:var(--fs-xs); text-align:center } .flash.ver { color:var(--text); text-align:left }
 .foot .live { display:inline-flex; align-items:center; gap:.7em } .foot .dot { margin:0; width:8px; height:8px }
 
 /* ===== catalog ===== */
@@ -3337,7 +3341,7 @@ function message(e) {
   var d; try { d = JSON.parse(e.data); } catch (_) { return; }
   roll($("#k-load"), d.load1.toFixed(2)); roll($("#k-ram"), d.mem_used_gb); text("k-ram-pct", String(d.mem_pct)); text("k-up", d.uptime);
   if (charts["c-load"]) charts["c-load"].push(d.load1);
-  if (charts["c-mem"]) charts["c-mem"].push(d.mem_pct);
+  if (charts["c-mem"] && d.mem_pct) charts["c-mem"].push(d.mem_pct);
   if (!d.check) return;
   tries = 0; live(true, "live, last check " + clock(Date.now(), 1));
   if (d.temp) { roll($("#k-temp"), String(Math.round(d.temp))); if (charts["c-temp"]) charts["c-temp"].push(d.temp); }
@@ -3451,6 +3455,49 @@ def _nav_html(cur):
             f'<div class=menu>{item}</div></details>')
 
 
+# ---------- which version this is ----------
+def _released(path):
+    """The newest release that a CHANGELOG.md names, "" if it can't be read."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return next((m[1] for m in map(re.compile(r"## \[(\d[\w.+-]*)\]").match, f) if m), "")
+    except OSError:
+        return ""
+
+
+_CHANGELOG = os.path.join(POCKET_ROOT, "CHANGELOG.md")
+_VERSION_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "version")       # steps/70-install-admin.sh writes it beside its copy of this file
+VERSION = read_file(_VERSION_FILE).strip() or _released(_CHANGELOG)                       # of the program that runs, whatever the folder has by now
+_FOLDER_VERSION = [None, ""]                                                              # when CHANGELOG.md was changed, its version
+if os.path.exists(_VERSION_FILE):
+    try:                                                                                  # for scripts/ops/doctor.sh
+        with open(os.path.join(STATE, "adminweb.version"), "w", encoding="utf-8") as _f:
+            _f.write(VERSION + "\n")
+    except OSError:
+        pass
+
+
+def _folder_version():
+    try:
+        at = os.stat(_CHANGELOG).st_mtime_ns
+    except OSError:
+        return ""
+    if at != _FOLDER_VERSION[0]:
+        _FOLDER_VERSION[:] = at, _released(_CHANGELOG)
+    return _FOLDER_VERSION[1]
+
+
+def _version_html():
+    """The end of every page: the version, and what is left to do if the folder has another one."""
+    there = _folder_version()
+    if not VERSION or there in ("", VERSION):
+        return f"<p class=ver>pocket-homeserver {e(VERSION)}</p>" if VERSION else ""
+    copied = read_file(_VERSION_FILE).strip() == there       # then only the running program is the old one
+    return (f'<p class="flash warn ver">This panel is version {e(VERSION)}, the folder pocket-homeserver has version {e(there)}. '
+            + ("Start the new one in Termux, in that folder: <code>bash scripts/ops/restart.sh adminweb</code>" if copied else
+               "Finish the update in Termux, in that folder: <code>bash scripts/install.sh --force</code>. See docs/UPDATING.md") + "</p>")
+
+
 def render(title, body_html, hide_nav=False):
     theme = request.cookies.get("theme", "auto")
     theme_attr = f" data-theme={theme}" if theme in ("dark", "light") else ""
@@ -3479,7 +3526,7 @@ def render(title, body_html, hide_nav=False):
         '<link rel="apple-touch-icon" href="/icon.svg">'
     )
     page = (f'<main class=door>{brand}{flashes}{body_html}</main>' if hide_nav else
-            f'<header class=top><div class=wrap>{brand}{nav}{actions}</div></header><main class=wrap>{flashes}{body_html}</main>')
+            f'<header class=top><div class=wrap>{brand}{nav}{actions}</div></header><main class=wrap>{flashes}{body_html}{_version_html() if nav else ''}</main>')
     return (
         f"<!doctype html><html lang=en{theme_attr}><head><meta charset=utf-8>"
         '<meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover">'

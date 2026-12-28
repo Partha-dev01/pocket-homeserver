@@ -95,6 +95,9 @@ require_var() {
       die "config '$name' still holds a placeholder ('$val') — set a real value in .env" ;;
   esac
 }
+# The version of this folder: the newest release in CHANGELOG.md, so that no release can forget it.
+pocket_version() { sed -n '/^## \[[0-9]/{s/^## \[\([^]]*\)\].*/\1/p;q;}' "${POCKET_ROOT}/CHANGELOG.md" 2>/dev/null || true; }
+
 require_cmd() { command -v "$1" >/dev/null 2>&1 || die "missing required command: $1"; }
 
 # bearer TOKEN — the header with an access token, for curl:  curl -K <(bearer "$TOKEN") …

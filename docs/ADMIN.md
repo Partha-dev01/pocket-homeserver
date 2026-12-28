@@ -251,6 +251,8 @@ finish.
 
 - **Restart the panel:** `bash scripts/ops/restart.sh adminweb` (it runs detached —
   the running worker is the one being replaced).
+- **Version:** each page ends with the version of pocket-homeserver that the panel runs. If the
+  folder has another one after `git pull`, the page says what is left to do ([UPDATING.md](UPDATING.md)).
 - **Logs:** `${POCKET_LOG_DIR}/adminweb.log`, `backup-job.log` for the last job of the backups
   page, and `adminweb-async.log` for everything else that is started from the panel, such as
   installs; a line with the time stands before each. The audit trail is `${DATA_DIR}/logs/admin-audit.log`.

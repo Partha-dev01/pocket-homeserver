@@ -5,12 +5,14 @@ Each test failed before its fix. Found by using every control of every page in a
 import html
 import json
 import re
+import subprocess
 import time
 from urllib.parse import urljoin
 
 import pytest
 
-from test_panel_status import A, LOGS, STATE, page, panel, signed_in  # noqa: F401
+from fake_userland import Userland
+from test_panel_status import A, LOGS, REPO_ROOT, STATE, page, panel, signed_in  # noqa: F401
 
 
 @pytest.fixture
@@ -89,6 +91,95 @@ def test_on_a_phone_the_days_above_the_backups_have_room(monkeypatch, hour):
     assert len(places) >= 2 and places[-1] + 18 + 4 <= 254
     assert all(b - a >= 36 + 4 for a, b in zip(places, places[1:]))
     assert re.search(r"max-width:480px\) and \(scripting:none\) \{ \.tk\.odd \{ visibility:hidden", A._pages_css())
+
+
+# ── which version this is ─────────────────────────────────────────────────
+
+LOG = "# Changelog\n\n## [Unreleased]\n\n- [1.9.9] is no heading\n\n## [1.3.0] - 2027-01-02\n\n## [1.2.0] - 2026-12-29\n"
+
+
+@pytest.fixture
+def folder(monkeypatch, tmp_path):
+    """A panel that was installed as 1.2.0: `folder.there` is the folder's CHANGELOG.md, `folder.copy` what step 70 wrote."""
+    class F:
+        there, copy = tmp_path / "CHANGELOG.md", tmp_path / "version"
+    F.there.write_text(LOG.replace("## [1.3.0] - 2027-01-02\n\n", ""))
+    F.copy.write_text("1.2.0\n")
+    monkeypatch.setattr(A, "_CHANGELOG", str(F.there))
+    monkeypatch.setattr(A, "_VERSION_FILE", str(F.copy))
+    monkeypatch.setattr(A, "_FOLDER_VERSION", [None, ""])
+    monkeypatch.setattr(A, "VERSION", "1.2.0")
+    return F
+
+
+def end(path):
+    return re.sub(r"<[^>]+>", "", re.search(r"<p class=\"?[^>]*\bver\b.*?</p>", page(path), re.S)[0])
+
+
+def test_every_page_ends_with_the_version_and_the_sign_in_does_not(folder):
+    for path in ("/", "/logs", "/backups", "/danger", "/tokens"):
+        assert end(path) == "pocket-homeserver 1.2.0"
+    stranger = A.app.test_client().get("/login").get_data(as_text=True)
+    assert "1.2.0" not in stranger and "class=ver" not in stranger
+
+
+def test_an_old_panel_says_how_the_new_one_comes(folder):
+    folder.there.write_text(LOG)
+    said = end("/danger")
+    assert "This panel is version 1.2.0" in said and "has version 1.3.0" in said and "bash scripts/install.sh --force" in said
+    folder.copy.write_text("1.3.0\n")                           # step 70 has run, the old program still does
+    said = end("/danger")
+    assert "This panel is version 1.2.0" in said and "bash scripts/ops/restart.sh adminweb" in said and "install.sh" not in said
+    folder.there.unlink()
+    assert end("/danger") == "pocket-homeserver 1.2.0"
+
+
+def test_scripts_and_panel_read_the_same_version(tmp_path):
+    u = Userland(tmp_path)
+    for text in (LOG, (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")):
+        (u.repo / "CHANGELOG.md").write_text(text)
+        said = u.lib("pocket_version").stdout.strip()
+        assert re.fullmatch(r"\d+\.\d+\.\d+\S*", said) and said == A._released(str(u.repo / "CHANGELOG.md"))
+    step = (REPO_ROOT / "scripts/steps/70-install-admin.sh").read_text(encoding="utf-8")
+    assert 'pocket_version > "${ADMIN_DIR}/version"' in step
+
+
+@pytest.mark.parametrize("copied,runs,alive,want", [
+    ("1.3.0", "1.3.0", True, None), ("1.3.0", "1.2.0", True, "bash scripts/ops/restart.sh adminweb"), ("1.3.0", None, True, "bash scripts/ops/restart.sh adminweb"),
+    ("1.3.0", None, False, None), ("1.2.0", "1.2.0", True, "bash scripts/install.sh --force"), (None, None, True, "bash scripts/install.sh --force")])
+def test_the_doctor_names_the_version_and_an_old_panel(tmp_path, copied, runs, alive, want):
+    u = Userland(tmp_path, env="ENABLE_ADMIN=true\n")
+    (u.repo / "CHANGELOG.md").write_text(LOG)
+    (u.home / "pocket-admin").mkdir()
+    (u.home / "pocket-admin/app.py").write_text("")
+    if copied:
+        (u.home / "pocket-admin/version").write_text(copied + "\n")
+    if runs:
+        (u.state / "adminweb.version").write_text(runs + "\n")
+    program = subprocess.Popen(["bash", "-c", "sleep 60; :", "adminweb"]) if alive else None
+    if alive:
+        (u.state / "adminweb.pid").write_text(str(program.pid))
+    try:
+        said = u.run("ops/doctor.sh", timeout=25, FAKE_SERVICE="exit 0").stdout
+    finally:
+        if alive:
+            program.kill()
+    assert "pocket-homeserver 1.3.0" in said
+    about = [line for line in said.splitlines() if "admin panel" in line and "bash scripts/" in line]
+    assert (len(about) == 1 and want in about[0]) if want else not about
+
+
+# ── numbers that the phone doesn't give ───────────────────────────────────
+
+def test_number_cards_without_a_number(monkeypatch):
+    nothing = {**A.gather_stats(), "uptime": "?", "load": "?", "mem_used": 0, "mem_total": 0, "mem_pct": 0, "battery": None, "max_temp": None, "thermal": [],
+               "device": "?", "android": "?", "cpu_model": "?", "cpu_cores": 0, "cpu_freq": "?"}
+    monkeypatch.setattr(A, "_history", lambda: {})
+    cards = [re.sub(r"<[^>]+>|\s+", " ", x).strip() for x in re.findall(r"<div class=val>(.*?)</div>", A._tiles_html(nothing), re.S)]
+    assert [c.split()[0] for c in cards] == ["unknown"] * 4 and "0.0" not in " ".join(cards)
+    assert "?" not in re.sub(r"<[^>]+>", "", A._readings_html({**nothing, "storage": [], "net": []}))
+    css = signed_in().get("/admin.css").get_data(as_text=True)
+    assert "white-space:nowrap" not in re.search(r"\.tile \.val \{[^}]*\}", css)[0]           # "battery not readable" ran out of its card
 
 
 # ── what is not there yet, and what comes back too early ──────────────────

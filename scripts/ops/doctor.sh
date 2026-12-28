@@ -37,6 +37,8 @@ echo "pocket-homeserver doctor — read-only diagnostics"
 
 # ── Configuration (.env) ─────────────────────────────────────────────────────
 _section "Configuration"
+version="$(pocket_version)"
+[ -z "$version" ] || _p "pocket-homeserver $version"
 envf="${POCKET_ENV:-$POCKET_ROOT/.env}"
 if [ -f "$envf" ]; then
   _p ".env present ($envf)"
@@ -57,6 +59,16 @@ if [ -f "$envf" ]; then
   done
 else
   _f ".env not found at $envf — copy .env.example to .env and edit it (see docs/SETUP.md)"
+fi
+# The panel is a copy, and goes on running as it was started: after `git pull` it can be the old one.
+if [ -n "$version" ] && [ "${ENABLE_ADMIN:-true}" = true ] && [ -f "$HOME/pocket-admin/app.py" ]; then
+  copied="$(cat "$HOME/pocket-admin/version" 2>/dev/null || true)"
+  runs="$(cat "${POCKET_STATE_DIR:-/nonexistent}/adminweb.version" 2>/dev/null || true)"
+  if [ "$copied" != "$version" ]; then
+    _w "the admin panel is ${copied:-older than this folder}, this folder is $version. Finish the update: bash scripts/install.sh --force (docs/UPDATING.md)"
+  elif [ "$runs" != "$version" ] && _supervisor_alive "$POCKET_STATE_DIR/adminweb.pid" adminweb; then
+    _w "the admin panel of $version is there, but ${runs:-an older one} still runs: bash scripts/ops/restart.sh adminweb"
+  fi
 fi
 
 if [ -f "$POCKET_ROOT/config/versions.env" ]; then
