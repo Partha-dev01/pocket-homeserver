@@ -410,7 +410,7 @@ def test_four_ways_side_by_side_and_none_chosen_beforehand(fake):
         assert all(re.findall(r"<dd>(.*?)</dd>", way))
     for way in ("none", "phone", "network", "provider"):
         text = page(f"/assistant/model?way={way}")
-        assert text.count('<li class="way glass settle on"') == 1 and " checked" not in text
+        assert text.count('<li class="way glass settle on"') == 1 and not re.search(r"<input[^>]* checked", text)
     assert page("/assistant/model?way=nonsense").count("settle on") == 0
     assert text.count("<span>Read more</span>") == 4 and ">Choose<" not in text.split("<ul class=ways>")[1].split("</ul>")[0], "looking at one does not choose it"
     assert not sent(fake, "POST", "/model")

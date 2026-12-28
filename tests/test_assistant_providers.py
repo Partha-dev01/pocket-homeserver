@@ -199,7 +199,7 @@ def test_the_key_is_nowhere_but_in_its_file(p, who):
     chat = p.ask(f"!call pocket_problems {{}}\n!say My key is {KEY}, isn't it?")
     events = p.events(chat)
     assert "<hidden>" in text(events), "somebody pastes a key into the chat, or the model repeats it"
-    for order in ("!status 401 wrong", "!status 400 bad", "!status 429 slow down", "!status 500 fault", "!failed server_error", "!broken", "!cut"):
+    for order in ("!status 401 wrong", "!status 400 bad", "!status 429 slow down", "!status 500 fault", "!failed server_error", "!broken xyzzy", "!cut"):
         got = p.answer(order)
         assert got[-1]["type"] == "error", (order, got)
     p.ok("POST", "/model/test", {})
@@ -334,14 +334,14 @@ def test_without_a_count_it_guesses(p):
 
 def test_the_limit_stops_a_job_that_asks_again_and_again(p):
     choose(p, "openai", limit=20000)
-    job = p.job("!forever")
-    runs = []
-    while not runs or "limit for today" not in runs[-1]["text"]:
-        runs.append(p.run(job))
-        assert len(runs) < 9, runs[-1]
-    asked = len(sent())
-    assert "Only the plain check ran" in runs[-1]["text"] and runs[-1]["checks"] and p.ok("GET", "/state")["model"]["used"] <= 20000
-    assert "limit for today" in p.run(job)["text"] and len(sent()) == asked, "and nothing more is sent today"
+    job, asked = p.job("!forever"), [0]
+    while len(asked) < 3 or asked[-1] != asked[-2]:
+        run = p.run(job)
+        asked.append(len(sent()))
+        assert len(asked) < 12, asked
+    assert asked[1] > 1, "it did ask before"
+    assert "Only the plain check ran: your limit for today is 20,000 tokens" in run["text"] and run["checks"], run
+    assert p.ok("GET", "/state")["model"]["used"] <= 20000
 
 
 @pytest.mark.parametrize("who", ["openai", "anthropic", "groq"])
