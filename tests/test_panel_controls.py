@@ -10,7 +10,7 @@ from urllib.parse import urljoin
 
 import pytest
 
-from test_panel_status import A, LOGS, page, panel, signed_in  # noqa: F401
+from test_panel_status import A, LOGS, STATE, page, panel, signed_in  # noqa: F401
 
 
 @pytest.fixture
@@ -89,3 +89,37 @@ def test_on_a_phone_the_days_above_the_backups_have_room(monkeypatch, hour):
     assert len(places) >= 2 and places[-1] + 18 + 4 <= 254
     assert all(b - a >= 36 + 4 for a, b in zip(places, places[1:]))
     assert re.search(r"max-width:480px\) and \(scripting:none\) \{ \.tk\.odd \{ visibility:hidden", A._pages_css())
+
+
+# ── what is not there yet, and what comes back too early ──────────────────
+
+def test_the_link_to_a_log_works_before_anything_is_written():
+    """"Read the install log" on Apps led to "Not Found" until the first install."""
+    (LOGS / "memos.log").write_text("2026-12-28T10:00:00Z INFO example\n")
+    for path in ("/logs/adminweb-async", "/logs/gatus", "/logs/gatus?h=168"):
+        shown = page(path)
+        assert "Nothing is written here yet." in shown and "INFO example" not in shown
+        assert re.search(r"<option[^>]* selected[^>]*>(Installs and updates|Gatus)", shown)
+    assert "nothing written yet" in page("/logs/adminweb-async?plain=1")
+    assert signed_in().get("/logs/no-such-log").status_code == 404
+
+
+def test_a_page_with_a_script_does_not_obey_the_reload_for_pages_without():
+    """The pages take new pieces of themselves with DOMParser. There a <noscript> has real elements, and Chrome obeyed the
+    <meta http-equiv=refresh> in it: five seconds after a backup what you had typed or opened was gone."""
+    js = A._pages_js()
+    assert re.search(r'function parse\(html\) \{[^\n]*\$\$\("noscript", d\)\.forEach\(function \(n\) \{ n\.remove\(\); \}\)', js)
+    assert js.count("new DOMParser()") == 1             # everything goes through it
+
+
+@pytest.mark.parametrize("mode", ["soft", "hard"])
+def test_a_panic_offers_no_restart_that_it_would_refuse(panel, mode):  # noqa: F811
+    """Three questions on two pages, and then start-stack.sh says no."""
+    panel.add("memos")
+    for path in ("/danger", "/problems", "/"):
+        assert "restart-stack" in page(path)
+    (STATE / "panic").write_text(mode + "\n")
+    for path in ("/danger", "/problems", "/"):
+        shown = page(path)
+        assert "restart-stack" not in shown and "full-stack restart" not in shown
+    assert "/confirm/end-panic" in page("/danger")

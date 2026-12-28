@@ -2635,7 +2635,7 @@ details>summary.small { cursor:pointer; padding:var(--s-1) 0 }
   .phome>.where { left:82px } .fork { display:none } .pfail,.pmore { grid-column:1/-1; grid-row:auto!important } .phome.phome { grid-template-rows:none }
   }
 @media (max-width:720px) {
-  .wrap { padding-inline:var(--s-4) } main { padding-block:var(--s-3) calc(96px + env(safe-area-inset-bottom)) } :root { --nav-h:56px } .acts { margin-left:auto } .brand .word { display:block }
+  .wrap { padding-inline:var(--s-4) } main { padding-block:var(--s-3) calc(96px + env(safe-area-inset-bottom)) } :root { --nav-h:56px } html { scroll-padding-bottom:calc(76px + env(safe-area-inset-bottom)) } .acts { margin-left:auto } .brand .word { display:block }
   .nav { position:fixed; inset:auto 0 0; z-index:100; display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:0; margin:0; padding:6px var(--s-2) calc(6px + env(safe-area-inset-bottom)); background:var(--bg-elev); border-top:1px solid var(--border) }
   .tab.wide { display:none } .menu .slim { display:grid } .more { position:static } .more>summary { width:100% }
   .tab,.more>summary { flex-direction:column; justify-content:center; gap:3px; min-height:50px; padding:4px 0; font-size:.72rem; line-height:1.2 } .tab .ic,.more .dots { display:block; width:21px; height:21px } .more>summary .chev { display:none } .tab .at,.more .at { inset:0 1px }
@@ -4200,7 +4200,7 @@ function day(d) { return d.toLocaleDateString([], {day: "numeric", month: "short
 function when(d, s) { return (d.toDateString() === new Date().toDateString() ? "today, " : day(d) + ", ") + clock(d, s); }
 function localTimes(root) { $$("time[datetime]", root).forEach(function (t) { var d = new Date(t.dateTime); if (!isNaN(d)) t.textContent = when(d); }); }
 function get(url, json) { return fetch(url, {credentials: "same-origin", redirect: "manual", headers: json ? {Accept: "application/json"} : {}}).then(function (r) { if (!r.ok) throw r; return json ? r.json() : r.text(); }); }
-function parse(html) { return new DOMParser().parseFromString(html, "text/html"); }
+function parse(html) { var d = new DOMParser().parseFromString(html, "text/html"); $$("noscript", d).forEach(function (n) { n.remove(); }); return d; }      // there a <noscript> has real elements, and Chrome would obey its reload
 function icon(d) { var s = D.createElementNS("http://www.w3.org/2000/svg", "svg"); s.setAttribute("class", "ic"); s.setAttribute("viewBox", "0 0 18 18"); s.setAttribute("aria-hidden", "true"); var p = s.appendChild(D.createElementNS("http://www.w3.org/2000/svg", "path")); p.setAttribute("d", d); return s; }
 var CHECK = "M4.2 9.5 7.5 12.8 13.8 5.6", COPY = "M7.5 6.5h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1ZM11.5 6.5V4.6a1 1 0 0 0-1-1H4.6a1 1 0 0 0-1 1v5.9a1 1 0 0 0 1 1h1.9";
 /* one note beside a mark, for the pointer and for the keyboard */
@@ -5472,6 +5472,11 @@ def _log_label(name):
     return _LOG_LABELS.get(name) or (name, "terminal")
 
 
+def _log_known(name):
+    """One that pages link to although nothing may be written yet: a service, or an install that nobody has started."""
+    return name in SERVICES or name in _LOG_LABELS
+
+
 def _log_rows(files, hours, deadline):
     """One row per log that was written in this time: its bars, what is wrong in it. The names of those there was no time for
     are `rest`, of those that can't be read `shut`."""
@@ -5809,6 +5814,7 @@ def _logs_list_html(found, notes, cut, files, rows, name, hours, chosen, level, 
         lines += _log_line_html(x, name, keep, _log_open_html(opened, name, keep) if opened and (opened["name"], opened["off"]) == (x["name"], x["off"]) else None)
     alone = _log_open_html(opened, name, keep) if opened and not any((opened["name"], opened["off"]) == (x["name"], x["off"]) for x in found) else ""
     names = [f[0] for f in files if _LOG_NAME.fullmatch(f[0])]
+    names += [name] if name and name not in names else []
     options = "".join(f'<option value="{e(n)}"{" selected" if n == name else ""}>{e(_log_label(n)[0])}</option>' for n in sorted(names, key=lambda n: (n.startswith("site-deploy-"), _log_label(n)[0].lower())))
     segs = "".join(f'<a href="{e(_log_url(name, **{**keep, "level": v}))}" data-v="{v}"{" aria-current=true" if v == level else ""}>{w}</a>' for v, w in (("", "Everything"), ("warn", "Warnings"), ("bad", "Errors")))
     part = (f'<a class="pill ok part" href="{e(_log_url(name, **{**keep, "from": 0, "to": 0}))}" title="Show every time again">{_when_ts(chosen[0])} to {_when_ts(chosen[1])}{_ico("cross")}</a>' if chosen else "")
@@ -5843,7 +5849,7 @@ def _logs_number(key, low=0, high=1 << 33, default=0):
 def _logs_page(name):
     arg, deadline = request.args.get, time.monotonic() + LOG_LOOK_S
     files = _log_files()
-    if name and not any(f[0] == name for f in files):
+    if name and not any(f[0] == name for f in files) and not _log_known(name):
         abort(404)
     hours, want = _logs_number("h", default=24), _logs_number("n", 20, 2000, 100)
     hours = hours if hours in _LOG_RANGES else 24
@@ -5897,14 +5903,15 @@ def logs_view(name):
 def _logs_plain(name):
     """The last lines as they stand in the file, to read or copy: 20 to 2000 of them, with a filter by text."""
     path = os.path.join(LOGS, name + ".log")
-    if not os.path.isfile(path):
+    there = os.path.isfile(path)
+    if not there and not _log_known(name):
         abort(404)
     n = _logs_number("n", 20, 2000, 200)
     # A plain substring, not a pattern: nothing to compile and no shell.
     grep = (request.args.get("grep", "") or "").strip()
     lines = _LOG_CONTROL.sub(" ", _LOG_ANSI.sub("", _tail(path, LOG_DEEP))).splitlines(keepends=True)
     total, some = len(lines), [ln for ln in lines if grep.lower() in ln.lower()] if grep else lines
-    whole = os.path.getsize(path) <= LOG_DEEP
+    whole = not there or os.path.getsize(path) <= LOG_DEEP
     # Masked before a line is cut, or the beginning of a password could stand at the end.
     shown = "".join(ln if len(ln) <= 8192 else ln[:8192] + "…\n" for ln in redact_secrets("".join(ln[:16384].rstrip("\n") + "\n" for ln in some[-n:])).splitlines(keepends=True))
     filt = f"{len(some)} of {_n(total, 'line')} fit <code>{e(grep)}</code>" if grep else _n(total, "line")
@@ -5915,7 +5922,7 @@ def _logs_plain(name):
 <label class=sr for=grep>Text to look for</label><input type=search id=grep name=grep value="{e(grep)}" placeholder="Look for a text" autocomplete=off>
 <label class=sr for=n>How many lines</label><input type=text id=n name=n value="{n}" inputmode=numeric pattern="[0-9]*" title="How many lines, 20 to 2000"><button type=submit class=small>Show</button></form>
 <p class=small>The last {n} lines, oldest first. {filt}{"" if whole else f" in the last {human_bytes(LOG_DEEP)}"}. <a href="{e(_log_url(name))}">Back to the log with its times</a></p>
-<pre tabindex=0>{e(shown) or '(no matching lines)'}</pre>
+<pre tabindex=0>{e(shown) or ('(no matching lines)' if total else '(nothing written yet)')}</pre>
 </div>"""
     return render(f"log {name} — {BRAND} admin", body)
 
@@ -8256,7 +8263,7 @@ def problems_page():
     body = f"""
 {_panic_banner()}<div class="flash err">{len(degraded)} crash-looping · {len(down)} down · {len(http_fail)} probe failure(s)</div>
 <p>{action_btn("run-doctor", "run doctor", "small")}
-<a href="/danger" class="btn danger small">full-stack restart…</a>
+{'' if panic_mode() else '<a href="/confirm/restart-stack" class="btn danger small">full-stack restart…</a>'}
 <a href="/health" class="btn small">full health →</a></p>
 <div class=cardgrid>{''.join(rows)}</div>
 {http_html}
@@ -8431,7 +8438,7 @@ def danger_page():
 </div>"""
 
     panic_html = "".join(_card(k) for k in panic_keys)
-    other_html = "".join(_card(k) for k in other_keys if _script_present(k))
+    other_html = "".join(_card(k) for k in other_keys if _script_present(k) and not (panic and k == "restart-stack"))     # refused during a panic
 
     _hdr = "color:var(--text-dim);text-transform:uppercase;letter-spacing:.06em;font-size:.82rem;margin:1.4rem 0 .5rem"
     body = f"""
