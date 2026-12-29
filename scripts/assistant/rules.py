@@ -261,13 +261,27 @@ MOST = 2
 _brake_lock = threading.Lock()
 
 
+def since_boot():
+    """A name for the time since the last boot, or "" where the system doesn't tell."""
+    try:
+        with open("/proc/sys/kernel/random/boot_id", encoding="ascii") as f:
+            return f.read().strip()
+    except (OSError, ValueError):
+        return ""
+
+
 class Brakes:
     """The same service at most twice an hour, whoever asks. Kept in a file, so that a restart
     of this program does not forget it."""
     def recent(self):
-        now = time.time()
-        # abs(): a phone's clock can jump back after a boot.
-        return [b for b in base.load("brakes.json", []) if abs(now - b.get("t", 0)) < HOUR]
+        now, up, boot = time.time(), time.monotonic(), since_boot()
+
+        def lately(b):
+            # A phone's clock can jump, back or forward. Since the last boot there is one that can't.
+            if b.get("boot") == boot and type(b.get("up")) in (int, float) and b["up"] <= up:
+                return up - b["up"] < HOUR
+            return abs(now - b.get("t", 0)) < HOUR
+        return [b for b in base.load("brakes.json", []) if isinstance(b, dict) and lately(b)]
 
     @staticmethod
     def key(name, args):
@@ -291,7 +305,7 @@ class Brakes:
     def note(self, name, args):
         """Before the change, so that a change which takes this program down counts too."""
         with _brake_lock:
-            base.save("brakes.json", self.recent() + [{"t": int(time.time()), "what": self.key(name, args)}])
+            base.save("brakes.json", self.recent() + [{"t": int(time.time()), "up": int(time.monotonic()), "boot": since_boot(), "what": self.key(name, args)}])
 
 
 BRAKES = Brakes()

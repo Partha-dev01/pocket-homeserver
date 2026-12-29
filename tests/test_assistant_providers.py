@@ -134,6 +134,13 @@ def test_a_name_from_the_list_leads_only_to_its_own_address(p):
 
 
 # ── Before the first question ────────────────────────────────────────────────
+def test_a_key_in_the_field_for_the_name_is_refused(p):
+    """It would stand in model.json and in the backup, and go to the company as a name."""
+    status, said = p.call("POST", "/model", {"where": "provider", "provider": "openai", "name": "sk-proj-" + "a1B2c3D4" * 5, "key": KEY, "agree": True})
+    assert status == 400 and "looks like a key" in said["error"] and not (p.folder / "model.json").exists() and not sent()
+    choose(p, name="meta-llama/Llama-4-Maverick-17B-128E-Instruct-20261021")
+
+
 def test_nothing_is_sent_before_the_owner_has_agreed(p):
     for path in ("/model", "/model/test"):
         status, said = p.call("POST", path, {"where": "provider", "provider": "openai", "name": "x", "key": KEY})

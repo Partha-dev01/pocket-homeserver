@@ -16,6 +16,7 @@ A job is the same without an owner to ask: its ticks are the yes (duties()).
 """
 import calendar
 import json
+import os
 import re
 import time
 
@@ -476,6 +477,14 @@ def taken(file):
     """The time in the name of an archive, which is in UTC."""
     m = re.search(r"(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)", file)
     return calendar.timegm(time.strptime(" ".join(m.groups()), "%Y-%m-%d %H %M"))
+
+
+def archives(folder):
+    """The names of the backups that the scripts have made, in db, apps or rootfs."""
+    try:
+        return [f for f in os.listdir(os.path.join(base.env("BACKUP_DIR") or os.path.join(base.DATA, "backups"), folder)) if re.search(r"-\d{4}-\d\d-\d\dT\d\d-\d\dZ\.tar\.zst(\.age)?$", f)]
+    except OSError:
+        return []
 
 
 def problems(d, app=None):

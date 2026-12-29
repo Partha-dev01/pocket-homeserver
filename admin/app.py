@@ -11007,6 +11007,17 @@ def _model_draft(f):
     return draft
 
 
+def _without_key(draft):
+    """A key that somebody has put into the wrong field, as in "...?key=...", is written down nowhere and not shown again."""
+    out = dict(draft)
+    if out.get("address"):
+        out["address"] = re.sub(r"(?<=://)[^/@]*@|[?#].*$", "", out["address"], flags=re.S)
+    for k in ("address", "name"):
+        if out.get(k) and re.search(r"(?=[A-Za-z0-9]*[0-9])(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{16,}", out[k]):
+            out[k] = None
+    return out
+
+
 _PROGRAM_PORTS = {"ollama": 11434, "lmstudio": 1234, "llamacpp": 8080}          # as in scripts/assistant/providers.py
 
 
@@ -11024,6 +11035,7 @@ def _save_model():
     body = {**draft, "key": (f.get("key") or "").strip() or None, "agree": f.get("agree") == "1"}
     if f.get("do") == "save":
         status, got = _engine("POST", "/model", body, 15)
+        draft = _without_key(draft)
         log_audit("assistant-model", **{k: v for k, v in draft.items() if v}, ok=0 < status < 400)      # never the key
         if not 0 < status < 400:
             flash_msg(f'{got["error"]} {got.get("todo") or ""}', "err")
@@ -11034,7 +11046,7 @@ def _save_model():
             flash_msg("The assistant now works without a model.", "ok")
             return redirect(url_for("assistant_chat"))
         body = {}
-    _later("model", lambda: _engine("POST", "/model/test", body, 310), draft=draft, saved=not body)
+    _later("model", lambda: _engine("POST", "/model/test", body, 310), draft=_without_key(draft), saved=not body)
     return redirect(back)
 
 

@@ -55,6 +55,17 @@ def sent(fake, method, path):
     return [d for m, p, d in fake.seen if (m, p) == (method, path)]
 
 
+def test_a_key_in_the_wrong_field_is_written_down_nowhere(fake):
+    """Google's own examples write the key into the address. The audit log got all of it, and the page showed it again."""
+    key = "AIzaSyD-0123456789" + "abcdefghijklmnopqrstu"
+    for do in ("save", "test"):
+        for address, name in ((f"https://api.example.com/v1?key={key}", "x"), (f"https://{key}@api.example.com/v1", "x"), ("https://api.example.com/v1", key), (f"https://api.example.com/{key}/v1", "x")):
+            post("/assistant/model", where="provider", provider="other", agree="1", password=T.PW, do=do, key="", address=address, name=name)
+            assert key[8:] not in audit() + page("/assistant/model?way=provider"), (do, address, name)
+    post("/assistant/model", where="provider", provider="other", agree="1", password=T.PW, do="save", key="", address="https://api.example.com:8443/v1", name="meta-llama/Llama-4-Maverick-17B-128E-Instruct")
+    assert "https://api.example.com:8443/v1" in audit() and "Llama-4-Maverick-17B-128E-Instruct" in audit()
+
+
 def audit():
     return (T.LOGS / "admin-audit.log").read_text()
 

@@ -80,6 +80,8 @@ class Choice:
                 raise bad(f"The limit must be a number of tokens from {AT_LEAST:,} to {AT_MOST:,}, or empty for none.")
         if not isinstance(address, str) or not only_names and (not isinstance(name, str) or not name.strip()):
             raise bad("The address and the name of the model are needed.")
+        if isinstance(name, str) and re.search(r"(?=[A-Za-z0-9]*[0-9])(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{24,}", name):
+            raise bad("This looks like a key, not like the name of a model.", "Put it into the field for the key. Nothing was saved or sent.")
         address = address.strip().rstrip("/")
         try:
             url = urllib.parse.urlsplit(address)

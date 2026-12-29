@@ -557,6 +557,37 @@ def test_the_audit_log_must_be_writable(a):
     assert "audit log can't be written" in tools(a.events(chat))[-1]["result"] and a.pid("freshrss") == before
 
 
+def test_a_job_that_is_not_about_backups_makes_none(a):
+    """A text in a log can talk a model into it, and each new backup takes the place of the oldest: in one hour three days were gone."""
+    (a.home / ".pocket/freshrss").mkdir(parents=True)
+    (a.home / ".pocket/freshrss/x").write_text("x")
+    apps = a.tmp / "data/backups/apps"
+    apps.mkdir(parents=True)
+    old = [f"freshrss-2026-12-{d}T01-00Z.tar.zst" for d in (20, 21, 22)]
+    for name in old:
+        (apps / name).write_text("x")
+    order = '!call pocket_backup_app {"app": "freshrss"}\n!call pocket_backup_app {"app": "all"}\n!call pocket_backup_db {}\n!say done'
+    run = a.run(a.job(order, ("look", "repair")))
+    failed = tools(run["events"], "failed")
+    assert len(failed) == 3 and all("not about backups" in t["result"] for t in failed) and sorted(f.name for f in apps.iterdir()) == old
+    fresh = time.strftime("freshrss-%Y-%m-%dT%H-%MZ.tar.zst", time.gmtime(time.time() - 7200))
+    (apps / fresh).write_text("x")
+    run = a.run(a.job("Look after my backups.\n" + order.replace("!call pocket_backup_db {}\n", ""), ("look", "repair")))
+    assert ["from today already" in t["result"] for t in tools(run["events"], "failed")] == [True, True] and len(list(apps.iterdir())) == 4
+
+
+def test_the_brake_holds_when_the_clock_jumps(a):
+    """Twice an hour, then the clock is two hours further (a phone after a boot): it was forgotten."""
+    code = ("import json, time, rules\nb, args = rules.BRAKES, {'service': 'memos'}\n"
+            "for _ in range(2): b.check('pocket_restart_service', args); b.note('pocket_restart_service', args)\n"
+            "real = time.time\n"
+            "for jump in (7200, -7200, -40 * 365 * 86400):\n    time.time = lambda: real() + jump\n    try: b.check('pocket_restart_service', args); print('forgotten')\n    except rules.Refused: print('held')\n"
+            "time.time = real; up = time.monotonic; time.monotonic = lambda: up() + 3700\nb.check('pocket_restart_service', args); print('an hour later: free')\n"
+            "time.monotonic = up; rules.since_boot = lambda: 'another boot'\ntry: b.check('pocket_restart_service', args); print('forgotten')\nexcept rules.Refused: print('held after a boot')\n")
+    r = subprocess.run([sys.executable, "-c", code], cwd=a.root / "scripts/assistant", env={**a.env, "PYTHONDONTWRITEBYTECODE": "1"}, capture_output=True, text=True, timeout=30)
+    assert r.stdout.splitlines() == ["held"] * 3 + ["an hour later: free", "held after a boot"], r.stdout + r.stderr
+
+
 # ── When something breaks ────────────────────────────────────────────────────
 def health(a, problems, age=0):
     def iso(t):

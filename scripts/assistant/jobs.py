@@ -497,6 +497,8 @@ class Jobs:
             raise rules.Refused("All jobs are paused.", stop=True)
         if level == "update" and not rules.in_window(now["window"]):
             raise rules.Refused(f"Updates are allowed only from {now['window'][0]} to {now['window'][1]}. Say that there is one.")
+        if name.startswith("pocket_backup") and level != "look":
+            self._backup_wanted(job, name, args)
         if name in ("pocket_restart_service", "pocket_restart_stack"):
             try:
                 items = self.watch.look(True, f"job {job['name']}")
@@ -507,6 +509,22 @@ class Jobs:
                 raise rules.Refused("Everything is restarted only if the chat, the web server or the tunnel is broken, or several apps.")
             if name == "pocket_restart_service" and args["service"] not in broken and not any(related(args["service"], b) for b in broken):
                 raise rules.Refused(f"The check finds nothing wrong with {args['service']}, so a job may not restart it.")
+
+    @staticmethod
+    def _backup_wanted(job, name, args):
+        """Each new backup takes the place of the oldest one. So a model makes one only in a job that is about backups, and none beside one of
+        today. A job that is an order for a backup, which plain code carries out, is what the owner wants, as often as it says."""
+        known = facts.job(job["id"], job["task"], rules.services())
+        if known and known.what in ("do", "one"):
+            return
+        if not facts.COPY.search(job["task"]):
+            raise rules.Refused("This job is not about backups, so it makes none: each new one takes the place of the oldest. If one is missing, say so.")
+        folder, what = {"pocket_backup_db": ("db", "db"), "pocket_backup_all": ("rootfs", "rootfs")}.get(name, ("apps", args.get("app")))
+        for file in facts.archives(folder):
+            of = re.sub(r"-\d{4}-\d\d-\d\dT.*", "", file)
+            if what in (of, "all") and 0 <= time.time() - facts.taken(file) < 20 * 3600:
+                raise rules.Refused(f"There is a backup of {facts.label(of)} from today already, and each new one takes the place of the oldest."
+                                    + (" Name the app that has none." if what == "all" else " So this job makes no second one."))
 
     # ── the clock ──
     def recover(self):
