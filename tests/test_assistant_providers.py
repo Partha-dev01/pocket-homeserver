@@ -138,6 +138,9 @@ def test_a_key_in_the_field_for_the_name_is_refused(p):
     """It would stand in model.json and in the backup, and go to the company as a name."""
     status, said = p.call("POST", "/model", {"where": "provider", "provider": "openai", "name": "sk-proj-" + "a1B2c3D4" * 5, "key": KEY, "agree": True})
     assert status == 400 and "looks like a key" in said["error"] and not (p.folder / "model.json").exists() and not sent()
+    for address in (f"https://{KEY}@api.example.com/v1", f"https://a:{KEY}@api.example.com/v1", f"https://api.example.com/v1?key={KEY}", f"https://api.example.com/v1#{KEY}"):
+        status, said = p.call("POST", "/model", {"where": "provider", "provider": "other", "address": address, "name": "x", "key": KEY, "agree": True})
+        assert status == 400 and "not an address" in said["error"] and not (p.folder / "model.json").exists(), address
     choose(p, name="meta-llama/Llama-4-Maverick-17B-128E-Instruct-20261021")
 
 

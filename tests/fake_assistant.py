@@ -305,6 +305,8 @@ class FakeAssistant:
             return 200, {"paused": self.paused}
         if path == "/model":
             known, company = next((p for p in listed()["PROVIDERS"] if p["id"] == d.get("provider")), {}), None
+            if re.search(r"[@?#]", d.get("address") or ""):          # as Choice.from_request in scripts/assistant/model.py
+                return 400, {"error": "This is not an address of a model.", "todo": "It looks like http://192.168.1.20:11434/v1", "code": "bad_request"}
             if d["where"] == "provider":
                 d["address"] = known.get("address") or d["address"]
                 if not (d["address"] or "").startswith("https://"):
