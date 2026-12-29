@@ -278,7 +278,12 @@ state_writable() {
   STATE_UNWRITABLE="$_CARD_UNWRITABLE"
   { mkdir -p "$POCKET_STATE_DIR" && printf 'x\n' > "$probe"; } 2>/dev/null || rc=1
   rm -f "$probe" 2>/dev/null || true
-  [ "$rc" != 0 ] || mark_data_dir
+  if [ "$rc" = 0 ]; then
+    mark_data_dir
+    if [ -e "$PANIC_ASIDE/panic" ] && [ "$POCKET_STATE_DIR" != "$PANIC_ASIDE" ]; then
+      panic_set "$(cat "$PANIC_ASIDE/panic")" && rm -f "$PANIC_ASIDE/panic"
+    fi
+  fi
   return "$rc"
 }
 
@@ -529,7 +534,7 @@ panic_mode() {
   mode="$(cat "$POCKET_STATE_DIR/panic" 2>/dev/null || true)"
   printf '%s\n' "${mode:-soft}"     # empty: the card was full. The tunnel at least stays off
 }
-panic_clear() { rm -f "$POCKET_STATE_DIR/panic"; }
+panic_clear() { rm -f "$POCKET_STATE_DIR/panic" "$PANIC_ASIDE/panic"; }
 # panic_stops NAME — does the active panic keep this service stopped?
 panic_stops() {
   case "$(panic_mode)" in
@@ -551,6 +556,27 @@ panic_set() {
   [ ! -f "$boot" ] || sed -i 's|scripts/start-stack\.sh" >>|scripts/start-stack.sh" --auto >>|' "$boot" \
     || warn "could not change $boot — a reboot may end the panic"
   { mkdir -p "$POCKET_STATE_DIR" && printf '%s\n' "$1" > "$POCKET_STATE_DIR/panic"; } 2>/dev/null
+}
+# A panic without DATA_DIR. The list of what runs was in there, so it is made again from the processes, on the phone's own
+# storage, and the panic is recorded beside it. state_writable moves that to its place when DATA_DIR is back.
+PANIC_ASIDE="$HOME/.pocket/panic-without-data-dir"
+# running_supervisors — "PID NAME" of each one that this folder has started.
+running_supervisors() {
+  local p words
+  for p in $(pgrep -f ' _sv '); do
+    tr '\0' '\n' 2>/dev/null < "/proc/$p/environ" | grep -xF "POCKET_ROOT=${POCKET_ROOT}" >/dev/null || continue
+    words=(); mapfile -d '' -t words 2>/dev/null < "/proc/$p/cmdline" || continue
+    # It leads its process group. A copy of it that only waits (clear_when_healthy) doesn't.
+    if [ "${words[3]:-}" = _sv ] && [[ "${words[4]:-}" =~ ^[A-Za-z0-9._-]+$ ]] && kill -0 -- "-$p" 2>/dev/null; then printf '%s %s\n' "$p" "${words[4]}"; fi
+  done
+}
+panic_without_data_dir() {
+  local pid name
+  warn "${DATA_DIR_WRONG}"
+  warn "The list of what runs was in there, so this stops what the process list shows. A program that has lost its supervisor is not found that way: to be sure, restart the phone. Nothing starts without that folder"
+  POCKET_STATE_DIR="$PANIC_ASIDE"
+  { mkdir -p "$POCKET_STATE_DIR" && rm -f "$POCKET_STATE_DIR"/*.pid; } || die "NOTHING was stopped. Restart the phone"
+  while read -r pid name; do printf '%s\n' "$pid" > "$POCKET_STATE_DIR/$name.pid" || die "NOTHING was stopped. Restart the phone"; done < <(running_supervisors)
 }
 PANIC_UNRECORDED="could not record the panic: ${STATE_UNWRITABLE}. The watchdog or a reboot may start services again"
 

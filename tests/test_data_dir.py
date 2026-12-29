@@ -131,13 +131,27 @@ def test_a_panic_is_not_forgotten(running, how):
     assert started(running) == []
 
 
-@pytest.mark.parametrize("script", ["ops/panic-hard.sh", "ops/panic-soft.sh"])
-def test_a_panic_that_can_stop_nothing_says_so(running, script):
-    renamed(running)
-    r = running.run(script)
-    assert r.returncode != 0 and "NOTHING was stopped" in r.stderr and "restart the phone" in r.stderr
-    assert "done" not in r.stderr and not running.data.exists()
+@pytest.mark.parametrize("how", [renamed, emptied])
+@pytest.mark.parametrize("level,left", [("hard", ["adminweb"]), ("soft", ["adminweb", "caddy", "matrix"])])
+def test_an_emergency_stop_without_the_folder(running, how, level, left):
+    """The pidfiles are gone with it. The stop still holds when the folder is back, until somebody starts the server."""
+    assert running.lib("supervise adminweb -- sleep 300").returncode == 0
+    other = subprocess.Popen(["setsid", "bash", "-c", "sleep 300; :", "_sv", "matrix", str(running.tmp)], env={**running.env, "POCKET_ROOT": "/another/server"})
+    try:
+        how(running)
+        r = running.run(f"ops/panic-{level}.sh", POCKET_STOP_SECS="5")
+        assert r.returncode == 0 and "restart the phone" in r.stderr, r.stderr
+        assert started(running) == sorted([*left, "matrix"]) and other.poll() is None, "only what this folder has started"
+        assert not running.data.exists() or files(running) == []
+    finally:
+        os.killpg(other.pid, 9)
+        other.wait()
+    assert running.run("start-stack.sh").returncode != 0
     back(running)
+    r = running.run("start-stack.sh", "--auto")
+    assert r.returncode == 0 and started(running) == left and (running.state / "panic").read_text() == f"{level}\n", r.stderr
+    assert running.run("start-stack.sh").returncode == 0 and started(running) == sorted([*CORE, "adminweb"])
+    assert running.run("start-stack.sh", "--auto").returncode == 0 and not (running.state / "panic").exists()
 
 
 # What 1.0.0, 1.1.0 and 1.1.1 leave there, each on its own: also a phone where most of it was cleaned away.

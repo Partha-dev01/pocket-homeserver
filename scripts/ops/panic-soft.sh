@@ -16,8 +16,7 @@ set -euo pipefail
 
 load_env
 
-# The list of what runs is in DATA_DIR. Without it nothing can be stopped from here, and "done" would be wrong.
-if data_dir_wrong; then die "NOTHING was stopped. To stop everything now, restart the phone: nothing starts without the data folder. ${DATA_DIR_WRONG}"; fi
+if data_dir_wrong; then panic_without_data_dir; fi
 
 warn "SOFT PANIC: stopping the Cloudflare Tunnel — public access goes OFF"
 panic_set soft || true  # first, so a watchdog tick can't start it again

@@ -171,11 +171,8 @@ if data_dir_wrong; then
   [ "$CHECK" -eq 0 ] || { warn "${DATA_DIR_WRONG}"; NEW_DATA_DIR=1; }
   [ "$NEW_DATA_DIR" -eq 1 ] || die "nothing was done: ${DATA_DIR_WRONG}"
   # The pidfiles of what still runs were in the old folder. It would all be started a second time.
-  for p in $([ "$CHECK" -eq 1 ] || pgrep -f ' _sv '); do
-    if tr '\0' '\n' 2>/dev/null < "/proc/$p/environ" | grep -xF "POCKET_ROOT=${POCKET_ROOT}" >/dev/null; then
-      die "nothing was done: the server still runs with the old folder. Restart the phone, then run this again"
-    fi
-  done
+  [ "$CHECK" -eq 1 ] || [ -z "$(running_supervisors)" ] \
+    || die "nothing was done: the server still runs with the old folder. Restart the phone, then run this again"
 fi
 if [ "$CHECK" -eq 0 ] && mkdir -p "${DATA_DIR}" 2>/dev/null; then mark_data_dir; fi      # if not, the first step says why
 
