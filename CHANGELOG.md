@@ -60,11 +60,12 @@ says why.
   backup is looked into when it is made. If the data is missing, the script, the page and an alert
   say so, and the newest backup that has it stays until you delete it. It doesn't notice every loss,
   for example not when the app has already made a new database that is more than half as large.
+  `update.sh` doesn't update an app whose data is missing.
   So look into your apps now and then: [docs/BACKUPS.md](docs/BACKUPS.md#when-an-app-has-lost-its-data).
 - **The web server wrote down every visit to your apps**, with the whole address, where some apps put
   a sign-in. The lines are in `caddy.log`, or in `sites-access.log` with
-  `ENABLE_SITES_ANALYTICS=true`. They never left the phone. *What to do:* the update ends it; how to
-  delete the old lines is in [docs/ADMIN.md](docs/ADMIN.md#where-visits-are-written).
+  `ENABLE_SITES_ANALYTICS=true`. *What to do:* the update ends it; how to delete the old lines is in
+  [docs/ADMIN.md](docs/ADMIN.md#where-visits-are-written).
 - **The watchdog did nothing at all when the memory card was gone**, because its log is on the card.
   Now you get the message, and its rounds no longer make an empty data folder and start the chat on
   it. Stop the server before you rename or move the data folder: a backup still makes a new one.
