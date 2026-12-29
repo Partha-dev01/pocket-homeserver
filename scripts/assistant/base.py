@@ -34,20 +34,32 @@ class Problem(Exception):
 
 
 # ── Secrets never leave ──────────────────────────────────────────────────────
-_secrets = set()
+_secrets, _short = set(), {}
+PLAIN_WORD = re.compile(r"[A-Z]?[a-z]*(?:[-_.][a-z]+)*|[A-Z]+|[0-9]+")
+AS_KEY = r"(\bbearer\s{1,4}|\bauthorization\W{1,5}|\bapi[ _-]?key\W{1,5}|\bkey\W{1,5}(?:is\W{1,4})?)"
 
 
-def hide(value):
-    """From now on, clean() removes this value from everything that goes out. Not a short one: "ollama"
-    is a usual key for a program that wants none."""
-    if value and len(value) >= 12:
+def hide(value, beside=""):
+    """From now on, clean() removes this value from everything that goes out. One shorter than 12 characters, as programs at home
+    have it, is looked for as a whole word. If it is an ordinary word or number, such as "ollama", or stands in the model's name or
+    address (`beside`), then only where it stands as a key: "Bearer ollama", "api_key=ollama"."""
+    if not value:
+        return
+    if len(value) >= 12:
         _secrets.add(value)
+        return
+    word = re.escape(value) + r"(?![\w-])"
+    ordinary = len(value) < 6 or PLAIN_WORD.fullmatch(value) or value.lower() in (beside or "").lower()
+    _short[value] = re.compile("(?i:" + AS_KEY + ")" + word if ordinary else r"()(?<![\w-])" + word)
 
 
 def clean(text):
     for value in _secrets:
         if value in text:
             text = text.replace(value, "<hidden>")
+    for value, where in list(_short.items()):
+        if value in text:
+            text = where.sub(lambda m: m[1] + "<hidden>", text)
     return text
 
 
@@ -104,15 +116,16 @@ def save(name, value):
 
 def scrub(value):
     """A new key: somebody may have pasted it into a chat or a job before it was one. Those files are in the backup."""
-    old = json.dumps(value)[1:-1].encode()
+    old, short = json.dumps(value)[1:-1].encode(), len(value) < 12
     for folder, _, names in os.walk(FOLDER):
         for name in names:
             if name.endswith(".json"):
                 try:
                     with open(os.path.join(folder, name), "rb") as f:
                         text = f.read()
-                    if old in text:
-                        write_private(os.path.relpath(os.path.join(folder, name), FOLDER), text.replace(old, b"<hidden>").decode("utf-8"))
+                    new = clean(text.decode("utf-8")) if short else text.replace(old, b"<hidden>").decode("utf-8")
+                    if old in text and new != text.decode("utf-8"):
+                        write_private(os.path.relpath(os.path.join(folder, name), FOLDER), new)
                 except (OSError, UnicodeDecodeError):
                     continue
 

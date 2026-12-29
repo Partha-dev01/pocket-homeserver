@@ -34,7 +34,7 @@ class Choice:
         self.where, self.address, self.name, self.key = where, address, name, key
         # none: the owner wants no model, and need not be asked again. agreed: has read what is sent to this provider.
         self.provider, self.limit, self.agreed, self.none = provider, limit, agreed, none
-        base.hide(key)
+        base.hide(key, f"{address} {name}")
 
     @classmethod
     def saved(cls):
@@ -93,7 +93,7 @@ class Choice:
         same = bool(old.address) and urllib.parse.urlsplit(old.address)[:2] == url[:2]
         key = (old.key if same else "") if key is None else key.strip()
         if where == "provider" and 0 < len(key) < 12:
-            raise bad("This is too short for a key.", "Copy all of it.")          # and base.hide could not mask it
+            raise bad("This is too short for a key.", "Copy all of it.")
         if provider in providers.BY_ID and not key:
             raise bad(f"{providers.BY_ID[provider]['name']} needs your key.", "Paste it into the field.")
         agreed = body.get("agree") is True or same and old.where == "provider" and old.provider == provider and old.agreed
