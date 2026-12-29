@@ -448,8 +448,15 @@ DANGER_META = {
 
 
 # ---------- flask ----------
+def _folder(path):
+    """Make a folder in DATA_DIR, but never DATA_DIR itself: if it is away, an empty one would take the place of the old one."""
+    if DATA_DIR and path.startswith(DATA_DIR) and not os.path.isdir(DATA_DIR):
+        raise FileNotFoundError(DATA_DIR)
+    os.makedirs(path, exist_ok=True)
+
+
 def _load_session_secret():
-    os.makedirs(SECRETS, exist_ok=True)
+    _folder(SECRETS)
     if not os.path.exists(SESSION_SECRET_FILE):
         with open(SESSION_SECRET_FILE, "wb") as f:
             f.write(secrets.token_bytes(32))
@@ -544,7 +551,7 @@ def log_audit(action, **extra):
         **extra,
     }
     try:
-        os.makedirs(LOGS, exist_ok=True)
+        _folder(LOGS)
         with open(AUDIT_LOG, "a") as f:
             f.write(json.dumps(line) + "\n")
     except Exception:
@@ -555,10 +562,22 @@ def scrypt_hash(pw, salt):
     return hashlib.scrypt(pw.encode(), salt=salt, n=2 ** 14, r=8, p=1, dklen=32)
 
 
+_KNOWN_HASH = {}
+
+
+def _password_hash():
+    """The stored password. If DATA_DIR is away, the one that was read last: the right password stays the right one."""
+    try:
+        with open(PASSWORD_FILE, "rb") as f:
+            _KNOWN_HASH[PASSWORD_FILE] = f.read()
+    except OSError:
+        pass
+    return _KNOWN_HASH.get(PASSWORD_FILE, b"")
+
+
 def verify_password(pw):
     try:
-        with open(PASSWORD_FILE) as f:
-            stored = f.read().strip()
+        stored = _password_hash().decode().strip()
         salt_hex, hash_hex = stored.split(":", 1)
         salt = bytes.fromhex(salt_hex)
         return hmac.compare_digest(scrypt_hash(pw, salt).hex(), hash_hex)
@@ -589,7 +608,7 @@ def _save_fails_unlocked():
     """Persist current _FAILS / _FAILS_LIFETIME state. Caller holds _FAILS_LOCK.
     Best-effort: failures are logged, never raised."""
     try:
-        os.makedirs(os.path.dirname(_FAILS_FILE), exist_ok=True)
+        _folder(os.path.dirname(_FAILS_FILE))
         tmp = _FAILS_FILE + ".tmp"
         with open(tmp, "w") as f:
             json.dump({
@@ -784,11 +803,8 @@ def confirm_password(pw):
 def _password_id():
     """Changes whenever the admin password does. Kept in each session, so rotating
     the password signs out every other session."""
-    try:
-        with open(PASSWORD_FILE, "rb") as f:
-            return hashlib.sha256(f.read()).hexdigest()[:16]
-    except OSError:
-        return ""
+    stored = _password_hash()
+    return hashlib.sha256(stored).hexdigest()[:16] if stored else ""
 
 
 def _signed_in():
@@ -828,7 +844,10 @@ def _script_present(key):
 
 def _async_log(script):
     """The log of everything that is started from here. The scripts write no times, so the line before each one says when."""
-    os.makedirs(LOGS, exist_ok=True)
+    try:
+        _folder(LOGS)
+    except FileNotFoundError:                               # then the script itself refuses
+        return open(os.devnull, "ab", buffering=0)
     f = open(os.path.join(LOGS, "adminweb-async.log"), "ab", buffering=0)
     f.write(f"[{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}] started: {script}\n".encode())
     return f
@@ -3745,6 +3764,9 @@ def login():
             log_audit("login", ok=False)
             error = "wrong password"
     err_html = f'<div class="flash err" role=alert>{e(error)}</div>' if error else ''
+    if not os.path.exists(PASSWORD_FILE):
+        err_html += ('<div class="flash warn">The data folder (DATA_DIR) is missing or was emptied. What runs goes on running, but nothing can be '
+                     'started or saved. In Termux, <code>bash scripts/ops/doctor.sh</code> says what to do.</div>')
     body = f"""
 <div class="glass settle">
 <h1>Sign in</h1><p>to the admin panel of this server</p>
@@ -7027,7 +7049,7 @@ def _site_start(name, staged, job, began, *build, queue=False):
         if _site_overtaken(name, began):
             return "while this version was on its way, a newer one went online, or the site was set back or deleted"
         try:
-            os.makedirs(STATE, exist_ok=True)
+            _folder(STATE)
             with open(path + ".tmp", "w") as f:
                 json.dump({"job": job, "kind": "deploy", "site": name, "state": "running", "release": None, "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "ended": None, "error": None, "began": began}, f)
             os.replace(path + ".tmp", path)
@@ -10119,6 +10141,7 @@ def _sanity():
         raise RuntimeError("POCKET_ROOT is not set — the launcher must export it")
     if not os.path.exists(PASSWORD_FILE):
         raise RuntimeError(f"password hash missing at {PASSWORD_FILE}; run scripts/steps/70-install-admin.sh")
+    _password_hash()
 
 
 # --- Startup init (runs on import) -------------------------------------------

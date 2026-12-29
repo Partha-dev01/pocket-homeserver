@@ -227,6 +227,26 @@ def test_the_tokens_page_counts_like_the_sign_in():
     assert b"too many recent failed" in r.data
 
 
+def test_the_right_password_while_the_data_folder_is_away():
+    """It was called wrong, and after five times nobody could sign in for 15 minutes, also when the folder was back. And a new,
+    empty folder was in its place, so that `mv` put the old one inside it."""
+    known, data = A.app.test_client(), _BASE / "data"
+    assert login(known).status_code == 302
+    data.rename(_BASE / "away")
+    try:
+        new = A.app.test_client()
+        assert "data folder (DATA_DIR) is missing" in new.get("/login").text and "doctor.sh" in new.get("/login").text
+        for _ in range(6):
+            assert login(A.app.test_client()).status_code == 302
+        assert "wrong password" in login(new, "guess").text
+        assert "/login" not in known.get("/danger").headers.get("Location", "")
+        A._async_log("ops/x.sh").close()
+        assert not data.exists()
+    finally:
+        (_BASE / "away").rename(data)
+    assert "data folder" not in A.app.test_client().get("/login").text
+
+
 @pytest.mark.parametrize("where", ["/login", "/tokens", "a password question"])
 def test_guesses_at_the_same_moment_are_counted_too(where, monkeypatch):
     """Four wrong passwords, then four more at once: each was let in at the count of four, and all were tried."""
