@@ -17,6 +17,9 @@ Every public address can be opened by everybody, unless something in front of it
 | its own login protects it | works. A policy in front is still better, for all but Vaultwarden and Radicale |
 | asks for a sign-in | good |
 | meant for everybody | the chat, the start page, the owner's websites |
+| no answer | nothing is known. It is no all-clear. If it says that the address was OPEN when it last answered, count it as open |
+
+If not one address answers, the phone is offline or the tunnel is down: skill `app-down`. Then nobody knows who can reach what, so don't say that all is closed.
 
 If the owner's Access policy lets the home network in without a sign-in, the check gets in too and reports the app as open. Ask about that first.
 

@@ -30,6 +30,7 @@ In Termux, in the `pocket-homeserver` folder: `bash scripts/ops/doctor.sh` and `
 |---|---|
 | less than 2 GB of internal storage free | databases break when it is full. Next: skill `storage-full` |
 | a backup of the chat or an app older than a week, or none | next: skill `back-up-and-restore` |
+| an app that has lost its data, or whose newest backup is without it | don't restart or update it. Tell the owner first of all. Next: skill `back-up-and-restore` |
 | no backup of `settings` | without `.env` and the keys a new phone can't take over |
 | the same app down more than once in a day | a restart hides the cause. Next: skill `app-down` |
 

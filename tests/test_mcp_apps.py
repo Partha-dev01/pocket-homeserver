@@ -524,8 +524,10 @@ def test_battery_old_backups_and_open_addresses_come_from_the_alerts(phone, cadd
 
 def test_an_app_that_has_lost_its_data_is_a_problem_and_no_reason_to_start_it(phone, caddy):
     """Of the alerts of 1.2.0 this kind was left out, so an AI client heard "nothing is wrong" and restarted the app."""
-    health_file(phone, 1, ("lost", "memos", 'An app has lost its data: memos (its folder is empty or gone). Before you start or update the app: docs/BACKUPS.md, "When an app has lost its data".'))
+    said = f'An app has lost its data: memos ({"its folder is empty or gone. " * 8}). Before you start or update the app: docs/BACKUPS.md, "When an app has lost its data".'
+    health_file(phone, 1, ("lost", "memos", said))
     found = problems()
+    assert found["memos"]["problem"] == said, "a sentence that is cut off is taken for a broken service, and a job restarts that"
     assert "has lost its data" in found["memos"]["problem"] and "don't restart, update or back it up" in found["memos"]["next"]
 
 

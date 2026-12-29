@@ -1142,7 +1142,7 @@ def _problems(apps, answers, tunnel, about=None):
             add("storage", words, _FROM_FILE["disk"])
     first = ("card", "disk", "battery_hot", "battery_low", "power")
     for x in sorted((x for x in known if x["kind"] in first), key=lambda x: first.index(x["kind"])):
-        add(x["kind"], _redact(str(x.get("text", "")))[:300], _FROM_FILE[x["kind"]])
+        add(x["kind"], _redact(str(x.get("text", "")))[:500], _FROM_FILE[x["kind"]])
     states = {svc: _service_state(svc) for _, svcs, _ in apps.values() for svc in svcs}
     if states.get("cloudflared") == "running" and not tunnel:
         add("cloudflared", "the tunnel program runs but has no connection to Cloudflare, so no public address works"
@@ -1184,7 +1184,7 @@ def _problems(apps, answers, tunnel, about=None):
             add(app, said, todo)
     for x in known:
         if x["kind"] not in first and (about is None or x.get("name") in about):
-            add(x.get("name") or x["kind"], _redact(str(x.get("text", "")))[:300], _FROM_FILE[x["kind"]])
+            add(x.get("name") or x["kind"], _redact(str(x.get("text", "")))[:500], _FROM_FILE[x["kind"]])
     return found
 
 

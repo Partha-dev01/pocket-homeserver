@@ -183,7 +183,7 @@ def read_problems(d):
     known, out = rules.services(), []
 
     def add(where, text, todo=None):
-        where, text = base.one_line(where, 60), base.one_line(text, 300)
+        where, text = base.one_line(where, 60), base.one_line(text, 500)        # cut off, it would not be a sentence of its own any more
         own = own_sentence(text)          # an old backup of an app says nothing about whether it runs
         name = rules.app_name(where)
         since = re.search(r"since[ =](\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)", text)
