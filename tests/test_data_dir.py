@@ -4,6 +4,7 @@ The pidfiles, a panic and the backups are in it. A script that made an empty one
 started everything a second time, and the backup saved the emptiness. A phone that works must never be refused.
 """
 import os
+import shutil
 import subprocess
 
 import pytest
@@ -214,6 +215,31 @@ def test_a_fresh_phone_is_not_refused(phone, there):
     r = phone.lib('supervise adminweb -- sleep 300')
     assert r.returncode == 0 and "started: adminweb" in r.stderr, r.stderr
     assert started(phone) == ["adminweb"] and phone.lib("data_dir_wrong").returncode == 1
+
+
+@pytest.mark.skipif(not shutil.which("zstd"), reason="zstd not installed")
+@pytest.mark.parametrize("there", [True, False])
+@pytest.mark.parametrize("only", ["everything", "the chat"])
+def test_a_new_phone_that_was_restored_is_not_refused(phone, there, only):
+    """From archives somewhere else. Then the chat has a database, and nothing else has been in DATA_DIR."""
+    (phone.root / "opt/conduwuit").mkdir(parents=True)
+    (phone.root / "opt/conduwuit/conduwuit").write_text("#!/bin/sh\n")
+    (phone.root / "opt/conduwuit/conduwuit").chmod(0o755)
+    usb = phone.tmp / "usb"
+    usb.mkdir()
+    subprocess.run(["tar", "--zstd", "-cf", str(usb / "db.tar.zst"), "-C", str(phone.db.parent), "db"], check=True)
+    shutil.rmtree(phone.db)
+    subprocess.run(["tar", "--zstd", "-cf", str(usb / "rootfs.tar.zst"), "-C", str(phone.root.parent), "debian"], check=True)
+    args = ["--db-only"] if only == "the chat" else [f"--rootfs={usb / 'rootfs.tar.zst'}"]
+    if only == "everything":
+        shutil.rmtree(phone.root)
+    if not there:
+        phone.data.rmdir()
+    r = phone.run("ops/restore.sh", *args, f"--db={usb / 'db.tar.zst'}", "--confirm=ERASE-AND-RESTORE")
+    assert r.returncode == 0 and (phone.db / "CURRENT").exists(), r.stderr
+    for _ in range(2):
+        r = phone.run("start-stack.sh", "--auto")
+        assert r.returncode == 0 and started(phone) == sorted(CORE), r.stderr
 
 
 def test_a_state_folder_somewhere_else_is_safe(phone):

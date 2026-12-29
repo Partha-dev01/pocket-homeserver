@@ -79,6 +79,7 @@ restore_db_only() {
     return 0
   fi
   state_writable || die "nothing was changed: ${STATE_UNWRITABLE}"
+  mark_done data-dir
   plain="$(maybe_decrypt "$DB_BAK")" || exit 1
   # shellcheck disable=SC2064
   [ "$plain" = "$DB_BAK" ] || trap "rm -f $(printf '%q' "$plain")" EXIT
@@ -135,6 +136,7 @@ fi
 
 # ── Perform the restore ───────────────────────────────────────────────────────
 state_writable || die "nothing was changed: ${STATE_UNWRITABLE}"
+mark_done data-dir      # on a new phone nothing else is in DATA_DIR yet, and with the chat from the archive it would look emptied
 say "== PERFORMING RESTORE =="
 
 # 0) decrypt and scan both archives while the live stack is still untouched, so a
