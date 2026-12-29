@@ -293,16 +293,20 @@ _CALLER = ContextVar("mcp_caller", default="ssh")
 # fail safe — over-redacting a log line is acceptable; leaking a credential is not.
 _RE_AUTH_HEADER = re.compile(r'(?i)(authorization\s*[:=]\s*bearer\s+)\S+')
 _RE_BEARER      = re.compile(r'(?i)\b(bearer)\s+[A-Za-z0-9._~+/\-]{12,}=*')
-_RE_KV_SECRET   = re.compile(
-    r'(?i)\b(password|passwd|secret|api[_-]?key|access[_-]?token'
-    r'|registration[_-]?token|auth[_-]?token|bot[_-]?token|'
-    r'client[_-]?secret)\b(\\*["\']?\s*[:=]\s*)(?:\\+"[^"]*"|"(?:[^"\\]|\\.)*"|\'[^\']*\'|\S+)')
+# A value in quotation marks ends with them only if something follows that can stand behind a value. Otherwise a mark was a part
+# of it, and all up to the next space is masked.
+_VALUE = r'(?:(?:\\+"[^"]*"|"(?:[^"\\]|\\.)*"|\'[^\']*\')(?=[\s,;&}\])]|$)|\S+)'
+_NAMED = (r'(?i)\b(password|passwd|secret|api[_-]?key|access[_-]?token'
+          r'|registration[_-]?token|auth[_-]?token|bot[_-]?token|'
+          r'client[_-]?secret)\b')
 # Generic env/KV secrets by name convention (e.g. FOO_TOKEN=, DB_PASS=, AWS_SECRET=).
 # The leading-`\b` + separator-before-key/pass/cred avoids matching words like
 # "monkey"/"keyboard" while still catching real *_KEY=/_PASS= env dumps.
-_RE_KV_GENERIC  = re.compile(
-    r'(?i)\b((?=\w*(?:secret|token|passwd|password))\w+'        # looked for once per word, however long
-    r'|\w+[_-](?:key|pass|cred|credential|credentials))(\\*["\']?\s*[:=]\s*)(?:\\+"[^"]*"|"(?:[^"\\]|\\.)*"|\'[^\']*\'|\S+)')
+_GENERIC = (r'(?i)\b((?=\w*(?:secret|token|passwd|password))\w+'        # looked for once per word, however long
+            r'|\w+[_-](?:key|pass|cred|credential|credentials))')
+# First name=value, then "name": "value" as in JSON, also with escaped marks: the other way round the value of the second kind
+# could swallow a name of the first, and what belongs to that would stay.
+_RE_KV = [re.compile(name + sep + _VALUE) for sep in (r'(\s*[:=]\s*)', r'(\\*["\']\s*[:=]\s*)') for name in (_NAMED, _GENERIC)]
 # Bare Matrix access/refresh tokens (syt_…/syr_…); the underscores break _RE_LONG_B64.
 _RE_MATRIX_TOK  = re.compile(r'(?i)\bsy[tr]_[A-Za-z0-9._~+/\-]{10,}=*')
 # A private key: from its first line to its last, with any lines between them. A key is at most
@@ -321,8 +325,8 @@ _RE_JWT         = re.compile(r'\beyJ[\w-]{8,}(?:\.[\w-]+(?:\.[\w-]*)?)?')
 _RE_TAILSCALE   = re.compile(r'\btskey-[\w-]{6,}')
 # App logs hold whole addresses: Subsonic players send ?p=<password>, or ?t=<token>&s=<salt>.
 _RE_QUERY       = re.compile(
-    r'(?i)([?&](?:p|t|s|k|key|api_?key|token|access_token|auth|pass|password|passwd|pwd|secret|code|state'
-    r'|sig|signature|jwt|sid|session)=)[^&\s"\'<>]+')
+    r'(?i)((?:[?&]|%3F|%26)(?:p|t|s|k|key|api_?key|token|access_token|auth|pass|password|passwd|pwd|secret|code|state'
+    r'|sig|signature|jwt|sid|session)(?:=|%3D))[^&\s"\'<>]+')
 # Kavita puts the key of an e-reader into the path.
 _RE_OPDS        = re.compile(r'(?i)(/opds/)[^/\s"\'?]+')
 _RE_LONG_HEX    = re.compile(r'\b[A-Fa-f0-9]{32,}\b')
@@ -387,8 +391,8 @@ def _redact(text):
     out = _RE_TAILSCALE.sub('<redacted>', out)
     out = _RE_QUERY.sub(r'\1<redacted>', out)
     out = _RE_OPDS.sub(r'\1<redacted>', out)
-    out = _RE_KV_SECRET.sub(r'\1\2<redacted>', out)
-    out = _RE_KV_GENERIC.sub(r'\1\2<redacted>', out)
+    for pattern in _RE_KV:
+        out = pattern.sub(r'\1\2<redacted>', out)
     out = _RE_MATRIX_TOK.sub('<redacted>', out)
     out = _RE_LONG_HEX.sub('<redacted>', out)
     out = _RE_LONG_B64.sub('<redacted>', out)

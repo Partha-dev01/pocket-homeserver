@@ -563,12 +563,17 @@ def test_a_long_word_in_a_log_does_not_hold_up_the_server(piece):
 
 
 @pytest.mark.parametrize("line", [r'{"password":"abc\"leaked-value"}', r'{"msg":"sent {\"password\":\"leaked-value\"}"}', r'{"msg":"{\\\"api_key\\\":\\\"leaked-value\\\"}"}',
-                                  "redis://:leaked-value@127.0.0.1:6379/0", "https://anna:leaked@value@example.org/", r'{"msg":"login with leaked\"va\u00fcue"}'])
+                                  "redis://:leaked-value@127.0.0.1:6379/0", "https://anna:leaked@value@example.org/", r'{"msg":"login with leaked\"va\u00fcue"}',
+                                  'password="Kq"leaked-value', "DB_PASS='Kq'leaked-value ip=192.0.2.4", 'token=""leaked-value', 'my_credential": "?token\t=\tleaked-value', "GET /rest/ping%3Fu=anna%26p=leaked-value"])
 def test_what_a_program_writes_in_its_own_way_is_masked(line, monkeypatch):
     """The panel's Logs mask these since 1.2.0. What this server reads can go on to a provider."""
     monkeypatch.setitem(mcpmod._DOTENV, "EXAMPLE_PASSWORD", 'leaked"va\u00fcue')
     masked = mcpmod._redact(line)
     assert "leaked" not in masked and "value" not in masked and "<redacted>" in masked, masked
+
+
+def test_what_stands_behind_a_password_can_still_be_read():
+    assert mcpmod._redact('{"password":"x y","user":"anna","status":401}') == '{"password":<redacted>,"user":"anna","status":401}'
 
 
 KEY = FIRST.replace("PRIVATE", "RSA PRIVATE") + "\n" + "MIIEowIBAAKCAQEA7\n" * 20 + LAST.replace("PRIVATE", "RSA PRIVATE")
