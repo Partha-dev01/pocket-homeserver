@@ -96,7 +96,12 @@ require_var() {
   esac
 }
 # The version of this folder: the newest release in CHANGELOG.md, so that no release can forget it.
-pocket_version() { sed -n '/^## \[[0-9]/{s/^## \[\([^]]*\)\].*/\1/p;q;}' "${POCKET_ROOT}/CHANGELOG.md" 2>/dev/null || true; }
+# Between two releases, when something stands under Unreleased: "1.2.0 and newer changes".
+pocket_version() {
+  awk '/^## \[[0-9]/ { sub(/^## \[/, ""); sub(/\].*/, ""); print $0 (more ? " and newer changes" : ""); exit }
+       /^## \[Unreleased\]/ { new = 1; next }
+       new && /[^ \t]/ && !/^#/ { more = 1 }' "${POCKET_ROOT}/CHANGELOG.md" 2>/dev/null || true
+}
 
 require_cmd() { command -v "$1" >/dev/null 2>&1 || die "missing required command: $1"; }
 

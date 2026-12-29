@@ -60,14 +60,15 @@ if [ -f "$envf" ]; then
 else
   _f ".env not found at $envf — copy .env.example to .env and edit it (see docs/SETUP.md)"
 fi
-# The panel is a copy, and goes on running as it was started: after `git pull` it can be the old one.
-if [ -n "$version" ] && [ "${ENABLE_ADMIN:-true}" = true ] && [ -f "$HOME/pocket-admin/app.py" ]; then
-  copied="$(cat "$HOME/pocket-admin/version" 2>/dev/null || true)"
-  runs="$(cat "${POCKET_STATE_DIR:-/nonexistent}/adminweb.version" 2>/dev/null || true)"
-  if [ "$copied" != "$version" ]; then
-    _w "the admin panel is ${copied:-older than this folder}, this folder is $version. Finish the update: bash scripts/install.sh --force (docs/UPDATING.md)"
-  elif [ "$runs" != "$version" ] && _supervisor_alive "$POCKET_STATE_DIR/adminweb.pid" adminweb; then
-    _w "the admin panel of $version is there, but ${runs:-an older one} still runs: bash scripts/ops/restart.sh adminweb"
+# The panel is a copy, and goes on running as it was started: after `git pull` it is the old one.
+if [ "${ENABLE_ADMIN:-true}" = true ] && [ -f "$HOME/pocket-admin/app.py" ] && [ -f "$POCKET_ROOT/admin/app.py" ]; then
+  sum_of() { sha256sum < "$1" 2>/dev/null | cut -d' ' -f1; }
+  state="${POCKET_STATE_DIR:-/nonexistent}"
+  want="$(sum_of "$POCKET_ROOT/admin/app.py")"
+  if [ "$(sum_of "$HOME/pocket-admin/app.py")" != "$want" ]; then
+    _w "the files in this folder are newer than the admin panel. Finish the update: bash scripts/install.sh --force (docs/UPDATING.md)"
+  elif [ "$(cat "$state/adminweb.sum" 2>/dev/null || true)" != "$want" ] && _supervisor_alive "$state/adminweb.pid" adminweb; then
+    _w "the new admin panel is in place, but the old one still runs: bash scripts/ops/restart.sh adminweb"
   fi
 fi
 

@@ -3457,43 +3457,62 @@ def _nav_html(cur):
 
 # ---------- which version this is ----------
 def _released(path):
-    """The newest release that a CHANGELOG.md names, "" if it can't be read."""
+    """The newest release that a CHANGELOG.md names, with "and newer changes" if something stands under Unreleased. As pocket_version in scripts/lib/common.sh."""
+    new = more = False
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
-            return next((m[1] for m in map(re.compile(r"## \[(\d[\w.+-]*)\]").match, f) if m), "")
+            for line in f:
+                m = re.match(r"## \[(\d[^\]]*)\]", line)
+                if m:
+                    return m[1] + (" and newer changes" if more else "")
+                new = new or line.startswith("## [Unreleased]")
+                more = more or (new and bool(line.strip()) and line[0] != "#")
+    except OSError:
+        pass
+    return ""
+
+
+def _sum_of(path):
+    try:
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
     except OSError:
         return ""
 
 
-_CHANGELOG = os.path.join(POCKET_ROOT, "CHANGELOG.md")
-_VERSION_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "version")       # steps/70-install-admin.sh writes it beside its copy of this file
-VERSION = read_file(_VERSION_FILE).strip() or _released(_CHANGELOG)                       # of the program that runs, whatever the folder has by now
-_FOLDER_VERSION = [None, ""]                                                              # when CHANGELOG.md was changed, its version
-if os.path.exists(_VERSION_FILE):
-    try:                                                                                  # for scripts/ops/doctor.sh
-        with open(os.path.join(STATE, "adminweb.version"), "w", encoding="utf-8") as _f:
-            _f.write(VERSION + "\n")
+# steps/70-install-admin.sh copies this file to ~/pocket-admin and writes the version beside it. What runs is what stood in the
+# file at the start: by its checksum an old panel is known also after a `git pull` that changes no version.
+_OWN_FILE, _FOLDER_FILE = os.path.abspath(__file__), os.path.join(POCKET_ROOT, "admin", "app.py")
+_RUNS = _sum_of(_OWN_FILE)
+VERSION = read_file(os.path.join(os.path.dirname(_OWN_FILE), "version")).strip() or _released(os.path.join(POCKET_ROOT, "CHANGELOG.md"))
+_SUMS = {}                      # path -> [when it was changed and its size, checksum]
+if os.path.realpath(_OWN_FILE) != os.path.realpath(_FOLDER_FILE):
+    try:                        # for scripts/ops/doctor.sh
+        with open(os.path.join(STATE, "adminweb.sum"), "w", encoding="utf-8") as _f:
+            _f.write(_RUNS + "\n")
     except OSError:
         pass
 
 
-def _folder_version():
+def _sum_now(path):
+    """Read again only if the file has changed since the last look."""
     try:
-        at = os.stat(_CHANGELOG).st_mtime_ns
+        st = os.stat(path)
     except OSError:
         return ""
-    if at != _FOLDER_VERSION[0]:
-        _FOLDER_VERSION[:] = at, _released(_CHANGELOG)
-    return _FOLDER_VERSION[1]
+    at = (st.st_mtime_ns, st.st_size, st.st_ino)
+    if _SUMS.get(path, [None])[0] != at:
+        _SUMS[path] = [at, _sum_of(path)]
+    return _SUMS[path][1]
 
 
 def _version_html():
-    """The end of every page: the version, and what is left to do if the folder has another one."""
-    there = _folder_version()
-    if not VERSION or there in ("", VERSION):
+    """The end of every page: the version, and what is left to do if the folder has another panel by now."""
+    there = _sum_now(_FOLDER_FILE)
+    if there in ("", _RUNS) or not _RUNS:
         return f"<p class=ver>pocket-homeserver {e(VERSION)}</p>" if VERSION else ""
-    copied = read_file(_VERSION_FILE).strip() == there       # then only the running program is the old one
-    return (f'<p class="flash warn ver">This panel is version {e(VERSION)}, the folder pocket-homeserver has version {e(there)}. '
+    copied = _sum_now(_OWN_FILE) == there                    # then only the running program is the old one
+    return (f'<p class="flash warn ver">{f"This panel is version {e(VERSION)}. " if VERSION else ""}The files in the folder pocket-homeserver are newer than this panel. '
             + ("Start the new one in Termux, in that folder: <code>bash scripts/ops/restart.sh adminweb</code>" if copied else
                "Finish the update in Termux, in that folder: <code>bash scripts/install.sh --force</code>. See docs/UPDATING.md") + "</p>")
 
@@ -8364,11 +8383,11 @@ def problems_page():
 
     if not (degraded or down or survived or http_fail):
         rest = " that the panic left on" if panic_mode() else ""
+        every = lambda n, what: f"All {n} {what}s{rest} are" if n != 1 else f"The only {what}{rest} is"  # noqa: E731
         body = f"""
 {_panic_banner()}<div class=box>
 <h2>{_mark("check")}{"All services run" if _watch_problems() else "No problems"}</h2>
-<p>All {h['summary']['proc_total']} services{rest} are running and all
-{h['summary']['http_total']} endpoint probes{rest} are green.</p>
+<p>{every(h['summary']['proc_total'], "service")} running. {every(h['summary']['http_total'], "endpoint probe")} green.</p>
 <p>{action_btn("run-doctor", "run doctor", "small")}<span class=small> &nbsp;read-only preflight check</span></p>
 <a href="/">← dashboard</a> &nbsp; <a href="/health">full health →</a>
 </div>

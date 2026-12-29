@@ -85,7 +85,7 @@ ok "admin venv ready ($("${ADMIN_VENV}/bin/python" -c 'import flask,importlib.me
 install -m 644 "${ADMIN_SRC}" "${ADMIN_DIR}/app.py" || die "failed to copy the panel to ${ADMIN_DIR}/app.py"
 "${ADMIN_VENV}/bin/python" -c "import ast,sys; ast.parse(open('${ADMIN_DIR}/app.py').read())" \
   || die "the copied panel failed to parse under the venv python"
-# The panel says this version at the end of each page, and compares it with the folder's.
+# The panel says this version at the end of each page.
 pocket_version > "${ADMIN_DIR}/version"
 ok "panel installed at ${ADMIN_DIR}/app.py"
 

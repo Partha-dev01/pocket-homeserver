@@ -95,19 +95,21 @@ def test_on_a_phone_the_days_above_the_backups_have_room(monkeypatch, hour):
 
 # ── which version this is ─────────────────────────────────────────────────
 
-LOG = "# Changelog\n\n## [Unreleased]\n\n- [1.9.9] is no heading\n\n## [1.3.0] - 2027-01-02\n\n## [1.2.0] - 2026-12-29\n"
+LOG = "# Changelog\n\n## [Unreleased]\n\n## [1.3.0] - 2027-01-02\n\n- something\n\n## [1.2.0] - 2026-12-29\n"
+MORE = LOG.replace("## [Unreleased]\n", "## [Unreleased]\n\n### Fixed\n\n- see [1.9.9]\n")
 
 
 @pytest.fixture
 def folder(monkeypatch, tmp_path):
-    """A panel that was installed as 1.2.0: `folder.there` is the folder's CHANGELOG.md, `folder.copy` what step 70 wrote."""
+    """An installed panel: `folder.there` is admin/app.py in the folder, `folder.copy` the one step 70 has put into place and that runs."""
     class F:
-        there, copy = tmp_path / "CHANGELOG.md", tmp_path / "version"
-    F.there.write_text(LOG.replace("## [1.3.0] - 2027-01-02\n\n", ""))
-    F.copy.write_text("1.2.0\n")
-    monkeypatch.setattr(A, "_CHANGELOG", str(F.there))
-    monkeypatch.setattr(A, "_VERSION_FILE", str(F.copy))
-    monkeypatch.setattr(A, "_FOLDER_VERSION", [None, ""])
+        there, copy = tmp_path / "there.py", tmp_path / "copy.py"
+    F.there.write_text("print(1)\n")
+    F.copy.write_text("print(1)\n")
+    monkeypatch.setattr(A, "_FOLDER_FILE", str(F.there))
+    monkeypatch.setattr(A, "_OWN_FILE", str(F.copy))
+    monkeypatch.setattr(A, "_SUMS", {})
+    monkeypatch.setattr(A, "_RUNS", A._sum_of(str(F.copy)))
     monkeypatch.setattr(A, "VERSION", "1.2.0")
     return F
 
@@ -124,49 +126,98 @@ def test_every_page_ends_with_the_version_and_the_sign_in_does_not(folder):
 
 
 def test_an_old_panel_says_how_the_new_one_comes(folder):
-    folder.there.write_text(LOG)
+    """By the file itself: after `git pull` of a few changes the version is often still the same."""
+    folder.there.write_text("print(2)  # new\n")
     said = end("/danger")
-    assert "This panel is version 1.2.0" in said and "has version 1.3.0" in said and "bash scripts/install.sh --force" in said
-    folder.copy.write_text("1.3.0\n")                           # step 70 has run, the old program still does
+    assert "This panel is version 1.2.0" in said and "newer than this panel" in said and "bash scripts/install.sh --force" in said
+    folder.copy.write_text("print(2)  # new\n")                 # step 70 has run, the old program still does
     said = end("/danger")
-    assert "This panel is version 1.2.0" in said and "bash scripts/ops/restart.sh adminweb" in said and "install.sh" not in said
+    assert "newer than this panel" in said and "bash scripts/ops/restart.sh adminweb" in said and "install.sh" not in said
     folder.there.unlink()
+    assert end("/danger") == "pocket-homeserver 1.2.0"
+
+
+def test_the_files_are_read_again_only_when_they_have_changed(folder, monkeypatch):
+    end("/danger")
+    monkeypatch.setattr(A, "_sum_of", lambda path: pytest.fail("read again for a request"))
     assert end("/danger") == "pocket-homeserver 1.2.0"
 
 
 def test_scripts_and_panel_read_the_same_version(tmp_path):
     u = Userland(tmp_path)
-    for text in (LOG, (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")):
+    for text, want in ((LOG, "1.3.0"), (MORE, "1.3.0 and newer changes"), ((REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), None)):
         (u.repo / "CHANGELOG.md").write_text(text)
         said = u.lib("pocket_version").stdout.strip()
-        assert re.fullmatch(r"\d+\.\d+\.\d+\S*", said) and said == A._released(str(u.repo / "CHANGELOG.md"))
+        assert re.fullmatch(r"\d+\.\d+\.\d+\S*( and newer changes)?", said) and said == A._released(str(u.repo / "CHANGELOG.md")) and want in (None, said)
     step = (REPO_ROOT / "scripts/steps/70-install-admin.sh").read_text(encoding="utf-8")
     assert 'pocket_version > "${ADMIN_DIR}/version"' in step
 
 
-@pytest.mark.parametrize("copied,runs,alive,want", [
-    ("1.3.0", "1.3.0", True, None), ("1.3.0", "1.2.0", True, "bash scripts/ops/restart.sh adminweb"), ("1.3.0", None, True, "bash scripts/ops/restart.sh adminweb"),
-    ("1.3.0", None, False, None), ("1.2.0", "1.2.0", True, "bash scripts/install.sh --force"), (None, None, True, "bash scripts/install.sh --force")])
-def test_the_doctor_names_the_version_and_an_old_panel(tmp_path, copied, runs, alive, want):
+@pytest.fixture
+def phone(tmp_path):
+    """The doctor beside an installed panel."""
     u = Userland(tmp_path, env="ENABLE_ADMIN=true\n")
+    for d in ("repo/admin", "home/pocket-admin"):
+        (tmp_path / d).mkdir()
+        (tmp_path / d / "app.py").write_text("print(1)\n")
     (u.repo / "CHANGELOG.md").write_text(LOG)
-    (u.home / "pocket-admin").mkdir()
-    (u.home / "pocket-admin/app.py").write_text("")
-    if copied:
-        (u.home / "pocket-admin/version").write_text(copied + "\n")
+    (u.home / "pocket-admin/version").write_text("1.3.0\n")
+    return u
+
+
+def doctor(u, **env):
+    r = u.run("ops/doctor.sh", timeout=25, FAKE_SERVICE="exit 0", **env)
+    assert "== Summary ==" in r.stdout and "unbound" not in r.stderr, r.stderr
+    return r.stdout
+
+
+@pytest.mark.parametrize("copied,runs,alive,want", [
+    (True, "same", True, None), (True, "old", True, "bash scripts/ops/restart.sh adminweb"), (True, None, True, "bash scripts/ops/restart.sh adminweb"),
+    (True, None, False, None), (False, "old", True, "bash scripts/install.sh --force"), (False, None, True, "bash scripts/install.sh --force")])
+def test_the_doctor_names_the_version_and_an_old_panel(phone, copied, runs, alive, want):
+    if not copied:
+        (phone.repo / "admin/app.py").write_text("print(2)  # after git pull, the version is still 1.3.0\n")
     if runs:
-        (u.state / "adminweb.version").write_text(runs + "\n")
+        (phone.state / "adminweb.sum").write_text(A._sum_of(str(phone.home / "pocket-admin/app.py")) + "\n" if runs == "same" else "0123\n")
     program = subprocess.Popen(["bash", "-c", "sleep 60; :", "adminweb"]) if alive else None
     if alive:
-        (u.state / "adminweb.pid").write_text(str(program.pid))
+        (phone.state / "adminweb.pid").write_text(str(program.pid))
     try:
-        said = u.run("ops/doctor.sh", timeout=25, FAKE_SERVICE="exit 0").stdout
+        said = doctor(phone)
     finally:
         if alive:
             program.kill()
     assert "pocket-homeserver 1.3.0" in said
     about = [line for line in said.splitlines() if "admin panel" in line and "bash scripts/" in line]
     assert (len(about) == 1 and want in about[0]) if want else not about
+
+
+def test_the_doctor_reaches_its_end_without_an_env_file(phone):
+    """Then nobody has set POCKET_STATE_DIR, and the doctor stopped at "unbound variable" after the first section."""
+    (phone.repo / ".env").unlink()
+    phone.env.pop("POCKET_STATE_DIR")
+    assert ".env not found" in doctor(phone)
+
+
+def test_the_installed_panel_leaves_its_checksum_for_the_doctor(tmp_path):
+    """The real app.py, copied as step 70 does it, writes what it runs; started from the folder itself it writes nothing."""
+    import hashlib
+    import os
+    import sys
+    code = (REPO_ROOT / "admin/app.py").read_bytes()
+    for where, writes in ((tmp_path / "pocket-admin", True), (REPO_ROOT / "admin", False)):
+        state = tmp_path / where.parent.name / "state"
+        for d in (state, tmp_path / "data/secrets", *([where] if writes else [])):
+            d.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "data/secrets/adminweb-password.hash").write_text("00:00\n")
+        if writes:
+            (where / "app.py").write_bytes(code)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("ENABLE_", "POCKET_"))}
+        env.update(DATA_DIR=str(tmp_path / "data"), POCKET_ROOT=str(REPO_ROOT), POCKET_STATE_DIR=str(state), POCKET_LOG_DIR=str(state), POCKET_ENV=str(tmp_path / "env"), DOMAIN="example.org", PYTHONDONTWRITEBYTECODE="1")
+        r = subprocess.run([sys.executable, "-c", "import app"], cwd=where, env=env, capture_output=True, text=True, timeout=60)
+        assert r.returncode == 0, r.stderr
+        assert (state / "adminweb.sum").exists() == writes
+    assert (tmp_path / tmp_path.name / "state/adminweb.sum").read_text().strip() == hashlib.sha256(code).hexdigest()
 
 
 # ── numbers that the phone doesn't give ───────────────────────────────────

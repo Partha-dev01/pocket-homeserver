@@ -24,8 +24,9 @@ Change its line to `=true` to keep the app. To let it go, run
 `bash scripts/start-stack.sh --restart` first.
 
 Run this in Termux or over SSH, not from the admin panel: the panel would keep running in
-its old version. Its version stands at the end of each of its pages. If the folder has another
-one, the page and `bash scripts/ops/doctor.sh` say so, with the command that is missing.
+its old version. Its version stands at the end of each of its pages. If the files in the folder
+are newer than the panel, the page and `bash scripts/ops/doctor.sh` say so, with the command that
+is missing.
 
 If `git pull` refuses because of `config/versions.env`, you have changed versions with the
 tool below. `git checkout config/versions.env` drops those changes and takes the versions
