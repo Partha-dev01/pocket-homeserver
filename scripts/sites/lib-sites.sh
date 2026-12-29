@@ -22,6 +22,10 @@ _SITES_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/sites/reserved-subs.sh
 . "${_SITES_LIB_DIR}/reserved-subs.sh"
 
+# When this script began, in microseconds: site_overtaken compares it. (bash before 5.0 can't say: then job_start does.)
+SITES_BEGAN="${EPOCHREALTIME:-}"
+SITES_BEGAN="${SITES_BEGAN//[!0-9]/}"
+
 # ── AD-2: path resolution (host-side view of the userland rootfs) ───────────
 # debian_rootfs (lib/common.sh) knows both proot-distro layouts. Unlike
 # ops/backup-all.sh and ops/restore.sh (which require Termux's $PREFIX to be set
@@ -415,14 +419,14 @@ job_start() {
   local job="$1" kind="$2" site="$3" release="${4:-}" f
   mkdir -p "${POCKET_STATE_DIR}"
   f="${POCKET_STATE_DIR}/site-job-${job}.json"
-  python3 - "${job}" "${kind}" "${site}" "${release}" "${f}" <<'PY'
+  python3 - "${job}" "${kind}" "${site}" "${release}" "${f}" "${SITES_BEGAN}" <<'PY'
 import datetime
 import json
 import os
 import sys
 import time
 
-job, kind, site, release, path = sys.argv[1:6]
+job, kind, site, release, path, here = sys.argv[1:7]
 now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 try:                                    # the panel writes this file when an upload begins to arrive
     with open(path) as f:
@@ -432,7 +436,7 @@ except (OSError, ValueError, AttributeError):
 doc = {
     "job": job, "kind": kind, "site": site, "state": "running",
     "release": release or None, "started": now, "ended": None, "error": None,
-    "began": began if isinstance(began, int) else time.time_ns() // 1000,
+    "began": began if isinstance(began, int) else int(here or time.time_ns() // 1000),
 }
 tmp = path + ".tmp"
 with open(tmp, "w") as f:

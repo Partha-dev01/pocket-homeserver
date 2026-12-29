@@ -575,6 +575,60 @@ def test_going_back_and_deleting_count_too(sites_env, what):
         assert deploy(sites_env, "shop", staged(sites_env, "again", "again")).returncode == 0      # but later one can
 
 
+def slow(sites_env, program, text):
+    """A stand-in for one program, for one run only."""
+    folder = sites_env["tmp_path"] / "slow"
+    folder.mkdir()
+    (folder / program).write_text(f"#!/bin/bash\n{text}")
+    (folder / program).chmod(0o755)
+    return f"{folder}:{os.environ['PATH']}"
+
+
+def wait_for(path):
+    end = time.time() + 30
+    while not path.exists():
+        assert time.time() < end, f"{path} never came"
+        time.sleep(0.02)
+
+
+def assert_deleted(sites_env, removed, late):
+    assert removed.returncode == 0, removed.stderr
+    assert late.wait(timeout=60) == 1
+    assert "or the site was set back or deleted" in late.stderr.read()
+    assert not (sites_env["sites_root"] / "shop").exists() and "shop" not in load_registry(sites_env)["sites"]
+    assert not list(sites_env["staging"].glob("deleted-*"))
+
+
+def test_a_site_is_deleted_while_a_large_version_is_being_unpacked(sites_env):
+    """The deletion failed, because new files kept coming into the folder, and then the large version went online."""
+    assert deploy(sites_env, "shop", staged(sites_env, "one", "one")).returncode == 0
+    begun, stop = (sites_env["tmp_path"] / n for n in ("begun", "stop"))
+    path = slow(sites_env, "rsync", f"""to="${{@: -1}}"; : > "{begun}"; i=0
+while [ ! -e "{stop}" ]; do : 2>/dev/null > "$to/f$i" || mkdir -p "$to"; i=$((i+1)); done
+echo late > "$to/index.html"
+""")
+    late = spawn(sites_env, "site-deploy.sh", "shop", staged(sites_env, "late", "late"), PATH=path)
+    wait_for(begun)
+    time.sleep(0.3)
+    removed = delete(sites_env, "shop", ["--yes"])
+    stop.touch()
+    assert_deleted(sites_env, removed, late)
+
+
+def test_a_site_is_deleted_right_after_a_publishing_began(sites_env):
+    """That began when its script did, not when it had written its first note."""
+    assert deploy(sites_env, "shop", staged(sites_env, "one", "one")).returncode == 0
+    begun, stop = (sites_env["tmp_path"] / n for n in ("begun", "stop"))
+    path = slow(sites_env, "python3", f"""if [ ! -e "{begun}" ]; then : > "{begun}"; while [ ! -e "{stop}" ]; do sleep 0.05; done; fi
+exec {shutil.which("python3")} "$@"
+""")
+    late = spawn(sites_env, "site-deploy.sh", "shop", staged(sites_env, "late", "late"), PATH=path)
+    wait_for(begun)
+    removed = delete(sites_env, "shop", ["--yes"])
+    stop.touch()
+    assert_deleted(sites_env, removed, late)
+
+
 def test_a_clock_that_was_wrong_locks_nobody_out(sites_env):
     """The phone believed that it was 2040. Then it asked for the time."""
     assert deploy(sites_env, "shop", staged(sites_env, "one", "one"), extra_args=arrived(sites_env, "20400101T000000Z-aaaa", "shop", 2208988800 * 10**6)).returncode == 0

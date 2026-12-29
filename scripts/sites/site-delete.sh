@@ -90,8 +90,12 @@ trap cleanup_on_exit EXIT
 job_start "${JOB_ID}" delete "${SITE_NAME}" ""
 job_log "${JOB_ID}" "deleting site '${SITE_NAME}' (${SITE_DIR})"
 
-rm -rf "${SITE_DIR:?}" || fail "failed to remove the site directory ${SITE_DIR}"
+# Aside first, in one step. A new version of it may be on its way: while that is being unpacked into the folder, rm fails
+# because the folder isn't empty, the deletion counted as failed, and the new version went online.
+GONE="${STAGING}/deleted-${JOB_ID}"
+mv -T "${SITE_DIR}" "${GONE}" || fail "failed to remove the site directory ${SITE_DIR}"
 job_log "${JOB_ID}" "site directory removed"
+rm -rf "${GONE:?}" 2>/dev/null || rm -rf "${GONE:?}" || warn "a rest of it is still in ${GONE}, not online. The daily cleaning takes it away"
 # With its webhook secret, the next push to the old repository would publish it again.
 rm -f "${POCKET_STATE_DIR}/sites-webhook/${SITE_NAME}.secret"
 
