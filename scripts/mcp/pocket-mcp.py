@@ -295,7 +295,7 @@ _RE_AUTH_HEADER = re.compile(r'(?i)(authorization\s*[:=]\s*bearer\s+)\S+')
 _RE_BEARER      = re.compile(r'(?i)\b(bearer)\s+[A-Za-z0-9._~+/\-]{12,}=*')
 # A value in quotation marks ends with them only if something follows that can stand behind a value. Otherwise a mark was a part
 # of it, and all up to the next space is masked.
-_VALUE = r'(?:(?:\\+"[^"]*"|"(?:[^"\\]|\\.)*"|\'[^\']*\')(?=[\s,;&}\])]|$)|\S+)'
+_VALUE = r'(?:(?:<redacted>|\\+"[^"]*"|"(?:[^"\\]|\\.)*"|\'[^\']*\')(?=[\s,;&}\])]|$)|\S+)'
 _NAMED = (r'(?i)\b(password|passwd|secret|api[_-]?key|access[_-]?token'
           r'|registration[_-]?token|auth[_-]?token|bot[_-]?token|'
           r'client[_-]?secret)\b')
