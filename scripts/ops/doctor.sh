@@ -66,7 +66,7 @@ if [ "${ENABLE_ADMIN:-true}" = true ] && [ -f "$HOME/pocket-admin/app.py" ] && [
   state="${POCKET_STATE_DIR:-/nonexistent}"
   want="$(sum_of "$POCKET_ROOT/admin/app.py")"
   if [ "$(sum_of "$HOME/pocket-admin/app.py")" != "$want" ]; then
-    _w "the files in this folder are newer than the admin panel. Finish the update: bash scripts/install.sh --force (docs/UPDATING.md)"
+    _w "the files in this folder are newer than the admin panel. What this version needs stands in CHANGELOG.md under Update. If you are not sure, bash scripts/install.sh --force is always enough, but takes longer"
   elif [ "$(cat "$state/adminweb.sum" 2>/dev/null || true)" != "$want" ] && _supervisor_alive "$state/adminweb.pid" adminweb; then
     _w "the new admin panel is in place, but the old one still runs: bash scripts/ops/restart.sh adminweb"
   fi

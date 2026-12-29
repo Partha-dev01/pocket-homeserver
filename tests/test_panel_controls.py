@@ -58,7 +58,7 @@ def test_without_a_token_there_is_nothing_to_reveal(monkeypatch, tmp_path):
     monkeypatch.setattr(A, "SECRETS", str(tmp_path))
     shown = page("/tokens")
     assert "reveal token" not in shown and "Token is masked" not in shown
-    assert re.search(r'registration is closed.*?href="/confirm/rotate-reg-token"', shown, re.S)
+    assert re.search(r'Registration is closed.*?href="/confirm/rotate-reg-token"', shown, re.S)
     (tmp_path / "registration-token.txt").write_text("example-of-a-long-token\n")
     shown = page("/tokens")
     assert "reveal token" in shown and "example-of-a-long-token" not in shown
@@ -129,7 +129,9 @@ def test_an_old_panel_says_how_the_new_one_comes(folder):
     """By the file itself: after `git pull` of a few changes the version is often still the same."""
     folder.there.write_text("print(2)  # new\n")
     said = end("/danger")
-    assert "This panel is version 1.2.0" in said and "newer than this panel" in said and "bash scripts/install.sh --force" in said
+    assert "This panel is version 1.2.0" in said and "newer than this panel" in said
+    way = "What this version needs stands in CHANGELOG.md under Update. If you are not sure, bash scripts/install.sh --force"
+    assert way in said and way in (REPO_ROOT / "scripts/ops/doctor.sh").read_text(encoding="utf-8")         # the same advice in both
     folder.copy.write_text("print(2)  # new\n")                 # step 70 has run, the old program still does
     said = end("/danger")
     assert "newer than this panel" in said and "bash scripts/ops/restart.sh adminweb" in said and "install.sh" not in said

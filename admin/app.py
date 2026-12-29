@@ -3514,7 +3514,7 @@ def _version_html():
     copied = _sum_now(_OWN_FILE) == there                    # then only the running program is the old one
     return (f'<p class="flash warn ver">{f"This panel is version {e(VERSION)}. " if VERSION else ""}The files in the folder pocket-homeserver are newer than this panel. '
             + ("Start the new one in Termux, in that folder: <code>bash scripts/ops/restart.sh adminweb</code>" if copied else
-               "Finish the update in Termux, in that folder: <code>bash scripts/install.sh --force</code>. See docs/UPDATING.md") + "</p>")
+               "What this version needs stands in CHANGELOG.md under Update. If you are not sure, <code>bash scripts/install.sh --force</code> in Termux, in that folder, is always enough, but takes longer.") + "</p>")
 
 
 def render(title, body_html, hide_nav=False):
@@ -5334,7 +5334,7 @@ def tokens_page():
     if revealed:
         action_html = '<p class=small>Token revealed for this view only — refresh hides it.</p>'
     elif not reg_full:
-        action_html = ('<p>There is no token: registration is closed, or open with invites only. '
+        action_html = ('<p>There is no token. Registration is closed, or open with invites only. '
                        '<a href="/confirm/rotate-reg-token">Make a token</a> to let in everybody who has it.</p>')
     else:
         action_html = f"""
