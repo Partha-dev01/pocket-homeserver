@@ -99,7 +99,22 @@ def read_text(name, default=""):
 
 
 def save(name, value):
-    write_private(name, json.dumps(value, ensure_ascii=False))
+    write_private(name, json.dumps(clean_all(value), ensure_ascii=False))
+
+
+def scrub(value):
+    """A new key: somebody may have pasted it into a chat or a job before it was one. Those files are in the backup."""
+    old = json.dumps(value)[1:-1].encode()
+    for folder, _, names in os.walk(FOLDER):
+        for name in names:
+            if name.endswith(".json"):
+                try:
+                    with open(os.path.join(folder, name), "rb") as f:
+                        text = f.read()
+                    if old in text:
+                        write_private(os.path.relpath(os.path.join(folder, name), FOLDER), text.replace(old, b"<hidden>").decode("utf-8"))
+                except (OSError, UnicodeDecodeError):
+                    continue
 
 
 def load(name, default):
@@ -134,8 +149,8 @@ def one_line(text, most=300):
 
 def audit(who, action, **more):
     """The panel's audit log. False if the line could not be written: then nothing is changed."""
-    line = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "user": f"assistant, {who}",
-            "source": "assistant", "action": action, **clean_all(more)}
+    line = clean_all({"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "user": f"assistant, {who}",
+                      "source": "assistant", "action": action, **more})
     try:
         with open(AUDIT, "a", encoding="utf-8") as f:
             f.write(json.dumps(line, ensure_ascii=False) + "\n")

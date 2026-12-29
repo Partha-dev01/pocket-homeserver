@@ -91,6 +91,11 @@ class App:
         choice = model.Choice.from_request(body)
         self.jobs.keep()
         choice.save()
+        if choice.key:
+            base.scrub(choice.key)
+            with self.jobs.lock:
+                for job in self.jobs.jobs.values():
+                    job.update(base.clean_all(job))
         self.engine.last = {}
         base.save("last.json", {})
         return self.model_state()

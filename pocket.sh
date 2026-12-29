@@ -249,7 +249,8 @@ assistant_menu() {
     printf '   1) Install it, or take over changed settings\n'
     printf '   2) Restart it\n'
     printf '    b) back\n\n'
-    printf '  Questions, jobs and the model are in the admin panel, page Assistant.\n\n'
+    printf '  It works without a language model. Questions, jobs and the choice of a model (on this\n'
+    printf '  phone, at home, or at a provider with your key) are in the admin panel, page Assistant.\n\n'
     local c=""; read -r -p "  Choose: " c || c=""
     case "$c" in
       b|B|"") return ;;

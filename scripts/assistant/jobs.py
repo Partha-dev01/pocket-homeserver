@@ -42,7 +42,8 @@ def checked(job, new):
                 raise bad("A job needs a name and a task.")
             if len(new[key]) > most:
                 raise Problem("too_long", f"The {key} is too long.", f"Keep it under {most} characters.", 413)
-            out[key] = base.one_line(new[key], most) if key == "name" else new[key].strip()
+            text = base.clean(new[key])            # a name goes into the audit log and to the MCP server, a task into the backup
+            out[key] = base.one_line(text, most) if key == "name" else text.strip()
     if "when" in new:
         w = new["when"] if isinstance(new["when"], dict) else {}
         kind, clean = w.get("kind"), {"kind": w.get("kind"), "at": None, "day": None, "hours": None}

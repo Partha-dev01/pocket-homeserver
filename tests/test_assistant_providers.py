@@ -224,6 +224,20 @@ def test_the_key_is_nowhere_but_in_its_file(p, who):
     assert "assistant" in r.stdout + r.stderr and KEY not in r.stdout + r.stderr
 
 
+def test_a_key_that_was_pasted_before_it_was_one(p):
+    """The owner tells the chat the key first, or a job, and enters it in the right place afterwards. Those files are in the backup."""
+    p.use_model()
+    chat = p.ask(f"!say here is my key {KEY}")
+    p.events(chat)
+    job = p.job(f"use {KEY}", name="Mine")
+    assert KEY in (p.folder / "jobs.json").read_text() and KEY in (p.folder / f"chats/{chat}.json").read_text()
+    choose(p)
+    p.ok("PATCH", f"/jobs/{job}", {"on": False})
+    assert "<hidden>" in p.ok("GET", f"/chats/{chat}")["events"][0]["text"]
+    files = [f for f in p.folder.rglob("*") if f.is_file() and KEY.encode() in f.read_bytes()]
+    assert [f.name for f in files] == ["model.key"]
+
+
 def test_the_key_goes_to_no_other_address(p):
     """The provider sends us somewhere else, or the owner changes the provider."""
     choose(p, "groq")
