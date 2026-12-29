@@ -301,8 +301,9 @@ _name_sites_log() {
       # The block of the sites: the one with our log in it.
       for (i = 1; i <= n && !ours; i++) {
         if (l[i] ~ /^[^ \t#}].*\{[ \t\r]*$/) top = i
-        if (l[i] ~ /^[ \t]*log[ \t]*\{[ \t\r]*$/)
-          for (j = i, d = 1; d > 0 && ++j <= n; d += brace(l[j])) if (l[j] ~ /^[ \t]*output[ \t]+file[ \t]+[^ \t]*\/sites-access\.log([ \t\r]|$)/) ours = i
+        if (l[i] !~ /^[ \t]*log[ \t]*\{[ \t\r]*$/) continue
+        j = i
+        for (d = 1; d > 0 && ++j <= n; d += brace(l[j])) if (l[j] ~ /^[ \t]*output[ \t]+file[ \t]+[^ \t]*\/sites-access\.log([ \t\r]|$)/) ours = i
       }
       for (i = top + 1; ours && i <= n && l[i] !~ /^\}/; i++) {
         if (l[i] ~ /^[ \t]*log_name([ \t]|$)/) bad = 1
@@ -332,6 +333,7 @@ mend_visit_logs() {
     old="$(proot-distro login debian -- bash -lc '[ ! -f "$1" ] || cat "$1"' _ "$f" </dev/null)" || { warn "could not read ${f}"; bad=1; continue; }
     [ -n "$old" ] || continue
     if [ "$f" = /etc/caddy/Caddyfile ]; then new="$(_quiet_caddy_log <<<"$old")"; else new="$(_name_sites_log <<<"$old")"; fi
+    [ -n "$new" ] || new="$old"               # awk failed: never put an empty file in place
     if [ "$new" = "$old" ]; then
       if [ "$f" = /etc/caddy/Caddyfile ]; then ! grep -Eq '^[[:space:]]*exclude[[:space:]].*http\.log\.access' <<<"$old" || continue
       else [[ "$old" = *sites-access.log* && "$old" != *"log_name sites"* ]] || continue; fi
