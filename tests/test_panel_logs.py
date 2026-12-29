@@ -177,7 +177,7 @@ def test_an_error_in_a_log_without_any_time(line):
     write("adminweb-async", "[*] checking what is needed", line, ago=600)
     write("memos", info(300))
     text = page("/logs")
-    assert answer() == "Installs and updates has 1 error without a time." and "The log was last written" in text and "10 min ago" in text
+    assert answer() == "Installs and updates has 1 error without a time." and re.search(r"The log was last written 1\d min ago", text)      # minutes can pass between NOW and here
     assert "Nothing went wrong" not in text and "Quiet since" not in text and re.search(r"<li data-s=no>.*?Installs and updates", text) and "class=said" in text
     assert "1 error without a time" in re.search(r'id="lg-adminweb-async".*?</li>', text, re.S)[0] and re.search(r"<dt>Errors</dt><dd>1</dd>", text)
     write("memos", error(8000))                             # one with a time, but the other can be newer
