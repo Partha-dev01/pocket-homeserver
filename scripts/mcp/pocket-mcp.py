@@ -55,9 +55,19 @@ try:
 except Exception:
     pass
 
-from mcp.server.fastmcp import FastMCP
-from mcp.server.transport_security import TransportSecuritySettings
-from mcp.types import ToolAnnotations
+# The MCP SDK if it is installed. It has a part in Rust, for which most phones would need a compiler, so without it
+# small_server.py beside this file speaks the protocol, over stdin and stdout only. MCP_SDK=false takes that one in any case.
+NO_SDK = ""
+try:
+    if os.environ.get("MCP_SDK", "").strip().lower() == "false":
+        raise ImportError("MCP_SDK=false")
+    from mcp.server.fastmcp import FastMCP
+    from mcp.server.transport_security import TransportSecuritySettings
+    from mcp.types import ToolAnnotations
+except Exception as ex:                 # half an installation can fail in other ways than with ImportError
+    NO_SDK = f"{type(ex).__name__}: {ex}"
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from small_server import FastMCP, ToolAnnotations, TransportSecuritySettings
 
 
 # ---------- config (from the environment + the repo .env) ----------
@@ -2774,6 +2784,10 @@ def _build_http_app():
 
 def _serve_http():
     """Serve the auth-wrapped ASGI app with uvicorn on the loopback Caddy fronts."""
+    if NO_SDK:
+        sys.exit("[pocket-mcp] Over HTTP this server needs the MCP SDK, and it is not installed or does not start "
+                 f"({NO_SDK[:200]}). Over SSH it works without it: MCP_TRANSPORT=stdio in .env, then "
+                 "scripts/steps/87-install-mcp.sh. docs/MCP.md says how to install the SDK.")
     import uvicorn
     # Fail-closed: the MCP control surface must never bind a non-loopback address
     # (proot shares the host net ns, so 0.0.0.0 would expose tool-execution on the
@@ -2805,7 +2819,7 @@ def main():
 
     transport = MCP_TRANSPORT
     if transport == "stdio":
-        # The SDK reads/writes newline-delimited JSON-RPC on stdin/stdout; all our
+        # The SDK or small_server.py reads/writes newline-delimited JSON-RPC on stdin/stdout; all our
         # diagnostics go to stderr. The SSH/CF-Access channel is the authentication;
         # the caller identity for the audit log is "ssh" (the _CALLER default).
         # The assistant in the panel starts this server itself and names who asks.

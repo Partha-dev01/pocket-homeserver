@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import sys
 import threading
 import time
 
@@ -20,7 +21,9 @@ LOGS = env("POCKET_LOG_DIR") or os.path.join(DATA, "logs")
 FOLDER = env("ASSISTANT_HOME") or os.path.join(HOME, ".pocket", "assistant")
 PORT = int(env("ASSISTANT_PORT", "9140"))
 MCP_HOME = os.path.join(HOME, "pocket-mcp")
-MCP_PYTHON = env("ASSISTANT_MCP_PYTHON") or os.path.join(MCP_HOME, ".venv", "bin", "python")
+# The MCP server's own Python if there is one: it can have the SDK. Without it the server needs only the standard library, so ours will do.
+_VENV = os.path.join(MCP_HOME, ".venv", "bin", "python")
+MCP_PYTHON = env("ASSISTANT_MCP_PYTHON") or (_VENV if os.access(_VENV, os.X_OK) else sys.executable)
 MCP_SERVER = env("ASSISTANT_MCP_SERVER") or os.path.join(ROOT, "scripts", "mcp", "pocket-mcp.py")
 HEALTH = env("POCKET_HEALTH_FILE") or os.path.join(HOME, ".pocket", "health", "health.json")
 AUDIT = os.path.join(LOGS, "admin-audit.log")
