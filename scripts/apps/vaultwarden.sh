@@ -343,7 +343,7 @@ $(ok "Vaultwarden installed + supervised on 127.0.0.1:${VW_PORT} (data on ${DATA
   Upgrades: re-pull the new <ver>-alpine image @ its new arm64 digest, re-derive
   the binary sha256 AND the matched web-vault version, bump all pins together, then
   re-run. Migrations auto-run on first start and are one-way — BACK UP the DB first
-  (admin panel → Backups, or scripts/ops/backup-db.sh). ENABLE_DB_WAL must stay set.
+  (admin panel → Backups, or scripts/ops/backup-apps.sh vaultwarden). ENABLE_DB_WAL must stay set.
 EOF
 
 ok "apps/vaultwarden.sh done (vault.${DOMAIN} once the Cloudflare hostname + Bypass policy are added)"

@@ -42,8 +42,7 @@ bind).
 
 The initial user is seeded from `ADMIN_USER`/`ADMIN_PASSWORD` (bcrypt hash; the
 plaintext is fed **off-argv** on stdin, never on a command line) into a
-`0600` htpasswd. Add more users with bcrypt entries (`htpasswd -B`) or via the admin
-panel.
+`0600` htpasswd. Add more users with bcrypt entries (`htpasswd -B`).
 
 ## Connecting a client (and the QR connect-card)
 

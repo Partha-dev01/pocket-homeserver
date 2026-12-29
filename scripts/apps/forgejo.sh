@@ -600,8 +600,8 @@ $(ok "Forgejo installed + supervised on 127.0.0.1:${FORGEJO_PORT} (data on ${DAT
   ~100MB; git http pushes chunk fine, but a single LFS object >100MB needs another
   path. See docs/FORGEJO.md.
 
-  Upgrades: back up ${DATA_BACKING} FIRST (scripts/ops/backup-db.sh covers the ext4
-  $HOME/.pocket tree), then bump FORGEJO_VER + FORGEJO_SHA256 together (verify the
+  Upgrades: back up ${DATA_BACKING} FIRST (scripts/ops/backup-apps.sh forgejo),
+  then bump FORGEJO_VER + FORGEJO_SHA256 together (verify the
   per-asset .sha256 alongside the release) and re-run. The DB migrates on first start
   of a new version and is NOT auto-reversible.
 EOF

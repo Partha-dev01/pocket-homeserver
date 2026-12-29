@@ -214,3 +214,12 @@ def test_a_panic_offers_no_restart_that_it_would_refuse(panel, mode):  # noqa: F
         shown = page(path)
         assert "restart-stack" not in shown and "full-stack restart" not in shown
     assert "/confirm/end-panic" in page("/danger")
+
+
+def test_an_installer_names_the_backup_that_holds_its_app():
+    """Three said "back up first" and named backup-db.sh, which saves the chat and nothing of the app."""
+    for script in sorted((REPO_ROOT / "scripts/apps").glob("*.sh")):
+        text = script.read_text(encoding="utf-8")
+        assert "backup-db.sh" not in text, script.name
+        for app in re.findall(r"backup-apps\.sh (\w+)", text):
+            assert app == script.stem and app in A._data_apps(), script.name

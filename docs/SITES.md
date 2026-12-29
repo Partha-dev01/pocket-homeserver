@@ -227,7 +227,8 @@ deployed site working HTML forms with **zero client-side JavaScript**:
 - **Email relay** (`ENABLE_SITES_FORMS_EMAIL=true`, needs the email module):
   non-spam submissions are relayed through the bundled Maddy to
   `SITES_FORMS_EMAIL_TO` (default: the admin mailbox). A relay failure never
-  loses the submission — the row is stored first and shows `emailed=0`.
+  loses the submission: it is stored first. The inbox marks the ones that went out
+  with *sent by mail*.
 - **Privacy stance** (say this to your visitors if you're required to): the
   stored record is the field values the visitor typed, a user-agent string, a
   timestamp, and a **truncated** network prefix (/24 for IPv4, /48 for IPv6)

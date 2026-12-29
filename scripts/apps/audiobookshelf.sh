@@ -430,7 +430,7 @@ $(ok "Audiobookshelf installed + supervised on 127.0.0.1:${ABS_PORT} (data on ${
        docs/APP_AUTH.md.
 
   Upgrades: back up ${ABS_DATA_BACKING} FIRST (admin panel -> Backups, or
-  scripts/ops/backup-db.sh), then bump ABS_TAG and re-run (the loopback assert
+  scripts/ops/backup-apps.sh audiobookshelf), then bump ABS_TAG and re-run (the loopback assert
   re-applies fail-closed). The SQLite DB migrates on first start.
 EOF
 
