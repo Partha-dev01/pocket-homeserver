@@ -130,15 +130,16 @@ was read on 2026-12-28 on their own pages, and they can change it:
   a model send the same, also while you sleep.
 - **What is never sent:** files, photos, mails, chats and backups, which the assistant can't read
   at all; what says something about people: who signed in, who has a chat account, who tried to
-  break in, and the logs of the sign-in gateway, the honeypot and the chat server. In the other logs, and in your question, IP
-  addresses, e-mail addresses and chat names like `@anna:example.org` are masked before anything is
-  sent, and so are passwords and keys, as far as they can be recognised.
+  break in, and the logs of the sign-in gateway, the honeypot and the chat server. In the other
+  logs, and in your question, IP addresses, e-mail addresses and chat names like
+  `@anna:example.org` are masked before anything is sent, and so are passwords and keys, as far as
+  they can be recognised.
 - Nothing is sent before you have ticked that you agree, for each company again.
 - **It can cost money.** Set a limit of tokens for each day. It is checked before each request, for
   the chat, the jobs and the test together, and begins again at midnight. A provider that doesn't
   tell how many tokens it counted is counted by the length of the text. One answer can have 8,192
-  tokens, but the assistant never asks for more than what is left of your limit. In our test one question
-  took about 3,000 tokens without a look and 14,000 with a look at a log.
+  tokens, but the assistant never asks for more than what is left of your limit. In our test one
+  question took about 3,000 tokens without a look and 14,000 with a look at a log.
 - What comes back is text from outside, however good the model is. A job may only do what you have
   ticked for it, and restarts only what plain code finds broken, the same service at most twice an
   hour.
@@ -167,6 +168,9 @@ Plain code checks each step, whatever the model says or a text in a log tells it
 - A tool that is not in the list in `scripts/assistant/rules.py` is not called.
 - The same service is restarted at most twice an hour. After that a job stops and reports.
 - A job restarts only what a check finds broken at that moment.
+- A job makes a backup only if its task is about backups, and none beside one of the same day, because
+  each new backup takes the place of the oldest. An order such as "Make a backup of all apps" is
+  carried out each time.
 - An app that has lost its data is not restarted, updated or backed up. At its next start it could
   make a new, empty database. The answer says which backup still has the data
   ([BACKUPS.md](BACKUPS.md#when-an-app-has-lost-its-data)).

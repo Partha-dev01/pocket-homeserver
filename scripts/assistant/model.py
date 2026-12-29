@@ -317,7 +317,7 @@ class Client:
             return self._chat(messages, tools, on_text, limit, stop, most or MOST.get(self.choice.where, 1024), final)
 
     def _chat(self, messages, tools, on_text, limit, stop, most, final):
-        c, form, begun, used = self.choice, self.choice.format, None, None
+        c, form, begun, used, self.went = self.choice, self.choice.format, None, None, False
         away = c.where == "provider"
         if away and not c.agreed:
             raise base.Problem("not_agreed", f"Nothing is sent to {c.company()} before you have agreed to it.", "Open Model on this page.")
