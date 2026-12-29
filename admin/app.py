@@ -4497,6 +4497,9 @@ def _backup_things(files, cfg):
                "newest": newest, "seen": "" if mine else _when(str(made.get("time"))), "days": 35 if kind == "system" else cfg["days"], "proven": result == "proven", "blind": result == "proven" and "keeps no database" in detail,
                # a proof is about one archive; a newer one has its own to come
                "older": bool(result in ("proven", "failed") and tested and mine and tested != mine[0]["file"]), "sealed": result == "checksum only", "last": last}
+        if result == "proven" and mine and not any(f["file"] == tested for f in mine):      # it was deleted since, and says nothing about those that are left
+            result, detail = "gone", f"the one that was tested{' ' + last if last else ''} is no longer there"
+            row.update(proven=False, blind=False)
         row["late"] = bool(newest and time.time() - newest > row["days"] * 86400)
         if kind == "settings" and not cfg["key"] and not mine:
             row.update(bad="warn", say="in no backup", more="only saved encrypted, and there is no key yet")
@@ -4541,6 +4544,14 @@ def _ago(ts):
     return (f"{int(s // 60)} min ago" if s < 5400 else f"{round(s / 3600)} hours ago" if s < 48 * 3600 else f"{int(s // 86400)} days ago") if s >= 60 else "just now"
 
 
+def _only_in_the_system(rows):
+    """What only a backup of the whole system holds, and the time of the newest one if that is too old for it."""
+    newest = next((r["newest"] for r in rows if r["kind"] == "system"), None)
+    versions = [v["ts"] for s in _sites_known() for v in s["versions"] if v["on"]] if ENABLE.get("sites") else []
+    names = ([_n(len(versions), "site")] if versions and (not newest or max(versions) > newest) else []) + (["Pingvin"] if ENABLE.get("pingvin") and not newest else [])
+    return " and ".join(names), newest
+
+
 def _backup_answer(files, rows, cfg):
     """"Could I get everything back today?" as (state, answer, what it rests on, points with a link to their row)."""
     if files is None:
@@ -4581,13 +4592,16 @@ def _backup_answer(files, rows, cfg):
         points.append(("no", f"{names(kept)}: an older backup is kept for you, because a later one was without the data, or much smaller, or damaged. If the app is as you know it, you can delete that backup."))
     if void:
         points.append(("no", f"{names(void)}: no backup has any data of {'it' if len(void) == 1 else 'them'}. That is fine if {'the app has' if len(void) == 1 else 'these apps have'} never run. If you use {'it' if len(void) == 1 else 'one of them'}, its data is missing."))
+    only, since = _only_in_the_system(rows)
+    if only:
+        points.append(("warn", f"{only}: {'in no backup. Only a backup of the' if not since else f'what is newer than {_when_ts(since)} is in no backup. Only one of the'} <a href=\"#bk-system\">whole system</a> has it."))
     saved = [r for r in want if r["files"]]
     if not saved and not any(r["seen"] for r in want):
         return "down", "No.", "There is no backup yet. Make the first one now.", [p for p in points if "no backup yet" not in p[1]]
     proven, before = sum(r["proven"] for r in saved), sum(r["proven"] and r["older"] for r in saved)
     if lost or broken or missing:
         return "down", "Not everything.", "", points
-    if locked:
+    if locked or only:
         return "warn", "Almost everything.", "", points
     if late:
         return "warn", "Not the last days.", "", points
@@ -4595,7 +4609,7 @@ def _backup_answer(files, rows, cfg):
         return "warn", "Probably.", f"{proven} of {len(want)} were read back as a test.", points
     if sealed:
         return "warn", "Probably, with your key.", "", points
-    return "ok", "Yes.", f"All {len(want)} were read back as a test, without a fault." + (f" For {before} of them that was the one before the newest." if before else ""), points
+    return "ok", "Yes.", f"All {len(want)} were read back as a test, without a fault." + (f" For {before} of them that was an older one, not the newest." if before else ""), points
 
 
 # -- the job that runs: state and log of ops/backup-job.sh --
@@ -4856,7 +4870,9 @@ def _backup_space_html(files, rows, cfg):
 
 
 def _backup_care_html(cfg, busy):
-    key = ('<li id=bk-key><p><b>A key is set</b><small>Every new backup is encrypted. The private half belongs somewhere else than on this phone.</small></p></li>' if cfg["key"] else
+    key = ('<li id=bk-key><p><b>A key is set, but backups are not encrypted</b><small>The program <code>age</code> is missing. In Termux: <code>pkg install age</code>. '
+           'Until then new backups can be read by whoever has the file, and your settings and keys are in none.</small></p></li>' if cfg["key"] and not shutil.which("age") else
+           '<li id=bk-key><p><b>A key is set</b><small>Every new backup is encrypted. The private half belongs somewhere else than on this phone.</small></p></li>' if cfg["key"] else
            '<li id=bk-key><p><b>Make a key, once</b><small>Your settings, passwords and keys are only saved encrypted, and there is no key yet. In Termux: <code>pkg install age</code>, then '
            '<code>age-keygen -o ~/pocket-backup-key.txt</code>. Write the public key it prints into <code>.env</code> as <code>BACKUP_AGE_RECIPIENT=age1…</code>, and move the file off the phone. See docs/BACKUPS.md.</small></p></li>')
     off = (f'<li><p><b>Copies off the phone</b><small>Sends the encrypted archives to your storage. The addresses and keys are in <code>{e(os.path.join(SECRETS, "offsite.env"))}</code>.</small></p>{_run_btn("offsite-push", "Send now", cls="small", off=busy)}</li>'
@@ -5518,7 +5534,7 @@ def _log_scan(path, st):
     fresh = not seen or seen["ino"] != st.st_ino or not 0 <= st.st_size - seen["end"] <= LOG_TAIL
     start = max(0, st.st_size - LOG_TAIL) if fresh else seen["end"]
     if fresh:
-        seen = {"ino": st.st_ino, "end": start, "slots": {}, "first": None, "last": None, "wait": [0, 0, 0], "loose": [0, 0, 0], "errors": {}, "telling": False, "whole": start == 0, "zone": None}
+        seen = {"ino": st.st_ino, "end": start, "slots": {}, "first": None, "last": None, "wait": [0, 0, 0], "loose": [0, 0, 0], "errors": {}, "open": [], "telling": False, "whole": start == 0, "zone": None}
     if st.st_size > seen["end"]:
         with open(path, "rb") as f:
             f.seek(start)
@@ -5549,12 +5565,19 @@ def _log_scan(path, st):
                         slot[level] += 1
                     if again and again[2]:
                         slot[3] += 1
+                    for x in seen["open"]:                  # between two times: they count with the one before
+                        x["times"] = deque((seen["last"] if t == -1 else t for t in x["times"]), maxlen=400)
+                    seen["open"] = []
                     seen["first"], seen["last"] = seen["first"] or ts, ts
                 if level == 2:
                     text = _log_plain(line)[:400]
                     known = seen["errors"].setdefault(_log_same(text), {"times": deque(maxlen=400)})
                     known.update(text=text, off=off, own=ts is not None)
-                    known["times"].append(ts or seen["last"] or 0)
+                    # Behind the last time, and the log was written much later: an install that fails after 40 minutes.
+                    late = ts is None and seen["last"] is not None and st.st_mtime - seen["last"] > _LOG_BUCKET
+                    known["times"].append(-1 if late else ts or seen["last"] or 0)
+                    if late:
+                        seen["open"].append(known)
                     if len(seen["errors"]) > 60:
                         seen["errors"].pop(min(seen["errors"], key=lambda k: seen["errors"][k]["times"][-1]))
             seen["end"] = start + len(raw)
@@ -5626,8 +5649,9 @@ def _log_rows(files, hours, deadline):
                 times = [t for t in x["times"] if t >= t0]
                 if times:
                     errors.append({"text": x["text"], "off": x["off"], "n": len(times), "last": times[-1], "own": x["own"], "name": name})
-                elif 0 in x["times"] and (seen["first"] or t1) >= t0:       # no line before it says a time, and the first one after it is not older than what is shown
-                    undated.append({"text": x["text"], "off": x["off"], "n": x["times"].count(0), "last": 0, "own": False, "name": name})
+                loose_ones = x["times"].count(-1) or (not times and (seen["first"] or t1) >= t0 and x["times"].count(0))       # no line before it says a time, and the first one after it is not older than what is shown
+                if loose_ones:
+                    undated.append({"text": x["text"], "off": x["off"], "n": loose_ones, "last": 0, "own": False, "name": name})
             label, icon = _log_label(name)
             rows.append({"name": name, "label": label, "icon": icon, "bars": bars, "lines": sum(b[0] for b in bars), "warn": sum(b[1] for b in bars), "bad": sum(b[2] for b in bars), "again": sum(b[3] for b in bars),
                          "now": any(time.time() - x["last"] < _LOG_NOW_S for x in errors), "loose": loose, "errors": sorted(errors, key=lambda x: -x["last"]), "undated": undated, "short": not seen["whole"] and (seen["first"] or t1) > t0, "telling": seen["telling"], "timed": seen["last"] is not None, "size": st.st_size, "wrote": st.st_mtime,

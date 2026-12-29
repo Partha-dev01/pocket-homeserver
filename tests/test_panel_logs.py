@@ -186,6 +186,17 @@ def test_an_error_in_a_log_without_any_time(line):
     assert answer() == "Vikunja has errors."
 
 
+def test_an_install_that_fails_after_forty_minutes():
+    """The only time in the log is that of its start, so the page said "Quiet since" then."""
+    write("adminweb-async", f"[{utc(NOW - 2400)}] started: apps/audiobookshelf.sh", *["npm notice"] * 50, "[x] the build failed")
+    write("memos", error(8000))
+    assert answer() == "Installs and updates has 1 error without a time."
+    write("adminweb-async", f"[{utc(NOW - 5)}] started: sites/site-deploy.sh", "[+] deploy done")     # now it stands between two times
+    assert answer().startswith("Quiet since")
+    A._LOGS_SEEN.clear()                                    # the same for a panel that was started again
+    assert answer().startswith("Quiet since")
+
+
 def test_errors_before_the_time_you_look_at_dont_count():
     """A line without a time that stands before one from last week is older than that."""
     write("memos", "ERROR: no room", info(6 * 86400), info(60))
@@ -254,8 +265,11 @@ def test_red_means_now():
 
 
 def test_an_error_without_a_time_is_said_so():
-    write("memos", info(7200), "panic: runtime error")
+    write("memos", info(7200), "panic: runtime error", ago=7190)
     assert "shortly after <span class=sh><time" in page("/logs")
+    write("memos", "goodbye")                               # the log was written two hours later, so nobody knows any more
+    A._LOGS_SEEN.clear()
+    assert answer() == "Memos has 1 error without a time."
 
 
 def test_ends_that_stand_together_are_one_sign_with_words():

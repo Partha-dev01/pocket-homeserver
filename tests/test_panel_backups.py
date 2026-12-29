@@ -97,6 +97,39 @@ def test_a_proof_belongs_to_one_archive(store):
     assert "can&#39;t be read back" not in answer()[1] and answer()[0] == "Probably."
 
 
+def test_the_tested_one_was_deleted(store):
+    store.add("settings", 1, ".tar.zst.age")
+    old, new = store.add("chat", 3), store.add("chat", 1)
+    store.health(chat=("proven", old), settings=("checksum only", "x"))
+    assert "an older one was, " in page("/backups")
+    (store.dir / "db" / old).unlink()
+    text = page("/backups")
+    assert "is no longer there" in text and "an older one was, " not in text and answer()[1].startswith("0 of 2")
+
+
+def test_a_site_that_is_in_no_backup(store, monkeypatch):
+    chat, keys = store.add("chat", 1), store.add("settings", 1, ".tar.zst.age")
+    store.health(chat=("proven", chat), settings=("proven", keys))
+    monkeypatch.setitem(A.ENABLE, "sites", True)
+    monkeypatch.setattr(A, "_sites_known", lambda: [])
+    assert answer()[0] == "Yes."
+    monkeypatch.setattr(A, "_sites_known", lambda: [{"versions": [{"ts": NOW - 5 * 86400, "on": True}, {"ts": NOW, "on": False}]}])
+    assert answer()[0] == "Almost everything." and "1 site: in no backup. Only a backup of the" in page("/backups")
+    store.add("system", 9)
+    assert answer()[0] == "Almost everything." and "1 site: what is newer than " in page("/backups")
+    store.add("system", 2)
+    assert answer()[0] == "Yes."
+    monkeypatch.setitem(A.ENABLE, "pingvin", True)
+    assert answer()[0] == "Yes."
+
+
+@pytest.mark.parametrize("there", [True, False])
+def test_a_key_without_the_program_that_uses_it(store, monkeypatch, there):
+    monkeypatch.setattr(A.shutil, "which", lambda name: "/bin/age" if there else None)
+    text = page("/backups")
+    assert ("Every new backup is encrypted" in text) == there and ("The program <code>age</code> is missing" in text) != there
+
+
 def test_settings_without_a_key_are_named(store):
     store.env.write_text("DOMAIN=ci.example.org\n")
     store.add("chat", 0)
