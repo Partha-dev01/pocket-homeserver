@@ -553,13 +553,22 @@ FIRST, LAST = (f"-----{word} PRIVATE KEY-----" for word in ("BEGIN", "END"))
 
 
 @pytest.mark.parametrize("piece", ["a", "a-", "token", "TOKEN_", "password", "secret ", "_key", "key-", "bearer ", "a://b", "a:b@", "=", "eyJ.",
-                                   "eyJaaaaaaaa-", "tskey-", "/opds/", "/opds/a", "?p=", "&t=a?", "basic ",
+                                   "eyJaaaaaaaa-", "tskey-", "/opds/", "/opds/a", 'password="', r'\"my_key\":\"', "://:", "?p=", "&t=a?", "basic ",
                                    FIRST, FIRST + '\\"', "-----BEGIN A", "-----"])
 def test_a_long_word_in_a_log_does_not_hold_up_the_server(piece):
     line = "GET /" + (piece * 150000)[:150000] + " https://someone:leaked-value@example.org/ MY_TOKEN=leaked-value"
     begun = time.process_time()
     masked = mcpmod._redact(line)
     assert time.process_time() - begun < 1 and "leaked-value" not in masked
+
+
+@pytest.mark.parametrize("line", [r'{"password":"abc\"leaked-value"}', r'{"msg":"sent {\"password\":\"leaked-value\"}"}', r'{"msg":"{\\\"api_key\\\":\\\"leaked-value\\\"}"}',
+                                  "redis://:leaked-value@127.0.0.1:6379/0", "https://anna:leaked@value@example.org/", r'{"msg":"login with leaked\"va\u00fcue"}'])
+def test_what_a_program_writes_in_its_own_way_is_masked(line, monkeypatch):
+    """The panel's Logs mask these since 1.2.0. What this server reads can go on to a provider."""
+    monkeypatch.setitem(mcpmod._DOTENV, "EXAMPLE_PASSWORD", 'leaked"va\u00fcue')
+    masked = mcpmod._redact(line)
+    assert "leaked" not in masked and "value" not in masked and "<redacted>" in masked, masked
 
 
 KEY = FIRST.replace("PRIVATE", "RSA PRIVATE") + "\n" + "MIIEowIBAAKCAQEA7\n" * 20 + LAST.replace("PRIVATE", "RSA PRIVATE")

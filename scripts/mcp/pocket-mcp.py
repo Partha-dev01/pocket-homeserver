@@ -296,13 +296,13 @@ _RE_BEARER      = re.compile(r'(?i)\b(bearer)\s+[A-Za-z0-9._~+/\-]{12,}=*')
 _RE_KV_SECRET   = re.compile(
     r'(?i)\b(password|passwd|secret|api[_-]?key|access[_-]?token'
     r'|registration[_-]?token|auth[_-]?token|bot[_-]?token|'
-    r'client[_-]?secret)\b(["\']?\s*[:=]\s*)(?:"[^"]*"|\'[^\']*\'|\S+)')
+    r'client[_-]?secret)\b(\\*["\']?\s*[:=]\s*)(?:\\+"[^"]*"|"(?:[^"\\]|\\.)*"|\'[^\']*\'|\S+)')
 # Generic env/KV secrets by name convention (e.g. FOO_TOKEN=, DB_PASS=, AWS_SECRET=).
 # The leading-`\b` + separator-before-key/pass/cred avoids matching words like
 # "monkey"/"keyboard" while still catching real *_KEY=/_PASS= env dumps.
 _RE_KV_GENERIC  = re.compile(
     r'(?i)\b((?=\w*(?:secret|token|passwd|password))\w+'        # looked for once per word, however long
-    r'|\w+[_-](?:key|pass|cred|credential|credentials))(["\']?\s*[:=]\s*)(?:"[^"]*"|\'[^\']*\'|\S+)')
+    r'|\w+[_-](?:key|pass|cred|credential|credentials))(\\*["\']?\s*[:=]\s*)(?:\\+"[^"]*"|"(?:[^"\\]|\\.)*"|\'[^\']*\'|\S+)')
 # Bare Matrix access/refresh tokens (syt_…/syr_…); the underscores break _RE_LONG_B64.
 _RE_MATRIX_TOK  = re.compile(r'(?i)\bsy[tr]_[A-Za-z0-9._~+/\-]{10,}=*')
 # A private key: from its first line to its last, with any lines between them. A key is at most
@@ -313,8 +313,8 @@ _RE_KEY_END     = re.compile(r'-----END [A-Z0-9 ]*PRIVATE KEY-----')
 _RE_KEY_BODY    = re.compile(
     r'(?:(?:(?:\s|\\[nr])*[A-Za-z0-9+/=]{16,}){1,400}(?:(?:\s|\\[nr])+[A-Za-z0-9+/=]{1,15})?)?')
 KEY_MAX         = 20000
-# Credentials embedded in a URL: scheme://user:pass@host.
-_RE_BASIC_AUTH  = re.compile(r'([A-Za-z][A-Za-z0-9+.\-]{0,30}://)[^/\s:@]+:[^/\s@]+@')
+# Credentials embedded in a URL: scheme://user:pass@host. Redis has only the password, and one can hold an "@" itself.
+_RE_BASIC_AUTH  = re.compile(r'(://)[^/\s:"]*:[^/\s"]*@')
 _RE_BASIC       = re.compile(r'(?i)\b(basic)\s+[A-Za-z0-9+/]{8,}={0,2}')
 # Also without a dot behind it: if only the dot decided, each new eyJ in a long word would be read to the end of the word.
 _RE_JWT         = re.compile(r'\beyJ[\w-]{8,}(?:\.[\w-]+(?:\.[\w-]*)?)?')
@@ -361,6 +361,7 @@ def _secret_values():
                 vals.update(v for v in _load_env_file(path).values() if not _NO_SECRET.fullmatch(v))
             elif fn in ("mcp-bearer.cred", "registration-token.txt"):
                 vals.add(_read_file(path).strip())
+    vals |= {json.dumps(v, ensure_ascii=a)[1:-1] for v in vals for a in (True, False)}         # as they stand in a line of JSON
     return sorted((v for v in vals if len(v) >= 8 and v not in (DOMAIN, DATA_DIR)), key=len, reverse=True)
 
 
@@ -1103,6 +1104,7 @@ _FROM_FILE = {       # what to do about the kinds of problems that only the file
     "card": "the memory card is gone or loose. The owner must look at the phone; until then backups and large files are missing",
     "disk": "see pocket_skill('storage-full')",
     "lost": "don't restart, update or back it up: at its next start it can make a new, empty database. The owner brings the data back first, see pocket_restore_describe",
+    "smaller": "ask the owner whether something is missing in the app. Until then don't update it, and delete no backup",
     "backup": "make one now: pocket_backup_app, or pocket_backup_db for the chat",
     "restore": "nobody can rely on the newest backup. Make a new one, then check it again. Keep the older ones",
     "exposed": "strangers can use this. See pocket_skill('who-can-reach-it')",
@@ -1752,6 +1754,19 @@ def _lost(name):
     return f'{app[:1].upper() + app[1:]} has lost its data: {_redact(why)[:120]}. Its backup {good} is kept. See docs/BACKUPS.md, "When an app has lost its data".' if good else ""
 
 
+def _chosen(app):
+    """(file, reason): the archive of this app that restore-app.sh takes without --from=. Asked of the same shell code."""
+    code = ('. "$1/lib/common.sh"; . "$1/lib/backup.sh"; load_env; d="${BACKUP_DIR}/apps"\n'
+            'if declare -F to_restore >/dev/null; then to_restore "$d" "$2-"; printf "%s\\t%s\\n" "${CHOSEN##*/}" "$CHOSEN_WHY"\n'
+            'else f="$(newest_with_data "$d" "$2-")"; printf "%s\\t\\n" "${f##*/}"; fi')
+    try:
+        p = subprocess.run(["bash", "-c", code, "_", SCRIPTS, app], capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return "", ""
+    file, _, reason = p.stdout.strip("\n").partition("\t")
+    return file, reason[:300]
+
+
 def _use_of(row):
     """What is wrong with this archive, as fields for a list."""
     return {"no": {"without_the_data": row["why"]}, "broken": {"damaged": row["why"]}, "none": {"no_data_yet": "as far as anybody can see, the app has never run"}}.get(row["holds"], {})
@@ -1923,10 +1938,11 @@ def pocket_restore_describe(app: str = "") -> str:
     rows = _backups().get(name)
     if not rows:
         return f"There is no backup of {name}, so there is nothing to bring back."
-    # As restore-app.sh does without --from=.
-    new = next((r for r in rows if r["holds"] not in ("no", "none", "broken")), rows[0]) if name not in ("chat", "settings") else rows[0]
+    chosen, reason = _chosen(name) if name not in ("chat", "settings") else ("", "")
+    new = next((r for r in rows if os.path.basename(r["file"]) == chosen), rows[0])
     which = " that has its data" if new is not rows[0] else ""
-    newer = f"\nBut {'a newer one is damaged' if rows[0]['holds'] == 'broken' else 'a newer one is without it'}: {rows[0]['file']}, {rows[0]['why']}." if which else ""
+    newer = (f"\nBut {'a newer one is damaged' if rows[0]['holds'] == 'broken' else 'a newer one is without it'}: {rows[0]['file']}, {rows[0]['why'].rstrip('.')}."
+             if which and rows[0]["holds"] in ("no", "none", "broken") else "") + (f"\nWhy this one: {_redact(reason).rstrip('.')}." if reason else "")
     if name == "chat":
         cmd, phrase = "scripts/ops/restore.sh --db-only", "ERASE-AND-RESTORE"
         does = "stops the chat, renames its present database to db.before-restore-<time>, puts the backup in its place and starts the chat again"

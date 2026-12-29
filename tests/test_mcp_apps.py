@@ -529,6 +529,12 @@ def test_an_app_that_has_lost_its_data_is_a_problem_and_no_reason_to_start_it(ph
     assert "has lost its data" in found["memos"]["problem"] and "don't restart, update or back it up" in found["memos"]["next"]
 
 
+def test_every_kind_of_alert_has_a_next_step():
+    """"lost" came with 1.2.0 and was missing here, so nobody heard of it. Services and the tunnel this server asks itself."""
+    kinds = re.search(r"(?m)^KINDS = \((.+)\)$", (REPO_ROOT / "scripts/ops/alerts.py").read_text(encoding="utf-8"))[1]
+    assert set(re.findall(r'"(\w+)"', kinds)) - {"service", "tunnel"} <= set(mcpmod._FROM_FILE)
+
+
 def test_with_a_full_phone_the_newer_file_on_the_card_counts(phone, caddy, monkeypatch):
     """1.2.0 writes the state of the alerts to the card when the phone's own storage is full."""
     health_file(phone, 70, ("backup", "chat", "No new backup of the chat for 9 days."))
