@@ -96,7 +96,7 @@ TS="$(date -u +%FT%H-%MZ)"
 failed=() lost=()
 
 backup_one() {
-  local app="$1" dir dest stage rc=0 saw look=0 holds=""
+  local app="$1" dir dest stage rc=0 saw look=0 holds="" old
   dir="$(app_data_dir "$app")" stage=""
   dest="${DEST_DIR}/${app}-${TS}.tar.zst"
   TMP="${dest}.tmp"
@@ -137,7 +137,12 @@ backup_one() {
   fi
   TMP=""
   case "$look" in
-    0) holds=yes ;;
+    0) holds=yes
+       old="$(shrunk "$app" "${dest}" "$(sed -n 's/.*(\([0-9][0-9]*\) bytes)$/\1/p' <<<"${saw}")")"
+       if [ -n "$old" ]; then
+         keep_before "$app" "${dest}" "the backup of ${TS} is much smaller: ${saw}" || true
+         warn "${app}: its database is less than half as large as in the backup before. If you have tidied up, all is well. If not, the app may have begun anew: $(basename "$old") is kept until you delete it. See 'When an app has lost its data' in docs/BACKUPS.md"
+       fi ;;
     1|3) if keep_before "$app" "${dest}" "the backup of ${TS} is without the data: ${saw}" || [ "$look" -eq 1 ] || ! never_ran "$app"; then holds=no; else holds=none; fi ;;
     *) warn "${app}: nobody could look into the archive (are python3 and zstd there?), so older ones are kept as well" ;;
   esac

@@ -194,6 +194,7 @@ def check_database(path):
 
 
 def is_needed(app, path):
+    path = path.removesuffix("-wal")                        # what was written last is in there
     return any(fnmatch.fnmatchcase(path, name) and path.count("/") == name.count("/") for name in NEEDS[app])
 
 
@@ -212,8 +213,15 @@ def needed_in(found, app):
     return needed
 
 
-def beginning(f, name):
+class Fine(str):
+    """Nothing is wrong with a needed file; `size` is its size."""
+    size = 0
+
+
+def beginning(f, name, size):
     """What is wrong with a needed file, as far as its first part shows it."""
+    fine = Fine("")
+    fine.size = size
     head = f.read(70000)                                    # the second page of a Bolt database can begin at 64 KB
     if not head:
         return "is empty"
@@ -222,8 +230,8 @@ def beginning(f, name):
             head = f.read(1 << 20)
             if not head:
                 return "holds only zeros"
-        return "has the name of a database, but its beginning is wrong" if DATABASE.search(name) else ""
-    return ""
+        return "has the name of a database, but its beginning is wrong" if DATABASE.search(name) else fine
+    return fine
 
 
 LINK = "is only a link, and what it leads to is not in it"
@@ -239,7 +247,7 @@ def in_folder(root, app):
                     found[name] = LINK
             elif is_needed(app, name):
                 with open(path, "rb") as f:
-                    found[name] = beginning(f, name)
+                    found[name] = beginning(f, name, os.path.getsize(path))
             else:
                 found[name] = ""
     return found
@@ -255,7 +263,7 @@ def in_archive(archive, app):
                     tar.members = []                        # it would remember each of 100,000 files
                     name = os.path.normpath(member.name)
                     if member.isreg():
-                        found[name] = beginning(tar.extractfile(member), name) if is_needed(app, name) else ""
+                        found[name] = beginning(tar.extractfile(member), name, member.size) if is_needed(app, name) else ""
                     elif member.islnk():
                         found[name] = found.get(os.path.normpath(member.linkname), "")
                     elif member.issym() and is_needed(app, name):
@@ -275,13 +283,14 @@ def holds(app, where):
     for name in sorted(needed):
         if found[name]:
             raise Damaged(f"{name} {found[name]}")
-    return f"{' and '.join(sorted(needed))} {'is' if len(needed) == 1 else 'are'} in it"
+    size = sum(getattr(said, "size", 0) for name, said in found.items() if name in needed or name.removesuffix("-wal") in needed)
+    return f"{' and '.join(sorted(needed))} {'is' if len(needed) == 1 else 'are'} in it ({size} bytes)"
 
 
 def check_app(root, app):
     found = {os.path.relpath(path, root).replace(os.sep, "/"): path for path in regular_files(root)}
     if not found:
-        raise Damaged("the archive holds no files")
+        raise Absent("the archive holds no files")
     needed = needed_in(found, app)
     databases = 0
     for name, path in sorted(found.items(), key=lambda x: (x[0] not in needed, x[0])):

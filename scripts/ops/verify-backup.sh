@@ -99,7 +99,7 @@ prove() {
   RESULT=failed DETAIL="" SAW=""
   if [ -z "$arc" ]; then RESULT=missing DETAIL="there is no backup"; return; fi
   if [ -f "$arc.sha256" ]; then
-    ( verify_sidecar "$arc" ) || { DETAIL="the checksum is wrong: the file changed after the backup"; return; }
+    ( verify_sidecar "$arc" ) || { DETAIL="the checksum is wrong: the file changed after the backup" SAW=2; return; }
   fi
   mkdir -m 700 "$SCRATCH" || { DETAIL="can't create $SCRATCH"; return; }
 
@@ -114,7 +114,7 @@ prove() {
     plain="$(POCKET_STATE_DIR="$SCRATCH"; maybe_decrypt "$arc")" || { DETAIL="can't be decrypted. Is it the right key?"; return; }
   fi
 
-  assert_tar_safe "$plain" || { DETAIL="the archive can't be read to its end, or is not one of ours"; return; }
+  assert_tar_safe "$plain" || { DETAIL="the archive can't be read to its end, or is not one of ours" SAW=2; return; }
   need="$(tar --zstd --numeric-owner -tvf "$plain" 2>/dev/null | awk '{s += $3 + 2048} END {printf "%.0f", s / 1024}')"
   room_for "$need" || { RESULT="no space"; return; }
   mkdir "$SCRATCH/files"
@@ -148,12 +148,35 @@ for name in "${names[@]}"; do
   # The rotation has to know, and later nobody can look into an encrypted one.
   why="the backup $(basename "$arc") can't be used: $DETAIL"
   case "${section:+$SAW}" in
-    0) note_beside "$arc" holds yes || true ;;
+    0) [ "$(holds_of "$arc")" = yes ] || note_beside "$arc" holds yes || true ;;
     1|3) if [ "$section" = restore_test ] && ! keep_before "$name" "$arc" "$why" && [ "$SAW" -eq 3 ] && never_ran "$name"; then
            RESULT="no data" DETAIL="$DETAIL, and no older backup had it. That is fine if the app has never run. If you use it, its data is missing"
            note_beside "$arc" holds none$'\t'"$DETAIL" || true
-         elif [ "$(holds_of "$arc")" != no ]; then note_beside "$arc" holds broken$'\t'"$DETAIL" || true; fi ;;
+         elif [ "$(holds_of "$arc")" != no ]; then note_beside "$arc" holds "$([ "$SAW" -eq 3 ] && echo no || echo broken)"$'\t'"$DETAIL" || true; fi ;;
+    2) note_beside "$arc" holds broken$'\t'"$DETAIL" || true ;;
   esac
+  # The short look at the beginning can't see such damage, so the older ones may have it too. Go back to one that is proven.
+  if [ "$RESULT" = failed ] && [ "$section" = restore_test ] && [ -z "$archive" ]; then
+    said="$DETAIL"
+    prefix="$name-"; [ "$name" != chat ] || prefix=db-
+    while IFS= read -r old; do
+      [[ "$old" < "${arc%.age}" ]] || continue
+      case "$(holds_of "$old")" in no|none|broken) continue ;; esac
+      [ -f "$old" ] || old="$old.age"
+      say "$name: the newest one failed. Reading an older one: $(basename "$old")"
+      prove "$name" "$old"
+      empty "$SCRATCH"
+      case "$RESULT" in
+        proven) [ "$(holds_of "$old")" = yes ] || note_beside "$old" holds yes || true
+                [ -f "${old%.age}.keep" ] || note_beside "$old" keep "$why" || true
+                ok "$name: this one is proven, and is kept: $(basename "$old")"
+                break ;;
+        failed) [ -z "$SAW" ] || { note_beside "$old" holds broken$'\t'"$DETAIL"; rm -f "${old%.age}.keep"; } ;;
+        *) break ;;                       # no space or no key: nobody can say, so keep_before had the last word
+      esac
+    done < <(archives_of "$(dirname "$arc")" "$prefix" | sort -r)
+    RESULT=failed DETAIL="$said"
+  fi
   case "$RESULT" in
     proven) ok "$name: proven: $DETAIL" ;;
     "no data") warn "$name: nothing to prove: $DETAIL" ;;

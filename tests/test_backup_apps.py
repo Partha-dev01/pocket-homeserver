@@ -78,7 +78,7 @@ def test_every_app_with_its_own_data_is_backed_up():
                 used.update(re.findall(r'=.*\$\{?HOME\}?/\.pocket/([a-z]+)', line))
     lib = (REPO_ROOT / "scripts/lib/backup.sh").read_text(encoding="utf-8")
     listed = set(re.search(r"POCKET_DATA_APPS=\(([^)]*)\)", lib).group(1).split())
-    not_app_data = {"honeypot", "metrics", "tailscale"}
+    not_app_data = {"health", "honeypot", "metrics", "tailscale"}
     assert used - not_app_data == listed - {"sites-forms", "snappymail"}      # these are in DATA_DIR
 
 
@@ -131,7 +131,7 @@ def test_app_is_stopped_during_the_copy_and_running_again_after(box):
 
 @needs_zstd
 def test_app_that_was_stopped_stays_stopped(box):
-    box.seed("trilium", db="x")
+    box.seed("trilium", **{"document.db": DB})
     (box.state / "trilium.cmd").write_text("sleep\n60\n")
     assert box.ops("backup-apps.sh", "trilium").returncode == 0
     assert not (box.state / "trilium.pid").exists()

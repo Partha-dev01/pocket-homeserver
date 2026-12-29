@@ -101,11 +101,11 @@ PY
 latest_archive() {
   local dir="$1" prefix="${2:-}" f bases=() newest
   [ -d "$dir" ] || return 0
-  shopt -s nullglob
-  for f in "$dir/$prefix"*.tar.zst "$dir/$prefix"*.tar.zst.age; do
-    bases+=("${f%.age}")
-  done
-  shopt -u nullglob
+  if [ -n "$prefix" ]; then mapfile -t bases < <(archives_of "$dir" "$prefix"); else      # not a copy with a name of its own
+    shopt -s nullglob
+    for f in "$dir"/*.tar.zst "$dir"/*.tar.zst.age; do bases+=("${f%.age}"); done
+    shopt -u nullglob
+  fi
   [ "${#bases[@]}" -gt 0 ] || return 0
   newest="$(printf '%s\n' "${bases[@]}" | sort -u | tail -n1)"
   if [ -f "${newest}.age" ]; then printf '%s\n' "${newest}.age"; else printf '%s\n' "${newest}"; fi
@@ -202,6 +202,16 @@ app_gone() {
 }
 # Its backups must outlive what the app makes at its next start: an empty database, saved every night.
 keep_for_gone() { keep_before "$1" "${BACKUP_DIR}/apps/$1-$(date -u +%FT%H-%MZ).tar.zst" "on $(date -u +%F) the folder of the app was empty or gone" || true; }
+
+# shrunk APP ARCHIVE BYTES: prints the newest older archive whose needed files were more than twice as large as BYTES.
+# The database was lost and the app has made a new one before anybody saw the gap; or the owner has tidied up.
+shrunk() {
+  local old last="" bytes
+  while IFS= read -r old; do if [[ "$old" < "${2%.age}" ]]; then last="$old"; fi; done < <(archives_of "$(dirname "$2")" "$1-")
+  [ -n "$last" ] && [ "$(holds_of "$last")" = yes ] || return 0
+  bytes="$(sed -n '1s/.*(\([0-9][0-9]*\) bytes)$/\1/p' "$last.holds")"
+  if [ "${bytes:-0}" -gt 65536 ] && [ "$bytes" -gt $(( 2 * $3 )) ]; then printf '%s\n' "$last"; fi
+}
 
 # never_ran APP: its folder has no trace of a database, and no installer got as far as starting it.
 never_ran() {

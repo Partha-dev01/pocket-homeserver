@@ -5,6 +5,7 @@ after BACKUP_KEEP_APPS more backups no archive with the data was left.
 """
 import re
 import shutil
+import sqlite3
 import subprocess
 
 import pytest
@@ -191,6 +192,30 @@ def test_an_app_that_never_ran_is_not_an_alarm(server, app):
     assert "nothing to prove" in server.verify(app) and server.items()[app]["result"] == "no data"
 
 
+def test_empty_folders_that_an_older_version_saved(server):
+    """1.1.1 saved the folders of an installation that broke off. That is no data that could be lost."""
+    d = server.home / ".pocket/vikunja"
+    (d / "files").mkdir(parents=True)
+    server.pack("apps", "vikunja", ["-C", str(d), "."])
+    server.verify(ok=None)
+    server.verify("vikunja", ok=None)
+    assert server.note(20, app="vikunja") is None and next(server.folder.glob("*.holds")).read_text().startswith("no")
+    r = server.run("backup-apps.sh")
+    assert r.returncode == 0 and "vikunja" not in r.stderr
+
+
+def test_a_kept_backup_that_cannot_be_read_is_not_praised(server, see):
+    db = server.seed()
+    server.night(1)
+    (arc,) = server.folder.glob("vaultwarden-*.zst")
+    arc.write_bytes(arc.read_bytes()[:-200])
+    server.verify("vaultwarden", ok=False)
+    assert server.note(1).startswith("broken")
+    shutil.rmtree(db.parent)
+    answer, _, text = see()
+    assert answer == "Not everything." and "its data is gone" in text and "has it, and is kept" not in text
+
+
 def test_an_app_that_was_installed_and_has_no_database_is_an_alarm(server):
     """It was lost before the first backup. The app is not running now, but its installer had started it."""
     server.seed().unlink()
@@ -290,6 +315,52 @@ def test_a_proof_that_fails_keeps_the_one_before(server):
     for day in range(3, 6):
         server.night(day)
     assert server.days() == [1, 4, 5]
+
+
+def test_damage_that_was_there_for_days(server):
+    """The older backups have it too. The proof goes back until one is really good, and that one stays."""
+    server.conf(BACKUP_KEEP_APPS=4)
+    db = server.seed()
+    server.night(1)
+    raw = db.read_bytes()
+    db.write_bytes(raw[:8192] + b"\xff" * 8192 + raw[16384:])
+    for day in (2, 3, 4):
+        server.night(day)
+    said = server.verify("vaultwarden", ok=False)
+    assert "this one is proven, and is kept: vaultwarden-2026-01-01" in said and server.items()["vaultwarden"]["archive"].startswith("vaultwarden-2026-01-04")
+    assert [server.note(day)[:3] for day in (1, 2, 3, 4)] == ["yes", "bro", "bro", "bro"] and [bool(server.note(day, "keep")) for day in (1, 2, 3, 4)] == [True, False, False, False]
+    assert "2026-01-01" in server.run("restore-app.sh", "vaultwarden").stderr
+    for day in range(5, 10):
+        server.night(day)
+    assert server.days() == [1, 6, 7, 8, 9]
+
+
+@pytest.mark.parametrize("wal", [False, True])
+def test_a_new_empty_database_before_the_next_backup(server, wal):
+    """No backup ever saw the gap. But the database is suddenly much smaller."""
+    db = server.seed()
+    server.night(1)
+    db.unlink()
+    c = sqlite3.connect(db)
+    if wal:
+        c.execute("PRAGMA journal_mode=WAL")
+    c.execute("CREATE TABLE note (text TEXT)")
+    c.commit()
+    c.close()
+    assert "less than half as large" in server.night(2) and "much smaller" in server.note(1, "keep")
+    for day in (3, 4, 5):
+        assert "less than half" not in server.night(day)
+    assert server.days() == [1, 4, 5]
+
+
+def test_a_copy_of_the_owner_is_not_the_newest_backup(server):
+    db = server.seed()
+    server.night(1)
+    shutil.copy(server.folder / "vaultwarden-2026-01-01T04-00Z.tar.zst", server.folder / "vaultwarden-before-update.tar.zst")
+    db.unlink()
+    server.night(2, rc=1)
+    assert "NOT proven" in server.verify("vaultwarden", ok=False) and server.items()["vaultwarden"]["archive"] == "vaultwarden-2026-01-02T04-00Z.tar.zst"
+    assert "vaultwarden-2026-01-01T" in server.run("restore-app.sh", "vaultwarden").stderr
 
 
 def test_the_chat_too(server):

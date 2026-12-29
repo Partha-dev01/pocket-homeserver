@@ -116,8 +116,9 @@ Some stay longer:
 - **The last ones with the app's data.** Each backup is looked into while it is made: is the app's
   database there, and does it begin like one? As long as none of the newest seven has it, as many
   older ones stay. This is noted beside the archive, in a small file that ends in `.holds`.
-- **The one from before a loss.** If a backup is without the app's data, or fails the
-  [test](#prove-that-they-can-be-read-back), the newest one before it stays until you delete it. The
+- **The one from before a loss.** If a backup is without the app's data, or its database is less than half
+  as large as the time before, or it fails the [test](#prove-that-they-can-be-read-back), the newest good
+  one before it stays until you delete it. After a failed test the script goes back until one is proven. The
   file beside it that ends in `.keep` says why. To keep any other archive, make such a file yourself:
   `touch FILE.tar.zst.keep` (without `.age`).
 - **Files with a name of your own** in these folders are neither counted nor deleted.
@@ -147,9 +148,10 @@ more. A full card or a power cut can do that.
 - **The app was started before you noticed?** Then its new, empty database is in the newest backups.
   Restore the one that was kept, with `--from=FILE`.
 
-What this can't see: a database that was lost and made anew between two backups. Look into your apps
-after a crash or a full card, and compare the sizes on the page Backups. A backup that suddenly is
-much smaller than the one before is a reason to look.
+What this can't see: a small database (below 64 KB) that was lost and made anew between two backups,
+files beside the database that are gone, such as the repositories in Forgejo, and damage behind the
+beginning of a database until you [test the backups](#prove-that-they-can-be-read-back). So test them
+now and then, more often than every seventh backup, and look into your apps after a crash or a full card.
 
 **From 1.1.1 or older:** those versions deleted the older backups without looking. Before you update,
 open each app once and see whether your data is there. If something is missing, copy

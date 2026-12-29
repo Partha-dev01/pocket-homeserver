@@ -4559,7 +4559,7 @@ def _backup_answer(files, rows, cfg):
         points.append(("no", f"{names(sealed)}: encrypted, so here only the checksum could be compared. To read them back you need your private key: docs/BACKUPS.md."))
     kept = [r for r in want if r not in lost and any(f["keep"] for f in r["files"])]
     if kept:
-        points.append(("no", f"{names(kept)}: an older backup is kept for you, because a later one was without the data. If the app is as you know it, you can delete that backup."))
+        points.append(("no", f"{names(kept)}: an older backup is kept for you, because a later one was without the data, or much smaller, or damaged. If the app is as you know it, you can delete that backup."))
     if void:
         points.append(("no", f"{names(void)}: no backup has any data of {'it' if len(void) == 1 else 'them'}. That is fine if {'the app has' if len(void) == 1 else 'these apps have'} never run. If you use {'it' if len(void) == 1 else 'one of them'}, its data is missing."))
     saved = [r for r in want if r["files"]]
