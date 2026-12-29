@@ -76,7 +76,9 @@ not touched. For the chat it checks that every data file of the database is ther
 full size.
 
 - **proven**: the backup can be read, the files that the app can't do without are in it, and its
-  databases are without damage. Radicale, SnappyMail and Syncthing keep no database that matters:
+  databases are without damage. The files beside the databases, such as pictures and attachments, are
+  counted, but nobody looks into them. Of the repositories in Forgejo and the mails in Maddy it is
+  checked that no file holds only zeros, which is what a power cut leaves. Radicale, SnappyMail and Syncthing keep no database that matters:
   for them the script says that the files are there and that nobody looked into them. It doesn't
   start the app, so it can't promise that a different version of the app accepts the data.
 - **failed**: the checksum is wrong, the archive can't be read, or a database is missing, empty

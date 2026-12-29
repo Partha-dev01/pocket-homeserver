@@ -287,13 +287,50 @@ def test_a_backup_without_what_matters_is_not_proven(phone, damage):
     assert not wrong
 
 
+@pytest.mark.parametrize("text", ["not a database", ""])
 @pytest.mark.parametrize("name", ["cache.db", "more/old.sqlite", "tasks.sqlite3"])
-def test_a_file_with_the_name_of_a_database_must_be_one(phone, name):
+def test_a_file_that_only_has_the_name_of_a_database_is_named(phone, name, text):
+    """The app can do without it, or nobody knows. So it is no alarm, but it is said."""
     def more(d):
         (d / name).parent.mkdir(exist_ok=True)
-        (d / name).write_text("not a database")
+        (d / name).write_text(text)
     phone.archive_of("linkding", more)
-    assert f"{name} has the name of a database, but its beginning is wrong" in phone.verify("linkding", ok=False)
+    phone.live("linkding")
+    assert f"1 database without damage; {name} is called a database and is none; nobody looked into the other 2 files" in phone.verify("linkding")
+
+
+def test_a_branch_can_be_called_like_a_database(phone):
+    def push(d):
+        for name in ("refs/heads/fix-notes.db", "refs/tags/v1.sqlite", "objects/ab/cdef"):
+            f = d / "repositories/ada/tools.git" / name
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text("0123456789abcdef\n")
+    phone.archive_of("forgejo", push)
+    phone.live("forgejo")
+    assert "nobody looked into the repositories, only whether they are more than zeros" in phone.verify("forgejo")
+
+
+@pytest.mark.parametrize("app, name", [("forgejo", "repositories/ada/tools.git/objects/ab/cdef"), ("maddy", "messages/0123")])
+def test_repositories_and_mails_of_zeros(phone, app, name):
+    def lose(d):
+        for more in ("", "x"):
+            (d / (name + more)).parent.mkdir(parents=True, exist_ok=True)
+            (d / (name + more)).write_bytes(bytes(3000) if more else b"fine")
+        (d / name).with_name("empty").write_bytes(b"")
+    phone.archive_of(app, lose)
+    assert f"1 file of the {'repositories' if app == 'forgejo' else 'mails'} holds only zeros, for example {name}x" in phone.verify(app, ok=False)
+
+
+def test_an_index_with_a_function_of_the_app(phone):
+    def index(d):
+        db = sqlite3.connect(d / "config/absdatabase.sqlite")
+        db.create_function("unaccent", 1, lambda x: x, deterministic=True)
+        db.execute("CREATE INDEX i ON note (unaccent(text))")
+        db.commit()
+        db.close()
+    phone.archive_of("audiobookshelf", index)
+    phone.live("audiobookshelf")
+    assert "audiobookshelf: proven" in phone.verify("audiobookshelf")
 
 
 def test_what_somebody_uploaded_is_not_the_apps_database(phone):

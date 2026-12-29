@@ -49,7 +49,11 @@ NEEDS = {
     "wallabag": ("db/wallabag.sqlite",),
 }
 ACCOUNTS = {"freshrss": "users/*/config.php"}               # stands beside the database of each account
-UPLOADS = {"memos": "assets/"}                              # keeps the names that people gave their files
+# Files that people or git gave their names to, in the folders that our installers set up: "notes.db" can be a branch there.
+UPLOADS = {"forgejo": ("repositories/", "data/attachments/", "data/lfs/", "data/avatars/"), "linkding": ("assets/",), "maddy": ("messages/",),
+           "memos": ("assets/",), "vaultwarden": ("attachments/", "sends/"), "vikunja": ("files/",)}
+# What these apps are for is not in a database. No file here ever holds only zeros, except after a power cut or on a full card.
+CONTENT = {"forgejo": ("repositories/", "the repositories"), "maddy": ("messages/", "the mails")}
 DATABASE = re.compile(r"\.(db|sqlite3?)$", re.I)
 
 
@@ -64,6 +68,10 @@ class Absent(Damaged):
 
 class Unreadable(Damaged):
     code = 2
+
+
+class NoDatabase(Damaged):
+    """The file has the name of one, and doesn't begin like one."""
 
 
 def count(n, what):
@@ -97,9 +105,13 @@ def check_sqlite(path):
                 # The app sorts by a rule of its own, so the order in its indexes can't be
                 # checked here. quick_check checks everything else.
                 rule = re.fullmatch(r"no such collation sequence: (.+)", str(e))
-                if not rule:
+                function = re.search(r"(?:no such|unknown) function: (\w+)", str(e))
+                if rule:
+                    db.create_collation(rule[1], lambda a, b: (a > b) - (a < b))
+                elif function and pragma != function[1]:        # an index over what a function of the app makes of a column
+                    db.create_function(function[1], -1, lambda *_: None, deterministic=True)
+                else:
                     raise
-                db.create_collation(rule[1], lambda a, b: (a > b) - (a < b))
                 pragma = "quick_check"
         bad = [line for line in found if line != "ok" and not line.startswith(NO_DAMAGE)]
         if bad:
@@ -190,11 +202,10 @@ def check_database(path):
             data = f.read()
             if bolt_root(data):
                 return check_bolt(data)
-    raise Damaged("it is empty" if not head else "it holds only zeros" if only_zeros(path) else None)
+    raise NoDatabase("it is empty" if not head else "it holds only zeros" if only_zeros(path) else None)
 
 
 def is_needed(app, path):
-    path = path.removesuffix("-wal")                        # what was written last is in there
     return any(fnmatch.fnmatchcase(path, name) and path.count("/") == name.count("/") for name in NEEDS[app])
 
 
@@ -283,7 +294,7 @@ def holds(app, where):
     for name in sorted(needed):
         if found[name]:
             raise Damaged(f"{name} {found[name]}")
-    size = sum(getattr(said, "size", 0) for name, said in found.items() if name in needed or name.removesuffix("-wal") in needed)
+    size = sum(getattr(said, "size", 0) for name, said in found.items() if name in needed)      # without -wal files: they come and go
     return f"{' and '.join(sorted(needed))} {'is' if len(needed) == 1 else 'are'} in it ({size} bytes)"
 
 
@@ -292,11 +303,17 @@ def check_app(root, app):
     if not found:
         raise Absent("the archive holds no files")
     needed = needed_in(found, app)
-    databases = 0
+    databases, others, strange, zeros = 0, 0, [], []
+    folder, what = CONTENT.get(app, ("\0", ""))
     for name, path in sorted(found.items(), key=lambda x: (x[0] not in needed, x[0])):
         if not os.path.exists(path):                    # a -wal file, gone with its database closed
             continue
-        is_one = DATABASE.search(name) and not name.startswith(UPLOADS.get(app, "\0"))
+        others += 1
+        if name.startswith(UPLOADS.get(app, "\0")):
+            if name.startswith(folder) and os.path.getsize(path) and only_zeros(path):
+                zeros.append(name)
+            continue
+        is_one = DATABASE.search(name)
         if not is_one:
             with open(path, "rb") as f:
                 is_one = f.read(16) == b"SQLite format 3\0"
@@ -307,12 +324,22 @@ def check_app(root, app):
         try:
             filled = check_database(path)
         except Damaged as e:
+            if isinstance(e, NoDatabase) and name not in needed:        # the app can do without it, or the name means something else
+                strange.append(name)
+                continue
             raise Damaged(f"the database {name} is damaged: {e}" if e.args[0] else f"{name} has the name of a database, but its beginning is wrong") from None
         if name in needed and not filled:
             raise Damaged(f"the database {name} holds nothing")
         databases += 1
+        others -= 1
+    if zeros:
+        raise Damaged(f"{count(len(zeros), 'file')} of {what} {'holds' if len(zeros) == 1 else 'hold'} only zeros, for example {zeros[0]}")
     if databases:
-        return f"{count(len(found), 'file')}, {count(databases, 'database')} without damage"
+        said = f"{count(len(found), 'file')}, {count(databases, 'database')} without damage"
+        if strange:
+            said += f"; {strange[0]} {f'and {len(strange) - 1} more are' if len(strange) > 1 else 'is'} called a database and {'are' if len(strange) > 1 else 'is'} none"
+        return said + (f"; nobody looked into {what}, only whether they are more than zeros" if any(name.startswith(folder) for name in found) else
+                       f"; nobody looked into the other {count(others, 'file')}" if others else "")
     return f"{count(len(found), 'file')}, {' and '.join(sorted(needed))} among them. {'It' if app == 'settings' else 'This app'} keeps no database, and nobody looked into the files"
 
 

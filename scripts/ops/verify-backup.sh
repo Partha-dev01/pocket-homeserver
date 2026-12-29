@@ -171,7 +171,7 @@ for name in "${names[@]}"; do
                 [ -f "${old%.age}.keep" ] || note_beside "$old" keep "$why" || true
                 ok "$name: this one is proven, and is kept: $(basename "$old")"
                 break ;;
-        failed) [ -z "$SAW" ] || { note_beside "$old" holds broken$'\t'"$DETAIL"; rm -f "${old%.age}.keep"; } ;;
+        failed) [ -z "$SAW" ] || note_beside "$old" holds broken$'\t'"$DETAIL" ;;      # a .keep stays: it can be the owner's
         *) break ;;                       # no space or no key: nobody can say, so keep_before had the last word
       esac
     done < <(archives_of "$(dirname "$arc")" "$prefix" | sort -r)

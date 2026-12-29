@@ -328,11 +328,11 @@ def test_damage_that_was_there_for_days(server):
         server.night(day)
     said = server.verify("vaultwarden", ok=False)
     assert "this one is proven, and is kept: vaultwarden-2026-01-01" in said and server.items()["vaultwarden"]["archive"].startswith("vaultwarden-2026-01-04")
-    assert [server.note(day)[:3] for day in (1, 2, 3, 4)] == ["yes", "bro", "bro", "bro"] and [bool(server.note(day, "keep")) for day in (1, 2, 3, 4)] == [True, False, False, False]
+    assert [server.note(day)[:3] for day in (1, 2, 3, 4)] == ["yes", "bro", "bro", "bro"] and [bool(server.note(day, "keep")) for day in (1, 2, 3, 4)] == [True, False, True, False]
     assert "2026-01-01" in server.run("restore-app.sh", "vaultwarden").stderr
     for day in range(5, 10):
         server.night(day)
-    assert server.days() == [1, 6, 7, 8, 9]
+    assert server.days() == [1, 3, 6, 7, 8, 9], "3 was kept before anybody had read it to its end"
 
 
 @pytest.mark.parametrize("wal", [False, True])
@@ -351,6 +351,49 @@ def test_a_new_empty_database_before_the_next_backup(server, wal):
     for day in (3, 4, 5):
         assert "less than half" not in server.night(day)
     assert server.days() == [1, 4, 5]
+
+
+def test_a_mark_of_the_owner_stays_after_a_failed_test(server):
+    db = server.seed()
+    raw = db.read_bytes()
+    db.write_bytes(raw[:8192] + b"\xff" * 8192 + raw[16384:])
+    for day in (1, 2):
+        server.night(day)
+    server.folder.joinpath("vaultwarden-2026-01-01T04-00Z.tar.zst.keep").write_text("mine\n")
+    server.verify("vaultwarden", ok=False)
+    for day in range(3, 6):
+        server.night(day)
+    assert server.days() == [1, 4, 5] and server.note(1, "keep") == "mine"
+
+
+def test_the_size_of_a_database(server):
+    """An app that was killed leaves a large -wal file, and the next clean night has none. An archive without a note is passed over."""
+    db = server.seed()
+    db.with_name("db.sqlite3-wal").write_bytes(b"x" * 900_000)
+    server.night(1)
+    db.with_name("db.sqlite3-wal").unlink()
+    assert "less than half" not in server.night(2)
+    (server.folder / "vaultwarden-2026-01-02T04-00Z.tar.zst.holds").unlink()
+    db.unlink()
+    c = sqlite3.connect(db)
+    c.execute("CREATE TABLE note (text TEXT)")
+    c.commit()
+    c.close()
+    assert "less than half" in server.night(3) and server.note(1, "keep") is None and server.note(2, "keep")
+
+
+def test_not_more_than_two_are_kept_because_of_their_size(server):
+    db = server.seed()
+    large, small = db.read_bytes(), b"SQLite format 3\0" + bytes(4080)
+    for day in range(1, 9):
+        db.write_bytes(large if day % 2 else small)
+        server.night(day)
+        if day == 1:
+            server.folder.joinpath("vaultwarden-2026-01-01T04-00Z.tar.zst.keep").write_text("mine\n")
+    assert server.days() == [1, 5, 7, 8] and server.note(1, "keep") == "mine" and server.note(3, "keep") is None
+    db.unlink()
+    server.night(9, rc=1)
+    assert "without the data" in server.note(8, "keep"), "a real loss has a mark of its own"
 
 
 def test_a_copy_of_the_owner_is_not_the_newest_backup(server):

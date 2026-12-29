@@ -203,14 +203,17 @@ app_gone() {
 # Its backups must outlive what the app makes at its next start: an empty database, saved every night.
 keep_for_gone() { keep_before "$1" "${BACKUP_DIR}/apps/$1-$(date -u +%FT%H-%MZ).tar.zst" "on $(date -u +%F) the folder of the app was empty or gone" || true; }
 
-# shrunk APP ARCHIVE BYTES: prints the newest older archive whose needed files were more than twice as large as BYTES.
+# shrunk APP ARCHIVE BYTES: prints the newest older archive with a noted size, if its needed files were more than twice
+# as large as BYTES. One without a note, from a run that was killed, is passed over.
 # The database was lost and the app has made a new one before anybody saw the gap; or the owner has tidied up.
 shrunk() {
-  local old last="" bytes
-  while IFS= read -r old; do if [[ "$old" < "${2%.age}" ]]; then last="$old"; fi; done < <(archives_of "$(dirname "$2")" "$1-")
-  [ -n "$last" ] && [ "$(holds_of "$last")" = yes ] || return 0
-  bytes="$(sed -n '1s/.*(\([0-9][0-9]*\) bytes)$/\1/p' "$last.holds")"
-  if [ "${bytes:-0}" -gt 65536 ] && [ "$bytes" -gt $(( 2 * $3 )) ]; then printf '%s\n' "$last"; fi
+  local old last="" bytes=0 noted
+  while IFS= read -r old; do
+    [[ "$old" < "${2%.age}" ]] && [ "$(holds_of "$old")" = yes ] || continue
+    noted="$(sed -n '1s/.*(\([0-9][0-9]*\) bytes)$/\1/p' "$old.holds")"
+    if [ -n "$noted" ]; then last="$old" bytes="$noted"; fi
+  done < <(archives_of "$(dirname "$2")" "$1-")
+  if [ "$bytes" -gt 65536 ] && [ "$bytes" -gt $(( 2 * $3 )) ]; then printf '%s\n' "$last"; fi
 }
 
 # never_ran APP: its folder has no trace of a database, and no installer got as far as starting it.
