@@ -28,7 +28,6 @@ def phone(tmp_path):
     memos = u.home / ".pocket/memos"
     memos.mkdir(parents=True)
     (memos / "memos_prod.db").write_bytes(b"SQLite format 3\0" + b"x" * 5000)
-    u.mark = u.data / ".pocket-homeserver"
     yield u
     for line in supervisors(u):
         subprocess.run(["kill", "-KILL", "--", f"-{line.split()[0]}"], capture_output=True)
@@ -76,6 +75,15 @@ def emptied_while_the_panel_goes_on(u):
         (u.data / name).write_text("x")
 
 
+def all_but_the_hidden_files(u):
+    """rm -rf DATA_DIR/*, or a file manager that doesn't show them."""
+    renamed(u)
+    u.data.mkdir()
+    for f in (u.tmp / "old").glob(".*"):
+        f.rename(u.data / f.name)
+    (u.data / ".nomedia").touch()
+
+
 def another_card(u):
     emptied(u)
     (u.data / "DCIM").mkdir()
@@ -88,7 +96,7 @@ def back(u):
     (u.tmp / "old").rename(u.data)
 
 
-@pytest.mark.parametrize("how,says", [(renamed, NOT_THERE), (emptied, ANOTHER), (emptied_while_the_panel_goes_on, ANOTHER), (another_card, ANOTHER)])
+@pytest.mark.parametrize("how,says", [(renamed, NOT_THERE), (emptied, ANOTHER), (all_but_the_hidden_files, ANOTHER), (emptied_while_the_panel_goes_on, ANOTHER), (another_card, ANOTHER)])
 def test_without_the_folder_nothing_starts_and_nothing_is_made(running, how, says):
     how(running)
     before = files(running) if running.data.exists() else None
@@ -121,7 +129,7 @@ def test_the_sites_are_listed_but_not_changed(running):
     back(running)
 
 
-@pytest.mark.parametrize("how", [renamed, emptied])
+@pytest.mark.parametrize("how", [renamed, emptied, all_but_the_hidden_files])
 def test_a_panic_is_not_forgotten(running, how):
     assert running.run("ops/panic-hard.sh").returncode == 0
     how(running)
@@ -155,19 +163,44 @@ def test_an_emergency_stop_without_the_folder(running, how, level, left):
     assert running.run("start-stack.sh", "--auto").returncode == 0 and not (running.state / "panic").exists()
 
 
+def test_an_emergency_stop_through_a_link_to_the_repository(running):
+    """The boot launcher has started everything by the real path."""
+    link = running.tmp / "link"
+    link.symlink_to(running.repo)
+    renamed(running)
+    r = subprocess.run(["bash", str(link / "scripts/ops/panic-hard.sh")], env=running.env, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0 and started(running) == [], r.stderr
+    back(running)
+
+
+@pytest.mark.parametrize("level", ["hard", "soft"])
+def test_an_emergency_stop_that_finds_nothing_says_so(running, level):
+    for line in supervisors(running):
+        if level == "hard" or "_sv cloudflared " in line:
+            subprocess.run(["kill", "-KILL", "--", f"-{line.split()[0]}"], check=True)
+    renamed(running)
+    r = running.run(f"ops/panic-{level}.sh")
+    assert r.returncode != 0 and "NOTHING was stopped" in r.stderr and "restart the phone" in r.stderr
+    assert "PANIC done" not in r.stderr and "survives" not in r.stderr
+    back(running)
+    running.run("watchdog.sh")
+    assert "cloudflared" not in started(running), "it holds all the same"
+
+
 # What 1.0.0, 1.1.0 and 1.1.1 leave there, each on its own: also a phone where most of it was cleaned away.
 @pytest.mark.parametrize("left", ["state/step-prereqs.done", "state/userland-apt.done", "state/matrix.cmd", "binaries/cloudflared-linux-arm64",
-                                  "backups/apps/memos-2026-01-01T04-00Z.tar.zst", "state/matrix.pid", ".pocket-homeserver"])
+                                  "backups/apps/memos-2026-01-01T04-00Z.tar.zst", "state/matrix.pid"])
 def test_a_phone_of_an_older_version_is_not_refused(phone, left):
     (phone.data / left).parent.mkdir(parents=True, exist_ok=True)
     (phone.data / left).write_text("sleep\n300\n")
     r = phone.run("start-stack.sh", "--auto")
     assert r.returncode == 0, r.stderr
-    assert set(CORE) <= set(started(phone)) and phone.mark.exists()
+    assert set(CORE) <= set(started(phone))
 
 
-def test_with_the_mark_the_rest_may_be_deleted(running):
-    assert running.mark.exists()
+def test_state_alone_may_be_deleted(running):
+    (running.data / "binaries").mkdir()
+    (running.data / "binaries/cloudflared-linux-arm64").write_text("x")
     subprocess.run(["rm", "-rf", str(running.state)], check=True)
     assert running.lib("state_writable").returncode == 0
 
@@ -180,7 +213,7 @@ def test_a_fresh_phone_is_not_refused(phone, there):
         phone.data.rmdir()
     r = phone.lib('supervise adminweb -- sleep 300')
     assert r.returncode == 0 and "started: adminweb" in r.stderr, r.stderr
-    assert phone.mark.exists() and started(phone) == ["adminweb"]
+    assert started(phone) == ["adminweb"] and phone.lib("data_dir_wrong").returncode == 1
 
 
 def test_a_state_folder_somewhere_else_is_safe(phone):
@@ -195,7 +228,6 @@ def test_a_state_folder_somewhere_else_is_safe(phone):
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can read and write everywhere")
 @pytest.mark.parametrize("mode", [0o555, 0o000])
 def test_a_card_that_fails_is_not_called_another_one(running, mode):
-    running.mark.unlink()
     for folder in (running.state, running.data):
         folder.chmod(mode)
     r = running.lib('data_dir_wrong && echo wrong; state_writable || echo "$STATE_UNWRITABLE"')
@@ -225,16 +257,17 @@ def test_the_installer_asks_before_it_begins_anew(running):
     assert running.run("start-stack.sh", "--auto").returncode != 0
     r = running.run("install.sh", "--new-data-dir")
     assert r.returncode == 0, r.stderr
-    assert running.mark.exists() and started(running) == sorted(CORE)
+    assert started(running) == sorted(CORE) and running.run("install.sh").returncode == 0
+    assert "data-dir" not in running.run("install.sh", "--status").stdout
+    assert running.run("install.sh", "--reset").returncode == 0 and running.lib("data_dir_wrong").returncode == 1
 
 
-def test_the_first_install_marks_the_folder(phone):
+def test_a_first_install_that_broke_off_goes_on(phone):
     stand_ins(phone)
     (phone.db / "CURRENT").unlink()
     phone.data.rmdir()
     (phone.repo / "scripts/steps/10-install-userland.sh").write_text("exit 1\n")
     assert phone.run("install.sh").returncode != 0        # broken off
-    assert phone.mark.exists()
     (phone.db / "CURRENT").write_text("x")
     (phone.repo / "scripts/steps/10-install-userland.sh").write_text("exit 0\n")
     r = phone.run("install.sh")

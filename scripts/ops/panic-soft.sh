@@ -16,7 +16,7 @@ set -euo pipefail
 
 load_env
 
-if data_dir_wrong; then panic_without_data_dir; fi
+if data_dir_wrong; then panic_without_data_dir soft; fi
 
 warn "SOFT PANIC: stopping the Cloudflare Tunnel — public access goes OFF"
 panic_set soft || true  # first, so a watchdog tick can't start it again

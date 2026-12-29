@@ -246,7 +246,7 @@ data_dir_wrong() {
   local f chat=0
   DATA_DIR_WRONG=""
   _state_in_data_dir || return 1      # the pidfiles are somewhere else, so they are safe
-  for f in "$DATA_DIR/.pocket-homeserver" "$POCKET_STATE_DIR"/*.done "$POCKET_STATE_DIR"/*.cmd "$POCKET_STATE_DIR"/*.pid \
+  for f in "$POCKET_STATE_DIR"/*.done "$POCKET_STATE_DIR"/*.cmd "$POCKET_STATE_DIR"/*.pid \
            "$DATA_DIR"/binaries/* "$DATA_DIR"/backups/*/*; do
     [ ! -e "$f" ] || return 1
   done
@@ -255,21 +255,14 @@ data_dir_wrong() {
   done
   [ "$chat" = 1 ] || return 1
   if [ ! -d "$DATA_DIR" ]; then
-    DATA_DIR_WRONG="DATA_DIR ($DATA_DIR) is not there. Is the memory card loose, or was the folder moved or renamed? Put it back, or write its new path into .env"
+    DATA_DIR_WRONG="DATA_DIR ($DATA_DIR) is not there. Is the memory card loose, or was the folder moved or renamed? Put it back, or write its new path into .env and run: bash ${POCKET_ROOT}/scripts/install.sh --force"
     return 0
   fi
   # A folder that can't be read shows nothing either. Then the card is the problem.
   ls -A "$DATA_DIR" >/dev/null 2>&1 || return 1
   [ ! -d "$POCKET_STATE_DIR" ] || ls -A "$POCKET_STATE_DIR" >/dev/null 2>&1 || return 1
-  DATA_DIR_WRONG="DATA_DIR ($DATA_DIR) is not the folder of this server: everything that was in it is missing. Was it emptied or renamed, or is it another card? Put the old folder back, all of it, or write its path into .env. To begin with an empty one: bash ${POCKET_ROOT}/scripts/install.sh --new-data-dir"
+  DATA_DIR_WRONG="DATA_DIR ($DATA_DIR) is not the folder of this server: everything that was in it is missing. Was it emptied or renamed, or is it another card? Put the old folder back, all of it, or write its path into .env and run: bash ${POCKET_ROOT}/scripts/install.sh --force. To begin with an empty one: bash ${POCKET_ROOT}/scripts/install.sh --new-data-dir"
 }
-# mark_data_dir — from now on this is the folder, also when somebody deletes state/ in it.
-mark_data_dir() {
-  _state_in_data_dir || return 0
-  [ -e "$DATA_DIR/.pocket-homeserver" ] \
-    || printf '%s\n' "The data folder of pocket-homeserver. Leave this file here: without it a new, empty folder can't be told from this one." 2>/dev/null > "$DATA_DIR/.pocket-homeserver" || true
-}
-
 # state_writable — can a pidfile be written? A service without one can't be stopped, also
 # not by a panic, and every run of the watchdog would start it once more. If not, STATE_UNWRITABLE says why.
 _CARD_UNWRITABLE="the state folder can't be written — the card is full, read-only or missing"
@@ -281,7 +274,6 @@ state_writable() {
   { mkdir -p "$POCKET_STATE_DIR" && printf 'x\n' > "$probe"; } 2>/dev/null || rc=1
   rm -f "$probe" 2>/dev/null || true
   if [ "$rc" = 0 ]; then
-    mark_data_dir
     if [ -e "$PANIC_ASIDE/panic" ] && [ "$POCKET_STATE_DIR" != "$PANIC_ASIDE" ]; then
       panic_set "$(cat "$PANIC_ASIDE/panic")" && rm -f "$PANIC_ASIDE/panic"
     fi
@@ -564,21 +556,29 @@ panic_set() {
 PANIC_ASIDE="$HOME/.pocket/panic-without-data-dir"
 # running_supervisors — "PID NAME" of each one that this folder has started.
 running_supervisors() {
-  local p words
+  local p root words
   for p in $(pgrep -f ' _sv '); do
-    tr '\0' '\n' 2>/dev/null < "/proc/$p/environ" | grep -xF "POCKET_ROOT=${POCKET_ROOT}" >/dev/null || continue
+    root="$(tr '\0' '\n' 2>/dev/null < "/proc/$p/environ" | sed -n 's/^POCKET_ROOT=//p')" || true
+    [ -n "$root" ] && [ "$root" -ef "$POCKET_ROOT" ] || continue            # the same folder, also through a link
     words=(); mapfile -d '' -t words 2>/dev/null < "/proc/$p/cmdline" || continue
     # It leads its process group. A copy of it that only waits (clear_when_healthy) doesn't.
     if [ "${words[3]:-}" = _sv ] && [[ "${words[4]:-}" =~ ^[A-Za-z0-9._-]+$ ]] && kill -0 -- "-$p" 2>/dev/null; then printf '%s %s\n' "$p" "${words[4]}"; fi
   done
 }
+# panic_without_data_dir soft|hard
 panic_without_data_dir() {
-  local pid name
+  local pid name found=""
   warn "${DATA_DIR_WRONG}"
   warn "The list of what runs was in there, so this stops what the process list shows. A program that has lost its supervisor is not found that way: to be sure, restart the phone. Nothing starts without that folder"
   POCKET_STATE_DIR="$PANIC_ASIDE"
   { mkdir -p "$POCKET_STATE_DIR" && rm -f "$POCKET_STATE_DIR"/*.pid; } || die "NOTHING was stopped. Restart the phone"
-  while read -r pid name; do printf '%s\n' "$pid" > "$POCKET_STATE_DIR/$name.pid" || die "NOTHING was stopped. Restart the phone"; done < <(running_supervisors)
+  while read -r pid name; do
+    printf '%s\n' "$pid" > "$POCKET_STATE_DIR/$name.pid" || die "NOTHING was stopped. Restart the phone"
+    case "$1:$name" in soft:cloudflared) found=1 ;; soft:*|hard:adminweb) ;; *) found=1 ;; esac
+  done < <(running_supervisors)
+  [ -z "$found" ] || return 0
+  panic_set "$1" || true
+  die "NOTHING was stopped, because nothing to stop was found in the process list. To be sure, restart the phone"
 }
 PANIC_UNRECORDED="could not record the panic: ${STATE_UNWRITABLE}. The watchdog or a reboot may start services again"
 

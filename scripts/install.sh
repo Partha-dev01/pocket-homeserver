@@ -174,7 +174,8 @@ if data_dir_wrong; then
   [ "$CHECK" -eq 1 ] || [ -z "$(running_supervisors)" ] \
     || die "nothing was done: the server still runs with the old folder. Restart the phone, then run this again"
 fi
-if [ "$CHECK" -eq 0 ] && mkdir -p "${DATA_DIR}" 2>/dev/null; then mark_data_dir; fi      # if not, the first step says why
+# The steps ask the same question, and until the first of them is done nothing else is in the new folder.
+if [ "$CHECK" -eq 0 ] && [ "$NEW_DATA_DIR" -eq 1 ]; then mark_done data-dir || die "cannot write to ${DATA_DIR} — is the memory card there?"; fi
 
 run_step() {   # run_step label relpath
   local label="$1" rel="$2" path="$HERE/$2" key rc

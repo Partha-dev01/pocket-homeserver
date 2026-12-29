@@ -22,7 +22,7 @@ load_env
 # Services we must NOT stop — the recovery surface.
 PRESERVE="adminweb"
 
-if data_dir_wrong; then panic_without_data_dir; fi
+if data_dir_wrong; then panic_without_data_dir hard; fi
 
 warn "HARD PANIC: taking the whole stack offline (admin panel preserved for recovery)"
 

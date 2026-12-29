@@ -64,14 +64,23 @@ goes on running.
 
 - **The memory card is loose or broken:** push it in again, or restart the phone. `ls /storage`
   shows whether Android sees it.
-- **You renamed or moved the folder:** name it as before, or write its new path into `.env`. Move
-  all of it, also `state` and `binaries`.
+- **You renamed or moved the folder:** name it as before, or write its new path into `.env` and run
+  `bash scripts/install.sh --force`, because the panel and the start after a reboot have the old path
+  written down. Move all of it, also `state` and `binaries`.
 - **You want to begin with an empty folder,** for example because the old card is broken: restart
   the phone first, so that nothing runs any more. Then put your saved `backups` folder into the
   new one, if you have it, and run `bash scripts/install.sh --new-data-dir`. The installer makes new passwords and keys, unless you
   bring back the old ones first ([BACKUPS.md](BACKUPS.md#on-a-new-phone), step 5).
 
-The file `.pocket-homeserver` in the folder is how the scripts recognise it. Leave it there.
+Before the old folder gets its name back, look whether a new one has taken it: what still runs may have made
+one with only `logs`, `state` and `secrets` in it. Rename that one first, otherwise `mv` puts the old folder inside it:
+
+```sh
+D=/storage/XXXX-XXXX/pocket-homeserver      # DATA_DIR in .env
+ls "$D"                                     # is there one, and what is in it?
+mv "$D" "$D.new"
+mv /where/the/old/folder/is "$D"
+```
 
 ## The installer stops
 
