@@ -188,10 +188,9 @@ def test_an_app_that_hangs_holds_up_nobody(apps, monkeypatch):
         monkeypatch.setattr(A, "_ASK_TIMEOUT_S", .6)
         fine = A._probe_http
         monkeypatch.setattr(A, "_probe_http", lambda p, timeout=5: (T.PROBE if p["host"].startswith("notes.") else fine)(p, timeout))
-        t0 = time.time()
-        answer = check()
-        order = [json.loads(m.decode()[6:]) for m in answer]
-    assert time.time() - t0 < 3
+        order = [json.loads(m.decode()[6:]) for m in check()]
+    # Asked one after the other, the answers would come in the order of the list, and memos is not the last there.
+    assert [r["key"] for r in A.service_list(A.gather_stats_cached()) if r["kind"] == "app" and r["state"] not in ("off", "new")][-1] != "memos"
     assert order[-1].get("end") and order[-2]["k"] == "memos" and not order[-2]["ok"] and "timed out" in order[-2]["say"]
     assert all(m["ok"] for m in order[:-2])
 
