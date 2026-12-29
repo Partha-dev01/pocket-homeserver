@@ -559,6 +559,7 @@ def test_a_loss_that_only_the_size_shows(server, see):
 
 def test_a_database_that_is_as_large_again_is_not_called_smaller(server, see):
     """The owner has restored what was kept, as the guide says, and has not deleted it yet."""
+    server.conf(BACKUP_KEEP_APPS=2, BACKUP_APPS_SKIP="settings", ALERT_BACKUP_DAYS=99999, ENABLE_ALERTS="true", POCKET_ALERT_CMD="true")
     db = server.seed()
     raw = db.read_bytes()
     server.night(1)
