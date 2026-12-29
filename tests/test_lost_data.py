@@ -368,14 +368,15 @@ def test_the_chat_too(server):
     folder = server.data / "backups/db"
     folder.mkdir(parents=True)
     names = [f"db-2026-01-0{day}T04-00Z.tar.zst" for day in range(1, 6)]
-    for name in names[:4]:
-        (folder / name).write_text("x")
+    rocks = server.chat()
+    subprocess.run(["tar", "--zstd", "-cf", str(folder / names[0]), "-C", str(rocks.parent), "db"], check=True)
+    for name in names[1:4]:
+        shutil.copy(folder / names[0], folder / name)
     server.rotate()
     assert sorted(f.name for f in folder.iterdir()) == names[1:4]
-    rocks = server.chat()
     (rocks / "000019.sst").unlink()
     subprocess.run(["tar", "--zstd", "-cf", str(folder / names[4]), "-C", str(rocks.parent), "db"], check=True)
-    server.verify("chat", ok=False)
+    assert f"this one is proven, and is kept: {names[3]}" in server.verify("chat", ok=False)
     for day in range(6, 9):
         (folder / f"db-2026-01-0{day}T04-00Z.tar.zst").write_text("x")
     server.rotate()

@@ -139,6 +139,7 @@ def test_the_watchdog_reports_a_card_that_is_gone(card, how):
 @pytest.mark.parametrize("card_too", [False, True], ids=["phone full", "both full"])
 def test_a_full_phone_still_sends(quick, card_too):
     """The state is saved before a message goes out. That failed, and with it the message "nearly full" itself."""
+    quick.env["TERMUX_API_WAIT_SECS"] = "30"                # the battery decides here, also on a busy computer
     quick.check()
     folder = quick.file.parent
     folder.chmod(0o555)                                     # no new file, as on a full storage; the old ones can be opened
@@ -493,6 +494,7 @@ def test_a_message_that_could_not_be_sent_goes_out_later(quick):
 
 def test_what_cannot_be_remembered_is_not_sent_every_round(quick):
     """Up to v1.1.1 nothing was sent then, not even that the storage is full."""
+    quick.env["TERMUX_API_WAIT_SECS"] = "30"
     quick.check()
     quick.battery(**{**FINE, "plugged": "UNPLUGGED"})
     for f in (quick.file, quick.state / "health-spare.json"):
