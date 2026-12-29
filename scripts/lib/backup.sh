@@ -245,7 +245,8 @@ app_gone() {
   return 1
 }
 # Its backups must outlive what the app makes at its next start: an empty database, saved every night.
-keep_for_gone() { keep_before "$1" "${BACKUP_DIR}/apps/$1-$(date -u +%FT%H-%MZ).tar.zst" "on $(date -u +%F) the folder of the app was empty or gone" || true; }
+# (With the ~ also one from this very minute is an older one.)
+keep_for_gone() { keep_before "$1" "${BACKUP_DIR}/apps/$1-$(date -u +%FT%H-%MZ).tar.zst~" "on $(date -u +%F) the folder of the app was empty or gone" || true; }
 
 # shrunk APP ARCHIVE BYTES: prints the newest older archive with a noted size, if its needed files were more than twice
 # as large as BYTES. One without a note, from a run that was killed, is passed over.
