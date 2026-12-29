@@ -283,6 +283,25 @@ def test_how_many_cores_are_left(facts, tmp_path, monkeypatch):
     assert said.startswith("This can make it slow: the system lets this program use only 2 of 8 processor cores now.")
 
 
+def test_nobody_knows_what_strangers_see(facts):
+    """The third answer of 1.2.0's check: not one address answered. That is neither yes nor no, and what was open counts as open."""
+    silent = "admin.example.org (admin): no answer (no connection)\ntools.example.org (ittools): no answer (no connection)%s\n\nNot one of 2 addresses answered, so nobody knows who can reach them."
+    said = facts.open_(silent % "")
+    assert said.startswith("Nobody knows at the moment: none of your 2 addresses answered. Is the phone offline, or the tunnel down?") and "No." not in said and "Yes" not in said
+    said = facts.open_(silent % ". It was OPEN when it last answered, 2026-12-27T04:00:00Z")
+    assert "tools.example.org (IT-Tools) was open to everybody, without a sign-in, when it last answered" in said and "docs/APP_AUTH.md" in said, said
+    assert facts.worth("open", said) and facts.worth("open", facts.open_(silent % "")) and not facts.worth("open", "No. A sign-in protects admin.example.org (the admin panel).")
+
+
+@pytest.mark.parametrize("says,claims", [
+    ("The Vaultwarden backup is valid and can be restored.", True), ("Your backups are all fine.", True), ("Das Backup von Memos ist in Ordnung.", True), ("La sauvegarde est valide.", True),
+    ("Die Sicherung kann wiederhergestellt werden.", True), ("The last backup was made today at 03:00.", False), ("I can't say whether the backup is valid.", False), ("The backup is not complete.", False),
+    ("Nobody has checked that the backup is good.", False), ("Memos is fine. There is a backup from today.", False), ("Ob das Backup gültig ist, weiß ich nicht.", False), ("It is good to have a backup.", False)])
+def test_a_model_that_calls_a_backup_good(facts, says, claims):
+    """Qwen said it about Vaultwarden, and nobody had checked: the one dangerous answer of 24."""
+    assert bool(facts.vouches(says)) is claims
+
+
 def test_what_strangers_see(facts):
     said = ("chat.example.org (chat): meant for everybody\nadmin.example.org (admin): asks for a password\nstatus.example.org (gatus): OPEN: everybody can use it, it has no login\n"
             "x.example.org (memos): no answer (no connection)\n\nPut Cloudflare Access in front of status.example.org: docs/APP_AUTH.md shows how.")
@@ -314,6 +333,74 @@ def test_what_the_check_of_the_backups_found(facts):
     assert facts.proof("failed", said("failed"), None) == "Not every backup passed the check. The line above has all of it when you open it."
 
 
+def test_a_check_that_only_compared_a_checksum_proves_nothing(facts):
+    """An encrypted backup can't be read on the phone. The script says so and ends without a fault, and the answer was: "can all be read back"."""
+    def said(state, *lines):
+        return json.dumps({"work": [{"what": "the check of all backups", "state": state}]}) + "\n\n" + framed(*lines)
+    memos, sealed = "[+] memos: proven: 3 files, 1 database without damage", "[!] settings: checksum is right, but NOT proven: it is encrypted and the key is not on this phone"
+    all_ = facts.proof("done", said("done", memos, sealed), None)
+    assert all_.startswith("The newest backup of Memos can be read back.") and "of your settings is encrypted" in all_ and "nobody has looked into" in all_, all_
+    one = facts.proof("done", said("done", sealed), "settings")
+    assert "can be read back" not in one and "is encrypted" in one and "docs/BACKUPS.md" in one, one
+    assert facts.worth("proof", all_) is None and facts.worth("proof", one) is None, "it is so every week, with every key"
+    blind = facts.proof("done", said("done", memos, "[+] radicale: proven: 4 files, users.htpasswd among them. This app keeps no database, and nobody looked into the files"), None)
+    assert "Radicale keeps no database" in blind and "nobody has looked into" in blind and "files and databases were looked at" not in blind and facts.worth("proof", blind) is None, blind
+    void = facts.proof("done", said("done", memos, "[!] kavita: nothing to prove: kavita.db is not in it, and no older backup had it."), None)
+    assert "No backup of Kavita has any data" in void and "never run" in void and facts.worth("proof", void) is None, void
+
+
+def test_a_check_that_found_an_app_without_its_data(facts):
+    def said(*lines):
+        return json.dumps({"work": [{"what": "the check of all backups", "state": "failed"}]}) + "\n\n" + framed(*lines, "[x] not every backup could be proven, see above")
+    gone = facts.proof("failed", said("[+] memos: proven: 1 file", "[!] memos: the app on this phone HAS NO DATA any more: /x is empty or not there. Its backups are kept."), None)
+    assert "Memos has lost its data on this phone" in gone and "When an app has lost its data" in gone and "The newest backup of Memos can be read back." in gone and "Not every backup passed" not in gone, gone
+    assert "Memos has lost its data" in facts.worth("proof", gone)
+    older = facts.proof("failed", said("[*] memos: the newest one failed. Reading an older one: memos-2026-01-01T04-00Z.tar.zst", "[+] memos: this one is proven, and is kept: memos-2026-01-01T04-00Z.tar.zst",
+                                       "[!] memos: NOT proven (failed): memos_prod.db is empty"), None)
+    assert "Memos: memos_prod.db is empty." in older and "An older one, from 1 January" in older and "can be read back, and is kept" in older, older
+
+
+def listing(**more):
+    row = {"of": "memos", "newest": "apps/memos-2026-01-02T04-00Z.tar.zst", "made": "x", "age": "2 days", "size": "1 KB", "encrypted": False, "count": 2, **more}
+    return {"backups": [row]}
+
+
+def test_a_backup_without_the_data_is_said(facts):
+    """"The last backup was made today" is no answer when the app had lost everything by then."""
+    lacks = listing(the_newest_is_without_the_data="memos_prod.db is empty", newest_with_the_data="apps/memos-2026-01-01T04-00Z.tar.zst, 3 days old")
+    for said in (facts.backup(lacks), facts.backup(lacks, "memos"), facts.missing(lacks)):
+        assert "The newest backup of Memos is without its data: memos_prod.db is empty." in said and "The one from 1 January at" in said and "has it" in said, said
+    assert "without its data" in facts.worth("backup", facts.backup(lacks)) and "Everything that has data here" not in facts.missing(lacks)
+    lost = {**listing(), "lost_their_data": ["memos"]}
+    for said in (facts.backup(lost), facts.backup(lost, "memos"), facts.missing(lost)):
+        assert "Memos has lost its data on this phone" in said and 'docs/BACKUPS.md, "When an app has lost its data"' in said, said
+    assert "Memos has lost its data" in facts.worth("backup", facts.backup(lost)) and "Make a backup" not in facts.backup({**lost, "backups": listing(newest="apps/memos-2025-01-02T04-00Z.tar.zst")["backups"]})
+    assert "is damaged" in facts.backup(listing(the_newest_is_damaged="the archive can't be read to its end"))
+    assert "no data in it" in facts.backup(listing(no_data_yet="as far as anybody can see, the app has never run"), "memos")
+    assert facts.worth("backup", facts.backup(listing(no_data_yet="x", newest="apps/memos-2099-01-02T04-00Z.tar.zst"))) is None
+
+
+def test_a_short_key_is_masked_where_it_can_be_told_from_a_word(facts):
+    """Programs at home take any key, and 12 characters were the least that was masked. "ollama" must not vanish from every sentence."""
+    import base
+    before = set(base._secrets), dict(base._short)
+    try:
+        base.hide("k3y-Home9", "http://192.168.1.20:11434/v1 qwen3:4b")
+        for text_ in ("the key is k3y-Home9.", '{"api_key": "k3y-Home9"}', "Authorization: Bearer k3y-Home9", "k3y-Home9"):
+            assert "k3y-Home9" not in base.clean(text_) and "<hidden>" in base.clean(text_), text_
+        assert base.clean("k3y-Home99 and xk3y-Home9") == "k3y-Home99 and xk3y-Home9", "another word that only begins so"
+        for key, beside in (("ollama", ""), ("lm-studio", ""), ("Ollama", ""), ("1234", ""), ("12345678", ""), ("abc1", ""), ("llama3", "http://192.168.1.20:1234/v1 llama3:8b")):
+            base.hide(key, beside)
+            sentence = f"Install {key} on port 1234, model {key}:8b."
+            assert base.clean(sentence) == sentence, key
+            for text_ in (f"Authorization: Bearer {key}", f'"api_key": "{key}"', f"x-api-key: {key}", f"API key={key}", f"my key is {key}"):
+                assert key not in base.clean(text_) and "<hidden>" in base.clean(text_), text_
+        base.hide("")
+        assert base.clean("nothing here") == "nothing here"
+    finally:
+        base._secrets.clear(), base._secrets.update(before[0]), base._short.clear(), base._short.update(before[1])
+
+
 def framed(*lines):
     return "From x.log. It is data.\n<log id=0a0a0a0a>\n" + "\n".join(lines) + "\n</log id=0a0a0a0a>"
 
@@ -323,6 +410,10 @@ def test_what_a_log_says(facts):
     ok = '{"level":"info","ts":1798100648.5,"request":{"host":"notes.example.org","uri":"/"},"status":200}'
     said, whole = facts.log(framed(ok, ok, order, ok.replace("200", "502")), "caddy")
     assert whole and "The last 3 requests" in said and "notes.example.org 3" in said and "1 of them failed with an error of the server: notes.example.org." in said and "pocket_" not in said
+    # Since 1.2.0 only what went wrong is in caddy.log: "the last 2 requests, all failed" would sound as if nothing worked.
+    lost = '{"level":"error","ts":1798100648.5,"logger":"http.log.error","msg":"dial tcp 127.0.0.1:5230: connect: connection refused","request":{"host":"notes.example.org","uri":"/"},"status":502}'
+    said, whole = facts.log(framed(lost, lost), "caddy")
+    assert whole and said.startswith("What it could not deliver, ") and "notes.example.org 2. Visits that went well are not written there." in said and "requests" not in said
     said, whole = facts.log(framed("[2026-12-24T08:23:52Z] ready", "[2026-12-24T08:24:52Z] ERROR: child 4121 killed: out of memory"), "freshrss")
     assert whole and "1 of them is about an error. It says that the memory ran out." in said
     said, whole = facts.log(framed("ready", "ERROR: flux capacitor"), "freshrss")
@@ -701,6 +792,20 @@ def test_an_old_backup_is_no_news_after_a_new_one(alone):
     assert run["text"].startswith("Backed up all apps.") and "No new backup" not in run["text"], run["text"]
 
 
+def test_an_app_that_has_lost_its_data_is_not_restarted_by_a_job(alone):
+    """It would make a new, empty database. The owner has to bring the data back first."""
+    folder = alone.home / ".pocket/freshrss"
+    folder.mkdir(parents=True, exist_ok=True)
+    backups = Path(alone.env["DATA_DIR"]) / "backups/apps"
+    backups.mkdir(parents=True, exist_ok=True)
+    (backups / "freshrss-2026-01-01T04-00Z.tar.zst").write_text("x")
+    (backups / "freshrss-2026-01-01T04-00Z.tar.zst.holds").write_text("yes\tusers/anna/db.sqlite is in it (90000 bytes)\n")
+    alone.ok("PATCH", "/jobs/faults", {"may": ["look", "repair"]})
+    alone.lib("unsupervise freshrss")
+    said = text(alone.run("faults")["events"])
+    assert "has lost its data" in said and alone.pid("freshrss") is None, said
+
+
 def test_an_old_backup_is_no_broken_app(alone):
     """An app whose backup is old was looked at for a reason in its log, and a job could have restarted it."""
     health(alone, [])
@@ -731,7 +836,7 @@ def test_what_is_worth_a_message(facts):
                               ("battery", "The battery is at 78 %. It has 47 °C, which is too hot: the limit is 45 °C.", "The battery is too hot."), ("battery", "It has 31 °C, which is not too hot: that begins at 45 °C.", None),
                               ("backup", "The last backup was made on 2 December at 04:00, 23 days ago: the chat. There is no backup of Memos.", "The last backup is 23 days old. There is no backup of Memos."),
                               ("backup", "The last backup was made today at 04:00, 3 hours ago: the chat.", None), ("backup", "There is no backup yet. ", "There is no backup yet."),
-                              ("proof", "The newest backups can all be read back. It was unpacked and its files and databases were looked at.", None), ("proof", "The newest backup of Memos did not pass the check.", "The newest backup of Memos did not pass the check."),
+                              ("proof", "The newest backups can all be read back. It was unpacked, and its databases were checked.", None), ("proof", "The newest backup of Memos did not pass the check.", "The newest backup of Memos did not pass the check."),
                               ("proof", "The newest backups of the chat and Memos can be read back. There is none of Navidrome.", "There is no backup of Navidrome."),
                               ("open", "Yes: everybody can use status.example.org (Gatus), without a sign-in. docs/APP_AUTH.md says how to close it.", "Yes: everybody can use status.example.org (Gatus), without a sign-in."), ("open", "No.", None)):
         assert facts.worth(kind, line) == short, line

@@ -1078,9 +1078,18 @@ HEALTH_FILE = _env("POCKET_HEALTH_FILE") or os.path.join(os.path.expanduser("~")
 
 
 def _health_file():
-    """Its content, or {} if there is none or it is older than an hour."""
+    """Its content, or {} if there is none or it is older than an hour. When the phone's own storage is full, alerts.py
+    writes it to the card instead; the one that was saved last counts, as there."""
+    docs = []
+    for path in (HEALTH_FILE, os.path.join(STATE, "health-spare.json")):
+        try:
+            doc = json.loads(_read_file(path))
+        except ValueError:
+            continue
+        if isinstance(doc, dict):
+            docs.append(doc)
     try:
-        doc = json.loads(_read_file(HEALTH_FILE))
+        doc = max(docs, key=lambda d: str(d.get("saved", "")), default={})
         checked = calendar.timegm(time.strptime(doc["checked"], "%Y-%m-%dT%H:%M:%SZ"))
         return doc if time.time() - checked < 3600 else {}
     except (ValueError, KeyError, TypeError):
@@ -1093,8 +1102,9 @@ _FROM_FILE = {       # what to do about the kinds of problems that only the file
     "battery_hot": "start nothing heavy. The owner should give the phone air and shade, or take it off the charger for a while",
     "card": "the memory card is gone or loose. The owner must look at the phone; until then backups and large files are missing",
     "disk": "see pocket_skill('storage-full')",
+    "lost": "don't restart, update or back it up: at its next start it can make a new, empty database. The owner brings the data back first, see pocket_restore_describe",
     "backup": "make one now: pocket_backup_app, or pocket_backup_db for the chat",
-    "restore": "the newest backup can't be read back. Make a new one, then check it again",
+    "restore": "nobody can rely on the newest backup. Make a new one, then check it again. Keep the older ones",
     "exposed": "strangers can use this. See pocket_skill('who-can-reach-it')",
     "interrupted": "see pocket_work",
 }
@@ -1157,6 +1167,11 @@ def _problems(apps, answers, tunnel, about=None):
                 todo = f"the watchdog normally starts it again within 15 minutes, or {_restart_hint(svc)}"
             else:
                 todo = "wait: it starts again when that is finished"
+            lost = _lost(svc) if state[:3] == "its" or "crash" in state else ""
+            if lost and not any(x["kind"] == "lost" and x.get("name") == _backup_name(svc) for x in known):
+                add(app, lost, _FROM_FILE["lost"])
+            if lost:
+                todo = "nothing before the owner has brought its data back"
             if svc == "caddy" and behind:
                 state += f"; without it nobody reaches {', '.join(behind)}"
             add(svc, state, todo)
@@ -1485,7 +1500,7 @@ def pocket_app(app: str) -> str:
         doc["programs"] = {svc: _service_state(svc) for svc in svcs}
     backup = _backups().get(_backup_name(name))
     if backup or name == "matrix" or _data_apps().get(_backup_name(name)):
-        doc["newest_backup"] = f"{backup[0]['age']} old" if backup else "none, although it has data"
+        doc["newest_backup"] = f"{backup[0]['age']} old" + {"no": f", but without the app's data: {backup[0]['why']}", "broken": f", but damaged: {backup[0]['why']}"}.get(backup[0]["holds"], "") if backup else "none, although it has data"
     doc["tunnel"] = "doesn't say" if tunnel is None else f"{tunnel} connections to Cloudflare"
     problems = _problems(path, answers, tunnel, (_backup_name(name), vhost and vhost["host"]))
     doc["problems"] = problems or "none found from inside the phone"
@@ -1686,8 +1701,11 @@ def _backups():
                 taken = calendar.timegm(time.strptime(f"{m[2]} {m[3]}:{m[4]}", "%Y-%m-%d %H:%M"))
             except (OSError, ValueError):
                 continue
+            # What backup-apps.sh saw in it: "yes", or "no", "none" or "broken" and the reason. See scripts/lib/backup.sh.
+            holds, _, why = _read_file(os.path.join(folder, fn.removesuffix(".age") + ".holds")).partition("\n")[0].partition("\t")
             found.setdefault(_BUCKETS.get(bucket, m[1]), []).append(
-                {"file": f"{bucket}/{fn}", "made": _owner_time(taken), "age": _age(taken), "size": _size(size), "encrypted": bool(m[5]), "taken": taken})
+                {"file": f"{bucket}/{fn}", "made": _owner_time(taken), "age": _age(taken), "size": _size(size), "encrypted": bool(m[5]), "taken": taken,
+                 "holds": holds, "why": _redact(why)[:200]})
     for rows in found.values():
         rows.sort(key=lambda r: -r["taken"])
     return found
@@ -1703,16 +1721,40 @@ def _size(n):
 
 
 def _data_apps():
-    """{app: has it data here} for the apps that ops/backup-apps.sh knows. "key": it has, but is only saved encrypted, and there is no key."""
+    """{app: has it data here} for the apps that ops/backup-apps.sh knows. "key": it has, but is only saved encrypted, and there is no key.
+    "gone": it has backups and no data any more."""
     code = ('. "$1/lib/common.sh"; . "$1/lib/backup.sh"; load_env\n'
-            'for a in "${POCKET_DATA_APPS[@]}"; do if ! app_has_data "$a"; then echo "$a 0"; elif no_key_for "$a"; then echo "$a key"; else echo "$a 1"; fi; done; '
+            'for a in "${POCKET_DATA_APPS[@]}"; do if app_gone "$a"; then echo "$a gone"; elif ! app_has_data "$a"; then echo "$a 0"; elif no_key_for "$a"; then echo "$a key"; else echo "$a 1"; fi; done; '
             '[ -n "${BACKUP_AGE_RECIPIENT:-}" ] || echo "settings key"')
     try:
         p = subprocess.run(["bash", "-c", code, "_", SCRIPTS], capture_output=True, text=True, timeout=15,
                            stdin=subprocess.DEVNULL)
-        return {a: n == "1" or n == "key" and n for a, n in (ln.split() for ln in p.stdout.splitlines())}
+        return {a: n == "1" or n in ("key", "gone") and n for a, n in (ln.split() for ln in p.stdout.splitlines())}
     except (OSError, subprocess.SubprocessError, ValueError):
         return {}
+
+
+def _lost(name):
+    """A sentence if the app of this name or service has lost its data and there is a backup that has it, otherwise ''. At its next
+    start such an app can make a new, empty database, so nothing here starts it (docs/BACKUPS.md, "When an app has lost its data")."""
+    app = _backup_name(name)
+    app = {"webmail": "snappymail"}.get(app, app)
+    code = ('. "$1/lib/common.sh"; . "$1/lib/backup.sh"; load_env; a="$2" said="" rc=0; is_data_app "$a" || exit 0\n'
+            'good="$(newest_with_data "${BACKUP_DIR}/apps" "$a-")"; [ -n "$good" ] || exit 0\n'
+            'if app_gone "$a"; then said="its folder is empty or gone"\n'
+            'elif app_has_data "$a"; then said="$(look_into "$a" "$(app_data_dir "$a")")" || rc=$?; case "$rc" in 1|3) ;; *) said="" ;; esac; fi\n'
+            '[ -z "$said" ] || printf "%s\\t%s\\n" "$said" "${good##*/}"')
+    try:
+        p = subprocess.run(["bash", "-c", code, "_", SCRIPTS, app], capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    why, _, good = p.stdout.strip().partition("\t")
+    return f'{app[:1].upper() + app[1:]} has lost its data: {_redact(why)[:120]}. Its backup {good} is kept. See docs/BACKUPS.md, "When an app has lost its data".' if good else ""
+
+
+def _use_of(row):
+    """What is wrong with this archive, as fields for a list."""
+    return {"no": {"without_the_data": row["why"]}, "broken": {"damaged": row["why"]}, "none": {"no_data_yet": "as far as anybody can see, the app has never run"}}.get(row["holds"], {})
 
 
 def _backup_name(name):
@@ -1727,7 +1769,8 @@ def _backup_name(name):
 def pocket_backups_list(of: str = "") -> str:
     """Which backups there are, with time (the owner's clock), age and size of the newest one: "chat" (the Matrix server
     with its database), "system" (the Debian userland with all programs), "settings" (.env,
-    passwords and keys, always encrypted) and each app's data. Names what has no backup.
+    passwords and keys, always encrypted) and each app's data. Names what has no backup, which
+    newest one is without the app's data or damaged, and which app has lost its data.
 
     With `of`, for example "freshrss", it lists every backup of that one. Music, books and
     shared files are in no backup."""
@@ -1737,16 +1780,25 @@ def pocket_backups_list(of: str = "") -> str:
         rows = found.get(_backup_name(of))
         if not rows:
             raise ValueError(f"no backup of {of[:80]!r}. There are backups of: {', '.join(sorted(found)) or 'nothing'}")
-        return _rows({"of": _backup_name(of), "backups": [{k: v for k, v in r.items() if k != "taken"} for r in rows]})
-    doc = {"backups": [{"of": n, "newest": rows[0]["file"], "made": rows[0]["made"], "age": rows[0]["age"], "size": rows[0]["size"],
-                        "encrypted": rows[0]["encrypted"], "count": len(rows)} for n, rows in sorted(found.items())]}
+        return _rows({"of": _backup_name(of), "backups": [{**{k: v for k, v in r.items() if k not in ("taken", "holds", "why")}, **_use_of(r)} for r in rows]})
+    doc = {"backups": []}
+    for n, rows in sorted(found.items()):
+        row = {"of": n, "newest": rows[0]["file"], "made": rows[0]["made"], "age": rows[0]["age"], "size": rows[0]["size"], "encrypted": rows[0]["encrypted"], "count": len(rows)}
+        row.update({k if k == "no_data_yet" else f"the_newest_is_{k}": v for k, v in _use_of(rows[0]).items()})
+        if rows[0]["holds"] in ("no", "broken"):
+            good = next((r for r in rows if r["holds"] in ("yes", "")), None)
+            row["newest_with_the_data"] = f"{good['file']}, {good['age']} old" + ("" if good["holds"] else ", but nobody has looked into it") if good else "none"
+        doc["backups"].append(row)
     apps = _data_apps()
+    gone = [a for a, data in apps.items() if data == "gone"]
     locked = [a for a in ("settings", "assistant") if apps.get(a) == "key" and a not in found]
     without = [n for n in ("chat", "settings") if n not in found and n not in locked] + [a for a, data in apps.items() if data and a not in found and a not in locked]
     if without:
         doc["data_without_a_backup"] = without
     if locked:
         doc["only_saved_with_a_key_and_there_is_none"] = locked
+    if gone:
+        doc["lost_their_data"] = gone
     return _rows(doc)
 
 
@@ -1871,7 +1923,10 @@ def pocket_restore_describe(app: str = "") -> str:
     rows = _backups().get(name)
     if not rows:
         return f"There is no backup of {name}, so there is nothing to bring back."
-    new = rows[0]
+    # As restore-app.sh does without --from=.
+    new = next((r for r in rows if r["holds"] not in ("no", "none", "broken")), rows[0]) if name not in ("chat", "settings") else rows[0]
+    which = " that has its data" if new is not rows[0] else ""
+    newer = f"\nBut {'a newer one is damaged' if rows[0]['holds'] == 'broken' else 'a newer one is without it'}: {rows[0]['file']}, {rows[0]['why']}." if which else ""
     if name == "chat":
         cmd, phrase = "scripts/ops/restore.sh --db-only", "ERASE-AND-RESTORE"
         does = "stops the chat, renames its present database to db.before-restore-<time>, puts the backup in its place and starts the chat again"
@@ -1888,7 +1943,7 @@ def pocket_restore_describe(app: str = "") -> str:
     if new["encrypted"]:
         cmd += " --key=<file with the private key>"
     key = "\nIt is encrypted. The owner has the private key somewhere outside this phone, and deletes it here afterwards." if new["encrypted"] else ""
-    return (f"Newest backup of {name}: {new['file']}, {new['age']} old, {new['size']}.{key}\n"
+    return (f"Newest backup of {name}{which}: {new['file']}, {new['age']} old, {new['size']}.{newer}{key}\n"
             "The owner runs this in Termux, in the pocket-homeserver folder:\n"
             f"1. bash {cmd}\n   checks the backup and changes nothing\n"
             f"2. bash {cmd} --confirm={phrase}\n   {does}\n"
@@ -1981,10 +2036,11 @@ if os.path.isfile(os.path.join(OPS, "exposure-check.sh")):
         """Which addresses are open to strangers? Asks every public address of this server from
         the internet side, without a sign-in, and says for each what a stranger gets. Four
         kinds of pages have no login of their own (SearXNG, IT-Tools, Gatus, the AI page).
-        Takes up to a minute."""
+        If not one address answers, nobody knows, and it says so. Takes up to a minute."""
         _audit("pocket_exposure")
         rc, out = _run_ops("ops/exposure-check.sh", timeout=100)
-        if rc not in (0, 1) or not out.strip():
+        unknown = rc == 2 and "nobody knows" in out          # its third answer: not one address answered
+        if not (rc in (0, 1) or unknown) or not out.strip():
             raise RuntimeError(f"the check did not work (exit code {rc}): {_redact(out)[-400:]}")
         return _redact(out)
 
@@ -2103,6 +2159,8 @@ if MCP_ALLOW_OPERATE:
         busy = _running_work()
         if busy and ("update" in busy["what"] or "restart" in busy["what"]):
             raise RuntimeError(f"{busy['what']} is running and starts services itself. Ask pocket_work first.")
+        if lost := _lost(svc):
+            raise RuntimeError(f"{svc} was not restarted. {lost}")
         rc, out = _run_ops("ops/restart.sh", svc, timeout=120)
         if rc != 0:
             raise RuntimeError(f"{svc} was not restarted: {_redact(out)[-400:]}")
@@ -2121,6 +2179,8 @@ if MCP_ALLOW_OPERATE:
         if _backup_name(app) == "settings":
             return _start_work("the backup of the settings", "ops/backup-settings.sh")
         name = _need_data_app(app)
+        if _data_apps()[name] == "gone":
+            raise ValueError(f"{name} was not backed up. {_lost(name)}")
         if not _data_apps()[name]:
             raise ValueError(f"{name} has no data on this phone")
         return _start_work(f"the backup of {name}", "ops/backup-apps.sh", name)
@@ -2174,6 +2234,8 @@ if MCP_ALLOW_OPERATE:
         found = [u for u in _updates({name: apps[name]})[0]]
         if not found:
             raise ValueError(f"there is no update for {name}: see pocket_updates")
+        if lost := _lost(name):
+            raise RuntimeError(f"{name} was not updated. {lost}")
         _, old, new = found[0]
         return _start_work(f"the update of {name} from {old} to {new}", "mcp/update-app.sh", _UPDATE_NAME.get(name, name))
 

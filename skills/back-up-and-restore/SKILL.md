@@ -27,6 +27,16 @@ description: Make, check and bring back backups of a pocket-homeserver - chat, a
 
 `pocket_backup_check` unpacks the newest backups, looks at the databases and deletes the copy. Once a week is enough. For an encrypted backup it can only compare the checksum, because the key is not on the phone. By hand: `bash scripts/ops/verify-backup.sh`.
 
+Read the result word for word. *Proven* means that it was unpacked and its databases are whole. *Checksum is right, but not proven* means that nobody has looked inside. Never call a backup good because it exists or is new.
+
+## Lost data
+
+`pocket_backups_list` says `lost_their_data`, `the_newest_is_without_the_data` or `the_newest_is_damaged`, or `pocket_problems` says that an app has lost its data.
+
+1. Don't restart, update or back up that app. Many apps make a new, empty database at their next start.
+2. Tell the owner at once, with the file in `newest_with_the_data`. It is kept until the owner deletes it.
+3. `pocket_restore_describe` gives the commands. By hand: `pocket://docs/BACKUPS`, "When an app has lost its data".
+
 ## Bring back
 
 No tool does this. `pocket_restore_describe(app="vaultwarden")` gives the commands, also for `chat` and `settings`. The owner runs them.

@@ -190,6 +190,18 @@ def test_an_app_is_backed_up_and_then_listed(app):
     assert len(json.loads(M.pocket_backups_list(of="memos"))["backups"]) == 1
 
 
+@pytest.mark.parametrize("rc,said,works", [(0, "a: asks for a password", True), (1, "a: OPEN", True), (2, "a: no answer\n\nNot one of 1 addresses answered, so nobody knows who can reach them.", True),
+                                           (2, "python3: can't open file", False), (127, "x", False), (0, "", False)])
+def test_the_exposure_check_has_three_answers(box, monkeypatch, rc, said, works):
+    """Open, not open, and "nobody knows". The third one was called a check that did not work."""
+    monkeypatch.setattr(M, "_run_ops", lambda *a, **k: (rc, said))
+    if works:
+        assert M.pocket_exposure() == said
+    else:
+        with pytest.raises(RuntimeError, match="did not work"):
+            M.pocket_exposure()
+
+
 def test_what_is_only_saved_with_a_key_is_not_called_missing(app):
     """Settings and the assistant's chats are only saved encrypted. Without a key there can be no backup of them, and the list says that."""
     folder = app.home / ".pocket/assistant"
@@ -245,6 +257,59 @@ def test_the_age_comes_from_the_name_and_the_newest_is_first(box):
         assert json.loads(M.pocket_backups_list(of=name))["of"] == "chat"
     with pytest.raises(ValueError, match="There are backups of: chat, system"):
         M.pocket_backups_list(of="memos")
+
+
+def saved(box, when, holds, name="memos"):
+    """An archive with the note that backup-apps.sh writes beside it."""
+    folder = box.backups / "apps"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{name}-{when}.tar.zst").write_text("x")
+    if holds:
+        (folder / f"{name}-{when}.tar.zst.holds").write_text(holds + "\n")
+
+
+def test_a_backup_without_the_data_is_not_listed_like_a_good_one(app):
+    """An app that has lost its database makes a good archive all the same. The list named it as the newest backup, and nothing else."""
+    saved(app, "2026-01-01T04-00Z", "yes\tmemos_prod.db is in it (90000 bytes)")
+    saved(app, "2026-01-02T04-00Z", "no\tmemos_prod.db is empty")
+    row = json.loads(M.pocket_backups_list())["backups"][0]
+    assert row["newest"].endswith("2026-01-02T04-00Z.tar.zst") and "memos_prod.db is empty" in row["the_newest_is_without_the_data"]
+    assert row["newest_with_the_data"].startswith("apps/memos-2026-01-01T04-00Z.tar.zst")
+    rows = json.loads(M.pocket_backups_list(of="memos"))["backups"]
+    assert "memos_prod.db is empty" in rows[0]["without_the_data"] and "without_the_data" not in rows[1]
+    text = M.pocket_restore_describe("memos")
+    assert text.startswith("Newest backup of memos that has its data: apps/memos-2026-01-01T04-00Z.tar.zst") and "a newer one is without it" in text
+    saved(app, "2026-01-02T04-00Z", "broken\tthe archive can't be read to its end")
+    assert "can't be read to its end" in json.loads(M.pocket_backups_list())["backups"][0]["the_newest_is_damaged"]
+    saved(app, "2026-01-02T04-00Z", "none\tmemos_prod.db is not in it")
+    row = json.loads(M.pocket_backups_list())["backups"][0]
+    assert "the_newest_is_without_the_data" not in row and "never run" in row["no_data_yet"]
+
+
+def test_an_app_that_has_lost_its_data_is_left_alone(app, monkeypatch):
+    """docs/BACKUPS.md: don't start or update it, or it makes a new, empty database. A restart by an assistant did that."""
+    saved(app, "2026-01-01T04-00Z", "yes\tmemos_prod.db is in it (90000 bytes)")
+    script(app, "ops/restart.sh", 'echo restarted >> "$HOME/restarts"\n')
+    monkeypatch.setattr(M, "_supervised_services", lambda: {"memos", "caddy"})
+    monkeypatch.setattr(M, "_installed", lambda: ({"memos": ("notes", ("memos",), None)}, {}))
+    monkeypatch.setattr(M, "_updates", lambda apps: ([("memos", "0.1.0", "0.2.0")], []))
+    assert "restarted" in M.pocket_restart_service("memos") and (app.home / "restarts").exists()
+    (app.home / "restarts").unlink()
+    db = app.home / ".pocket/memos/memos_prod.db"
+    for spoil in (lambda: db.write_text(""), db.unlink):
+        spoil()
+        for tool in (M.pocket_restart_service, M.pocket_update_app):
+            with pytest.raises(RuntimeError, match="(?s)Memos has lost its data.*When an app has lost its data") as e:
+                tool("memos")
+            assert "memos-2026-01-01T04-00Z.tar.zst" in str(e.value)
+    assert not (app.home / "restarts").exists() and not list(app.state.glob("mcp-work-*"))
+    doc = json.loads(M.pocket_backups_list())
+    assert doc["lost_their_data"] == ["memos"] and "memos" not in doc["data_without_a_backup"]
+    with pytest.raises(ValueError, match="Memos has lost its data"):
+        M.pocket_backup_app("memos")
+    M.pocket_restart_service("caddy")
+    saved(app, "2026-01-01T04-00Z", "none\tmemos_prod.db is not in it")
+    M.pocket_restart_service("memos")            # it has never run: that is no loss
 
 
 def test_bringing_back_is_only_described_and_the_commands_are_right(app):

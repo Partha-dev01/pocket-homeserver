@@ -73,8 +73,8 @@ whether it does.
 
 We measured one model: Qwen3.5-4B, Q4_0, on 25 December 2026, on a PC with four processor cores. Of
 twenty questions an owner would ask, it answered **11 right, 7 half right and 2 wrong**. Of 24
-other questions, one answer was dangerous: it called a backup good that nobody had checked. It
-took 4.1 to 5.9 GB of memory. So we recommend **no model on a phone with less than 12 GB**, and
+other questions, one answer was dangerous: it called a backup good that nobody had checked. Below
+such an answer there is now a note. It took 4.1 to 5.9 GB of memory. So we recommend **no model on a phone with less than 12 GB**, and
 on a larger one to try it, not to trust it. The page compares this with the memory of your phone
 before anything is loaded.
 
@@ -143,7 +143,9 @@ was read on 2026-12-28 on their own pages, and they can change it:
 **The key** is typed once, with the password of the panel. It is kept in
 `~/.pocket/assistant/model.key`, readable only by you, and goes only to the address it was entered
 for. It is never shown again, and it is in no log, chat or backup. *Remove the key* deletes the
-file; delete it at the company too if you no longer need it.
+file; delete it at the company too if you no longer need it. A key for a computer at home can be
+short. If it is an ordinary word such as `ollama`, or shorter than six characters, it is only masked
+in a log or a chat where it stands as a key, for example after `Bearer` or `api_key=`.
 
 ## What it may do
 
@@ -162,6 +164,9 @@ Plain code checks each step, whatever the model says or a text in a log tells it
 - A tool that is not in the list in `scripts/assistant/rules.py` is not called.
 - The same service is restarted at most twice an hour. After that a job stops and reports.
 - A job restarts only what a check finds broken at that moment.
+- An app that has lost its data is not restarted, updated or backed up. At its next start it could
+  make a new, empty database. The answer says which backup still has the data
+  ([BACKUPS.md](BACKUPS.md#when-an-app-has-lost-its-data)).
 - Nothing is changed during an emergency stop, or while a backup, restore or update runs.
 - Each change is written to the audit log first, as "assistant, chat" or "assistant, job NAME".
   If that is not possible, nothing is changed.
@@ -173,6 +178,7 @@ a request. A small model may not obey such a text but repeat it to you as advice
   not given to the model. The answer then ends with a note about it. The whole log is in the
   line of the tool, which you can open.
 - If an answer contains an address or a command that stands only in a log, a note says so.
+- If the model calls a backup good, and none was unpacked for this answer, a note says so.
 - If the model names a measurement ("4 GB free") that stands in nothing it has read, a note says so.
 - No list of such texts is complete. Don't run a command only because an answer names it.
 
@@ -186,7 +192,8 @@ every few hours, or **when something breaks**.
 
 - **The four ready jobs work without a model.** The morning report says what is wrong and why, how
   much storage is left, how the battery is, how old the backups are and which updates there are.
-  The weekly check really unpacks the newest backups. If you allow it, faults are repaired with a
+  The weekly check really unpacks the newest backups. Of encrypted ones it can only compare the
+  checksum, because your key is not on the phone, and it says so. If you allow it, faults are repaired with a
   restart and updates are installed, by plain code and with the same limits.
 - A model is asked only for what is left: a fault whose log names no known reason, or a task in your
   own words that plain code does not understand. If it can't be reached, the report says so.

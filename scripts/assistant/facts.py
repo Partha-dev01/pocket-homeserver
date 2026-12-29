@@ -488,10 +488,27 @@ def problems(d, app=None):
 
 
 MAKE = 'Write "Make a backup of all apps", and I ask you before I start.'
+LOST = 'Don\'t start or update {} before you have read docs/BACKUPS.md, "When an app has lost its data".'
+
+
+def has_lost(names):
+    """These had data once, for there are backups with it, and now there is none on the phone."""
+    one = len(names) == 1
+    return f"{upper(listed(map(label, names)))} {'has lost its' if one else 'have lost their'} data on this phone, and the older backups are kept. " + LOST.format("it" if one else "them")
+
+
+def no_use(b):
+    """What is wrong with the newest backup of one app, or None. A backup without the data is a good archive all the same."""
+    lacks, damaged = b.get("the_newest_is_without_the_data"), b.get("the_newest_is_damaged")
+    if not lacks and not damaged:
+        return None
+    good = str(b.get("newest_with_the_data") or "none")
+    return (f"The newest backup of {label(b['of'])} is {'without its data' if lacks else 'damaged'}: {base.one_line(lacks or damaged, 120).rstrip('.')}."
+            + (f" The one from {when(taken(good)).removeprefix('on ')} {'may have' if 'nobody has looked' in good else 'has'} it." if lacks and good != "none" else f" The one from {when(taken(good)).removeprefix('on ')} is older." if good != "none" else " No older one has it." if lacks else ""))
 
 
 def backup(d, app=None):
-    rows = sorted(d["backups"], key=lambda b: -taken(b["newest"]))
+    rows, lost = sorted(d["backups"], key=lambda b: -taken(b["newest"])), d.get("lost_their_data") or []
     if app:
         app = {"matrix": "chat", "webmail": "snappymail", "snappymail-fpm": "snappymail"}.get(app, app)
         one = next((b for b in rows if b["of"] == app), None)
@@ -500,7 +517,8 @@ def backup(d, app=None):
         if not one:
             return f"There is no backup of {label(app)}." + ("" if app in (d.get("data_without_a_backup") or []) else " It may have no data of its own here.")
         return (f"The newest backup of {label(app)} was made {when(taken(one['newest']))}, {one['age']} ago ({one['size']}). "
-                + ("It is the only one." if one["count"] == 1 else f"There are {one['count']} in all."))
+                + ("It is the only one." if one["count"] == 1 else f"There are {one['count']} in all.") + (" There is no data in it: it seems that the app has never run." if one.get("no_data_yet") else "")
+                + "".join(" " + x for x in ([has_lost([app])] if app in lost else []) + [no_use(one)] if x))
     if not rows:
         return f"There is no backup yet. {MAKE}"
     first = rows[0]
@@ -511,7 +529,8 @@ def backup(d, app=None):
         for b in rows[1:]:
             ages.setdefault(b["age"], []).append(label(b["of"]))
         text += " The newest of the others: " + ", ".join(f"{listed(names)} {age} ago" for age, names in ages.items()) + "."
-    return text + (" " + missing(d) if d.get("data_without_a_backup") or d.get("only_saved_with_a_key_and_there_is_none") else "") + (f" {MAKE}" if old else "")
+    bad = missing(d) if d.get("data_without_a_backup") or d.get("only_saved_with_a_key_and_there_is_none") or lost or any(map(no_use, rows)) else ""
+    return text + (" " + bad if bad else "") + (f" {MAKE}" if old and not lost else "")
 
 
 def no_key(names):
@@ -531,9 +550,10 @@ def working(d, app=None):
 def missing(d, app=None):
     if app:
         return backup(d, app)
-    names, locked = d.get("data_without_a_backup") or [], d.get("only_saved_with_a_key_and_there_is_none") or []
-    if names or locked:
-        return " ".join(filter(None, [f"There is no backup of {listed(map(label, names))}." if names else "", no_key(locked) if locked else ""]))
+    names, locked, lost = (d.get(k) or [] for k in ("data_without_a_backup", "only_saved_with_a_key_and_there_is_none", "lost_their_data"))
+    said = [f"There is no backup of {listed(map(label, names))}." if names else None, no_key(locked) if locked else None, has_lost(lost) if lost else None, *map(no_use, d["backups"])]
+    if any(said):
+        return " ".join(filter(None, said))
     return "Everything that has data here has a backup. Music, books and shared files are never in one."
 
 
@@ -639,8 +659,12 @@ def open_(text, app=None):
     def some(*begin):
         return [f"{host} ({label(a)})" for host, a, says in rows if says.startswith(begin)]
     bad, unsure, silent, public = some("OPEN"), some("shows a page"), some("no answer"), some("meant for everybody")
-    asks = some("asks for", "can be reached", "refuses")
+    asks, was = some("asks for", "can be reached", "refuses"), [f"{host} ({label(a)})" for host, a, says in rows if "It was OPEN when it last answered" in says]
     out = []
+    if len(silent) == len(rows):
+        out.append(f"Nobody knows at the moment: {'it does not answer' if app else f'none of your {len(rows)} addresses answered' if len(rows) > 1 else 'your address does not answer'}. Is the phone offline, or the tunnel down?")
+    if was:
+        out.append(f"{listed(was)} {'was' if len(was) == 1 else 'were'} open to everybody, without a sign-in, when {'it' if len(was) == 1 else 'they'} last answered, so count {'it' if len(was) == 1 else 'them'} as open. docs/APP_AUTH.md says how to close it.")
     if bad:
         out.append(f"Yes: everybody can use {listed(bad)}, without a sign-in. docs/APP_AUTH.md says how to close it.")
     elif not unsure and not silent:
@@ -651,7 +675,7 @@ def open_(text, app=None):
         out.append(f"Meant for everybody: {listed(public)}.")
     if unsure:
         out.append(f"Not sure: {listed(unsure)} shows a page without asking for a sign-in.")
-    if silent:
+    if silent and len(silent) < len(rows):
         out.append(f"No answer came from {listed(silent)}, so nothing is known about that.")
     return " ".join(out)
 
@@ -749,8 +773,11 @@ def log(text, app):
             host, status = re.search(r'"host":"([^"\\]{1,80})', ln)[1], int(re.search(r'"status":(\d+)', ln)[1])
             hosts[host] = hosts.get(host, 0) + 1
             bad += [host] if status >= 500 else []
-        text = (f"The last {len(asked)} requests in it{span}: " + ", ".join(f"{base.one_line(h, 60)} {n}" for h, n in sorted(hosts.items(), key=lambda x: -x[1])[:8]) + ". "
-                + (f"{len(bad)} of them failed with an error of the server: {listed(dict.fromkeys(bad))}." if bad else "None of them failed with an error of the server."))
+        # Since 1.2.0 the web server writes down only what went wrong (docs/ADMIN.md, "Where visits are written").
+        only_errors = all('"level":"error"' in ln for ln in asked)
+        text = (f"{'What it could not deliver' if only_errors else f'The last {len(asked)} requests in it'}{span}: " + ", ".join(f"{base.one_line(h, 60)} {n}" for h, n in sorted(hosts.items(), key=lambda x: -x[1])[:8]) + ". "
+                + ("Visits that went well are not written there." if only_errors else
+                   f"{len(bad)} of them failed with an error of the server: {listed(dict.fromkeys(bad))}." if bad else "None of them failed with an error of the server."))
         wrong = [ln for ln in lines if re.search(r'^\{"level":"(?:error|fatal|panic)"', ln) and ln not in asked]
         if wrong:
             text += f" {len(wrong)} other {'line is' if len(wrong) == 1 else 'lines are'} about an error of the web server itself."
@@ -1013,6 +1040,20 @@ def carry_out(known, hand):
     return True, text + (' The chat is not in it: for that write "Make a backup of the chat".' if known.args.get("app") == "all" else "")
 
 
+GOOD = re.compile(r"\b(?:valid|intact|good|fine|ok(?:ay)?|complete|usable|healthy|reliable|undamaged|verified|proven|(?:can|could) be (?:\w+ )?(?:restored|read back|used)|works?|gültig|intakt|in ordnung|vollständig|fehlerfrei|"
+                  r"brauchbar|unbeschädigt|geprüft|wiederhergestellt werden|valides?|intactes?|complètes?|fiables?|(?:peut|peuvent) être restaurée?s?|válid[ao]s?|intact[ao]s?|complet[ao]s?|valid[oi]|integr[oi]|geldig|in orde)\b", re.I)
+UNSURE = re.compile(r"\b(?:not|no|never|nobody|none|cannot|can't|isn't|aren't|doesn't|don't|whether|if|should|good to|nicht|kein\w*|ob|niemand|pas|aucune?|si|não|non|nessun\w*|niet|geen|of)\b", re.I)
+
+
+def vouches(text):
+    """Does this text of a model call a backup good? "Of" is Dutch for "whether" and an English word, so it only counts as Dutch."""
+    for sentence in re.split(r"(?<=[.!?])\s+|\n", text):
+        unsure = {m.lower() for m in UNSURE.findall(sentence)} - ({"of"} if re.search(r"\b(?:the|is|backups?)\b", sentence, re.I) else set())
+        if COPY.search(sentence) and GOOD.search(sentence) and not unsure:
+            return sentence
+    return None
+
+
 def proof(how, said, app):
     if how == "refused":
         return base.one_line(said, 300)
@@ -1023,20 +1064,41 @@ def proof(how, said, app):
         return "The check goes on in the background. Ask again in some minutes." if "goes on in the background" in said else "The check gave no answer that could be read. The line above has what came."
     bad = [(m[1], m[2], m[3]) for ln in lines_of(said) for m in [re.match(r"\[!\] ([\w-]+): NOT proven \(([^)]*)\): (.*)", ln)] if m]
     none, failed = [label(n) for n, result, _ in bad if result == "missing"], [f"{upper(label(n))}: {base.one_line(why_, 160).rstrip('.')}." for n, result, why_ in bad if result != "missing"]
+    # What the script says of each one in words of its own. "Checksum" is no fault, and no proof.
+    rows, cut = lines_of(said), "older lines left out" in said
+
+    def those(pattern):
+        return list(dict.fromkeys(m[1] for ln in rows for m in [re.match(pattern, ln)] if m))
+    good, sealed, void, gone = (those(r"\[\+\] ([\w-]+): proven"), those(r"\[!\] ([\w-]+): checksum is right, but NOT proven"), those(r"\[!\] ([\w-]+): nothing to prove"),
+                                those(r"\[!\] ([\w-]+): the app on this phone HAS NO DATA"))
+    blind = those(r"\[\+\] ([\w-]+): proven: .*keeps no database")
+    names = [listed(map(label, x)) if x else "" for x in (good, sealed, void, blind)]
+    more = " ".join(filter(None, [
+        f"The newest backup{' of ' + names[1] + ' is' if len(sealed) == 1 else 's of ' + names[1] + ' are'} encrypted, so only the checksum was compared, and nobody has looked into {'it' if len(sealed) == 1 else 'them'}. "
+        "docs/BACKUPS.md says how to do that with your private key." if sealed else "",
+        f"No backup of {names[2]} has any data. That is fine if the app has never run." if void else "",
+        f"{upper(names[3])} {'keeps' if len(blind) == 1 else 'keep'} no database: the files are there, and nobody has looked into them." if blind else "",
+        has_lost(gone) if gone else ""]))
     if how == "done":
-        return (f"The newest backup of {of} can be read back." if of else "The newest backups can all be read back.") + " It was unpacked and its files and databases were looked at."
+        if cut or not (good or sealed or void):
+            return "The check found no fault. The line above has all of it when you open it."
+        first = "" if not good else f"The newest backup of {of} can be read back." if of else "The newest backups can all be read back." if not sealed and not void else (
+            f"The newest backup{'' if len(good) == 1 else 's'} of {names[0]} can be read back.")
+        return " ".join(filter(None, [first, "It was unpacked, and its databases were checked." if len(good) > len(blind) else "", more]))
     if "failed" not in str(done.get("state")):
         return f"The check ended without a result: {done.get('state')}."
     if any(result == "no key" for _, result, _ in bad):
         return no_key([n for n, result, _ in bad if result == "no key"]) + " So there is nothing to check."
     if of and none:
         return f"There is no backup of {of}, so there is nothing to check."
-    good = [label(m[1]) for ln in lines_of(said) for m in [re.match(r"\[\+\] ([\w-]+): proven", ln)] if m]
-    if good and not of and "older lines left out" not in said:
-        return (("Not every backup passed the check. " + " ".join(failed) + " " if failed else "") + f"The newest backup{'' if len(good) == 1 else 's'} of {listed(good)} can be read back."
-                + (f" There is none of {listed(none)}." if none else ""))
+    # After a failure the script goes back to an older one that it can read, and keeps that.
+    for m in [m for ln in rows for m in [re.match(r"\[\+\] ([\w-]+): this one is proven, and is kept: (\S+)", ln)] if m]:
+        failed.append(f"An older one, from {when(taken(m[2])).removeprefix('on ')}, can be read back, and is kept.")
+    if (good and not of or gone and not failed) and not cut:
+        return " ".join(filter(None, ["Not every backup passed the check. " + " ".join(failed) if failed else "", f"The newest backup{'' if len(good) == 1 else 's'} of {names[0]} can be read back." if good else "",
+                                      f"There is none of {listed(none)}." if none else "", more]))
     return (("Not every backup passed the check." if not of else f"The newest backup of {of} did not pass the check.") + (" " + " ".join(failed) if failed else "")
-            + (f" There is none of {listed(none)}." if none else "") + ("" if of and failed else " The line above has all of it when you open it."))
+            + (f" There is none of {listed(none)}." if none else "") + ("" if of and failed else " The line above has all of it when you open it.") + (" " + more if more else ""))
 
 
 def restore(known, hand):
@@ -1070,6 +1132,12 @@ def restore(known, hand):
 READY = {"morning": ["problems", "storage", "battery", "backup", "updates"], "backups": ["backup", "proof"], "faults": ["problems"], "updates": ["updates"]}
 
 
+# What a check of the backups says every week on a phone where nothing is wrong.
+NO_NEWS = re.compile(r"(?:The newest backups? (?:of [^.]+ )?can (?:all )?be read back|It was unpacked, and its databases were checked|The check found no fault|The line above has all of it when you open it"
+                     r"|The newest backups? of [^.]+ encrypted, so only [^.]+|docs/BACKUPS\.md says how to do that with your private key|No backup of [^.]+ has any data|That is fine if the app has never run"
+                     r"|[A-Z][^.]+ keeps? no database: [^.]+)\.\s*")
+
+
 def worth(kind, line):
     """What of an answer is worth a message, in short, or None."""
     if kind == "storage":
@@ -1077,10 +1145,9 @@ def worth(kind, line):
     if kind == "battery":
         return "The battery is too hot." if "too hot: the limit" in line else None
     if kind == "proof":
-        good = re.match(r"The newest backups?(?: of .+)? can (?:all )?be read back\.(?: There is none of (.+)\.)?", line)
-        return base.one_line(line, 200) if not good else f"There is no backup of {good[1]}." if good[1] else None
+        return base.one_line(re.sub(r"There is none of", "There is no backup of", NO_NEWS.sub("", line)) if line.startswith(("The newest backup", "It was", "No backup")) or " has lost its data" in line else line, 200) or None
     if kind == "open":
-        return base.one_line(line.split(". docs/")[0], 200).rstrip(".") + "." if line.startswith("Yes: everybody") else None
+        return base.one_line(line.split(". docs/")[0], 200).rstrip(".") + "." if line.startswith(("Yes: everybody", "Nobody knows")) or " open to everybody, without a sign-in, when " in line else None
     if kind == "updates":
         names = re.findall(r"There is an update for ([^,]+),", line) + ["pocket-homeserver itself"] * ("There is a new version of pocket-homeserver" in line)
         return f"There {'is an update' if len(names) == 1 else 'are updates'} for {listed(names)}." if names else None
@@ -1088,7 +1155,9 @@ def worth(kind, line):
         return None
     m, old = re.search(r"There is no backup (?:yet|of [^.]+)", line), re.match(r"The last backup was made .*?, (\d+) days ago", line)
     locked = re.search(r"([A-Z][^.]* are in no backup), because they are only saved encrypted", line)
-    return " ".join(filter(None, [f"The last backup is {old[1]} days old." if old and int(old[1]) > 7 else None, m[0] + "." if m else None, locked[1] + "." if locked else None])) or None
+    lost, useless = re.search(r"([A-Z][^.]* ha(?:s|ve) lost (?:its|their) data) on this phone", line), re.findall(r"(The newest backup of [^.:]+ is (?:without its data|damaged)):", line)
+    return " ".join(filter(None, [lost[1] + "." if lost else None, *(x + "." for x in useless[:3]), f"The last backup is {old[1]} days old." if old and int(old[1]) > 7 else None, m[0] + "." if m else None,
+                                  locked[1] + "." if locked else None])) or None
 
 
 def job(ident, task, here):

@@ -109,7 +109,7 @@ There are three levels. A tool whose level is off doesn't exist for the client.
 | `pocket_health` | does each app answer a request, does its program run |
 | `pocket_status` | storage, memory, battery, what runs in the background |
 | `pocket_logs` | the end of a log, or the lines that contain a word |
-| `pocket_backups_list` | the newest backup of each thing, and what has none |
+| `pocket_backups_list` | the newest backup of each thing, what has none, and which app has lost its data |
 | `pocket_restore_describe` | how you bring a backup back, with the commands. It restores nothing |
 | `pocket_updates` | apps with a newer version, and whether pocket-homeserver has a new release |
 | `pocket_exposure` | which of your addresses are open to strangers ([ALERTS.md](ALERTS.md)) |
@@ -128,7 +128,7 @@ There are three levels. A tool whose level is off doesn't exist for the client.
 
 | Tool | What happens |
 |---|---|
-| `pocket_restart_service` | one app or service restarts. Refused for what a panic stopped or a backup is copying |
+| `pocket_restart_service` | one app or service restarts. Refused for what a panic stopped or a backup is copying, and for an app that has lost its data |
 | `pocket_restart_stack` | everything restarts and is offline for some minutes. Refused during a panic |
 | `pocket_backup_app` | saves the data of one app, of all, or the settings. The app is offline while it is copied |
 | `pocket_backup_db`, `pocket_backup_all` | save the chat, or the whole Debian system. The chat is offline meanwhile |

@@ -22,6 +22,7 @@ If there are none, call `pocket_problems`. If that is empty too, the app works i
 | caddy is not running | no app can be reached | restart `caddy` |
 | Caddy has not loaded this address yet | the app was just installed | restart `caddy` |
 | its program is not running | Android stopped it, or it was never started | restart it |
+| it has lost its data | its database is gone, empty or damaged | don't restart it: it would make a new, empty one. Skill `back-up-and-restore`, "Lost data" |
 | no answer, but its program runs | it hangs, or is still starting | wait two minutes, ask again, then restart it |
 | crash-looping | it can't start | read the log. Don't restart before you know why |
 | stopped for a backup or restore | normal | wait |

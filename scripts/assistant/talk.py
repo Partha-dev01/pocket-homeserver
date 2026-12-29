@@ -241,6 +241,8 @@ class Engine:
             offer = rules.offer(own)
             if offer:
                 out.append("Note: the assistant can't do this itself. " + offer)
+            if facts.vouches(own) and not any(name == "pocket_backup_check" and re.search(r"(?m)^\[\+\] [\w-]+: proven", said_) for name, said_ in talk.heard):
+                out.append('Note: for this answer nobody has checked whether a backup can be read back. To be sure, write "Can my backups be read back?", and I unpack them and look.')
             for x in rules.unfounded(own, "\n".join([talk.question, talk.known] + [text for _, text in talk.heard]))[:3] if talk.heard else []:
                 out.append(f'Note: "{x}" stands in nothing that was read for this answer. Don\'t rely on it.')
         if talk.few:

@@ -112,10 +112,18 @@ class Watch:
         self.engine, self.at, self.items, self.source = engine, None, [], None
 
     def health(self):
-        """The watchdog's file (docs/ALERTS.md), or None if there is none or it is old."""
+        """The watchdog's file (docs/ALERTS.md), or None if there is none or it is old. With a full phone it is on the card."""
+        found = []
+        for path in (base.HEALTH, os.path.join(base.STATE, "health-spare.json")):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    d = json.load(f)
+            except (OSError, ValueError):
+                continue
+            if isinstance(d, dict):
+                found.append(d)
         try:
-            with open(base.HEALTH, encoding="utf-8") as f:
-                d = json.load(f)
+            d = max(found, key=lambda x: str(x.get("saved", "")), default={})
             at = calendar.timegm(time.strptime(d["checked"], "%Y-%m-%dT%H:%M:%SZ"))
         except (OSError, ValueError, KeyError, TypeError):
             return None
@@ -167,7 +175,7 @@ def own_sentence(text):
 
 def named(text, name):
     """The sentences of the watchdog end with names: "No new backup for too long: freshrss." """
-    return re.sub(rf"(?<=[:,] ){re.escape(name)}(?=[,.]|$)", lambda m: rules.app_name(name), text) if name else text
+    return re.sub(rf"(?<=[:,] ){re.escape(name)}(?=[,.]| \(|$)", lambda m: rules.app_name(name), text) if name else text
 
 
 def read_problems(d):

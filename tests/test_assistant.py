@@ -310,6 +310,14 @@ def test_a_model_on_the_phone_gets_the_storage_in_gigabytes(a):
     assert r.returncode == 0, r.stderr
 
 
+def test_a_backup_is_called_good_only_after_the_check(a):
+    said = text(a.answer("!call pocket_backups_list {}\n!say The backup of Vaultwarden is valid and can be restored."))
+    assert "Note: for this answer nobody has checked whether a backup can be read back." in said and '"Can my backups be read back?"' in said
+    events = a.answer("!call pocket_backups_list {}\n!call pocket_backup_check {}\n!say The backup of Vaultwarden is valid.")
+    assert "pocket_backup_check" in [t["name"] for t in tools(events)] and "nobody has checked" not in text(events)
+    assert text(a.answer("Can my backups be read back?")), "the sentence in the note is one that plain code takes"
+
+
 def test_an_offer_that_it_cannot_keep(a):
     """A small model said: tell me which backup, and I delete it."""
     said = text(a.answer("!say Let me know which one, and I can proceed with the deletion."))
@@ -568,7 +576,14 @@ def test_a_problem_that_two_sources_know_is_one_problem(a):
             "    def look(self, *a): return True, '{\"problems\": [{\"where\": \"memos\", \"problem\": \"No new backup for too long: memos.\"}]}'\n"
             "class Engine: mcp = Mcp()\n"
             "w = jobs.Watch(Engine())\n"
-            "assert [p['what'] for p in w.look(True)] == ['No new backup for too long: Memos.', 'Open to everybody: x.example.org.']\n")
+            "assert [p['what'] for p in w.look(True)] == ['No new backup for too long: Memos.', 'Open to everybody: x.example.org.']\n"
+            "import base, json, os\n"
+            "d = {**json.load(open(base.HEALTH)), 'saved': '1.0'}\n"
+            "json.dump(d, open(base.HEALTH, 'w'))\n"
+            "spare = os.path.join(base.STATE, 'health-spare.json')\n"
+            "json.dump({**d, 'saved': '2.0', 'problems': [{'id': 'lost:memos', 'kind': 'lost', 'name': 'memos', 'since': 'x', 'text': 'An app has lost its data: memos (its folder is empty or gone).'}]}, open(spare, 'w'))\n"
+            "assert [p['what'] for p in w.from_file()] == ['An app has lost its data: Memos (its folder is empty or gone).'], 'with a full phone the file is on the card'\n"
+            "os.unlink(spare)\n")
     health(a, [])
     f = a.home / ".pocket/health/health.json"
     d = json.loads(f.read_text())

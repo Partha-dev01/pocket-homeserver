@@ -522,6 +522,25 @@ def test_battery_old_backups_and_open_addresses_come_from_the_alerts(phone, cadd
     assert "pocket_backup_db" in found["chat"]["next"] and "9 days" in found["chat"]["problem"]
 
 
+def test_an_app_that_has_lost_its_data_is_a_problem_and_no_reason_to_start_it(phone, caddy):
+    """Of the alerts of 1.2.0 this kind was left out, so an AI client heard "nothing is wrong" and restarted the app."""
+    health_file(phone, 1, ("lost", "memos", 'An app has lost its data: memos (its folder is empty or gone). Before you start or update the app: docs/BACKUPS.md, "When an app has lost its data".'))
+    found = problems()
+    assert "has lost its data" in found["memos"]["problem"] and "don't restart, update or back it up" in found["memos"]["next"]
+
+
+def test_with_a_full_phone_the_newer_file_on_the_card_counts(phone, caddy, monkeypatch):
+    """1.2.0 writes the state of the alerts to the card when the phone's own storage is full."""
+    health_file(phone, 70, ("backup", "chat", "No new backup of the chat for 9 days."))
+    old = json.loads((phone.home / "health.json").read_text())
+    health_file(phone, 1, ("backup", "memos", "No new backup of Memos."))
+    new = json.loads((phone.home / "health.json").read_text())
+    for name, doc, saved in (("home/health.json", old, "1.000"), ("state/health-spare.json", new, "2.000")):
+        folder = phone.home if name.startswith("home") else phone.state
+        (folder / name.split("/")[1]).write_text(json.dumps({**doc, "saved": saved}))
+    assert "memos" in problems() and "chat" not in problems()
+
+
 @pytest.mark.parametrize("content", [None, "", "[]", "{\"checked\": 5}", "{\"checked\": \"soon\"}", "old"])
 def test_without_a_fresh_file_the_own_checks_count(phone, caddy, monkeypatch, content):
     monkeypatch.setattr(mcpmod, "_disk_full", lambda: ["/data has 3 MB left"])
