@@ -129,11 +129,11 @@ was read on 2026-12-28 on their own pages, and they can change it:
   of logs. Logs of apps can hold the names of people and files, who signed in there, and the web
   addresses they opened. Jobs that ask a model send the same, also while you sleep.
 - **What is never sent:** files, photos, mails, chats and backups, which the assistant can't read
-  at all; what says something about people: who signed in to the panel or at the sign-in gateway, who
-  has a chat account, who tried to break in, and the logs of the sign-in gateway, the honeypot, the
-  chat server and the filter for its users. In the other logs, and in your question, IP addresses, e-mail addresses and chat names like
-  `@anna:example.org` are masked before anything is sent, and so are passwords and keys, as far as
-  they can be recognised.
+  at all; what says something about people: who signed in to the panel or at the sign-in gateway,
+  who has a chat account, who tried to break in, and the logs of the sign-in gateway, the honeypot,
+  the chat server and the filter for its users. In the other logs, and in your question, IP
+  addresses, e-mail addresses and chat names like `@anna:example.org` are masked before anything is
+  sent, and so are passwords and keys, as far as they can be recognised.
 - Nothing is sent before you have ticked that you agree, for each company again.
 - **It can cost money.** Set a limit of tokens for each day. It is checked before each request, for
   the chat, the jobs and the test together, and begins again at midnight. A provider that doesn't
