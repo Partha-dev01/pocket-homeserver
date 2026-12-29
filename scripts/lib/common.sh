@@ -236,14 +236,16 @@ lock_backups() {
 # a second time beside what still runs, a panic would be forgotten, and a backup would save the emptiness.
 # In doubt the answer is no, because a phone that works must not be refused. It is yes only if the chat has a database
 # already (before that there is nothing to lose) and DATA_DIR has nothing that an installer, a start or a backup leaves
-# there. Every version has left state/*.done, state/*.cmd and binaries/.
+# there. Every version has left state/*.done, state/*.cmd and binaries/. Logs prove nothing: what still runs makes them.
 DATA_DIR_WRONG=""
 _state_in_data_dir() { [ -n "${DATA_DIR:-}" ] && [[ "$POCKET_STATE_DIR/" = "${DATA_DIR%/}"/* ]]; }
 data_dir_wrong() {
   local f chat=0
   DATA_DIR_WRONG=""
   _state_in_data_dir || return 1      # the pidfiles are somewhere else, so they are safe
-  for f in "$DATA_DIR/.pocket-homeserver" "$POCKET_STATE_DIR"/*.done "$POCKET_STATE_DIR"/*.cmd "$DATA_DIR"/binaries/* "$DATA_DIR"/backups/*/*; do
+  for f in "$DATA_DIR/.pocket-homeserver" "$POCKET_STATE_DIR"/*.done "$POCKET_STATE_DIR"/*.cmd "$POCKET_STATE_DIR"/*.pid \
+           "$DATA_DIR"/binaries/* "$DATA_DIR"/backups/*/* "$DATA_DIR"/auth-gw/* "$DATA_DIR"/secrets/*; do
+    case "$f" in */secrets/adminweb-*) continue ;; esac      # the panel, still running, makes these anew by itself
     [ ! -e "$f" ] || return 1
   done
   for f in "$(debian_rootfs)"/var/lib/conduwuit/db/*; do

@@ -68,6 +68,14 @@ def emptied(u):
     u.data.mkdir()
 
 
+def emptied_while_the_panel_goes_on(u):
+    """It writes its log, its key for the sessions and the wrong passwords, without asking anybody."""
+    emptied(u)
+    for name in ("logs/admin-audit.log", "secrets/adminweb-session.bin", "state/adminweb-fails.json", "state/matrix.degraded"):
+        (u.data / name).parent.mkdir(exist_ok=True)
+        (u.data / name).write_text("x")
+
+
 def another_card(u):
     emptied(u)
     (u.data / "DCIM").mkdir()
@@ -80,7 +88,7 @@ def back(u):
     (u.tmp / "old").rename(u.data)
 
 
-@pytest.mark.parametrize("how,says", [(renamed, NOT_THERE), (emptied, ANOTHER), (another_card, ANOTHER)])
+@pytest.mark.parametrize("how,says", [(renamed, NOT_THERE), (emptied, ANOTHER), (emptied_while_the_panel_goes_on, ANOTHER), (another_card, ANOTHER)])
 def test_without_the_folder_nothing_starts_and_nothing_is_made(running, how, says):
     how(running)
     before = files(running) if running.data.exists() else None
@@ -119,7 +127,7 @@ def test_a_panic_that_can_stop_nothing_says_so(running, script):
 
 # What 1.0.0, 1.1.0 and 1.1.1 leave there, each on its own: also a phone where most of it was cleaned away.
 @pytest.mark.parametrize("left", ["state/step-prereqs.done", "state/userland-apt.done", "state/matrix.cmd", "binaries/cloudflared-linux-arm64",
-                                  "backups/apps/memos-2026-01-01T04-00Z.tar.zst", ".pocket-homeserver"])
+                                  "backups/apps/memos-2026-01-01T04-00Z.tar.zst", "auth-gw/authgw-secret.key", "secrets/admin-credentials.env", ".pocket-homeserver"])
 def test_a_phone_of_an_older_version_is_not_refused(phone, left):
     (phone.data / left).parent.mkdir(parents=True, exist_ok=True)
     (phone.data / left).write_text("sleep\n300\n")
