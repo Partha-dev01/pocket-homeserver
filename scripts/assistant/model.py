@@ -1,4 +1,5 @@
 """The language model: on this phone, on a computer at home, or at a provider. formats.py knows how each of them is spoken to."""
+import contextlib
 import http.client
 import ipaddress
 import json
@@ -15,6 +16,7 @@ import urllib.parse
 import base
 import formats
 import providers
+import rules
 
 PORT = int(base.env("LLAMA_SERVER_PORT", "8081"))
 CTX = int(base.env("ASSISTANT_CTX", "8192"))
@@ -140,32 +142,57 @@ def forget_key():
 # ── The owner's limit for a provider ─────────────────────────────────────────
 class Meter:
     """Tokens that went to a provider and came back today, on the owner's clock. Written down before the request goes out, with a
-    guess, and put right by what the provider counted: whoever ends this program in the middle does not get them for free."""
-    FILE, LOCK = "usage.json", threading.Lock()
+    guess, and put right by what the provider counted: whoever ends this program in the middle does not get them for free.
+    Each day has a line of its own, because the clock of a phone can jump back after a boot and forward again. `held` is the longest
+    answer that a request under way may bring; if this program is ended in the middle, that much counts."""
+    FILE, LOCK, KEPT, LEAST = "usage.json", threading.Lock(), 60, 300
+
+    @classmethod
+    def _of(cls, day):
+        days = base.load(cls.FILE, {}).get("days")
+        days = days if isinstance(days, dict) else {}
+        d = days.get(day) if isinstance(days.get(day), dict) else {}
+        return days, {k: d[k] if type(d.get(k)) is int and d[k] >= 0 else 0 for k in ("tokens", "requests", "held")}
+
+    @classmethod
+    def _keep(cls, days, day, d):
+        days.pop(day, None)                 # the one that was written last stands at the end
+        base.save(cls.FILE, {"days": dict([*days.items(), (day, d)][-cls.KEPT:])})
 
     @classmethod
     def today(cls):
-        d, day = base.load(cls.FILE, {}), time.strftime("%Y-%m-%d")
-        good = d.get("day") == day and all(type(d.get(k)) is int for k in ("tokens", "requests"))
-        return d if good else {"day": day, "tokens": 0, "requests": 0}
+        day = time.strftime("%Y-%m-%d")
+        d = cls._of(day)[1]
+        return {"day": day, "tokens": d["tokens"], "requests": d["requests"]}
 
     @classmethod
-    def begin(cls, choice, guess):
+    def begin(cls, choice, guess, most=0):
+        """What is written down, for end(). `most`: how long the answer may be, in tokens; room() is what is left for that."""
+        day = time.strftime("%Y-%m-%d")
         with cls.LOCK:
-            d = cls.today()
-            if choice.limit and d["tokens"] + guess > choice.limit:
-                raise base.Problem("limit_reached", f"Your limit for today is {choice.limit:,} tokens: {d['tokens']:,} are used, and this needs about {guess:,}.",
+            days, d = cls._of(day)
+            used = d["tokens"] + d["held"]          # held is left over from a request whose end nobody has seen
+            if choice.limit and used + guess + most > choice.limit:
+                raise base.Problem("limit_reached", f"Your limit for today is {choice.limit:,} tokens: {used:,} are used, and this needs about {guess + most:,}.",
                                    "It begins again at midnight. You can change it on this page, under Model. What needs no model still works.")
-            base.save(cls.FILE, {**d, "tokens": d["tokens"] + guess, "requests": d["requests"] + 1})
-        return d["day"], guess
+            cls._keep(days, day, {"tokens": used + guess, "requests": d["requests"] + 1, "held": most})
+        return day, guess
+
+    @classmethod
+    def room(cls, choice, guess, most):
+        """How long the answer may be, so that the limit of the day holds."""
+        if not choice.limit:
+            return most
+        with cls.LOCK:
+            d = cls._of(time.strftime("%Y-%m-%d"))[1]
+        return max(cls.LEAST, min(most, choice.limit - d["tokens"] - d["held"] - guess))
 
     @classmethod
     def end(cls, begun, real):
         day, guess = begun
         with cls.LOCK:
-            d = cls.today()
-            if d["day"] == day:
-                base.save(cls.FILE, {**d, "tokens": max(0, d["tokens"] - guess + real)})
+            days, d = cls._of(day)
+            cls._keep(days, day, {**d, "tokens": max(0, d["tokens"] - guess + real), "held": 0})
 
 
 def guess_tokens(text):
@@ -174,7 +201,9 @@ def guess_tokens(text):
 
 
 # ── One request ──────────────────────────────────────────────────────────────
-TAILNET = ipaddress.IPv4Network((0x64400000, 10))           # 100.64/10: the addresses that Tailscale gives
+# 10/8, 172.16/12, 192.168/16 and fc00::/7, and 100.64/10: the addresses that Tailscale gives. Not all that Python calls private: programs for a VPN
+# give the names of the internet addresses in 198.18/15.
+HOME_NETS = [ipaddress.ip_network(net) for net in ((0x0A000000, 8), (0xAC100000, 12), (0xC0A80000, 16), (0x64400000, 10), (0xFC << 120, 7))]
 
 
 def at_home(sock):
@@ -186,15 +215,25 @@ def at_home(sock):
     except ValueError:
         return False
     there, here = getattr(there, "ipv4_mapped", None) or there, getattr(here, "ipv4_mapped", None) or here
-    if there.is_loopback or there.is_link_local or there.is_private or there.version == 4 and there in TAILNET:
+    if there.is_loopback or there.is_link_local or any(there.version == net.version and there in net for net in HOME_NETS):
         return True
     # At home, computers have public IPv6 addresses too. The first half is the same for all of one network.
     return there.version == 6 == here.version and int(there) >> 64 == int(here) >> 64
 
 
+# Another thing can end a test of the connection: a question, another choice, a new test. Nobody sees it, so nobody could stop it.
+TESTS = []          # (client, event) of the one that runs
+
+
+def end_test():
+    for client, over in list(TESTS):
+        over.set()
+        client.cut()
+
+
 class Client:
     def __init__(self, choice):
-        self.choice, self.conn, self.keep = choice, None, None
+        self.choice, self.conn, self.sock, self.late, self.went, self.keep = choice, None, None, False, False, None       # went: has a request gone out?
 
     def request(self, method, path, body=None, limit=30, stop=None):
         c, url = self.choice, urllib.parse.urlsplit(self.choice.address)
@@ -206,38 +245,61 @@ class Client:
             self.conn.connect()
         except (OSError, http.client.HTTPException) as e:
             raise base.Problem("model_unreachable", f"The model at {url.hostname} can't be reached ({reason(e)}).", todo(c)) from None
+        self.sock = self.conn.sock              # http.client forgets it when the server says "Connection: close", and then nothing could end the answer
         if c.where == "network" and not at_home(self.conn.sock):
             self.close()
             raise base.Problem("not_at_home", f"{url.hostname} is not in your home network, so nothing was sent.", "Is it a provider? Then choose “At a provider”.")
         if stop and stop():
             self.cut()
             raise Stopped
+        if self.late:
+            raise TimeoutError
         self.conn.sock.settimeout(limit)
+        self.went = True
         # Redirects are not followed: the key would go to an address that nobody has chosen.
         self.conn.request(method, url.path.rstrip("/") + path, body, headers)
         return self.conn.getresponse()
 
     def cut(self):
         """From another thread: end a request that waits. llama.cpp stops computing then."""
-        conn = self.conn
         try:
-            if conn and conn.sock:
-                conn.sock.shutdown(socket.SHUT_RDWR)
-        except OSError:
+            if self.sock:
+                socket.socket.shutdown(self.sock, socket.SHUT_RDWR)          # not SSLSocket's: that takes the encryption away from under the reader
+        except (OSError, ValueError):
             pass
 
-    def names(self):
+    @contextlib.contextmanager
+    def at_most(self, seconds):
+        """A server that sends a byte now and then never runs into the time limit of a socket. So this one ends the connection."""
+        def over():
+            self.late = True
+            self.cut()
+        self.late, clock = False, threading.Timer(seconds, over)
+        clock.daemon = True
+        clock.start()
+        try:
+            yield
+        finally:
+            clock.cancel()
+
+    def names(self, limit=20):
         """The models that this address offers. Raises Problem."""
+        with self.at_most(limit):
+            return self._names(limit)
+
+    def _names(self, limit):
         c = self.choice
         try:
-            r = self.request("GET", "/models" + ("?limit=1000" if c.format is formats.Messages else ""), limit=20)
+            r = self.request("GET", "/models" + ("?limit=1000" if c.format is formats.Messages else ""), limit=limit)
             said = r.read(16_000_000 if r.status == 200 else 20_000)
             if r.status != 200:
                 raise refusal(c, r.status, said, listing=True)
             return formats.names(json.loads(said), c.known)
         except (OSError, http.client.HTTPException) as e:
-            raise base.Problem("model_unreachable", f"The list of models did not come ({reason(e)}).", todo(c)) from None
+            raise base.Problem("model_unreachable", f"The list of models did not come ({'no answer' if self.late else reason(e)}).", todo(c)) from None
         except ValueError:
+            if self.late:
+                raise base.Problem("model_unreachable", "The list of models did not come (no answer).", todo(c)) from None
             raise base.Problem("model_failed", "The list of models could not be read.", "Enter the name of the model yourself.") from None
         finally:
             self.close()
@@ -248,24 +310,41 @@ class Client:
 
     def chat(self, messages, tools, on_text, limit, stop, most=None, final=False):
         """One answer: (text, calls). `calls` is a list of {id, name, arguments (text)}. `final`: the model may not call anything now.
-        What this server wants to get back with the results is in `self.keep` afterwards."""
+        What this server wants to get back with the results is in `self.keep` afterwards. `limit`: seconds for all of it."""
+        with self.at_most(limit):
+            return self._chat(messages, tools, on_text, limit, stop, most or MOST.get(self.choice.where, 1024), final)
+
+    def _chat(self, messages, tools, on_text, limit, stop, most, final):
         c, form, begun, used = self.choice, self.choice.format, None, None
         away = c.where == "provider"
         if away and not c.agreed:
             raise base.Problem("not_agreed", f"Nothing is sent to {c.company()} before you have agreed to it.", "Open Model on this page.")
         # clean_all: somebody may have pasted a key into a question, or a program may have written one into its log.
-        body = base.clean_all(form.body(c, messages, tools, most or MOST.get(c.where, 1024), final))
+        if away:
+            # Here and nowhere else, so that nothing gets around it. What the provider has written itself (keep) goes back as it is.
+            messages = [m if m.get("keep") or not isinstance(m.get("content"), str) else {**m, "content": rules.without_people(m["content"])} for m in messages]
+        body = base.clean_all(form.body(c, messages, tools, most, final))
         sent = json.dumps(body)
         if away:
-            begun = Meter.begin(c, guess_tokens(sent))
-            used = (begun[1], 0)
-        text = formats.Text(on_text)
+            guess = guess_tokens(sent)
+            left = Meter.room(c, guess, most)
+            if left < most:                 # the answer must fit into the limit of the day too
+                most = left
+                body = base.clean_all(form.body(c, messages, tools, most, final))
+                sent = json.dumps(body)
+            begun = Meter.begin(c, guess, most)
+            used = (guess, 0)
+        text, asked = formats.Text(on_text), time.monotonic()
 
         def alive():
             if stop():
                 raise Stopped
-            if time.monotonic() > end:
+            if self.late:
                 raise TimeoutError
+
+        def written():
+            """Nobody has counted: from the length, and never less than what a fast model writes in this time, for not all of them show that they think."""
+            return max(guess_tokens(text.raw) + text.hidden // 3, min(most, int((time.monotonic() - asked) * 60)))
         try:
             r = self.request("POST", form.path, sent.encode(), limit, stop)
             said = b"" if r.status == 200 else r.read(20_000)
@@ -277,13 +356,12 @@ class Client:
             if r.status != 200:
                 used = (0, 0)               # a request that is refused costs nothing
                 raise refusal(c, r.status, said)
-            end = time.monotonic() + limit
             if "event-stream" in (r.getheader("Content-Type") or ""):
                 calls, self.keep, count = form.stream(r, text, alive)
             else:
                 calls, self.keep, count = formats.Chat.whole(json.loads(r.read(5_000_000)), text)
             out = text.end()
-            used = count or (used and (used[0], guess_tokens(text.raw + json.dumps(calls))))
+            used = count or (used and (used[0], guess_tokens(text.raw + json.dumps(calls)) + text.hidden // 3))
             return out, calls
         except base.Problem as e:
             if e.code == "model_unreachable":
@@ -296,7 +374,7 @@ class Client:
         except (OSError, http.client.HTTPException, ValueError, KeyError, IndexError, TypeError, AttributeError) as e:
             if stop():
                 raise Stopped from None
-            if isinstance(e, TimeoutError):
+            if self.late or isinstance(e, TimeoutError):
                 raise base.Problem("model_failed", "The model took too long to answer.", "A smaller model answers faster.") from None
             if isinstance(e, (ValueError, KeyError, IndexError, TypeError, AttributeError)):
                 raise base.Problem("model_failed", "The model's answer could not be read.", "Ask again. If it happens again, choose another model.") from None
@@ -305,7 +383,7 @@ class Client:
             self.close()
             if begun:
                 # Cut off in the middle: what had come by then counts too.
-                Meter.end(begun, sum(used) if used[1] or not used[0] else used[0] + guess_tokens(text.raw))
+                Meter.end(begun, 0 if not self.went else sum(used) if used[1] or not used[0] else used[0] + written())
 
 
 def reason(e):

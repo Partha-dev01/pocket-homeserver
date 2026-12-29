@@ -16,6 +16,7 @@ QUESTION = 4000
 RESULT = 4000            # what the page gets of a tool's answer
 CALLS, MINUTES, ASK_MINUTES = 12, 10, 10
 KEEP = 50
+LARGEST = 2_500_000      # bytes of a chat before a new question. The panel reads at most 4 MB
 
 
 class Talk:
@@ -46,10 +47,12 @@ class Talk:
             except OSError as e:          # storage full: the answer goes on in memory
                 base.log(f"{self.id} could not be saved: {e.strerror}")
 
-    def joined(self):
+    def joined(self, after=0):
         """Pieces of text that follow each other as one, with the number of the last."""
         out = []
         for e in self.events:
+            if e["n"] <= after:
+                continue
             if e["type"] == "text" and out and out[-1]["type"] == "text":
                 out[-1] = {**e, "text": out[-1]["text"] + e["text"]}
             else:
@@ -96,8 +99,9 @@ class Talk:
 
     def show(self, after=0):
         with self.lock:
+            # The pieces of text joined: an answer can have ten thousand of them.
             return {"id": self.id, "title": self.title, "at": self.at, "running": self.running, "doing": self.doing if self.running else None,
-                    "next": self.n, "events": [e for e in self.events if e["n"] > after]}
+                    "next": self.n, "events": self.joined(after)}
 
     def last_text(self):
         """The text after the last tool."""
@@ -174,14 +178,17 @@ class Engine:
 
     @staticmethod
     def history(talk, provider=False):
-        """The questions and answers so far, with what was looked at in one line each. What plain code has read about people never goes to a provider."""
-        out, private = [], False
-        for e in talk.joined():
+        """The questions and answers so far, with what was looked at in one line each. What was read about people never goes to a provider: not
+        the answer with the look, and no later one of a model at home, which has seen it and can repeat it."""
+        out, private, seen, events = [], False, False, talk.joined()
+        for i, e in enumerate(events):
             if e["type"] == "user":
-                private = False
+                of = events[i + 1:next((k for k in range(i + 1, len(events)) if events[k]["type"] == "user"), len(events))]
+                seen = seen or any(x["type"] == "tool" and rules.about_people(x["name"], x.get("args")) for x in of)
+                at_home = any(x["type"] == "done" and (x.get("by") or {}).get("where") in ("phone", "network") or x["type"] == "error" for x in of) or not any(x["type"] == "done" for x in of)
+                private = provider and (any(x["type"] == "tool" and rules.about_people(x["name"], x.get("args")) for x in of) or seen and at_home)
                 out.append({"role": "user", "content": e["text"]})
                 continue
-            private = private or provider and e["type"] == "tool" and getattr(rules.TOOLS.get(e["name"]), "private", False)
             if private:
                 line = "(This answer is about people. It stays on the phone.)"
                 if out and out[-1]["content"].endswith(line):
@@ -189,7 +196,8 @@ class Engine:
             elif e["type"] == "text":
                 line = e["text"].strip()
             elif e["type"] == "tool" and e["state"] != "running":
-                line = f"({e['title']}: {rules.plain(base.one_line(rules.for_model(e['name'], e['result'] or '')[0], 200))})"
+                said = rules.for_provider(e["result"] or "") if provider else e["result"] or ""
+                line = f"({e['title']}: {rules.plain(base.one_line(rules.for_model(e['name'], said)[0], 200))})"
             elif e["type"] == "answered" and not e["allow"]:
                 line = "(The owner did not allow it.)"
             else:
@@ -242,7 +250,7 @@ class Engine:
             if offer:
                 out.append("Note: the assistant can't do this itself. " + offer)
             if facts.vouches(own) and not any(name == "pocket_backup_check" and re.search(r"(?m)^\[\+\] [\w-]+: proven", said_) for name, said_ in talk.heard):
-                out.append('Note: for this answer nobody has checked whether a backup can be read back. To be sure, write "Can my backups be read back?", and I unpack them and look.')
+                out.append('Note: nothing that was read for this answer proves that a backup can be read back. To be sure, write "Can my backups be read back?", and I unpack them and look.')
             for x in rules.unfounded(own, "\n".join([talk.question, talk.known] + [text for _, text in talk.heard]))[:3] if talk.heard else []:
                 out.append(f'Note: "{x}" stands in nothing that was read for this answer. Don\'t rely on it.')
         if talk.few:
@@ -265,14 +273,14 @@ class Engine:
         other = not known and facts.foreign(question)
         if not known and not other:
             return False, ""
-        talk.doing, last = "Starting", []
+        talk.doing, last, first = "Starting", [], talk.n
         self.mcp.learn()
 
         def use(name, args):
             if name.startswith("pocket_backup") and name != "pocket_backups_list":
                 seen.setdefault('["pocket_backups_list", {}]', 1)          # the look at the old ones first is for a model that mixes them up
             began = talk.n
-            said = self.use(talk, who, {"name": name, "arguments": json.dumps(args)}, choice, levels, not job, allowed, seen)
+            said = self.use(talk, who, {"name": name, "arguments": json.dumps(args)}, choice, levels, not job, allowed, seen, by_code=True)
             talk.heard.append((name, said))
             talk.orders += rules.for_model(name, said)[1]
             last[:] = [name, args, said]
@@ -296,6 +304,9 @@ class Engine:
         talk.worth = hand.worth
         if whole:
             return True, ""
+        if choice.where == "provider" and any(rules.about_people(e["name"], e["args"]) for e in talk.events if e["type"] == "tool" and e["n"] > first):
+            say("\n\nThis is about people, so it stays on the phone and the model at the provider was not asked.")
+            return True, ""
         if not choice.where:
             say(("\n\nMore than that" if found else "This") + " needs a language model. You can choose one on this page, under Model.")
             return True, ""
@@ -304,7 +315,7 @@ class Engine:
         talk.add("text", text="\n\n")
         more = f"\n[Plain code has looked already, and the owner has read this:\n{rules.plain(facts.for_model(found))}\nIt is certain. Don't repeat it. Say in one to three sentences what is still open.]"
         if last[0] in ("pocket_app", "pocket_logs"):
-            text = rules.for_model(last[0], last[2])[0]
+            text = rules.for_model(last[0], rules.for_provider(last[2]) if choice.where == "provider" else last[2])[0]
             more += "\n" + rules.framed(last[0], text, RESULT) + rules.hint(last[0], last[1], last[2], True, question)
         return False, more
 
@@ -374,7 +385,7 @@ class Engine:
                 level = {"pocket_updates": "update", "pocket_status": "look"}.get(c["name"], "repair")
                 hint = rules.hint(c["name"], self.args_of(c), said, ask, talk.question) if level in levels else ""
                 talk.heard.append((c["name"], said))
-                said, orders = rules.for_model(c["name"], said)
+                said, orders = rules.for_model(c["name"], rules.for_provider(said) if choice.where == "provider" else said)
                 talk.orders += orders
                 messages.append({"role": "tool", "tool_call_id": c["id"], "content": rules.framed(c["name"][:80], said, room) + hint})
             if choice.where != "provider":  # those have room, and some refuse their own signed thoughts once an earlier line has changed
@@ -382,6 +393,7 @@ class Engine:
 
     def think(self, talk, choice, messages, tools, limit, final):
         client, stop = model.Client(choice), talk.stop.is_set
+        model.end_test()
         while not model.USING.acquire(timeout=0.3):
             talk.doing = "Waits until a job has finished with the model" if talk.kind == "chat" else "Waits until the chat has finished with the model"
             if stop():
@@ -399,8 +411,11 @@ class Engine:
                 first or first.append(time.monotonic())
                 talk.doing = "Writing"
                 talk.add("text", text=piece)
-            talk.by = choice.by()
-            text, calls = client.chat(messages, tools, on_text, limit, stop, final=final)
+            talk.by, pieces = choice.by(), base.Pieces(on_text)
+            try:
+                text, calls = client.chat(messages, tools, pieces.add, limit, stop, final=final)
+            finally:
+                pieces.end()
             self.remember(reachable=True, seconds=round(time.monotonic() - began, 1), error=None, **({"tools": True} if calls else {}))
             return text, calls, client.keep
         finally:
@@ -431,8 +446,8 @@ class Engine:
             return {"app": "?"}
 
     # ── one tool call ──
-    def use(self, talk, who, call, choice, levels, ask, allowed, seen):
-        """Do what the model asked for, if it may. Returns the text for the model."""
+    def use(self, talk, who, call, choice, levels, ask, allowed, seen, by_code=False):
+        """Do what the model asked for, if it may. Returns the text for the model. `by_code`: plain code asks, and shows it only to the owner."""
         name, number = call["name"], f"t{sum(e['type'] == 'tool' and e['state'] == 'running' for e in talk.events) + 1}"
         args, began = {}, time.monotonic()
 
@@ -456,6 +471,8 @@ class Engine:
             if not isinstance(given, dict):
                 raise rules.Refused("The arguments were not a JSON object. Call it again with correct arguments.")
             args, why = rules.check_args(name, given)
+            if choice.where == "provider" and not by_code and rules.about_people(name, args):
+                raise rules.Refused("This log is about people, so it stays on the phone. Say that the owner finds it in the panel, on the page Logs.")
             if tool.level not in levels and ask:
                 talk.guessed = True
                 raise rules.Refused("Not allowed: an order counts only in English. Nothing was changed. Say only what you have found.")
@@ -667,6 +684,8 @@ class Chats:
                 raise Problem("busy", "An answer is still running.", "Wait for its end, or stop it.", 409)
             text = text.strip()
             t = Talk("chat", base.one_line(text, 80)) if ident is None else self.get(str(ident))
+            if ident is not None and len(json.dumps(t.joined(), ensure_ascii=False).encode()) > LARGEST:
+                raise Problem("too_long", "This chat has become too long.", "Start a new one. This one stays as it is.", 413)
             if t.running:
                 raise Problem("busy", "This chat was cut off, and the assistant still looks how it ended.", "Try again in a moment.", 409)
             t.stop.clear()

@@ -3,6 +3,7 @@
 The list is closed. A tool that the MCP server offers and that is missing here is never
 called, and neither is an argument that is missing here.
 """
+import ipaddress
 import os
 import re
 import threading
@@ -374,6 +375,38 @@ def without_orders(text, all_of_it=False):
         return "\n".join(out)
     text = lines(text) if all_of_it else LOG.sub(lambda m: m[0].replace(m[2], lines(m[2])), text)
     return text, count
+
+
+# Logs of who tried to break in, who signed in, and of the chat server, which names its accounts. Tools with `private` are the other way to the same.
+PEOPLE = re.compile(r"honeypot|admin-audit|auth-gw|matrix|\bchat\b", re.I)
+STAYS = "(This log is about people. It stays on the phone.)"
+
+
+def about_people(name, args):
+    """Does this look say something about people? Then neither its answer nor what was said about it goes to a provider."""
+    return getattr(TOOLS.get(name), "private", False) or name == "pocket_logs" and bool(PEOPLE.search(str((args or {}).get("log", ""))))
+
+
+def for_provider(text):
+    """Without the logs about people that stand in another answer, for example in that of pocket_app."""
+    return re.sub(r"From [\w-]*(?:honeypot|admin-audit|auth-gw|matrix)[\w-]*\.log\b[^\n]*\n<log id=(\w+)>\n.*?</log id=\1>", STAYS, text, flags=re.S)
+
+
+# In every other log people stand by their address, chat name or e-mail address.
+CHAT_NAME = re.compile(r"(?:@|%40)[\w.=/+-]+?(:|%3A)(?=[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+|localhost\b)", re.I)
+MAIL = re.compile(r"(?<![\w.+%-])[\w.+%-]+?(?:@|%40)(?=[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})[A-Za-z0-9.-]*[A-Za-z0-9]", re.I)
+NUMBERS = re.compile(r"(?<![\d.])(?:\d{1,3}([.-]))(?:\d{1,3}\1){2}\d{1,3}(?![\d]|\.\d)|(?<![\w:.])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?![\w:])", re.I)
+
+
+def without_people(text):
+    """Addresses of visitors, chat names and e-mail addresses are masked before anything goes to a provider. This phone itself is nobody."""
+    def number(m):
+        try:
+            there = ipaddress.ip_address(m[0].replace("-", ".") if m[1] else m[0])
+        except ValueError:
+            return m[0]
+        return m[0] if there.is_loopback or there.is_unspecified else "<address>"
+    return NUMBERS.sub(number, MAIL.sub("<e-mail>", CHAT_NAME.sub(r"@<account>\1", text)))
 
 
 def for_model(name, text):

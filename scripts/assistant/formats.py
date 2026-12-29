@@ -28,10 +28,18 @@ class Failed(Exception):
     """The server reports a fault in the middle of its answer: (its kind of fault). Its words are not passed on."""
 
 
+# An answer has at most 8192 tokens, some 40,000 characters. More comes only from a program with a fault, and it must not fill the phone.
+LONGEST, ALL, LINE = 50_000, 32 << 20, 4 << 20          # characters that are shown; bytes of all events; bytes of one
+
+
 def events(r, alive):
     """The JSON of each event. `alive()` raises when it is time to stop."""
-    for line in r:
+    size = 0
+    while line := r.readline(LINE + 1):
         alive()
+        size += len(line)
+        if len(line) > LINE or size > ALL:
+            raise cut_off()
         if not line.startswith(b"data:"):
             continue
         data = line[5:].strip()
@@ -92,12 +100,15 @@ class Chat:
                 delta = choice.get("delta") or {}
                 if isinstance(delta.get("content"), str):
                     text.add(delta["content"])
+                for hidden in ("reasoning_content", "reasoning"):
+                    text.hidden += len(delta[hidden]) if isinstance(delta.get(hidden), str) else 0
                 if isinstance(delta.get("reasoning_content"), str):
                     thought["reasoning_content"] = thought.get("reasoning_content", "") + delta["reasoning_content"]
                 if isinstance(delta.get("reasoning_details"), list):
                     thought["reasoning_details"] = thought.get("reasoning_details", []) + delta["reasoning_details"]
                 for part in delta.get("tool_calls") or []:
                     at = collect(calls, part)
+                    text.hidden += len(str((part.get("function") or {}).get("arguments") or ""))
                     if part.get("extra_content"):              # Gemini's signature, without which it refuses the next request
                         extra[at] = {"extra_content": part["extra_content"]}
                 ended = ended or bool(choice.get("finish_reason"))
@@ -173,9 +184,11 @@ class Messages:
                     text.add(d["text"])
                 elif d.get("type") == "input_json_delta":
                     parts[e["index"]] += d["partial_json"]
+                    text.hidden += len(d["partial_json"])
                 elif d.get("type") in ("thinking_delta", "signature_delta"):
                     name = d["type"].removesuffix("_delta")
                     b[name] = (b.get(name) or "") + d[name]
+                    text.hidden += len(d[name]) if name == "thinking" else 0
             elif kind == "message_delta":
                 stop, written = e["delta"].get("stop_reason") or stop, (e.get("usage") or {}).get("output_tokens") or written
             elif kind == "message_stop":
@@ -231,6 +244,8 @@ class Responses:
             kind = (e or {}).get("type")
             if kind in ("response.output_text.delta", "response.refusal.delta"):
                 text.add(e["delta"])
+            elif isinstance((e or {}).get("delta"), str):          # its thoughts in short, the arguments of a call
+                text.hidden += len(e["delta"])
             elif kind == "response.output_item.done":
                 items[e["output_index"]] = e["item"]
             elif kind in ("response.completed", "response.incomplete"):
@@ -300,7 +315,7 @@ class Text:
     CALL = re.compile(r"^\s*(?:```(?:json)?\s*)?(?:<\|?tool_call|<function|\[TOOL_|\{\s*\"(?:name|function|tool)\"\s*:)")
 
     def __init__(self, on_text):
-        self.on_text, self.raw, self.sent = on_text, "", 0
+        self.on_text, self.raw, self.sent, self.hidden = on_text, "", 0, 0       # hidden: characters that are not shown, but cost as much
 
     def visible(self, done):
         out = re.sub(r"<think>.*?(</think>\s*|$)", "", self.raw, flags=re.S)
@@ -313,6 +328,8 @@ class Text:
 
     def add(self, piece):
         self.raw += piece
+        if len(self.raw) > LONGEST:
+            raise cut_off()
         out = self.visible(False)
         if not self.sent and (not out or out[0] in "<{[`"):
             return

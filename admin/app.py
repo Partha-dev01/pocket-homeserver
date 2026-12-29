@@ -10933,9 +10933,10 @@ def _provider_way(c, model, now, names, stored):
     return f"""<section class=box><h2><span class=chip>{_ico("globe")}</span>Which company?</h2><div class=opts role=radiogroup aria-label="Company">{picks}</div></section>
 <section class=box><h2><span class="chip warn">{_ico("share")}</span>What leaves your phone</h2><div class=sent><div><h3>This is sent with every question</h3><ul>
 <li>your question, and the ones before it in the same chat</li><li>what the assistant reads to answer it: names and versions of your apps, the state of the phone, <b>lines of logs</b></li>
-<li>logs can hold names, web addresses and the IP addresses of your visitors</li><li>the same from every job that asks a model, also while you sleep</li></ul></div>
+<li>logs can hold the names of people and files, and the web addresses they opened</li><li>the same from every job that asks a model, also while you sleep</li></ul></div>
 <div><h3>This is never sent</h3><ul><li>your files, photos, mails, chats and backups: the assistant has no way to read them</li><li>passwords and keys, as far as they can be recognised in a log. They are masked before</li>
-<li>what says something about people: who signed in to this panel, who has a chat account, who tried to break in</li></ul></div></div>
+<li>IP addresses, e-mail addresses and chat names like @anna:example.org. They are masked before too</li>
+<li>what says something about people: who signed in, who has a chat account, who tried to break in, and the logs of that</li></ul></div></div>
 <p>What comes back is text from outside, however good the model is. Nothing is done because it says so: in the chat you are asked before each change, and a job may only do what you have ticked for it, restarts only what plain code finds broken, and the same service at most twice an hour. Your limit for the day stops jobs too.</p>
 <label class=tickbox><input type=checkbox name=agree value=1><span>I have read this. My questions may go to the company that I have chosen above, and it may charge me for them.{f" <small>You agreed for {e(model.get('company') or '')} already.</small>" if agreed else ""}</span></label></section>
 <section class=box><h2><span class=chip>{_ico("key")}</span>Your key there</h2>
@@ -10943,7 +10944,7 @@ def _provider_way(c, model, now, names, stored):
 <p class=small>It is kept in one file on this phone, readable only by the assistant. It is never shown again, and it is in no log and in no backup.</p>
 {_names_field(now.get("name") if mine else "", names, "as the company calls it")}
 <label for=m-limit>Limit for each day, in tokens</label><input id=m-limit type=text name=limit inputmode=numeric value="{f"{limit:,}" if isinstance(limit, int) else e(limit or "")}" placeholder="no limit" autocomplete=off>
-<p class=small>A token is about three quarters of an English word. In our test one question took about 3,000 without a look and 14,000 with a look at a log, reckoned from what is sent: the assistant sends its instructions and what it has read along each time. After the limit, nothing is sent until midnight. Empty: no limit.</p>
+<p class=small>A token is about three quarters of an English word. In our test one question took about 3,000 without a look and 14,000 with a look at a log, reckoned from what is sent: the assistant sends its instructions and what it has read along each time. One answer can have 8,192, but never more than what is left for the day is asked for. After the limit, nothing is sent until midnight. Empty: no limit.</p>
 {_model_password("Save and test", '<button type=submit name=do value=test>Only test</button>')}<p class=small>The test sends one question to the company: “How full is the battery of the phone?”</p></section>"""
 
 

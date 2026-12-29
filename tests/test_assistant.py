@@ -312,9 +312,9 @@ def test_a_model_on_the_phone_gets_the_storage_in_gigabytes(a):
 
 def test_a_backup_is_called_good_only_after_the_check(a):
     said = text(a.answer("!call pocket_backups_list {}\n!say The backup of Vaultwarden is valid and can be restored."))
-    assert "Note: for this answer nobody has checked whether a backup can be read back." in said and '"Can my backups be read back?"' in said
+    assert "Note: nothing that was read for this answer proves that a backup can be read back." in said and '"Can my backups be read back?"' in said
     events = a.answer("!call pocket_backups_list {}\n!call pocket_backup_check {}\n!say The backup of Vaultwarden is valid.")
-    assert "pocket_backup_check" in [t["name"] for t in tools(events)] and "nobody has checked" not in text(events)
+    assert "pocket_backup_check" in [t["name"] for t in tools(events)] and "Note: nothing that was read" in text(events), "there is no backup of it, and the check says so"
     assert text(a.answer("Can my backups be read back?")), "the sentence in the note is one that plain code takes"
 
 

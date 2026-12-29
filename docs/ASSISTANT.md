@@ -126,15 +126,18 @@ was read on 2026-12-28 on their own pages, and they can change it:
 
 - **What is sent with every question:** your question and the ones before it in the same chat, and
   what the assistant reads to answer it: names and versions of apps, the state of the phone, lines
-  of logs. Logs can hold names, web addresses and the IP addresses of your visitors. Jobs that ask
+  of logs. Logs can hold the names of people and files and the web addresses they opened. Jobs that ask
   a model send the same, also while you sleep.
 - **What is never sent:** files, photos, mails, chats and backups, which the assistant can't read
-  at all; what says something about people (who signed in to the panel, who has a chat account, who
-  tried to break in); and passwords and keys, as far as they can be recognised in a log.
+  at all; what says something about people: who signed in, who has a chat account, who tried to
+  break in, and the logs of the sign-in gateway, the honeypot and the chat server. In the other logs, and in your question, IP
+  addresses, e-mail addresses and chat names like `@anna:example.org` are masked before anything is
+  sent, and so are passwords and keys, as far as they can be recognised.
 - Nothing is sent before you have ticked that you agree, for each company again.
 - **It can cost money.** Set a limit of tokens for each day. It is checked before each request, for
   the chat, the jobs and the test together, and begins again at midnight. A provider that doesn't
-  tell how many tokens it counted is counted by the length of the text. In our test one question
+  tell how many tokens it counted is counted by the length of the text. One answer can have 8,192
+  tokens, but the assistant never asks for more than what is left of your limit. In our test one question
   took about 3,000 tokens without a look and 14,000 with a look at a log.
 - What comes back is text from outside, however good the model is. A job may only do what you have
   ticked for it, and restarts only what plain code finds broken, the same service at most twice an

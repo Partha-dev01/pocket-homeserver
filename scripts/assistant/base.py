@@ -63,6 +63,30 @@ def clean(text):
     return text
 
 
+class Pieces:
+    """Text that comes in pieces, as a model writes it. What could be the beginning of a secret waits for its end, so that a key which comes
+    in five pieces is masked as well."""
+    def __init__(self, on_text):
+        self.on_text, self.rest = on_text, ""
+
+    def add(self, piece):
+        text, wait = clean(self.rest + piece), 0
+        for value in (*_secrets, *_short):
+            # A short one waits also when it is complete: only what follows says whether it is a word of its own.
+            for n in range(min(len(text), len(value) - (value in _secrets)), wait, -1):
+                if text.endswith(value[:n]):
+                    wait = n
+                    break
+        self.rest = text[len(text) - wait:]
+        if len(text) > wait:
+            self.on_text(text[:len(text) - wait])
+
+    def end(self):
+        if self.rest:
+            self.on_text(clean(self.rest))
+            self.rest = ""
+
+
 def clean_all(value):
     if isinstance(value, str):
         return clean(value)

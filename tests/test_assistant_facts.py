@@ -859,6 +859,17 @@ def test_a_made_up_number_gets_a_note(facts):
     assert talk.Engine.notes(t) == []
 
 
+def test_no_note_when_the_backup_was_really_unpacked(facts):
+    import talk
+    t = talk.Talk("chat", "x")
+    t.save, t.asked_model, t.question = lambda: None, True, "Is my backup good?"
+    t.add("text", text="The backup of Memos is valid.")
+    t.heard = [("pocket_backup_check", "[+] memos: proven: 3 files, 1 database without damage")]
+    assert talk.Engine.notes(t) == []
+    t.heard = [("pocket_backup_check", "[!] memos: checksum is right, but NOT proven: it is encrypted")]
+    assert "proves that a backup can be read back" in talk.Engine.notes(t)[0]
+
+
 def test_who_signed_in_never_goes_to_a_provider(a):  # noqa: F811
     """Neither by a tool nor as a part of the chat so far."""
     chat = a.ask("Who signed in last night?")

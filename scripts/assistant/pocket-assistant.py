@@ -89,6 +89,7 @@ class App:
         if self.chats.now and self.chats.now.running or self.jobs.now and self.jobs.now.running:
             raise Problem("busy", "The model is in use.", "Wait for the end of the answer, or stop it.", 409)
         choice = model.Choice.from_request(body)
+        model.end_test()
         self.jobs.keep()
         choice.save()
         if choice.key:
@@ -118,9 +119,12 @@ class App:
         choice = model.Choice.from_request(body) if body else model.Choice.saved()
         if not choice.where:
             raise Problem("no_model", "No model is chosen yet.", "Choose one first.")
-        if not model.USING.acquire(timeout=1):
+        model.end_test()                        # a new one takes the place of the old one
+        if not model.USING.acquire(timeout=3):
             raise Problem("busy", "The model is in use.", "Try again when the answer is finished.", 409)
-        began, client, never = time.monotonic(), model.Client(choice), lambda: False
+        over, ended = threading.Event(), Problem("stopped", "The test was ended, because something else needed the model.", "Test again when that is done.", 409)
+        began, client, never = time.monotonic(), model.Client(choice), over.is_set
+        model.TESTS.append((client, over))
         out = {"ok": False, "reachable": False, "tools": None, "name": choice.name, "names": [], "ms": None, "text": "", "todo": None}
         try:
             if choice.where == "phone":
@@ -139,8 +143,13 @@ class App:
             out["text"] = "It answers and can use tools." if out["tools"] else "It answers, but it did not use the tool it needed."
             out["todo"] = None if out["tools"] else "Choose a model that supports tools (function calling). docs/ASSISTANT.md names some."
         except Problem as e:
+            if over.is_set():
+                raise ended from None
             out.update(reachable=e.code not in ("model_unreachable",), tools=False if e.code == "no_tools" else None, text=e.text, todo=e.todo)
+        except model.Stopped:
+            raise ended from None
         finally:
+            model.TESTS.clear()
             model.USING.release()
         out["ms"] = int((time.monotonic() - began) * 1000)
         if not body:

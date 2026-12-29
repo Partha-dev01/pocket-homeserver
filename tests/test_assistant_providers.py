@@ -309,7 +309,7 @@ def test_the_limit_of_the_day(p):
         assert p.ok("GET", "/state")["model"]["used"] <= 5000
     last, before = p.answer("!say hello")[-1], len(sent())
     assert last["code"] == "limit_reached" and "5,000" in last["text"] and "midnight" in last["todo"]
-    (p.folder / "usage.json").write_text(json.dumps({"day": time.strftime("%Y-%m-%d", time.gmtime()), "tokens": 4900, "requests": 9}))
+    (p.folder / "usage.json").write_text(json.dumps({"days": {time.strftime("%Y-%m-%d", time.gmtime()): {"tokens": 4900, "requests": 9, "held": 0}}}))
     assert p.ok("POST", "/model/test", {})["todo"] == last["todo"] and len(sent()) == before, "the test counts too, and nothing was sent"
     assert text(p.answer("Is everything all right?")), "plain code still answers"
     assert p.ok("GET", "/state")["model"]["reachable"] is not False, "a limit is no fault of the model"
@@ -324,7 +324,7 @@ def test_the_limit_of_the_day(p):
 
 def test_a_new_day_begins_at_nought(p):
     choose(p, "openai", limit=5000)
-    (p.folder / "usage.json").write_text(json.dumps({"day": "2026-01-01", "tokens": 4999, "requests": 9}))
+    (p.folder / "usage.json").write_text(json.dumps({"days": {"2026-01-01": {"tokens": 4999, "requests": 9, "held": 0}}}))
     assert p.answer("!say hello")[-1]["type"] == "done" and p.ok("GET", "/state")["model"]["used"] == 1050
 
 
@@ -335,7 +335,25 @@ def test_killed_in_the_middle_counts_too(p):
     while not sent() and time.time() < end:
         time.sleep(0.05)
     p.kill(signal.SIGKILL)
-    assert json.loads((p.folder / "usage.json").read_text())["tokens"] > 1000
+    (day,) = json.loads((p.folder / "usage.json").read_text())["days"].values()
+    assert day["tokens"] > 1000 and day["held"] == 8192, "nobody knows how long the answer became, so the longest one counts"
+    p.start()
+    p.answer("!say hello")
+    assert p.ok("GET", "/state")["model"]["used"] == day["tokens"] + day["held"] + 1050
+
+
+def test_no_answer_may_be_longer_than_what_is_left_of_the_day(p):
+    """The limit was 5,000, one request allowed an answer of 8,192, and the day ended at 9,692."""
+    for who, field in (("openai", "max_output_tokens"), ("anthropic", "max_tokens"), ("groq", "max_tokens")):
+        (p.folder / "usage.json").unlink(missing_ok=True)
+        choose(p, who, limit=6000)
+        fake_provider.Handler.seen.clear()
+        p.answer("!say hello")
+        body = sent(who)[0]["body"]
+        assert 300 <= body[field] <= 6000 - len(json.dumps(body)) // 3 + 5, who
+        choose(p, who, limit=None)
+        p.answer("!say hello")
+        assert sent(who)[-1]["body"][field] == 8192
 
 
 def test_without_a_count_it_guesses(p):
@@ -410,6 +428,65 @@ def test_the_choices_for_the_page(p):
     said = p.ok("GET", "/choices")
     assert [x["id"] for x in said["providers"]] == IDS and [x["id"] for x in said["programs"]] == ["ollama", "lmstudio", "llamacpp"]
     assert said["phone"]["total"] > 0 and re.fullmatch(r"[0-9a-f]{64}", said["phone_model"]["sha256"])
+
+
+PERSON = {"account": "@anna.real:example.org", "mail": "ben.real@example.com", "address": "198.51.100.77", "six": "2001:db8:4::77", "sailor": "carla.real"}
+LINE = ('{"level":"error","ts":1798100648.5,"request":{"remote_ip":"198.51.100.77","client_ip":"2001:db8:4::77","host":"notes.example.org","uri":"/u/%40anna.real%3Aexample.org?m=ben.real%40example.com"},'
+        '"msg":"@anna.real:example.org and ben.real@example.com from 198.51.100.77:50122 and [2001:db8:4::77]:443, 198-51-100-77.isp.example"}')
+
+
+def test_nothing_that_the_page_promises_to_keep_reaches_a_provider(p):
+    """What stands in the bodies of the requests, for every looking tool and every log, not the names of the tools. The three logs about people have
+    a line with a name in it that no pattern can know, so they must not go at all."""
+    import rules
+    page = (REPO_ROOT / "admin/app.py").read_text(encoding="utf-8")
+    for promise in ("who signed in, who has a chat account, who tried to break in, and the logs of that", "IP addresses, e-mail addresses and chat names like @anna:example.org. They are masked before too"):
+        assert promise in page
+    logs = ["caddy", "caddy-access", "cloudflared", "matrix", "adminweb", "auth-gw", "honeypot", "honeypot-watcher", "backup-daemon", "metrics-sampler", "user-filter", "media-filter", "adminweb-async", "mcp-async", "freshrss"]
+    people = {"matrix", "auth-gw", "honeypot", "honeypot-watcher"}
+    for name in ("matrix", "honeypot-watcher", "auth-gw", "caddy"):
+        (p.state / f"{name}.cmd").write_text("sleep\n300\n")          # not running: pocket_app and pocket_problems show the end of its log
+    for name in logs + ["admin-audit"]:
+        (p.logs / f"{name}.log").write_text((LINE + "\n") * 3 + ("signed in: carla.real\n" if name in people | {"admin-audit"} else "") + "the last line of " + name + "\n")
+    choose(p)
+    calls = [("pocket_logs", {"log": n}) for n in logs + ["chat", "honeypot.log", "admin-audit"]] + [("pocket_app", {"app": n}) for n in ("matrix", "freshrss", "caddy", "honeypot", "auth-gw")]
+    calls += [(n, {k: "matrix" if k == "app" else "app-down" for k in t.needs}) for n, t in rules.TOOLS.items() if t.level == "look" and n not in ("pocket_logs", "pocket_app", "pocket_backup_check", "pocket_exposure")]
+    for i in range(0, len(calls), 6):
+        p.answer("\n".join(f"!call {n} {json.dumps(a)}" for n, a in calls[i:i + 6]) + "\n!say seen", None)
+    for question in ("What does the log of the chat say?", "What does the honeypot log say?", "Who tried to break in last night?", "Who signed in last night?", "Why is the chat down?", "What does the log of the web server say, and why?",
+                     "Is @anna.real:example.org known, or ben.real@example.com, or 198.51.100.77?"):
+        p.answer(question + "\n!say seen")
+    bodies = "\n".join(json.dumps(s["body"]) for s in sent())
+    assert "the last line of caddy-access" in bodies and "the last line of freshrss" in bodies and "notes.example.org" in bodies, "the other logs do go there"
+    for what, value in PERSON.items():
+        assert value not in bodies, (what, bodies[max(0, bodies.find(value) - 300):][:400])
+    for other in ("anna.real", "ben.real", "198-51-100-77", *(f"the last line of {n}" for n in people)):
+        assert other not in bodies, (other, bodies[max(0, bodies.find(other) - 300):][:400])
+
+
+def test_at_home_nothing_is_masked(p):
+    (p.logs / "caddy.log").write_text(LINE + "\n")
+    (p.logs / "honeypot.log").write_text(LINE + "\n")
+    p.use_model()
+    p.answer('!call pocket_logs {"log": "caddy"}\n!call pocket_logs {"log": "honeypot"}\n!say seen')
+    said = json.dumps([m for m in fake_model.Handler.seen[-1]["body"]["messages"] if m["role"] == "tool"])
+    assert said.count("198.51.100.77") >= 4 and "@anna.real:example.org" in said and "ben.real@example.com" in said
+
+
+def test_a_later_answer_of_a_model_at_home_stays_at_home_too(p):
+    """It has seen who signed in and can repeat that in any answer after it. Only the answer with the look itself was kept from the provider."""
+    (p.logs / "honeypot.log").write_text(LINE + "\n")
+    p.use_model()
+    chat = p.ask("!say first answer")
+    p.events(chat)
+    p.answer('!call pocket_logs {"log": "honeypot"}\n!say Carla.real was here', chat)
+    p.answer("!say As I said, Carla.real", chat)
+    choose(p)
+    p.answer("!say hello from the provider", chat)
+    p.answer("!say bye", chat)
+    bodies = "\n".join(json.dumps(s["body"]) for s in sent())
+    assert "Carla.real was" not in re.sub(r"!say Carla.real was here", "", bodies) and bodies.count("As I said") == bodies.count("!say As I said")
+    assert "first answer" in bodies.replace("!say first answer", "") and "hello from the provider" in bodies.replace("!say hello from the provider", ""), "the others do go there"
 
 
 def test_what_the_page_calls_private_is_what_the_table_calls_private():
