@@ -70,7 +70,9 @@ class Pieces:
         self.on_text, self.rest = on_text, ""
 
     def add(self, piece):
-        text, wait = clean(self.rest + piece), 0
+        text, wait = self.rest + piece, 0
+        for value in _secrets:                  # a whole one first: its last letters can be its first ones too
+            text = text.replace(value, "<hidden>")
         for value in (*_secrets, *_short):
             # A short one waits also when it is complete: only what follows says whether it is a word of its own.
             for n in range(min(len(text), len(value) - (value in _secrets)), wait, -1):
@@ -79,7 +81,7 @@ class Pieces:
                     break
         self.rest = text[len(text) - wait:]
         if len(text) > wait:
-            self.on_text(text[:len(text) - wait])
+            self.on_text(clean(text[:len(text) - wait]))
 
     def end(self):
         if self.rest:

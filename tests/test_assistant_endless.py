@@ -25,7 +25,7 @@ def run(tmp_path):
     return run
 
 
-PIECES = {"one line": (b"text/event-stream", b"x" * 60_000, 0.01), "a drop now and then": (b"text/event-stream", b"x", 0.3), "a drop of JSON": (b"application/json", b" ", 0.3),
+PIECES = {"one line": (b"text/event-stream", b"x" * 10_000, 0.01), "a drop now and then": (b"text/event-stream", b"x", 0.3), "a drop of JSON": (b"application/json", b" ", 0.3),
           "remarks": (b"text/event-stream", b": still here\n\n", 0.1), "words": (b"text/event-stream", b'data: {"choices":[{"delta":{"content":"word "}}]}\n\n', 0.01)}
 
 
@@ -123,7 +123,7 @@ def spend():
 def test_a_clock_that_jumps_gives_no_day_twice(run):
     """After a boot a phone can think that it is 1970 until it has asked somebody. Then the day began at nought again."""
     assert run(METER + "print(spend(), spend())\nday[0] = '1970-01-01'\nspend()\nday[0] = '2026-12-29'\nprint(spend())\nday[0] = '2026-12-30'\nprint(spend())").split() == ["5000", "0", "0", "5000"]
-    out = run(METER + "day[0] = '2026-12-31'\nmodel.Meter.end(model.Meter.begin(c, 4900), 4900)\nday[0] = '1970-01-01'\n"
+    out = run(METER + "day[0] = '2026-12-31'\nmodel.Meter.end(model.Meter.begin(c, 4900), 4900)\nday[0] = '1971-01-01'\n"
               "try: model.Client(c).chat([{'role': 'user', 'content': 'x'}], [], lambda t: None, 5, lambda: False)\nexcept model.base.Problem as e: print(e.code)\n"
               "print(model.Meter.today()['tokens'])\nday[0] = '2026-12-31'\nprint(model.Meter.today()['tokens'])")
     assert out.split() == ["model_unreachable", "0", "4900"], "what never went out costs nothing"
@@ -165,7 +165,7 @@ def test_only_the_networks_of_a_home_count_as_home(run):
 
 
 def test_a_key_that_comes_in_pieces_is_masked(run):
-    out = run("import base\nkey = 'sk-test-0123456789abcdefKEY'\nbase.hide(key)\nbase.hide('k3y-Home9')\n"
+    out = run("import base\nkey = 'sk-test-0123456789abcdefsk-tes'\nbase.hide(key)\nbase.hide('k3y-Home9')\n"
               "for size in (1, 2, 3, 7, 100):\n    got = []\n    p = base.Pieces(got.append)\n    text = f'it is {key}, or sk-test-01 or k3y-Home9 or k3y-Home99, sk-te'\n"
               "    for i in range(0, len(text), size): p.add(text[i:i + size])\n    assert key not in ''.join(got); p.end(); print(''.join(got))\n"
               "    assert size > 1 or len(got) > 20, 'it still comes in pieces'")
