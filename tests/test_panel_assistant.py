@@ -378,7 +378,7 @@ def test_the_model_changes_only_with_the_password(fake):
     form = {"where": "provider", "provider": "other", "address": "https://api.example.com/v1", "name": "big", "key": "sk-secret-value", "agree": "1", "do": "save"}
     for pw in ("", "wrong"):
         post("/assistant/model", password=pw, **form)
-        assert post("/assistant/model/names", JSON, password=pw, **form).status_code == 403
+        assert post("/assistant/model/names", JSON, **{"password": pw}, **form).status_code == 403
     assert not [s for s in fake.seen if s[1].startswith("/model")]
     post("/assistant/model", **{"password": T.PW}, **form)
     assert sent(fake, "POST", "/model")[0]["key"] == "sk-secret-value"

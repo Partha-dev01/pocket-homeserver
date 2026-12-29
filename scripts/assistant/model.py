@@ -174,6 +174,9 @@ def guess_tokens(text):
 
 
 # ── One request ──────────────────────────────────────────────────────────────
+TAILNET = ipaddress.IPv4Network((0x64400000, 10))           # 100.64/10: the addresses that Tailscale gives
+
+
 def at_home(sock):
     """Is the other end of this connection in the owner's own network, or in their Tailscale? A name can lead anywhere, so this is asked
     before anything is sent."""
@@ -183,7 +186,7 @@ def at_home(sock):
     except ValueError:
         return False
     there, here = getattr(there, "ipv4_mapped", None) or there, getattr(here, "ipv4_mapped", None) or here
-    if there.is_loopback or there.is_link_local or there.is_private or there.version == 4 and there in ipaddress.ip_network("100.64.0.0/10"):
+    if there.is_loopback or there.is_link_local or there.is_private or there.version == 4 and there in TAILNET:
         return True
     # At home, computers have public IPv6 addresses too. The first half is the same for all of one network.
     return there.version == 6 == here.version and int(there) >> 64 == int(here) >> 64
