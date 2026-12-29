@@ -150,7 +150,7 @@ class Mcp:
 
     def start(self, change, who="checks"):
         if not self.installed():
-            raise base.Problem("no_mcp", "The MCP server is not installed.", "Run scripts/steps/91-install-assistant.sh.")
+            raise base.Problem("no_mcp", "The MCP server is not installed.", "Its file scripts/mcp/pocket-mcp.py is missing.")
         env = {**os.environ, "POCKET_ROOT": base.ROOT, "ENABLE_MCP": "true", "MCP_TRANSPORT": "stdio", "MCP_ALLOW_DANGER": "false",
                "MCP_ALLOW_OPERATE": "true" if change else "false", "MCP_LOG_REDACT": "true",
                "MCP_CALLER": f"assistant, {who}"}       # for the audit log

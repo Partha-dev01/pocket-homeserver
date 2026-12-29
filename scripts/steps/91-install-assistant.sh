@@ -10,8 +10,8 @@
 # restarts services and starts backups.
 #
 # What it does (safe to run again):
-#   1. makes the Python environment of the MCP server (~/pocket-mcp/.venv), if ENABLE_MCP has
-#      not made it already. ENABLE_MCP itself can stay off: it is for other AI programs,
+#   1. looks whether the MCP server starts, whose tools the assistant uses. It installs nothing
+#      for that. ENABLE_MCP itself can stay off: it is for other AI programs,
 #   2. makes the key for the panel (~/.pocket/assistant/panel.key, 0600),
 #   3. writes the launcher and starts the service.
 #
@@ -33,22 +33,18 @@ require_cmd python3
 SRC="${POCKET_ROOT}/scripts/assistant"
 PORT="${ASSISTANT_PORT:-9140}"
 FOLDER="${ASSISTANT_HOME:-$HOME/.pocket/assistant}"
-VENV="${HOME}/pocket-mcp/.venv"
 [[ "${PORT}" =~ ^[0-9]+$ ]] || die "ASSISTANT_PORT must be a number"
 # Keys and chats: a memory card has no file permissions.
 assert_ext4 "${FOLDER}" "the assistant's folder"
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' || die "the assistant needs Python 3.10 or newer: pkg upgrade python"
 
-# ── 1. The MCP server's Python environment ───────────────────────────────────
-# The same as in 87-install-mcp.sh, which has the notes for a phone that must build a part of it.
-if ! "${VENV}/bin/python" -c 'import mcp' >/dev/null 2>&1; then
-  say "making the Python environment of the MCP server (the first time this can take some minutes)"
-  mkdir -p "${HOME}/pocket-mcp"
-  [ -x "${VENV}/bin/python" ] || python3 -m venv "${VENV}" || die "could not make ${VENV}"
-  "${VENV}/bin/pip" install -r "${POCKET_ROOT}/scripts/mcp/requirements.txt" >/dev/null \
-    || die "could not install the MCP SDK (on a phone a part of it may have to be built: see docs/MCP.md)"
-  "${VENV}/bin/python" -c 'import mcp' || die "the MCP SDK is installed, but doesn't start: see docs/MCP.md"
-fi
+# ── 1. The tools of the MCP server ───────────────────────────────────────────
+# As the assistant starts it, with one line on its input. Without the MCP SDK it needs only the standard library
+# (scripts/mcp/small_server.py), so there is nothing to install and nothing to build.
+py="$(env -u ASSISTANT_MCP_PYTHON PYTHONPATH="${SRC}" PYTHONDONTWRITEBYTECODE=1 python3 -c 'import base; print(base.MCP_PYTHON)')" || die "the assistant's files are not complete: ${SRC}"
+hello='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"install","version":"1"}}}'
+said="$(printf '%s\n' "${hello}" | ENABLE_MCP=true MCP_TRANSPORT=stdio MCP_ALLOW_OPERATE=false MCP_ALLOW_DANGER=false "${py}" "${POCKET_ROOT}/scripts/mcp/pocket-mcp.py" 2>&1 || true)"
+grep -q '"name": *"pocket-homeserver"' <<<"${said}" || die "the MCP server, whose tools the assistant uses, does not start: $(tail -n 3 <<<"${said}")"
 ok "the MCP server's tools are ready"
 
 # ── 2. The panel's key ───────────────────────────────────────────────────────

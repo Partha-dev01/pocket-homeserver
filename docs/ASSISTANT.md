@@ -238,7 +238,8 @@ Clock times are in the time zone from `TZ` in `.env`.
 - **"This model can't use tools"**: choose another one.
 - **"... is not in your home network, so nothing was sent"**: the name leads to an address on the
   internet. Enter the number of the computer, for example `192.168.1.20`.
-- **"The MCP server is not installed"**: run the install step again and read what it prints.
+- **"The MCP server is not installed"**: a file of pocket-homeserver is missing. `git status` in its
+  folder names it. The assistant needs no Python packages.
 
 Switch it off: `ENABLE_ASSISTANT=false` in `.env`, then
 `bash scripts/start-stack.sh --restart`. To delete the chats and keys too, delete the folder

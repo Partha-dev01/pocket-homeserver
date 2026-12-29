@@ -31,12 +31,18 @@ Then, in Termux:
 bash scripts/steps/87-install-mcp.sh
 ```
 
-It makes a Python environment of its own in `~/pocket-mcp` and copies the server there. Run this
-step again after each change to an `MCP_` line in `.env`, and after an update of
-pocket-homeserver.
+It copies the server to `~/pocket-mcp`. Run this step again after each change to an `MCP_` line in
+`.env`, and after an update of pocket-homeserver.
 
-> The step needs `pydantic-core`, which is written in Rust. If there is no ready-made package for
-> your phone, pip builds it, and that needs `pkg install rust binutils` and patience.
+**What it needs:**
+
+| | Needs |
+|---|---|
+| over SSH (`stdio`), and for the [assistant](ASSISTANT.md) in the panel | nothing more than Python |
+| over the internet (`http`, `both`) | the official MCP SDK. A part of it, `pydantic-core`, is written in Rust, and there is no ready-made package for Android. pip builds it on the phone: `pkg install rust binutils` first, and patience |
+
+With `both`, the way over SSH is set up even if the SDK can't be installed. If the SDK is there, it is
+used over SSH too. The tools, their limits and their answers are the same.
 
 ## Connect over SSH (recommended)
 
@@ -232,8 +238,8 @@ After a change: `bash scripts/steps/87-install-mcp.sh`. With `http` also
 
 ## When something doesn't work
 
-- **The step stops at `import mcp`:** `pydantic-core` could not be built.
-  `pkg install rust binutils`, then run the step again.
+- **"The MCP SDK could not be installed":** only for `http` and `both`. `pydantic-core` could not be
+  built. `pkg install rust binutils`, then run the step again.
 - **A tool is missing:** its level or its module is off, see the tables. Change `.env`, run the
   step, start the client again.
 - **An emergency tool refuses:** `confirm` is missing or not exactly right.

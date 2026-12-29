@@ -29,10 +29,11 @@
 #     like any other service (records its .cmd so start-stack.sh revives it).
 #
 # What it does (idempotent — safe to re-run):
-#   1. ensures a Termux Python venv at ~/pocket-mcp/.venv with the pinned `mcp`
-#      SDK (+ uvicorn) from scripts/mcp/requirements.txt, then a FAIL-LOUD
-#      `python -c "import mcp"` check (pydantic-core may need a build on Termux),
-#   2. copies scripts/mcp/pocket-mcp.py -> ~/pocket-mcp/pocket-mcp.py + parse-checks,
+#   1. (http  | both) ensures a Termux Python venv at ~/pocket-mcp/.venv with the pinned
+#      `mcp` SDK (+ uvicorn) from scripts/mcp/requirements.txt. On most phones pydantic-core
+#      has to be built for that. stdio needs no SDK: scripts/mcp/small_server.py speaks the
+#      protocol with the standard library, so nothing is installed for it,
+#   2. copies scripts/mcp/pocket-mcp.py and small_server.py -> ~/pocket-mcp/ + starts it once,
 #   3. (stdio | both) installs a `pocket-mcp` launcher on the Termux PATH,
 #   4. (http  | both) generates a 0600 bearer credential (off argv), renders the
 #      mcp.caddy vhost + validates it fail-closed, writes the http launcher, and
@@ -95,30 +96,40 @@ BEARER_FILE="${MCP_BEARER_TOKEN_FILE:-${SECRETS_DIR}/mcp-bearer.cred}"
 mkdir -p "${MCP_DIR}" "${SECRETS_DIR}"
 chmod 700 "${SECRETS_DIR}" 2>/dev/null || true
 
-# ── 1. Python venv with the pinned MCP SDK (Termux-native) + fail-loud import ──
+# ── 1. Only for HTTP: a Python venv with the pinned MCP SDK (Termux-native) ───
 # A venv keeps the SDK's deps (pydantic-core, uvicorn, anyio, starlette) off the
 # system Python. Versions are PINNED in requirements.txt (==); pip still verifies
-# each wheel against PyPI. The SDK pulls pydantic-core (a compiled Rust extension);
-# on Termux/aarch64 that may need a prebuilt wheel or a local Rust build, so the
-# import check below is FAIL-LOUD with a pointer to the on-device build notes.
+# each wheel against PyPI. The SDK pulls pydantic-core (a compiled Rust extension), and
+# there is no ready-made one for Android. If that fails, the way over SSH is set up all
+# the same, and the step ends with an error before anything is published.
+sdk_fails=""
+sdk() {
 if [ ! -x "${MCP_VENV}/bin/python" ]; then
   say "creating the MCP venv at ${MCP_VENV}"
-  python3 -m venv "${MCP_VENV}" || die "failed to create the MCP venv (is python3-venv installed?)"
+  python3 -m venv "${MCP_VENV}" || { sdk_fails="failed to create the MCP venv (is python3-venv installed?)"; return; }
 fi
 say "installing the MCP SDK into the venv from ${MCP_REQS} (first run downloads it)"
 "${MCP_VENV}/bin/pip" install --upgrade pip wheel >/dev/null 2>&1 || warn "pip self-upgrade reported a problem (continuing)"
 "${MCP_VENV}/bin/pip" install -r "${MCP_REQS}" >/dev/null \
-  || die "could not install the MCP SDK into the venv from ${MCP_REQS} (on Termux/aarch64 pydantic-core may need a build — see docs/MCP.md)"
-# FAIL LOUD: the SDK MUST import, or every later transport is dead. This is the
-# single most likely failure on a phone (the pydantic-core / uvicorn compiled deps).
+  || { sdk_fails="the MCP SDK could not be installed. For Android a part of it has to be built: pkg install rust binutils, then run this step again (docs/MCP.md)"; return; }
+# It must import too: the most likely failure on a phone is a compiled part of it.
 "${MCP_VENV}/bin/python" -c 'import mcp' \
-  || die "the 'mcp' SDK failed to import in the venv (likely a pydantic-core build issue on Termux/aarch64); see docs/MCP.md for the on-device build steps"
+  || { sdk_fails="the MCP SDK is installed, but does not start. Often pydantic-core was built for another Python: remove ${MCP_VENV} and run this step again (docs/MCP.md)"; return; }
 ok "MCP venv ready ($("${MCP_VENV}/bin/python" -c 'import importlib.metadata as m; print("mcp", m.version("mcp"))' 2>/dev/null))"
+}
+if [ "${want_http}" -eq 1 ]; then
+  sdk
+  if [ -n "${sdk_fails}" ]; then warn "${sdk_fails}"; fi
+fi
+# The venv's Python if it is there, with or without the SDK, otherwise that of Termux.
+MCP_PY="$(command -v python3)"
+if [ -x "${MCP_VENV}/bin/python" ]; then MCP_PY="${MCP_VENV}/bin/python"; fi
 
 # ── 2. Copy the server into place + fail-closed parse check ──────────────────
 install -m 644 "${MCP_SRC}" "${MCP_DIR}/pocket-mcp.py" || die "failed to copy the MCP server to ${MCP_DIR}/pocket-mcp.py"
-"${MCP_VENV}/bin/python" -c "import ast,sys; ast.parse(open('${MCP_DIR}/pocket-mcp.py').read())" \
-  || die "the copied MCP server failed to parse under the venv python"
+install -m 644 "${POCKET_ROOT}/scripts/mcp/small_server.py" "${MCP_DIR}/small_server.py" || die "failed to copy small_server.py to ${MCP_DIR}"
+"${MCP_PY}" -c "import ast,sys; [ast.parse(open('${MCP_DIR}/' + f, encoding='utf-8').read()) for f in ('pocket-mcp.py', 'small_server.py')]" \
+  || die "the copied MCP server failed to parse under ${MCP_PY}"
 ok "MCP server installed at ${MCP_DIR}/pocket-mcp.py"
 
 # ── Shared env contract baked into both launchers ─────────────────────────────
@@ -182,7 +193,7 @@ if [ "${want_stdio}" -eq 1 ]; then
     _emit_env
     echo "export MCP_TRANSPORT=stdio"
     echo "cd '${MCP_DIR}' || exit 1"
-    echo "exec '${MCP_VENV}/bin/python' '${MCP_DIR}/pocket-mcp.py'"
+    echo "exec '${MCP_PY}' '${MCP_DIR}/pocket-mcp.py'"
   } > "${MCP_LAUNCHER}"
   chmod 755 "${MCP_LAUNCHER}"
   ok "stdio launcher installed at ${MCP_LAUNCHER}"
@@ -190,6 +201,10 @@ fi
 
 # ── 4. http transport: bearer credential + vhost + supervised ASGI server ────
 if [ "${want_http}" -eq 1 ]; then
+  if [ -n "${sdk_fails}" ]; then
+    [ "${want_stdio}" -eq 0 ] || ok "over SSH the MCP server is ready: ssh phone pocket-mcp"
+    die "over HTTP nothing was set up: ${sdk_fails}. Over SSH it works without the SDK: MCP_TRANSPORT=stdio"
+  fi
   [ -f "${MCP_CADDY_TMPL}" ] || die "MCP Caddy template missing: ${MCP_CADDY_TMPL} — the mcp module was not shipped"
   in_debian 'true' >/dev/null 2>&1 || die "proot-distro debian not reachable — run scripts/install.sh first"
 

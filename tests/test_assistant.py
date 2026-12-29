@@ -974,14 +974,20 @@ def test_connect(a):
 
 
 # ── The installer ────────────────────────────────────────────────────────────
-def test_the_installer(tmp_path, root):
+@pytest.mark.parametrize("python_of_its_own", [True, False])
+def test_the_installer(tmp_path, root, python_of_its_own):
+    """On most phones the MCP SDK can't be installed. The step needs none, and installs nothing: pip is not even asked."""
     a = Assistant(tmp_path, None, root)
     (tmp_path / "env").write_text(f"DATA_DIR={tmp_path}/data\nENABLE_ASSISTANT=true\nASSISTANT_PORT={a.port}\nTZ=Europe/Berlin\n"
                                   f"CF_TUNNEL_TOKEN=not-for-the-assistant\nexport OTHER_PASSWORD='nor this'\n")
-    python = a.home / "pocket-mcp/.venv/bin/python"
-    python.parent.mkdir(parents=True)
-    python.write_text(f'#!/bin/bash\nexec "{sys.executable}" "$@"\n')
-    python.chmod(0o755)
+    if python_of_its_own:                                            # from an owner who also uses MCP over HTTP
+        python = a.home / "pocket-mcp/.venv/bin/python"
+        python.parent.mkdir(parents=True)
+        python.write_text(f'#!/bin/bash\nexec "{sys.executable}" "$@"\n')
+        python.chmod(0o755)
+    for name in ("pip", "pip3"):
+        (tmp_path / "bin" / name).write_text("#!/bin/bash\necho asked >> $HOME/pip\nexit 1\n")
+        (tmp_path / "bin" / name).chmod(0o755)
     env = {k: v for k, v in a.env.items() if not k.startswith(("ASSISTANT_", "ENABLE_")) and k not in ("TZ", "DATA_DIR", "POCKET_ROOT")}
 
     def install():
@@ -992,6 +998,9 @@ def test_the_installer(tmp_path, root):
         said, key, first = install()
         assert key not in said and len(key) > 30 and (a.folder / "panel.key").stat().st_mode & 0o777 == 0o600
         assert a.ok("GET", "/state")["mcp"] == {"ok": None, "error": None}
+        assert not (a.home / "pip").exists() and (a.home / "pocket-mcp").exists() == python_of_its_own
+        said = [e["result"] for e in a.answer("Is everything all right?") if e["type"] == "tool" and e["state"] == "done"]
+        assert said and json.loads(said[0]), "the tools answer"
         pids = subprocess.run(["pgrep", "-g", str(first), "-f", "pocket-assistant.py"], capture_output=True, text=True).stdout.split()
         environ = Path("/proc", pids[-1], "environ").read_bytes()
         assert b"not-for-the-assistant" not in environ and b"nor this" not in environ and b"TZ=Europe/Berlin" in environ
