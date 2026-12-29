@@ -93,9 +93,10 @@ battery() {
 
 # The newest archive of an app, and if the app's data is not in it: what is missing, and the last archive that has it.
 app_backup() {
-  local arc good; arc="$(latest_archive "${BACKUP_DIR}/apps" "$1-")"
+  local arc good now before; arc="$(latest_archive "${BACKUP_DIR}/apps" "$1-")"
   if [ "$(holds_of "$arc")" != no ]; then
-    good="$(kept_by_size "$1" | tail -n 1)"
+    good="$(kept_by_size "$1" | tail -n 1)" now="$(noted_bytes "$arc")" before="$(noted_bytes "$good")"
+    [ $(( 2 * ${now:-0} )) -lt "${before:-0}" ] || good=""       # it was restored, or has grown again
     fact backup "$1" "$arc" "$(holds_of "$arc")" "" "${good##*/}"
     return
   fi

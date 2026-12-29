@@ -3,6 +3,7 @@
 The real backup, rotation, proof, restore and alert scripts. Up to v1.1.1 such an app was backed up without a word, and
 after BACKUP_KEEP_APPS more backups no archive with the data was left.
 """
+import json
 import re
 import shutil
 import sqlite3
@@ -554,6 +555,25 @@ def test_a_loss_that_only_the_size_shows(server, see):
         f.unlink()
     server.run("alerts.sh", "check")
     assert "was deleted: vaultwarden" in sent.read_text().replace(said, "") and see()[0] == "Yes."
+
+
+def test_a_database_that_is_as_large_again_is_not_called_smaller(server, see):
+    """The owner has restored what was kept, as the guide says, and has not deleted it yet."""
+    db = server.seed()
+    raw = db.read_bytes()
+    server.night(1)
+    db.write_bytes(b"SQLite format 3\0" + bytes(4080))
+    server.night(2)
+    server.run("alerts.sh", "check")
+    problems = lambda: {p["id"] for p in json.loads(server.state.read_text())["problems"]}  # noqa: E731
+    assert "smaller:vaultwarden" in problems() and "much smaller than before" in see()[2]
+    db.write_bytes(raw)
+    server.night(3)
+    server.verify()
+    server.run("alerts.sh", "check")
+    assert "smaller:vaultwarden" not in problems()
+    answer, points, text = see()
+    assert answer == "Yes." and "much smaller than before" not in text and "an older backup is kept for you" in points
 
 
 def test_the_page_when_the_whole_folder_is_gone(server, see):

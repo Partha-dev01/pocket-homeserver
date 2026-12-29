@@ -202,7 +202,7 @@ def check_backups(facts, state, now):
         if inside:                                      # yes, no and why, none: see lib/backup.sh. Empty: nobody has looked
             holds, why, good = (*inside, "", "")[:3]
             yield f"lost:{name}", {"no": True, "gone": True, "": None}.get(holds, False), why + (f". Kept: the backup of {made(good)[:10]}" if made(good) else ". No older backup has it")
-            # Only a guess, see "much smaller" in ops/backup-apps.sh. It ends when the owner deletes what was kept for it.
+            # Only a guess, see "much smaller" in ops/backup-apps.sh. It ends when the database is as large again, or the owner deletes what was kept for it.
             yield f"smaller:{name}", None if holds in ("no", "gone") else bool(made(good)), (made(good) or "")[:10]
         # Without any backup the time runs from the first round that missed it.
         since = last or before.get(name, {}).get("missing_since") or iso(now)
@@ -294,7 +294,7 @@ def end_text(kind, problems, now):
         "tunnel": f"The tunnel to Cloudflare is connected again, after {lasted}.",
         "backup": f"There is a new backup again: {who}.",
         "lost": f"There is data again: {who}. If the app looks empty, it began anew, and what you had is in the older backup, which is kept.",
-        "smaller": f"The backup that was kept because of its size was deleted: {who}.",
+        "smaller": f"The database is no longer much smaller than before, or the backup that was kept for it was deleted: {who}.",
         "restore": f"The test of the backup passed again: {who}.",
         "exposed": f"No longer open to everybody: {who}.",
     }[kind]

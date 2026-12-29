@@ -4549,7 +4549,7 @@ def _backup_things(files, cfg):
             row.update(bad="no" if kind == "system" or not needed else "down", say="no backup yet", more="")
         elif row["late"]:
             row.update(bad="warn", say=f'{int((time.time() - newest) // 86400)} days old', more="newest: " + _when_ts(newest))
-        elif smaller := next((f for f in sorted(mine, key=lambda f: (-f["bytes"], f["ts"])) if " is much smaller: " in f["keep"]), None):
+        elif smaller := next((f for f in sorted(mine, key=lambda f: (-f["bytes"], f["ts"])) if " is much smaller: " in f["keep"] and 2 * mine[0]["bytes"] < f["bytes"]), None):
             row.update(bad="warn", say="much smaller than before", more=f"The one of {_when_ts(smaller['ts'])} is kept. Look into the app. If all is well, delete that one")
         elif result == "proven":
             row.update(bad="no", say="can be read back", more=("an older one was, " if row["older"] else "tested ") + last if last else "")
@@ -4624,7 +4624,7 @@ def _backup_answer(files, rows, cfg):
         points.append(("no", f"{names(sealed)}: encrypted, so here only the checksum could be compared. To read them back you need your private key: docs/BACKUPS.md."))
     kept = [r for r in want if r not in lost + smaller and any(f["keep"] for f in r["files"])]
     if kept:
-        points.append(("no", f"{names(kept)}: an older backup is kept for you, because a later one was without the data, or damaged. If the app is as you know it, you can delete that backup."))
+        points.append(("no", f"{names(kept)}: an older backup is kept for you, because a later one was without the data, or much smaller, or damaged. If the app is as you know it, you can delete that backup."))
     if void:
         points.append(("no", f"{names(void)}: no backup has any data of {'it' if len(void) == 1 else 'them'}. That is fine if {'the app has' if len(void) == 1 else 'these apps have'} never run. If you use {'it' if len(void) == 1 else 'one of them'}, its data is missing."))
     only, since = _only_in_the_system(rows)

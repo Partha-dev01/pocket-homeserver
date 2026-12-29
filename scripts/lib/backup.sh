@@ -215,11 +215,12 @@ to_restore() {
 
 # kept_by_size APP: the archives that are kept because the next one was much smaller, one per line, the one with the largest
 # database last. That is most likely the one with the owner's data, if it was a loss.
+noted_bytes() { sed -n '1s/.*(\([0-9][0-9]*\) bytes)$/\1/p' "${1%.age}.holds" 2>/dev/null || true; }
 kept_by_size() {
   local f size
   while IFS= read -r f; do
     f="${f%.keep}"
-    size="$(sed -n '1s/.*(\([0-9][0-9]*\) bytes)$/\1/p' "$f.holds" 2>/dev/null)" || true
+    size="$(noted_bytes "$f")"
     printf '%s %s\n' "${size:-0}" "$f"
   done < <(grep -l ' is much smaller: ' "${BACKUP_DIR}/apps/$1-"*.tar.zst.keep 2>/dev/null) | sort -s -n -k 1,1 | cut -d ' ' -f 2-
 }
