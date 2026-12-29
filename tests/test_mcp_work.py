@@ -173,7 +173,7 @@ def app(box):
     if not shutil.which("zstd"):
         pytest.skip("needs zstd")
     (box.home / ".pocket/memos").mkdir(parents=True)
-    (box.home / ".pocket/memos/notes.db").write_text("a note")
+    (box.home / ".pocket/memos/memos_prod.db").write_text("SQLite format 3\0a note")      # so that it counts as its data
     return box
 
 
@@ -253,13 +253,13 @@ def test_bringing_back_is_only_described_and_the_commands_are_right(app):
     ended()
     text = M.pocket_restore_describe("memos")
     dry, real = re.findall(r"bash scripts/(\S+) (.*)", text)
-    assert (app.home / ".pocket/memos/notes.db").read_text() == "a note"
-    (app.home / ".pocket/memos/notes.db").write_text("spoilt")
+    assert (app.home / ".pocket/memos/memos_prod.db").read_text().endswith("a note")
+    (app.home / ".pocket/memos/memos_prod.db").write_text("spoilt")
     r = app.run(dry[0], *dry[1].split())
-    assert r.returncode == 0 and (app.home / ".pocket/memos/notes.db").read_text() == "spoilt"
+    assert r.returncode == 0 and (app.home / ".pocket/memos/memos_prod.db").read_text() == "spoilt"
     r = app.run(real[0], *real[1].split())
     assert r.returncode == 0, r.stderr
-    assert (app.home / ".pocket/memos/notes.db").read_text() == "a note"
+    assert (app.home / ".pocket/memos/memos_prod.db").read_text().endswith("a note")
 
 
 def test_the_chat_commands_exist_too(box):

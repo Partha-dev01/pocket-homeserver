@@ -129,7 +129,7 @@ def with_key(box):
 def test_without_a_key_the_assistants_chats_are_in_no_backup_and_everybody_says_why(box):
     """The owner's decision of 2026-12-25: only encrypted. Chats hold lines of logs, and whoever has the card could read them."""
     assistant(box)
-    box.seed("memos", **{"memos_prod.db": "x"})
+    box.seed("memos", **{"memos_prod.db": DB})
     r = box.ops("backup-apps.sh")
     assert r.returncode == 0 and box.archives("memos") and not box.archives("assistant"), r.stderr
     assert "NOT in any backup: the assistant's chats and jobs. They are only saved encrypted" in r.stderr
@@ -173,6 +173,60 @@ def test_the_assistants_chats_and_jobs_are_saved_without_its_keys(with_key):
     assert {n.rstrip("/") for n in names} == {"chats", "chats/c-1.json", "runs", "runs/r-1.json", "jobs.json", "model.json"}
     r = box.ops("verify-backup.sh", "assistant")
     assert r.returncode == 0 and "assistant: proven" in r.stderr, r.stderr
+
+
+def rounds(box):
+    """What the watchdog's round says about the assistant's chats: (its line about their backup, the problems)."""
+    r = box.ops("alerts.sh")
+    state = json.loads((box.home / ".pocket/health/health.json").read_text())
+    return state["backups"].get("assistant"), {p["id"] for p in state["problems"] if p["name"] == "assistant"}, r
+
+
+@needs_age
+def test_chats_whose_key_was_taken_away_are_neither_missing_nor_lost(with_key):
+    """Their last backup stays, and nobody calls the chats old, lost or without a backup."""
+    box = with_key
+    key = box.home / "key"
+    d = assistant(box)
+    assert box.ops("backup-apps.sh", "assistant").returncode == 0
+    (arc,) = box.archives("assistant", "tar.zst.age")
+    assert Path(str(arc).removesuffix(".age") + ".holds").read_text().startswith("yes")
+    old = arc.with_name("assistant-2026-01-02T03-04Z.tar.zst.age")
+    for end in ("", ".sha256"):
+        Path(f"{arc}{end}").rename(f"{old}{end}")
+    Path(str(arc).removesuffix(".age") + ".holds").rename(str(old).removesuffix(".age") + ".holds")
+    box.conf(BACKUP_KEEP_APPS=1, ENABLE_ALERTS="true", ALERT_SKIP="exposed")
+    r = box.ops("backup-apps.sh")
+    assert r.returncode == 0 and "NOT in any backup: the assistant's chats and jobs" in r.stderr and "LOST" not in r.stderr.upper(), r.stderr
+    assert box.archives("assistant", "tar.zst.age") == [old]
+    assert "assistant" not in box.ops("verify-backup.sh").stderr
+    backup, wrong, r = rounds(box)
+    assert backup is None and not wrong, r.stdout + r.stderr
+    (d / "chats/c-1.json").write_text("spoilt")
+    r = box.ops("restore-app.sh", "assistant", f"--key={key}", "--confirm=RESTORE-APP")
+    assert r.returncode == 0 and (d / "chats/c-1.json").read_text() == "{}", r.stderr
+
+
+@needs_age
+@pytest.mark.parametrize("key", [True, False])
+def test_chats_that_are_really_gone_are_lost_and_their_backup_is_kept(with_key, key):
+    """With and without a key in .env: there is a backup that had them, and now they are not on the phone."""
+    box, private = with_key, with_key.home / "key"
+    d = assistant(box)
+    assert box.ops("backup-apps.sh", "assistant").returncode == 0
+    (arc,) = box.archives("assistant", "tar.zst.age")
+    shutil.rmtree(d)
+    if not key:
+        box.conf()
+    with box.envf.open("a") as f:
+        f.write('ENABLE_ALERTS="true"\nALERT_SKIP="exposed"\n')
+    r = box.ops("backup-apps.sh")
+    assert r.returncode and "assistant: ITS DATA IS GONE" in r.stderr and "ENABLE_ASSISTANT=false" in r.stderr, r.stderr
+    assert Path(str(arc).removesuffix(".age") + ".keep").exists()
+    assert "lost:assistant" in rounds(box)[1]
+    r = box.ops("restore-app.sh", "assistant", f"--key={private}", "--confirm=RESTORE-APP")
+    assert r.returncode == 0 and (d / "jobs.json").exists(), r.stderr
+    assert "lost:assistant" not in rounds(box)[1]
 
 
 def test_an_assistant_that_was_never_used_has_nothing_to_save(box):
