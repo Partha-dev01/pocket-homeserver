@@ -5,6 +5,7 @@ battery command and the services are stand-ins.
 """
 import http.server
 import json
+import os
 import shutil
 import subprocess
 import threading
@@ -80,6 +81,88 @@ printf '%s\\n' "$*" >> "{self.sent}"
 
     def problems(self):
         return {p["id"] for p in self.saved()["problems"]}
+
+
+@pytest.fixture()
+def card(tmp_path):
+    """State and logs are on the card, as on a phone, and nobody but Android can make a folder beside it."""
+    p = Phone(tmp_path)
+    storage = tmp_path / "storage"
+    storage.mkdir()
+    p.data = p.data.rename(storage / "CARD-1234")
+    for name in ("POCKET_STATE_DIR", "POCKET_LOG_DIR"):
+        del p.env[name]
+    p.state, p.logs = p.data / "state", p.data / "logs"
+    p.state.mkdir()
+    p.config()
+    for name in ("matrix", "caddy", "cloudflared"):
+        p.start(name)
+    yield p
+    storage.chmod(0o755)
+    for process in p.processes:
+        process.communicate(b"\n")
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write everywhere")
+@pytest.mark.parametrize("how", ["gone", "gone, and anybody could make it anew", "read-only"])
+def test_the_watchdog_reports_a_card_that_is_gone(card, how):
+    """Its log is on the card, and bash doesn't start a command whose log can't be opened: the one message about it never went out."""
+    card.run("watchdog.sh")
+    assert card.messages() == ""
+    storage = card.data.parent
+    if how == "read-only":
+        for d in (card.data, card.state, card.logs, *card.logs.iterdir(), *card.state.iterdir()):
+            d.chmod(d.stat().st_mode & ~0o222)
+    else:
+        card.data.rename(card.tmp / "pulled")
+        if how == "gone":
+            storage.chmod(0o555)
+    card.run("watchdog.sh")
+    said = card.messages()
+    assert ("Is the memory card loose" in said) if how != "read-only" else ("can't be written" in said), said
+    assert how == "read-only" or not card.data.exists(), "nobody makes an empty one"
+    log = card.home / ".pocket/health/watchdog.log"
+    assert "[watchdog] done" in log.read_text() and "nothing was started" in log.with_name("watchdog-last.log").read_text()
+    card.run("watchdog.sh")
+    assert card.messages() == ""
+    if how == "read-only":
+        for d in (card.data, card.state, card.logs, *card.logs.iterdir(), *card.state.iterdir()):
+            d.chmod(d.stat().st_mode | 0o200)
+    else:
+        storage.chmod(0o755)
+        (card.tmp / "pulled").rename(card.data)
+    card.run("watchdog.sh")
+    assert "works again" in card.messages()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write everywhere")
+@pytest.mark.parametrize("card_too", [False, True], ids=["phone full", "both full"])
+def test_a_full_phone_still_sends(quick, card_too):
+    """The state is saved before a message goes out. That failed, and with it the message "nearly full" itself."""
+    quick.check()
+    folder = quick.file.parent
+    folder.chmod(0o555)                                     # no new file, as on a full storage; the old ones can be opened
+    if card_too:
+        quick.state.chmod(0o555)
+    try:
+        quick.battery(**{**FINE, "plugged": "UNPLUGGED"})
+        quick.check()
+        assert "not charging" in quick.messages()
+        for _ in range(3):
+            quick.check()
+        assert quick.messages() == "", "once, not every 15 minutes"
+        if card_too:
+            then = quick.file.stat().st_mtime - 7 * 3600
+            os.utime(quick.file, (then, then))
+            quick.check()
+            assert "not charging" in quick.messages(), "again after six hours"
+    finally:
+        folder.chmod(0o755)
+        quick.state.chmod(0o755)
+    quick.battery(**FINE)
+    quick.check()
+    assert ("charging again" in quick.messages()) != card_too and not (quick.state / "health-spare.json").exists()
+    assert quick.file.stat().st_mtime > 1.2e9 and quick.problems() == set()
 
 
 @pytest.fixture()
@@ -408,13 +491,15 @@ def test_a_message_that_could_not_be_sent_goes_out_later(quick):
     assert quick.messages() == ""
 
 
-def test_nothing_is_sent_if_it_cannot_be_remembered(quick):
-    """Otherwise every round would send the same message again."""
+def test_what_cannot_be_remembered_is_not_sent_every_round(quick):
+    """Up to v1.1.1 nothing was sent then, not even that the storage is full."""
     quick.check()
     quick.battery(**{**FINE, "plugged": "UNPLUGGED"})
-    quick.file.with_suffix(".json.tmp").mkdir()                                 # can't be written, also not by root
-    r = quick.run("ops/alerts.sh", "check")
-    assert r.returncode != 0 and quick.messages() == ""
+    for f in (quick.file, quick.state / "health-spare.json"):
+        f.with_name(f.name + ".tmp").mkdir()                                    # can't be written, also not by root
+    assert "the state can't be saved" in quick.check() and "not charging" in quick.messages()
+    quick.check()
+    assert quick.messages() == ""
 
 
 def test_skipped_kinds_and_a_wrong_number(quick):

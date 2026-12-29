@@ -63,7 +63,11 @@ termux-wake-lock 2>/dev/null || true
 # yet at boot, so wiping is always safe.
 rm -f "${POCKET_STATE_DIR}"/*.pid 2>/dev/null || true
 sleep 10   # let Android's network settle
-exec bash "${POCKET_ROOT}/scripts/start-stack.sh" --auto >> "${POCKET_LOG_DIR}/boot.log" 2>&1
+# Without the card the log is on the phone's own storage; bash starts no command whose log it can't open.
+LOG="${POCKET_LOG_DIR}/boot.log"
+if ! ( : >> "\$LOG" ) 2>/dev/null; then LOG="$HOME/.pocket/health/boot.log"; mkdir -p "\${LOG%/*}"; fi
+( : >> "\$LOG" ) 2>/dev/null || LOG=/dev/null
+exec bash "${POCKET_ROOT}/scripts/start-stack.sh" --auto >> "\$LOG" 2>&1
 EOF
 chmod 700 "$BOOT_SCRIPT"
 ok "wrote Termux:Boot launcher → $BOOT_SCRIPT"

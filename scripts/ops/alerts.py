@@ -27,6 +27,7 @@ import urllib.request
 
 ENV = os.environ
 FILE = ENV.get("POCKET_HEALTH_FILE") or os.path.expanduser("~/.pocket/health/health.json")
+SPARE = os.path.join(ENV.get("POCKET_STATE_DIR") or "/nowhere", "health-spare.json")      # on the card, for when the phone's own storage is full
 SEND_SECS = 30
 DAY = 86400
 KINDS = ("power", "battery_low", "battery_hot", "card", "disk", "interrupted", "service", "tunnel", "lost", "backup", "restore", "exposed")
@@ -65,28 +66,68 @@ def limit(name, default):
 # ── The state file ───────────────────────────────────────────────────────────
 @contextlib.contextmanager
 def locked():
-    os.makedirs(os.path.dirname(FILE), mode=0o700, exist_ok=True)
-    with open(FILE + ".lock", "w") as lock:
+    lock = None
+    try:
+        os.makedirs(os.path.dirname(FILE), mode=0o700, exist_ok=True)
+        lock = open(FILE + ".lock", "w")
         fcntl.flock(lock, fcntl.LOCK_EX)
+    except OSError:                                         # a full storage: better without the lock than without a message
+        pass
+    try:
         yield
+    finally:
+        if lock:
+            lock.close()
 
 
 def load():
-    try:
-        with open(FILE) as f:
-            state = json.load(f)
-        return state if isinstance(state, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    found = []
+    for path in (FILE, SPARE):
+        try:
+            with open(path) as f:
+                state = json.load(f)
+            if isinstance(state, dict):
+                found.append(state)
+        except (OSError, ValueError):
+            pass
+    return max(found, key=lambda s: str(s.get("saved", "")), default={})
 
 
 def save(state):
-    tmp = FILE + ".tmp"
-    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
-        json.dump(state, f, indent=1, sort_keys=True)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, FILE)
+    state["saved"] = f"{time.time():.3f}"
+    for path in (FILE, SPARE):
+        tmp = path + ".tmp"
+        try:
+            with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+                json.dump(state, f, indent=1, sort_keys=True)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, path)
+        except OSError as e:
+            error = e
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)                              # half a file that takes the last room
+            continue
+        if path == FILE:
+            with contextlib.suppress(OSError):
+                os.unlink(SPARE)
+        return
+    raise error
+
+
+def may_send_unsaved():
+    """Nothing can be written, so nobody will know in the next round what was sent. Then a message goes out every six hours, not
+    every 15 minutes. The time of the last one is kept as the date of the state file, which needs no room: 1e9 seconds
+    too early, so that it can't be mistaken for a real one."""
+    now = time.time()
+    try:
+        date = os.stat(FILE).st_mtime
+        if date < 1.2e9 and 0 <= now - (date + 1e9) < 6 * 3600:
+            return False
+        os.utime(FILE, (now, now - 1e9))
+        return True
+    except OSError:
+        return now % (6 * 3600) < 960
 
 
 # ── What is wrong? ───────────────────────────────────────────────────────────
@@ -393,8 +434,13 @@ def check():
             over = []
         state.update(version=1, checked=iso(now), panic=facts["panic"][0][0], alerts_on=alerts)
         # Before sending: if this can't be written, every round would send the same again.
-        save(state)
-        if new or over:
+        saved = True
+        try:
+            save(state)
+        except OSError as e:
+            saved = False
+            print(f"alerts: the state can't be saved: {e.strerror}")
+        if (new or over) and (saved or may_send_unsaved()):
             lines = [start_text(k, ps) for k, ps in by_kind(new)] + [end_text(k, ps, now) for k, ps in by_kind(over)]
             error = send("\n".join(lines), still_wrong=any(not p["muted"] for p in state["problems"]))
             state["message"] = {"time": iso(now), "sent": not error, "error": error}
@@ -412,7 +458,8 @@ def check():
                 print(f"alerts: heartbeat not sent: {error}")
         else:
             state.pop("heartbeat", None)
-        save(state)
+        with contextlib.suppress(OSError):
+            save(state)
 
 
 def last_round(state):
