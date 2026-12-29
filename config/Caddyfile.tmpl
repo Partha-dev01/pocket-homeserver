@@ -22,11 +22,13 @@
 	# client rather than the loopback tunnel peer.
 	# Caddy's own log takes no visits. Without this it would write down those to every app without
 	# a log of its own (scripts/lib/edge.sh says why). It still says when an app doesn't answer, but
-	# not what stood behind the question mark: some apps put a sign-in there.
+	# not what stood behind the question mark: some apps put a sign-in there. No headers either: they carry
+	# keys (X-Api-Key), and in Referer the whole address of the page before.
 	log default {
 		exclude http.log.access
 		format filter {
 			request>uri regexp \?.* ?
+			request>headers delete
 		}
 	}
 

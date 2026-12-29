@@ -571,7 +571,7 @@ def test_visits_to_an_app_are_written_nowhere(box, way, sites):
             time.sleep(0.05)
         for host in ("notes", "chat", "blog", "nowhere", "down", ""):
             c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-            c.request("GET", "/?key=for-" + host, headers={"Host": f"{host}.example.org".strip(".")})
+            c.request("GET", "/?key=for-" + host, headers={"Host": f"{host}.example.org".strip("."), "X-Api-Key": "for-" + host, "Referer": f"http://example.org/?key=for-{host}"})
             assert c.getresponse().read() == {"notes": b"notes", "chat": b"chat", "blog": b"my blog", "nowhere": b"", "down": b"", "": b"start"}[host]
         time.sleep(0.3)
     finally:
@@ -580,7 +580,7 @@ def test_visits_to_an_app_are_written_nowhere(box, way, sites):
     hosts = {n.name: [json.loads(x)["request"]["host"] for x in n.read_text().splitlines()] for n in logs.iterdir()}
     assert hosts == {**({"sites-access.log": ["blog.example.org", "nowhere.example.org"]} if sites else {}), "caddy-access.log": ["chat.example.org"], "landing-access.log": ["example.org"]}
     own = (box.tmp / "stderr").read_text()                                      # caddy.log, for the panel's page Logs
-    assert "for-" not in own and "serving initial configuration" in own
+    assert "for-" not in own and "headers" not in own and "serving initial configuration" in own
     down, = [json.loads(x) for x in own.splitlines() if "down.example.org" in x]
     assert down["level"] == "error" and down["request"]["uri"] == "/?" and "refused" in down["msg"]
 
@@ -597,7 +597,7 @@ def test_the_log_of_an_installed_phone_is_mended(box):
     r = step(box, "admin")
     assert r.returncode == 0 and "no longer written into Caddy's own log" in r.stderr and "How to delete them" in r.stderr
     quiet = core.read_text()
-    assert quiet.replace("\t# Caddy's own log takes no visits: docs/ADMIN.md, \"Where visits are written\"\n\tlog default {\n\t\texclude http.log.access\n\t\tformat filter {\n\t\t\trequest>uri regexp \\?.* ?\n\t\t}\n\t}\n\n", "") == was != quiet
+    assert quiet.replace("\t# Caddy's own log takes no visits: docs/ADMIN.md, \"Where visits are written\"\n\tlog default {\n\t\texclude http.log.access\n\t\tformat filter {\n\t\t\trequest>uri regexp \\?.* ?\n\t\t\trequest>headers delete\n\t\t}\n\t}\n\n", "") == was != quiet
     assert "Caddy starts again for this, once" in r.stderr
     new = f.read_text()
     assert of_v111(new) == old and "\tlog sites {\n\t\tno_hostname\n" in new and "\t}\n\tlog_name sites\n" in new
@@ -607,6 +607,72 @@ def test_the_log_of_an_installed_phone_is_mended(box):
     f.rename(f.with_name("sites.caddy.off"))                                    # switched off now, and on again one day
     f.with_name("sites.caddy.off").write_text(old)
     assert mend(box).returncode == 0 and f.with_name("sites.caddy.off").read_text() == new
+
+
+def test_a_phone_that_was_mended_before_gets_the_new_line(box):
+    core = box.root / "etc/caddy/Caddyfile"
+    new = options() + "\n"
+    core.write_text(new.replace("\t\t\trequest>headers delete\n", ""))
+    assert core.read_text() != new
+    for _ in range(2):
+        assert mend(box).returncode == 0 and core.read_text() == new
+
+
+OWN_LOGS = {"beside": "\tlog {\n\t\toutput file /var/log/pocket/mine.log\n\t}\n",
+            "with a name": "\tlog mine {\n\t\toutput file /var/log/pocket/mine.log {\n\t\t\troll_size 1mb\n\t\t}\n\t}\n"}
+
+
+@pytest.mark.skipif(not shutil.which("caddy"), reason="caddy not installed")
+@pytest.mark.parametrize("own", OWN_LOGS)
+@pytest.mark.parametrize("first", [True, False])
+def test_a_second_log_of_the_owner_gets_the_visits_to_the_sites_only(box, own, first):
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        port = s.getsockname()[1]
+    core = box.root / "etc/caddy/Caddyfile"
+    core.write_text(options(False) + "\nimport /etc/caddy/apps/*.caddy\n")
+    f = sites_vhost(box, str(port))
+    old = of_v111(f.read_text())
+    at = old.index("\tlog {\n") if first else old.index("\n\t}\n", old.index("\tlog {\n")) + 4
+    f.write_text(old[:at] + OWN_LOGS[own] + old[at:])
+    assert mend(box, CADDY_PORT=str(port)).returncode == 0
+    now = f.read_text()
+    assert now.count("no_hostname") == 2 and now.count("log_name") == 1
+    assert mend(box, CADDY_PORT=str(port)).returncode == 0 and f.read_text() == now
+    home = box.root / "var/www/sites/blog/current"
+    home.mkdir(parents=True)
+    (home / "index.html").write_text("my blog")
+    logs = box.tmp / "caddylogs"
+    logs.mkdir()
+    app = f'http://notes.example.org:{port} {{\n\tbind 127.0.0.1\n\trespond "notes"\n}}\n'
+    conf = box.tmp / "Caddyfile"
+    conf.write_text(core.read_text().replace("import /etc/caddy/apps/*.caddy", app + now).replace("/var/log/pocket", str(logs)).replace("/var/www/sites", str(box.root / "var/www/sites")))
+    with open(box.tmp / "stderr", "w") as err:
+        caddy = subprocess.Popen([shutil.which("caddy"), "run", "--config", str(conf), "--adapter", "caddyfile"], stderr=err)
+    try:
+        for _ in range(100):
+            with socket.socket() as s:
+                if s.connect_ex(("127.0.0.1", port)) == 0:
+                    break
+            assert caddy.poll() is None, (box.tmp / "stderr").read_text()[-600:]
+            time.sleep(0.05)
+        for host in ("notes", "blog"):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            c.request("GET", "/", headers={"Host": f"{host}.example.org"})
+            assert c.getresponse().status == 200
+        time.sleep(0.3)
+    finally:
+        caddy.terminate()
+        caddy.wait()
+    assert {n.name: [json.loads(x)["request"]["host"] for x in n.read_text().splitlines()] for n in logs.iterdir()} == {"sites-access.log": ["blog.example.org"], "mine.log": ["blog.example.org"]}
+
+
+@pytest.mark.parametrize("own", ["\tlog\n", "\tlog mine {\n\t\thostnames blog.example.org\n\t}\n", "\tlog_name mine\n"])
+def test_other_logs_that_nobody_understands_are_told(box, own):
+    f = sites_vhost(box)
+    text = of_v111(f.read_text()).replace("\tlog {\n", own + "\tlog {\n")
+    f.write_text(text)
+    r = mend(box)
+    assert r.returncode == 1 and "changed by hand" in r.stderr and f.read_text() == text
 
 
 def test_the_log_is_not_mended_during_an_emergency_stop(box):

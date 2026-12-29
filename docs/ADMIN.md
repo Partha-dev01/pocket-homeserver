@@ -147,7 +147,7 @@ the lines around it. *Follow* adds new lines while you look.
 The web server writes the visits to the chat (`caddy-access.log`), the start page, MCP and, with
 `ENABLE_SITES_ANALYTICS=true`, your sites (`sites-access.log`) into files in `${POCKET_LOG_DIR}`. Visits to
 the other apps are written nowhere by it. Only when an app doesn't answer, its own log (`caddy.log`) names the
-address, without what stands behind the question mark.
+address, without what stands behind the question mark and without the headers of the request.
 
 **From 1.1.1 or older:** the visits to every other app were written down too, with the whole address:
 into `caddy.log`, or into `sites-access.log` if the analytics of your sites are on. Some apps

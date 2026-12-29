@@ -286,27 +286,41 @@ _quiet_caddy_log() {
       for (j = i + 1; j <= n && l[j] !~ /^\}/; j++) if (l[j] ~ /^[ \t]*log([ \t]+default)?[ \t]*(\{.*)?$/) had = 1      # the owner has settled it
       for (j = 1; j <= n; j++) {
         print l[j]
-        if (j == i && !had) print "\t# Caddy'"'"'s own log takes no visits: docs/ADMIN.md, \"Where visits are written\"\n\tlog default {\n\t\texclude http.log.access\n\t\tformat filter {\n\t\t\trequest>uri regexp \\?.* ?\n\t\t}\n\t}\n"
+        if (l[j] ~ /^\t\t\trequest>uri regexp \\\?\.\* \?\r?$/ && l[j + 1] !~ /request>headers/) print "\t\t\trequest>headers delete"     # from before there was that line
+        if (j == i && !had) print "\t# Caddy'"'"'s own log takes no visits: docs/ADMIN.md, \"Where visits are written\"\n\tlog default {\n\t\texclude http.log.access\n\t\tformat filter {\n\t\t\trequest>uri regexp \\?.* ?\n\t\t\trequest>headers delete\n\t\t}\n\t}\n"
       }
     }'
 }
+# An owner can have more logs for the sites. Without no_hostname they would get the visits to all apps, and with it only
+# what log_name sends them, so it names them all.
 _name_sites_log() {
   awk '
+    function brace(line) { return (line ~ /\{[ \t\r]*$/) ? 1 : (line ~ /^[ \t]*\}/) ? -1 : 0 }
     { l[++n] = $0 }
     END {
+      # The block of the sites: the one with our log in it.
+      for (i = 1; i <= n && !ours; i++) {
+        if (l[i] ~ /^[^ \t#}].*\{[ \t\r]*$/) top = i
+        if (l[i] ~ /^[ \t]*log[ \t]*\{[ \t\r]*$/)
+          for (j = i, d = 1; d > 0 && ++j <= n; d += brace(l[j])) if (l[j] ~ /^[ \t]*output[ \t]+file[ \t]+[^ \t]*\/sites-access\.log([ \t\r]|$)/) ours = i
+      }
+      for (i = top + 1; ours && i <= n && l[i] !~ /^\}/; i++) {
+        if (l[i] ~ /^[ \t]*log_name([ \t]|$)/) bad = 1
+        if (l[i] !~ /^[ \t]*log([ \t\r]|$)/) continue
+        if (l[i] !~ /^[ \t]*log([ \t]+[A-Za-z0-9_-]+)?[ \t]*\{[ \t\r]*$/) { bad = 1; continue }
+        name = l[i]; sub(/^[ \t]*log[ \t]*/, "", name); sub(/[ \t]*\{[ \t\r]*$/, "", name)
+        if (i == ours) name = "sites"; else if (name == "sites") bad = 1; else if (name == "") name = "sites-" (++more + 1)
+        names = names (names == "" ? "" : " ") name
+        start = i; called[start] = name
+        for (d = 1; d > 0 && ++i <= n; d += brace(l[i])) if (l[i] ~ /^[ \t]*(no_hostname|hostnames)/) bad = 1
+        if (d) bad = 1
+        if (start == ours) last = i
+      }
       for (i = 1; i <= n; i++) {
-        if (l[i] !~ /^[ \t]*log[ \t]*\{[ \t\r]*$/) { print l[i]; continue }
-        ours = 0; d = 1
-        for (j = i; d > 0 && ++j <= n; ) {
-          if (l[j] ~ /^[ \t]*output[ \t]+file[ \t]+[^ \t]*\/sites-access\.log([ \t\r]|$)/) ours = 1
-          if (l[j] ~ /^[ \t]*(no_hostname|hostnames)/) { ours = 0; break }
-          if (l[j] ~ /\{[ \t\r]*$/) d++; else if (l[j] ~ /^[ \t]*\}/) d--
-        }
-        if (!ours || d) { print l[i]; continue }
-        t = l[i]; sub(/log.*/, "", t)
-        print t "log sites {"; print t "\tno_hostname"
-        while (++i < j) print l[i]
-        print l[j]; print t "log_name sites"
+        if (!ours || bad || !((i in called) || i == last)) { print l[i]; continue }
+        t = l[i]; sub(/[^ \t].*/, "", t)
+        if (i in called) { print t "log " called[i] " {"; print t "\tno_hostname" }
+        else { print l[i]; print t "log_name " names }
       }
     }'
 }
@@ -320,7 +334,7 @@ mend_visit_logs() {
     if [ "$f" = /etc/caddy/Caddyfile ]; then new="$(_quiet_caddy_log <<<"$old")"; else new="$(_name_sites_log <<<"$old")"; fi
     if [ "$new" = "$old" ]; then
       if [ "$f" = /etc/caddy/Caddyfile ]; then ! grep -Eq '^[[:space:]]*exclude[[:space:]].*http\.log\.access' <<<"$old" || continue
-      else [[ "$old" = *sites-access.log* && "$old" != *no_hostname* ]] || continue; fi
+      else [[ "$old" = *sites-access.log* && "$old" != *"log_name sites"* ]] || continue; fi
       warn "${f} was changed by hand, so its log was left alone. Visits to your apps are written into a log: docs/ADMIN.md, \"Where visits are written\""
       bad=1; continue
     fi
