@@ -21,10 +21,15 @@ def doctor(tmp_path):
     env.write_text(f"DOMAIN=example.org\nDATA_DIR='{data}'\nADMIN_PASSWORD={PHRASE}\nCADDY_PORT=1\n"
                    "FIRST_PORT=9001\nSECOND_PORT=9001\necho printed by .env\n")
 
+    # The doctor also asks for programs by name, and on a test computer other tests start and end theirs meanwhile.
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin/pgrep").write_text("#!/bin/sh\nexit 1\n")
+    (tmp_path / "bin/pgrep").chmod(0o755)
+
     def run(*args):
         keep = {k: v for k, v in os.environ.items() if not k.startswith(("POCKET_", "ENABLE_", "DATA_DIR", "DOMAIN"))}
         return subprocess.run(["bash", str(REPO_ROOT / "scripts/ops/doctor.sh"), *args], capture_output=True, text=True,
-                              env={**keep, "POCKET_ENV": str(env), "POCKET_STATE_DIR": str(state),
+                              env={**keep, "PATH": f"{tmp_path}/bin:{keep['PATH']}", "POCKET_ENV": str(env), "POCKET_STATE_DIR": str(state),
                                    "ASSISTANT_HOME": str(tmp_path / "assistant")}, timeout=60)
     run.state, run.data, run.env, run.home = state, data, env, tmp_path / "assistant"
     return run
