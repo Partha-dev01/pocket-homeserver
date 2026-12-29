@@ -3523,7 +3523,7 @@ def render(title, body_html, hide_nav=False):
     brand = (f'<a class=brand href="/">{LOGO_MARK_SVG}<span class=word>{e(BRAND)}</span>'
              f'{"" if hide_nav else "<span class=sub>admin</span>"}</a>')
     nav = actions = ""
-    if not hide_nav and session.get("auth"):
+    if not hide_nav and _signed_in():        # not only a cookie that once was good: the menu says what is installed and how much is broken
         nav = _nav_html(request.path)
         nav = f'<nav class=nav aria-label="Pages" data-sig={_signed(nav)["sig"]}>{nav}</nav>'
         hidden = f'<input type=hidden name=_csrf value="{e(new_csrf())}">'
@@ -10064,7 +10064,13 @@ def pwa_manifest():
 
 
 # ---------- error handlers ----------
+# Visitors of the published sites and Forgejo end up at these two. They get a bare line, not a page of the panel.
+_NOT_THE_PANEL = ("sites_forms_submit", "sites_webhook_forgejo")
+
+
 def _err_page(code, title, body_text):
+    if request.endpoint in _NOT_THE_PANEL:
+        return make_response(f"{code} {http.client.responses.get(code, '')}\n", code, {"Content-Type": "text/plain; charset=utf-8"})
     body = f"""
 <div class=box>
 <h2>{e(title)}</h2>

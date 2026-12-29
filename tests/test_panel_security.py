@@ -363,6 +363,30 @@ def test_signing_out_ends_a_copy_of_the_session_too():
     assert other.get("/tokens").status_code == 200
 
 
+@pytest.mark.parametrize("why", ["the panel has started again", "signed out in another copy", "a new password"])
+def test_an_old_cookie_shows_no_menu(monkeypatch, why):
+    """The error pages looked only for a cookie that once was good. Their menu says which parts are switched on and how many services are broken."""
+    c, csrf = signed_in()
+    copy = A.app.test_client()
+    copy.set_cookie("session", c.get_cookie("session").value)
+    assert b"<nav" in copy.get("/nothing-here").data
+    if why == "the panel has started again":
+        monkeypatch.setattr(A, "BOOT_NONCE", "another")
+    elif why == "a new password":
+        _write_password(_HASH, "brand new")
+    else:
+        c.post("/logout", data={"_csrf": csrf})
+    r = copy.get("/nothing-here")
+    assert r.status_code == 404 and b"<nav" not in r.data and b"/backups" not in r.data
+
+
+def test_visitors_of_the_published_sites_get_no_page_of_the_panel():
+    """A form that doesn't exist answered with the panel's page and a link to its sign-in, on the address of the blog."""
+    for path in ("/__pocket-forms__/submit/contact", "/sites/blog/webhook/forgejo"):
+        r = A.app.test_client().post(path, data={"a": "b"})
+        assert r.status_code == 404 and r.headers["Content-Type"].startswith("text/plain") and r.data == b"404 Not Found\n"
+
+
 def test_one_live_stream_per_session(monkeypatch):
     """Each takes one of the panel's four threads. The cookie changes with every page, so
     each tab counted as a session of its own and the fourth one stopped the panel."""
