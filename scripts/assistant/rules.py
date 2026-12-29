@@ -392,7 +392,8 @@ def without_orders(text, all_of_it=False):
 
 
 # Logs of who tried to break in, who signed in, and of the chat server, which names its accounts. Tools with `private` are the other way to the same.
-PEOPLE = re.compile(r"honeypot|admin-audit|auth-gw|matrix|\bchat\b", re.I)
+PEOPLE = re.compile(r"honeypot|admin-audit|auth-gw|matrix|user-filter|\bchat\b", re.I)
+IN_ANSWER = re.compile(r"From [\w-]*(?:honeypot|admin-audit|auth-gw|matrix|user-filter)[\w-]*\.log\b")
 STAYS = "(This log is about people. It stays on the phone.)"
 
 
@@ -401,9 +402,14 @@ def about_people(name, args):
     return getattr(TOOLS.get(name), "private", False) or name == "pocket_logs" and bool(PEOPLE.search(str((args or {}).get("log", ""))))
 
 
+def shows_people(result):
+    """Does an answer have the end of such a log in it, as that of pocket_app for the chat?"""
+    return bool(IN_ANSWER.search(result or ""))
+
+
 def for_provider(text):
     """Without the logs about people that stand in another answer, for example in that of pocket_app."""
-    return re.sub(r"From [\w-]*(?:honeypot|admin-audit|auth-gw|matrix)[\w-]*\.log\b[^\n]*\n<log id=(\w+)>\n.*?</log id=\1>", STAYS, text, flags=re.S)
+    return re.sub(IN_ANSWER.pattern + r"[^\n]*\n<log id=(\w+)>\n.*?</log id=\1>", STAYS, text, flags=re.S)
 
 
 # In every other log people stand by their address, chat name or e-mail address.

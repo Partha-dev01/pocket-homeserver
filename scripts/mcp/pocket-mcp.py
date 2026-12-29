@@ -2209,8 +2209,8 @@ if MCP_ALLOW_OPERATE:
         if _backup_name(app) == "settings":
             return _start_work("the backup of the settings", "ops/backup-settings.sh")
         name = _need_data_app(app)
-        if _data_apps()[name] == "gone":
-            raise ValueError(f"{name} was not backed up. {_lost(name)}")
+        if lost := _lost(name):
+            raise ValueError(f"{name} was not backed up. {lost}")
         if not _data_apps()[name]:
             raise ValueError(f"{name} has no data on this phone")
         return _start_work(f"the backup of {name}", "ops/backup-apps.sh", name)

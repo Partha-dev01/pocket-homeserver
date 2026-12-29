@@ -447,10 +447,10 @@ def test_nothing_that_the_page_promises_to_keep_reaches_a_provider(p):
     a line with a name in it that no pattern can know, so they must not go at all."""
     import rules
     page = (REPO_ROOT / "admin/app.py").read_text(encoding="utf-8")
-    for promise in ("who signed in, who has a chat account, who tried to break in, and the logs of that", "IP addresses, e-mail addresses and chat names like @anna:example.org. They are masked before too"):
+    for promise in ("who signed in to this panel or at the sign-in gateway, who has a chat account, who tried to break in, and the logs of that", "who signed in there", "IP addresses, e-mail addresses and chat names like @anna:example.org. They are masked before too"):
         assert promise in page
     logs = ["caddy", "caddy-access", "cloudflared", "matrix", "adminweb", "auth-gw", "honeypot", "honeypot-watcher", "backup-daemon", "metrics-sampler", "user-filter", "media-filter", "adminweb-async", "mcp-async", "freshrss"]
-    people = {"matrix", "auth-gw", "honeypot", "honeypot-watcher"}
+    people = {"matrix", "auth-gw", "honeypot", "honeypot-watcher", "user-filter"}
     for name in ("matrix", "honeypot-watcher", "auth-gw", "caddy"):
         (p.state / f"{name}.cmd").write_text("sleep\n300\n")          # not running: pocket_app and pocket_problems show the end of its log
     for name in logs + ["admin-audit"]:
@@ -494,6 +494,20 @@ def test_a_later_answer_of_a_model_at_home_stays_at_home_too(p):
     bodies = "\n".join(json.dumps(s["body"]) for s in sent())
     assert "Carla.real was" not in re.sub(r"!say Carla.real was here", "", bodies) and bodies.count("As I said") == bodies.count("!say As I said")
     assert "first answer" in bodies.replace("!say first answer", "") and "hello from the provider" in bodies.replace("!say hello from the provider", ""), "the others do go there"
+
+
+def test_the_end_of_the_chats_log_does_not_go_out_with_the_history(p):
+    """pocket_app shows the end of matrix.log when the chat is down. That was a harmless look, and a provider that was chosen later got it."""
+    (p.logs / "matrix.log").write_text("signed in: carla.real\n" * 40)
+    (p.state / "matrix.cmd").write_text("sleep\n300\n")
+    p.use_model()
+    chat = p.ask('!call pocket_app {"app": "matrix"}\n!say It is down since carla.real came')
+    assert any("carla.real" in (t["result"] or "") and t["people"] for t in tools(p.events(chat), "done"))
+    p.answer("!say as I said, carla.real", chat)
+    choose(p)
+    p.answer("!say bye", chat)
+    bodies = "\n".join(json.dumps(s["body"]) for s in sent())
+    assert "!say bye" in bodies and "signed in" not in bodies and bodies.count("carla.real") == 2, "only in the two questions of the owner"
 
 
 def test_what_the_page_calls_private_is_what_the_table_calls_private():

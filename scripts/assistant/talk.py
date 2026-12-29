@@ -184,9 +184,10 @@ class Engine:
         for i, e in enumerate(events):
             if e["type"] == "user":
                 of = events[i + 1:next((k for k in range(i + 1, len(events)) if events[k]["type"] == "user"), len(events))]
-                seen = seen or any(x["type"] == "tool" and rules.about_people(x["name"], x.get("args")) for x in of)
+                here = any(x["type"] == "tool" and (x.get("people") or rules.about_people(x["name"], x.get("args"))) for x in of)
+                seen = seen or here
                 at_home = any(x["type"] == "done" and (x.get("by") or {}).get("where") in ("phone", "network") or x["type"] == "error" for x in of) or not any(x["type"] == "done" for x in of)
-                private = provider and (any(x["type"] == "tool" and rules.about_people(x["name"], x.get("args")) for x in of) or seen and at_home)
+                private = provider and (here or seen and at_home)
                 out.append({"role": "user", "content": e["text"]})
                 continue
             if private:
@@ -453,7 +454,7 @@ class Engine:
 
         def show(state, result, **more):
             talk.add("tool", id=number, name=base.one_line(name, 80), title=rules.title(name, args, state == "done"), args=args, state=state,
-                     result=None if result is None else cut_middle(result, RESULT),
+                     result=None if result is None else cut_middle(result, RESULT), **({"people": True} if rules.about_people(name, args) or rules.shows_people(result) else {}),
                      ms=None if state == "running" else int((time.monotonic() - began) * 1000), **more)
             return result
 

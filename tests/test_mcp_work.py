@@ -302,6 +302,8 @@ def test_an_app_that_has_lost_its_data_is_left_alone(app, monkeypatch):
             with pytest.raises(RuntimeError, match="(?s)Memos has lost its data.*When an app has lost its data") as e:
                 tool("memos")
             assert "memos-2026-01-01T04-00Z.tar.zst" in str(e.value)
+        with pytest.raises(ValueError, match="was not backed up. Memos has lost its data"):
+            M.pocket_backup_app("memos")
     assert not (app.home / "restarts").exists() and not list(app.state.glob("mcp-work-*"))
     doc = json.loads(M.pocket_backups_list())
     assert doc["lost_their_data"] == ["memos"] and "memos" not in doc["data_without_a_backup"]
