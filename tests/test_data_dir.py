@@ -105,6 +105,21 @@ def test_without_the_folder_nothing_starts_and_nothing_is_made(running, how, say
     assert started(running) == sorted(CORE)
 
 
+def test_the_sites_are_listed_but_not_changed(running):
+    """They are in the Debian system. Only the jobs and the lock are in DATA_DIR."""
+    index = running.root / "var/www/sites/blog/releases/20260101T000000Z-abcd/index.html"
+    index.parent.mkdir(parents=True)
+    index.write_text("blog")
+    (running.root / "var/www/sites/blog/current").symlink_to("releases/20260101T000000Z-abcd")
+    renamed(running)
+    assert running.run("sites/site-list.sh").returncode == 0
+    for script, *args in (("site-delete.sh", "blog", "--yes"), ("site-rollback.sh", "blog"), ("site-deploy.sh", "blog", "/dev/null"), ("site-gc.sh",)):
+        r = running.run(f"sites/{script}", *args)
+        assert r.returncode != 0 and NOT_THERE in r.stderr, (script, r.stderr)
+    assert index.exists() and not running.data.exists()
+    back(running)
+
+
 @pytest.mark.parametrize("how", [renamed, emptied])
 def test_a_panic_is_not_forgotten(running, how):
     assert running.run("ops/panic-hard.sh").returncode == 0
