@@ -56,6 +56,23 @@ bash scripts/start-stack.sh
 - **Is the storage full?** `df -h ~` shows the internal storage; `doctor.sh` shows the
   free space of `DATA_DIR`.
 
+## "DATA_DIR is not there", or "is not the folder of this server"
+
+The server keeps the list of what runs, its passwords and its backups in `DATA_DIR`. Without that
+folder nothing is started, stopped or saved, and no empty one is made in its place. What runs
+goes on running.
+
+- **The memory card is loose or broken:** push it in again, or restart the phone. `ls /storage`
+  shows whether Android sees it.
+- **You renamed or moved the folder:** name it as before, or write its new path into `.env`. Move
+  all of it, also `state` and `binaries`.
+- **You want to begin with an empty folder,** for example because the old card is broken: restart
+  the phone first, so that nothing runs any more. Then put your saved `backups` folder into the
+  new one, if you have it, and run `bash scripts/install.sh --new-data-dir`. The installer makes new passwords and keys, unless you
+  bring back the old ones first ([BACKUPS.md](BACKUPS.md#on-a-new-phone), step 5).
+
+The file `.pocket-homeserver` in the folder is how the scripts recognise it. Leave it there.
+
 ## The installer stops
 
 - **At one app:** set that app's switch in `.env` to `false`, run the installer again, and

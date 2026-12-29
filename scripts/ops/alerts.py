@@ -164,7 +164,7 @@ def check_phone(facts, was, phone):
                 yield "disk:card", None, None
             continue
         if name == "card":
-            yield "card", "unwritable" in facts, "unwritable"
+            yield "card", "unwritable" in facts, "another" if ["another"] in facts.get("unwritable", []) else "unwritable"
         if dev in seen or not st.f_blocks:
             continue
         seen.add(dev)
@@ -244,6 +244,9 @@ def start_text(kind, problems):
     if kind == "card":
         if value == "unwritable":
             return "The storage for your data (DATA_DIR) can't be written: it is full, read-only or broken. A service that stops can't be started again."
+        if value == "another":
+            return ("The folder for your data (DATA_DIR) is empty. Was it emptied or renamed, or is it another card? What runs goes on running, but nothing is started "
+                    "and nothing is saved until the old folder is back. More: bash scripts/ops/doctor.sh")
         return "The storage for your data (DATA_DIR) is gone. Is the memory card loose or broken? Backups and logs are there too."
     if kind == "interrupted":
         return "A restore was cut off in the middle, so nothing starts. Run it again: bash scripts/ops/restore.sh"

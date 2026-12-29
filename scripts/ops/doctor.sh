@@ -82,7 +82,7 @@ fi
 _section "Storage"
 if [ -n "${DATA_DIR:-}" ]; then
   if [ -d "$DATA_DIR" ]; then
-    _p "DATA_DIR exists ($DATA_DIR)"
+    if data_dir_wrong; then _f "$DATA_DIR_WRONG"; else _p "DATA_DIR exists ($DATA_DIR)"; fi
     [ -w "$DATA_DIR" ] && _p "DATA_DIR is writable" || _f "DATA_DIR is not writable"
     free="$(df -h "$DATA_DIR" 2>/dev/null | awk 'NR==2{print $4}')"
     [ -n "$free" ] && _p "DATA_DIR free space: $free"

@@ -40,13 +40,15 @@ command -v age >/dev/null 2>&1 || die "nothing was saved: your settings and keys
 
 DEST_DIR="${BACKUP_DIR}/apps"
 DEST="${DEST_DIR}/settings-$(date -u +%FT%H-%MZ).tar.zst.age"
-mkdir -p "${DEST_DIR}"
 umask 077
 # backup-apps.sh runs this under the lock of the backups, so this one has its own.
-take_lock .settings || die "another backup of the settings is running (${POCKET_STATE_DIR}/.settings.lock), or the state folder can't be written — try again in a minute"
+rc=0; take_lock .settings || rc=$?
+[ "$rc" -ne 2 ] || die "nothing was saved: ${STATE_UNWRITABLE}"
+[ "$rc" -eq 0 ] || die "another backup of the settings is running (${POCKET_STATE_DIR}/.settings.lock) — try again in a minute"
 stage=""
 trap 'rm -rf "${stage}"; rm -f "${DEST}.tmp"; drop_lock .settings' EXIT
 trap 'exit 130' INT TERM
+mkdir -p "${DEST_DIR}"
 stage="$(mktemp -d)"
 rm -f "${DEST_DIR}"/settings-*.age.tmp      # from a run that Android killed
 

@@ -72,6 +72,8 @@ if [ "$dry" -eq 1 ]; then
   exit 0
 fi
 
+state_writable || die "nothing was changed: ${STATE_UNWRITABLE}"      # without it a running app isn't found, and not stopped
+
 # These two are in DATA_DIR. A card has no permissions, and tar would fail when it sets
 # them, so unpack on internal storage first.
 case "$app" in snappymail|sites-forms)

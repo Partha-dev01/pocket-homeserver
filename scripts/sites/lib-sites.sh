@@ -69,6 +69,7 @@ host_to_userland() {
 # calling it again here is a cheap, harmless no-op — and it is what makes the
 # laptop test suite work without running the installer at all.
 sites_root_init() {
+  if data_dir_wrong; then die "nothing was changed: ${DATA_DIR_WRONG}"; fi
   mkdir -p "${SITES_ROOT}" "${STAGING}"
   if [ ! -f "${REGISTRY}" ]; then
     # Two first uploads can come here at once: each has a file of its own, and neither takes away a list that has

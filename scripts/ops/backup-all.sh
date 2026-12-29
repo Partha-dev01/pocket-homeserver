@@ -37,11 +37,11 @@ DEST_DIR="${BACKUP_DIR}/rootfs"
 REPORT="${POCKET_STATE_DIR}/.backup-all.report"
 TS="$(date -u +%FT%H-%MZ)"
 DEST="${DEST_DIR}/rootfs-${TS}.tar.zst"
-mkdir -p "${DEST_DIR}" "${POCKET_STATE_DIR}"
 
 # ── Single-backup lock (shared with backup-db) ───────────────────────────────
 lock_backups
 trap 'release_service matrix; rm -f "${REPORT}" "${DEST}.tmp"; drop_lock .backup' EXIT
+mkdir -p "${DEST_DIR}"
 rm -f "${DEST_DIR}"/rootfs-*.tmp "${DEST_DIR}"/rootfs-*.part      # from a backup that Android killed
 
 # ── Stop the homeserver for a consistent DB inside the rootfs ─────────────────

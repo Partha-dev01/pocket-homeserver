@@ -32,6 +32,7 @@ fi
 # A restart must not bring back what a panic stopped.
 if panic_stops "$svc"; then refuse_during_panic; fi
 [ "$svc" = "adminweb" ] || refuse_half_system
+if data_dir_wrong; then die "'$svc' was not restarted: ${DATA_DIR_WRONG}"; fi
 
 # Started by the very service it restarts (the MCP server can do that), this script would
 # end with it. Go on in a session of its own; nobody reads the output any more.

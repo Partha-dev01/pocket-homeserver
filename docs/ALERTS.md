@@ -31,7 +31,7 @@ for example without internet, it goes out in the next round.
 | `power` | the phone is not charging: unplugged, or the power is out | |
 | `battery_low` | charge at or below the limit; over 10 points above it | `ALERT_BATTERY_LOW=20` (%) |
 | `battery_hot` | battery at or above the limit; over 3 degrees below it | `ALERT_BATTERY_HOT=45` (°C) |
-| `card` | `DATA_DIR` is gone or can't be written: the memory card is loose, full or broken | |
+| `card` | `DATA_DIR` is gone, empty or can't be written: the memory card is loose, full or broken ([what to do](TROUBLESHOOTING.md#data_dir-is-not-there-or-is-not-the-folder-of-this-server)) | |
 | `disk` | internal storage or `DATA_DIR` nearly full | `ALERT_DISK_FULL=90` (% used) |
 | `service` | doesn't run, crashes again and again, or (chat and the web server) doesn't answer twice in a row | |
 | `interrupted` | a restore was cut off in the middle, and nothing starts until it has run again | |

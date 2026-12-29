@@ -78,6 +78,7 @@ restore_db_only() {
     say "re-run with --confirm=ERASE-AND-RESTORE to do it"
     return 0
   fi
+  state_writable || die "nothing was changed: ${STATE_UNWRITABLE}"
   plain="$(maybe_decrypt "$DB_BAK")" || exit 1
   # shellcheck disable=SC2064
   [ "$plain" = "$DB_BAK" ] || trap "rm -f $(printf '%q' "$plain")" EXIT
@@ -133,6 +134,7 @@ if [ "$DRY" = "1" ]; then
 fi
 
 # ── Perform the restore ───────────────────────────────────────────────────────
+state_writable || die "nothing was changed: ${STATE_UNWRITABLE}"
 say "== PERFORMING RESTORE =="
 
 # 0) decrypt and scan both archives while the live stack is still untouched, so a

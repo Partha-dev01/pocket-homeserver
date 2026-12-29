@@ -26,11 +26,11 @@ require_cmd proot-distro
 
 DEST_DIR="${BACKUP_DIR}/db"
 INFLIGHT="db-inflight.tar.zst"          # fixed name inside the bind mount (no quoting)
-mkdir -p "${DEST_DIR}" "${POCKET_STATE_DIR}"
 
 # ── Single-backup lock ───────────────────────────────────────────────────────
 lock_backups
 trap 'release_service matrix; rm -f "${DEST_DIR}/${INFLIGHT}" "${DEST_DIR}/${INFLIGHT}.part"; drop_lock .backup' EXIT
+mkdir -p "${DEST_DIR}"
 rm -f "${DEST_DIR}"/db-*.part      # from a backup that Android killed
 
 TS="$(date -u +%FT%H-%MZ)"

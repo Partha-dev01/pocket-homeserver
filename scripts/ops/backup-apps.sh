@@ -78,7 +78,6 @@ fi
 
 DEST_DIR="${BACKUP_DIR}/apps"
 TMP=""
-mkdir -p "${DEST_DIR}" "${POCKET_STATE_DIR}"
 
 # ── One backup at a time (lock shared with backup-db / backup-all) ───────────
 lock_backups
@@ -89,6 +88,7 @@ cleanup() {
   drop_lock .backup
 }
 trap cleanup EXIT
+mkdir -p "${DEST_DIR}"
 trap 'exit 130' INT TERM
 rm -f "${DEST_DIR}"/*.tar.zst.tmp "${DEST_DIR}"/*.part      # from a backup that Android killed
 

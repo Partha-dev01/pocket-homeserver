@@ -126,6 +126,7 @@ facts() {
   fact disk card "${DATA_DIR:-}"
   fact panic "$(panic_mode)"
   if [ ! -d "${DATA_DIR:-}" ]; then return; fi       # everything below is kept there
+  if data_dir_wrong; then fact unwritable another; return; fi
   state_writable || fact unwritable
   if is_held _everything; then return; fi            # a restore is running
   if [ -s "$POCKET_STATE_DIR/restore-unfinished" ]; then fact interrupted yes; return; fi

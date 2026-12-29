@@ -8,6 +8,7 @@
 #   scripts/install.sh --check    # validate config + print the plan, run nothing
 #   scripts/install.sh --force     # an update: redo every step, then restart everything
 #   scripts/install.sh --reset     # forget what is installed, for example on another phone
+#   scripts/install.sh --new-data-dir   # DATA_DIR is a new, empty folder, and that is meant so
 #
 # Persistence: each step that finishes successfully is recorded with a marker file
 # under ${POCKET_STATE_DIR}. On the next run a recorded step is SKIPPED, so re-runs
@@ -26,14 +27,15 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/lib/common.sh"
 . "$HERE/lib/registration.sh"
 
-CHECK=0 STATUS=0 FORCE=0 RESET=0
+CHECK=0 STATUS=0 FORCE=0 RESET=0 NEW_DATA_DIR=0
 case "${1:-}" in
   --check)  CHECK=1 ;;
   --status) STATUS=1 ;;
   --force)  FORCE=1 ;;
   --reset)  RESET=1 ;;
+  --new-data-dir) NEW_DATA_DIR=1 ;;
   "") ;;
-  *) die "usage: install.sh [--status | --check | --force | --reset]" ;;
+  *) die "usage: install.sh [--status | --check | --force | --reset | --new-data-dir]" ;;
 esac
 
 load_env
@@ -163,6 +165,19 @@ require_var DOMAIN          "your apex domain (DNS on Cloudflare)"
 require_var DATA_DIR        "folder on your large volume / SD card"
 require_var CF_TUNNEL_TOKEN "the Cloudflare Tunnel token"
 require_var ADMIN_PASSWORD  "the admin panel password"
+
+# ── DATA_DIR: missing or empty although this phone has a server ───────────────
+if data_dir_wrong; then
+  [ "$CHECK" -eq 0 ] || { warn "${DATA_DIR_WRONG}"; NEW_DATA_DIR=1; }
+  [ "$NEW_DATA_DIR" -eq 1 ] || die "nothing was done: ${DATA_DIR_WRONG}"
+  # The pidfiles of what still runs were in the old folder. It would all be started a second time.
+  for p in $([ "$CHECK" -eq 1 ] || pgrep -f ' _sv '); do
+    if tr '\0' '\n' 2>/dev/null < "/proc/$p/environ" | grep -xF "POCKET_ROOT=${POCKET_ROOT}" >/dev/null; then
+      die "nothing was done: the server still runs with the old folder. Restart the phone, then run this again"
+    fi
+  done
+fi
+if [ "$CHECK" -eq 0 ] && mkdir -p "${DATA_DIR}" 2>/dev/null; then mark_data_dir; fi      # if not, the first step says why
 
 run_step() {   # run_step label relpath
   local label="$1" rel="$2" path="$HERE/$2" key rc

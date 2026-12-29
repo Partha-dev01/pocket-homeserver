@@ -51,6 +51,11 @@ load_env() {
     . "$POCKET_ROOT/config/versions.env"
   fi
   _apply_env_defaults
+  # An installer writes new passwords and keys long before it starts anything.
+  case "$(cd "$(dirname "$0")" 2>/dev/null && pwd)" in
+    "$POCKET_ROOT"/scripts/steps|"$POCKET_ROOT"/scripts/apps|"$POCKET_ROOT"/scripts/bootstrap)
+      if data_dir_wrong; then die "nothing was done: ${DATA_DIR_WRONG}"; fi ;;
+  esac
 }
 
 _apply_env_defaults() {
@@ -226,13 +231,52 @@ lock_backups() {
   esac
 }
 
+# data_dir_wrong — rc 0, and the reason in DATA_DIR_WRONG, if DATA_DIR is missing, or if it is not the folder of this
+# server: the card is out, or the folder was renamed or emptied. The pidfiles were in it, so everything would be started
+# a second time beside what still runs, a panic would be forgotten, and a backup would save the emptiness.
+# In doubt the answer is no, because a phone that works must not be refused. It is yes only if the chat has a database
+# already (before that there is nothing to lose) and DATA_DIR has nothing that an installer, a start or a backup leaves
+# there. Every version has left state/*.done, state/*.cmd and binaries/.
+DATA_DIR_WRONG=""
+_state_in_data_dir() { [ -n "${DATA_DIR:-}" ] && [[ "$POCKET_STATE_DIR/" = "${DATA_DIR%/}"/* ]]; }
+data_dir_wrong() {
+  local f chat=0
+  DATA_DIR_WRONG=""
+  _state_in_data_dir || return 1      # the pidfiles are somewhere else, so they are safe
+  for f in "$DATA_DIR/.pocket-homeserver" "$POCKET_STATE_DIR"/*.done "$POCKET_STATE_DIR"/*.cmd "$DATA_DIR"/binaries/* "$DATA_DIR"/backups/*/*; do
+    [ ! -e "$f" ] || return 1
+  done
+  for f in "$(debian_rootfs)"/var/lib/conduwuit/db/*; do
+    if [ -e "$f" ]; then chat=1; break; fi
+  done
+  [ "$chat" = 1 ] || return 1
+  if [ ! -d "$DATA_DIR" ]; then
+    DATA_DIR_WRONG="DATA_DIR ($DATA_DIR) is not there. Is the memory card loose, or was the folder moved or renamed? Put it back, or write its new path into .env"
+    return 0
+  fi
+  # A folder that can't be read shows nothing either. Then the card is the problem.
+  ls -A "$DATA_DIR" >/dev/null 2>&1 || return 1
+  [ ! -d "$POCKET_STATE_DIR" ] || ls -A "$POCKET_STATE_DIR" >/dev/null 2>&1 || return 1
+  DATA_DIR_WRONG="DATA_DIR ($DATA_DIR) is not the folder of this server: everything that was in it is missing. Was it emptied or renamed, or is it another card? Put the old folder back, all of it, or write its path into .env. To begin with an empty one: bash ${POCKET_ROOT}/scripts/install.sh --new-data-dir"
+}
+# mark_data_dir — from now on this is the folder, also when somebody deletes state/ in it.
+mark_data_dir() {
+  _state_in_data_dir || return 0
+  [ -e "$DATA_DIR/.pocket-homeserver" ] \
+    || printf '%s\n' "The data folder of pocket-homeserver. Leave this file here: without it a new, empty folder can't be told from this one." 2>/dev/null > "$DATA_DIR/.pocket-homeserver" || true
+}
+
 # state_writable — can a pidfile be written? A service without one can't be stopped, also
-# not by a panic, and every run of the watchdog would start it once more.
-STATE_UNWRITABLE="the state folder can't be written — the card is full, read-only or missing"
+# not by a panic, and every run of the watchdog would start it once more. If not, STATE_UNWRITABLE says why.
+_CARD_UNWRITABLE="the state folder can't be written — the card is full, read-only or missing"
+STATE_UNWRITABLE="$_CARD_UNWRITABLE"
 state_writable() {
   local probe="$POCKET_STATE_DIR/.write-test.$$" rc=0
+  if data_dir_wrong; then STATE_UNWRITABLE="$DATA_DIR_WRONG"; return 1; fi
+  STATE_UNWRITABLE="$_CARD_UNWRITABLE"
   { mkdir -p "$POCKET_STATE_DIR" && printf 'x\n' > "$probe"; } 2>/dev/null || rc=1
   rm -f "$probe" 2>/dev/null || true
+  [ "$rc" != 0 ] || mark_data_dir
   return "$rc"
 }
 
@@ -257,11 +301,11 @@ state_writable() {
 # only the PID in the pidfile, and the other one would go on running.
 supervise() {
   local _ rc
-  mkdir -p "$POCKET_STATE_DIR" "$POCKET_LOG_DIR"
   for _ in {1..600}; do
     rc=0; take_lock "$1.start" || rc=$?
     case "$rc" in
-      0) _supervise "$@" || rc=$?
+      0) mkdir -p "$POCKET_LOG_DIR"
+         _supervise "$@" || rc=$?
          drop_lock "$1.start"
          return "$rc" ;;
       2) warn "$1 was not started: ${STATE_UNWRITABLE}"; return 1 ;;

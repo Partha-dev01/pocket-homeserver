@@ -306,7 +306,7 @@ maybe_decrypt() {
   [ -n "$idf" ] && [ -s "$idf" ] \
     || die "archive $in is encrypted — pass --key=<your age PRIVATE key file>, or set BACKUP_AGE_IDENTITY in .env to it (kept OFF the backup volume), then re-run"
   out="${POCKET_STATE_DIR}/.restore-decrypt-$(basename "$in" | tr -dc 'A-Za-z0-9._-').pid$$.plain"
-  mkdir -p "${POCKET_STATE_DIR}"
+  state_writable || die "the archive was not opened: ${STATE_UNWRITABLE}"
   drop_old_decrypted
   say "decrypting $(basename "$in") (age, identity off-volume)"
   ( umask 077; age -d -i "$idf" -o "$out" "$in" 2>/dev/null ) \

@@ -43,7 +43,9 @@ done
 [ "${#steps[@]}" -gt 0 ] || die "nothing to do: name at least one step"
 [ -z "$(panic_mode)" ] || die "a $(panic_mode) panic is active, so no backup was started"
 
-take_lock .backup-job || die "another job of the page Backups is running"
+rc=0; take_lock .backup-job || rc=$?
+[ "$rc" -ne 2 ] || die "nothing was started: ${STATE_UNWRITABLE}"
+[ "$rc" -eq 0 ] || die "another job of the page Backups is running"
 started="$(date -u +%FT%TZ)" current="" results=()
 
 # state STATE [ENDED] — only words from the lists above go in, so nothing has to be escaped.
