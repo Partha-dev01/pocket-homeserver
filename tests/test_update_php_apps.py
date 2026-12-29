@@ -5,6 +5,7 @@ code folder between versions. A rollback has to end with the old version being s
 """
 import re
 import shutil
+import sqlite3
 import subprocess
 from pathlib import Path
 
@@ -36,13 +37,25 @@ def app(phone, request):   # noqa: F811
     env.write_text(re.sub(r"SNAPPYMAIL_URL=.*\n", "", env.read_text()))
     phone.env.update(POCKET_HEALTHY_SECS="3", POCKET_RESPAWN_MIN="0", UPDATE_POLL_SECS="0.2")
     phone.install(script)
+    # The stand-in for php makes none of the data that a real installation has, and without it update.sh refuses.
+    kept = Path(phone.env["HOME"]) / ".pocket/wallabag/db/wallabag.sqlite" if name == "wallabag" else \
+        phone.data / "snappymail/_data_/_default_/configs/application.ini"
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    if name == "wallabag":
+        db = sqlite3.connect(kept)
+        db.execute("CREATE TABLE IF NOT EXISTS wallabag_user (id INTEGER, username TEXT)")
+        db.execute("INSERT INTO wallabag_user VALUES (1, 'alice')")
+        db.commit()
+        db.close()
+    else:
+        kept.write_text("[webmail]\ntitle = \"Mail\"\n")
     shown = phone.root / shows
     assert "'1'" in shown.read_text()
 
     def update(**extra):
         return subprocess.run(["bash", str(phone.repo / "scripts/ops/update.sh"), name, "--to", "2", "--sha256", sums["2"], "--confirm"],
                               env={**phone.env, **extra}, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90)
-    phone.update, phone.shown, phone.service = update, shown, service
+    phone.update, phone.shown, phone.service, phone.kept = update, shown, service, kept
     return phone
 
 
@@ -65,3 +78,12 @@ def test_a_version_that_does_not_run_is_replaced_by_the_old_one(app):
     assert "'2'" not in app.shown.read_text() and "'1'" in app.shown.read_text() and pools(app) and app.pid(app.service) != old
     assert " 2 is installed" in r.stderr                          # it had really been replaced
     assert app.bash(f"is_degraded {app.service}").returncode != 0
+
+
+@pytest.mark.skipif(not shutil.which("zstd"), reason="zstd not installed")
+def test_an_app_that_has_lost_its_data_is_not_updated(app):
+    """The new version would begin with an empty database, and nobody would notice that the old one was gone."""
+    app.kept.unlink()
+    r = app.update()
+    assert r.returncode != 0 and "WITHOUT ITS DATA" in r.stderr and "refusing to update" in r.stderr, r.stderr[-1500:]
+    assert "'1'" in app.shown.read_text() and " 2 is installed" not in r.stderr
