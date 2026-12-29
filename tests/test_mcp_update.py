@@ -44,7 +44,7 @@ def test_an_update_is_offered_and_done(release):
     row = json.loads(M.pocket_updates())["updates"]
     assert row == [{"app": "memos", "installed": "1.0.0", "new": "2.0.0", "how": "pocket_update_app('memos')"}]
     (release.home / ".pocket/memos").mkdir(parents=True)
-    (release.home / ".pocket/memos/notes.db").write_text("a note")
+    (release.home / ".pocket/memos/memos_prod.db").write_text("SQLite format 3\0a note")
     M.pocket_update_app("memos")
     work, text = ended()
     assert work["state"] == "done", text
@@ -72,7 +72,7 @@ def test_an_update_that_fails_goes_back_and_is_not_tried_again(release, monkeypa
 
 def test_without_a_backup_nothing_is_changed(release):
     (release.home / ".pocket/memos").mkdir(parents=True)
-    (release.home / ".pocket/memos/notes.db").write_text("a note")
+    (release.home / ".pocket/memos/memos_prod.db").write_text("SQLite format 3\0a note")
     script(release, "ops/backup-apps.sh", "echo no room; exit 1\n")
     before = pins(release)
     M.pocket_update_app("memos")
