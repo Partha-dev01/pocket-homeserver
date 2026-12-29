@@ -559,3 +559,15 @@ def test_visits_to_the_chat_stand_with_the_other_visits():
     write("memos", info(50))
     assert answer() == "Nothing went wrong." and "Without Visits to the chat: choose one above to see it." in page("/logs")
     assert shown("/logs/caddy-access") == [("caddy-access:0", "bad", "error: GET chat.example.org/x: 502")]
+
+
+def test_an_empty_log_is_called_empty():
+    """A new phone has logs that nobody has written to yet, and rotation leaves empty ones behind."""
+    write("sites-access", ago=60)
+    text = page("/logs")
+    row = re.search(r'id="lg-sites-access".*?</li>', text, re.S)[0]
+    assert "nothing is in it" in row and "<b>empty</b>" in row
+    assert "last line" not in row and "says no" not in row
+    assert "<dt>Last line</dt>" not in text
+    write("memos", info(7200), ago=7200)
+    assert "<dt>Last line</dt>" in page("/logs")

@@ -5915,10 +5915,10 @@ def _logs_strips_html(rows, name, hours, t0, t1, step, rest, chosen, keep):
         state = "down" if r["stuck"] or r["now"] else "over" if r["errors"] or r["undated"] else "no"
         loose = r["loose"][2] if r["errors"] else sum(x["n"] for x in r["undated"])
         words = ("keeps crashing" if r["stuck"] else _n(r["bad"], "error") if r["bad"] else f'{_n(loose, "error")} without a time' if loose else
-                 _n(r["warn"], "warning") if r["warn"] else "says no level" if not r["telling"] else "no errors" if not r["short"] else "none read")
-        more = f'last <span class=sh>{_when_ts(r["errors"][0]["last"])}</span>' if r["errors"] and r["errors"][0]["last"] else "says no times" if not r["timed"] else f'read from <span class=sh>{_when_ts(r["known"])}</span> on' if r["short"] else ""
+                 _n(r["warn"], "warning") if r["warn"] else "empty" if not r["size"] else "says no level" if not r["telling"] else "no errors" if not r["short"] else "none read")
+        more = f'last <span class=sh>{_when_ts(r["errors"][0]["last"])}</span>' if r["errors"] and r["errors"][0]["last"] else "" if not r["size"] else "says no times" if not r["timed"] else f'read from <span class=sh>{_when_ts(r["known"])}</span> on' if r["short"] else ""
         sr = f'{r["label"]}: {_n(r["lines"], "line")}, {_n(r["bad"], "error")} in {_LOG_RANGES[hours][0]}'
-        small = f"{human_bytes(r['size'])}, last line {_ago(r['wrote'])}"
+        small = f"{human_bytes(r['size'])}, last line {_ago(r['wrote'])}" if r["size"] else "nothing is in it"
         return (f'<li class="tl{" on" if r["name"] == name else ""}" id="lg-{e(r["name"])}" data-k="{e(r["name"])}" data-b={state} data-n="{r["size"]}" data-v="{e(data)}">'
                 f'<a class=who href="{e(_log_url("" if r["name"] == name else r["name"], **keep))}"{" aria-current=true" if r["name"] == name else ""}>{_mark(r["icon"], "bad" if state == "down" else "")}<span><b>{e(r["label"])}</b><small>{small}</small></span></a>'
                 f'<div class=track><i class=cur role=img aria-label="{e(sr)}"></i>{_log_bars(r, top, t0, t1, step, keep)}<i class=wr></i></div>'
@@ -6020,7 +6020,7 @@ def _logs_page(name):
     cls, answer, why, points = _logs_answer(rows, hours, files, vals, rest, shut)
     kind = {"ok": "", "no": "", "warn": "warn", "down": "bad"}[cls]
     points = "".join(f"<li data-s={s}>{_ico(icon)}<span>{t}</span></li>" for s, icon, t in points)
-    last = max((r["wrote"] for r in rows), default=None)
+    last = max((r["wrote"] for r in rows if r["size"]), default=None)
     ours = [r for r in rows if r["name"] not in _LOG_APART]
     facts = (f'<div><dt>Last line</dt><dd>{_ago(last)}</dd></div>' if last else "") + f'<div><dt>Errors</dt><dd>{sum(r["bad"] + sum(x["n"] for x in r["undated"]) for r in ours)}</dd></div><div><dt>Lines</dt><dd>{sum(r["lines"] for r in ours)}</dd></div>'
     body = f"""<section class="box answer" id=lg-answer data-s={cls} data-sig={sig}><div class=q><span class="chip big {kind}">{_ico("terminal")}</span>
@@ -7224,7 +7224,7 @@ setInterval(function () { var t = $("#st-job .jt"); if (!t || D.hidden || !t.dat
 var up = $("form.up"), nameEl = $("#st-name"), fileEl = $("#st-file"), pwEl = $("#st-pw"), zone = $(".zone", up), bar = $(".upbar", up), file = null;
 function form(name) { var d = $("#st-new"); d.open = true; if (name) nameEl.value = name; named(); d.scrollIntoView({block: "start", behavior: still() ? "auto" : "smooth"}); (name ? fileEl : nameEl).focus({preventScroll: true}); }
 function named() {
-  var v = nameEl.value.trim(), p = $("#st-adr"), known = up.dataset.names.split(" ").indexOf(v) >= 0, taken = up.dataset.taken.split(" ").indexOf(v) >= 0, wrong = v && !/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(v);
+  var v = nameEl.value.trim(), p = $("#st-adr"), known = !!v && up.dataset.names.split(" ").indexOf(v) >= 0, taken = up.dataset.taken.split(" ").indexOf(v) >= 0, wrong = v && !/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(v);
   $("b", p).textContent = v || "name"; p.classList.toggle("bad", !!(wrong || taken)); var x = $("span", p) || p.appendChild(make("span")); x.textContent = wrong ? ". Only small letters, digits and hyphens, not at the ends" : taken ? ". This name is reserved for the server itself" : known ? ". You have this site already: this becomes its new version" : "";
   $(".nt1").textContent = known ? "New version of " + v : "New site"; nameEl.setCustomValidity(wrong ? "Only small letters, digits and hyphens" : taken ? "This name is reserved" : ""); return !wrong && !taken && !!v;
 }
