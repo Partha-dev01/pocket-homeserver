@@ -144,6 +144,8 @@ more. A full card or a power cut can do that.
 
 - **You wanted to begin anew?** Start the app. The next backup has its new database, and the message
   ends. The last backup with the old data still stays until you delete it.
+- **You wanted to update the app?** `update.sh` refuses while the data is missing, and names the backup that
+  is kept and the command that brings it back.
 - **You removed the app?** Write `ENABLE_...=false` for it into `.env`. Its old backups stay until you
   delete them.
 - **The app was started before you noticed?** Then its new, empty database is in the newest backups. If

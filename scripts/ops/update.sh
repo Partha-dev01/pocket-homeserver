@@ -290,7 +290,17 @@ fi
 if is_data_app "$name" && app_has_data "$name"; then
   say "snapshotting $name's data first"
   bash "${POCKET_ROOT}/scripts/ops/backup-apps.sh" "$name" || die "app snapshot failed — refusing to update without a restore point"
-  copy="bash scripts/ops/restore-app.sh $name --confirm=RESTORE-APP"
+  # By its name: after a failed test a restore without one takes an older backup.
+  copy="bash scripts/ops/restore-app.sh $name --from=$(printf '%q' "$(latest_archive "${BACKUP_DIR}/apps" "${name}-")") --confirm=RESTORE-APP"
+elif is_data_app "$name" && app_gone "$name"; then
+  # The new version would make an empty database, and nobody would notice that the old one was gone.
+  keep_for_gone "$name"
+  kept="$(newest_with_data "${BACKUP_DIR}/apps" "${name}-")"
+  svc="$(app_services "$name" | head -n 1)"
+  die "$name was not updated: its data is gone. $(app_data_dir "$name") is empty or not there, and the new version would begin anew.
+    ${kept:+To bring it back from the newest backup that has it: bash scripts/ops/restore-app.sh $name --from=$(printf '%q' "$kept") --confirm=RESTORE-APP
+    }To begin anew on purpose: start the app and open it once${svc:+ (bash scripts/ops/restart.sh $svc)}, then update it.
+    If you removed the app: $(app_switch "$name")=false in .env"
 fi
 
 cp -f "$VERSIONS" "$backup"

@@ -87,3 +87,31 @@ def test_an_app_that_has_lost_its_data_is_not_updated(app):
     r = app.update()
     assert r.returncode != 0 and "WITHOUT ITS DATA" in r.stderr and "refusing to update" in r.stderr, r.stderr[-1500:]
     assert "'1'" in app.shown.read_text() and " 2 is installed" not in r.stderr
+
+
+@pytest.mark.skipif(not shutil.which("zstd"), reason="zstd not installed")
+@pytest.mark.parametrize("left", ["empty folders", "nothing"])
+def test_an_app_whose_folder_is_empty_or_gone_is_not_updated(app, left):
+    """No file at all counted as "nothing to save", so it was updated without a word."""
+    name = "wallabag" if "wallabag" in str(app.kept) else "snappymail"
+    ops = lambda script, *args: subprocess.run(["bash", str(app.repo / "scripts/ops" / script), *args], env=app.env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90)  # noqa: E731
+    r = ops("backup-apps.sh", name)
+    assert r.returncode == 0, r.stderr
+    folder = Path(app.env["HOME"]) / ".pocket/wallabag" if name == "wallabag" else app.data / "snappymail"
+    aside = folder.with_name("aside")
+    folder.rename(aside)
+    if left == "empty folders":
+        (folder / "db").mkdir(parents=True)
+    r = app.update()
+    assert r.returncode != 0 and "was not updated: its data is gone" in r.stderr, r.stderr[-1500:]
+    assert "'1'" in app.shown.read_text() and " 2 is installed" not in r.stderr
+    archive = re.search(rf"restore-app\.sh {name} --from=(\S+{name}-\S+\.tar\.zst) --confirm=RESTORE-APP", r.stderr)[1]
+    assert Path(archive).is_file() and Path(archive + ".keep").is_file()
+    if left == "nothing":                                   # the command that it names, and then the update
+        r = ops("restore-app.sh", name, f"--from={archive}", "--confirm=RESTORE-APP")
+        assert r.returncode == 0 and app.kept.is_file(), r.stderr
+    else:                                                   # switched off in so many words: then it was meant so
+        shutil.rmtree(folder)
+        env = Path(app.env["POCKET_ENV"])
+        env.write_text(re.sub(r"(?m)^ENABLE_(WALLABAG|EMAIL)=.*\n", "", env.read_text()) + f"ENABLE_{'WALLABAG' if name == 'wallabag' else 'EMAIL'}=false\n")
+    assert "its data is gone" not in app.update().stderr
