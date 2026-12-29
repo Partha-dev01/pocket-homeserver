@@ -409,18 +409,37 @@ def for_provider(text):
 # In every other log people stand by their address, chat name or e-mail address.
 CHAT_NAME = re.compile(r"(?:@|%40)[\w.=/+-]+?(:|%3A)(?=[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+|localhost\b)", re.I)
 MAIL = re.compile(r"(?<![\w.+%-])[\w.+%-]+?(?:@|%40)(?=[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})[A-Za-z0-9.-]*[A-Za-z0-9]", re.I)
-NUMBERS = re.compile(r"(?<![\d.])(?:\d{1,3}([.-]))(?:\d{1,3}\1){2}\d{1,3}(?![\d]|\.\d)|(?<![\w:.])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?![\w:])", re.I)
+FOUR = re.compile(r"(?<![\d.])(?:\d{1,3}([.-]))(?:\d{1,3}\1){2}\d{1,3}(?!\d|\.\d)")
+SIX = re.compile(r"(?<![0-9a-f])[0-9a-f]*:[0-9a-f]*:[0-9a-f:]*", re.I)
+DEVICE = re.compile(r"(?<![\w:-])[0-9a-f]{2}([:-])(?:[0-9a-f]{2}\1){4}[0-9a-f]{2}(?![\w:-])", re.I)
 
 
 def without_people(text):
-    """Addresses of visitors, chat names and e-mail addresses are masked before anything goes to a provider. This phone itself is nobody."""
-    def number(m):
-        try:
-            there = ipaddress.ip_address(m[0].replace("-", ".") if m[1] else m[0])
-        except ValueError:
+    """Addresses of visitors and devices, chat names and e-mail addresses are masked before anything goes to a provider. This phone itself is nobody."""
+    def address(*candidates):
+        for one in candidates:
+            try:
+                there = ipaddress.ip_address(one)
+            except ValueError:
+                continue
+            return not (there.is_loopback or there.is_unspecified)
+        return False
+
+    def six(m):
+        # In "client:2001:db8::7:443" stand a word before and a port behind it. In "std::fs::add" stands none at all.
+        run, before, after = m[0], text[m.start() - 1:m.start()], text[m.end():m.end() + 1]
+        if before.isalnum() or before == "_":
+            run = run[run.index(":"):]
+            if run.startswith("::"):
+                return m[0]
+        if after.isalnum() or after == "_" or text.startswith("<address>", m.end()):         # "::ffff:" before one of the old kind
             return m[0]
-        return m[0] if there.is_loopback or there.is_unspecified else "<address>"
-    return NUMBERS.sub(number, MAIL.sub("<e-mail>", CHAT_NAME.sub(r"@<account>\1", text)))
+        core = run.lstrip(":") if run.startswith(":") and not run.startswith("::") else run
+        core = core[:-1] if core.endswith(":") and not core.endswith("::") else core
+        return m[0][:len(m[0]) - len(run)] + (":" if core != run and run[0] == ":" else "") + "<address>" if address(core, core.partition(":")[2], core.rpartition(":")[0]) else m[0]
+    text = MAIL.sub("<e-mail>", CHAT_NAME.sub(r"@<account>\1", text))
+    text = DEVICE.sub("<address>", FOUR.sub(lambda m: "<address>" if address(m[0].replace("-", ".")) else m[0], text))
+    return SIX.sub(six, text)
 
 
 def for_model(name, text):

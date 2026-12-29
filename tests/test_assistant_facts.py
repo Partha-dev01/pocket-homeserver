@@ -320,6 +320,22 @@ def test_who_signed_in(facts):
     assert "No wrong password was entered in that time." in facts.logins(json.dumps([row(3, "x")])) and "No wrong password" not in said
 
 
+def test_who_somebody_is_goes_to_no_provider(facts):
+    """Each line as a log writes it. What is left must still say what happened."""
+    import rules
+    for line, left in (("from 198.51.100.77:50122 and [2001:db8:4::77]:443", "from <address>:50122 and [<address>]:443"), ("::ffff:198.51.100.77 - GET /", "::ffff:<address> - GET /"),
+                       ("client:2001:db8:4::77 ip=198.51.100.77;x", "client:<address> ip=<address>;x"), ("2001:0DB8:0:0:0:0:0:77", "<address>"), ("fe80::1c2%wlan0", "<address>%wlan0"),
+                       ("host 198-51-100-77.isp.example", "host <address>.isp.example"), ("device AA:bb:cc:dd:ee:0f", "device <address>"), ("192.168.1.20 asked", "<address> asked"),
+                       ("anna@example.org, <a.b+c@mail.example.co.uk>, ben%40example.com", "<e-mail>, <<e-mail>>, <e-mail>"), ("@anna:example.org %40anna%3Aexample.org", "@<account>:example.org @<account>%3Aexample.org")):
+        assert rules.without_people(line) == left, line
+    for line in ("2026-12-29T04:12:33Z 12:30:45 [04:12]", "127.0.0.1:5230 refused, [::1]:80, 0.0.0.0, ::", "std::sync::add core::cell dead::beefy a:b", "version 0.26.1, notes.example.org/?a=1:2:3", "user@host @types/node", "1/2:3:4"):
+        assert rules.without_people(line) == line
+    for piece in ("a", "a.", "1.", "1-", "ab:", ":", "@a", "a@", "%40", "@a:", "f:", "1.2.3."):
+        text_, began = (piece * 150000)[:150000], time.process_time()
+        rules.without_people(text_)
+        assert time.process_time() - began < 2, piece
+
+
 def test_what_the_check_of_the_backups_found(facts):
     """Every backup that exists was good, and the answer said: not every backup passed the check."""
     def said(state, *lines):
