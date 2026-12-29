@@ -77,7 +77,9 @@ def test_the_assistant(doctor):
     (doctor.home / "panel.key").write_text("the-secret-key\n")
     (doctor.state / "assistant.cmd").write_text("sleep\n300\n")
     levels = dict(said())
-    assert "fail" in levels and "does not run" in levels["fail"] and "restart.sh assistant" in levels["fail"] and "no model" in levels["warn"]
+    assert "fail" in levels and "does not run" in levels["fail"] and "restart.sh assistant" in levels["fail"] and "nobody has chosen yet" in levels["warn"]
+    (doctor.home / "model.json").write_text('{"where": "none"}')
+    assert "warn" not in dict(said()) and any("without a language model, as you chose" in t for _, t in said()), "a choice is no fault"
     (doctor.home / "model.json").write_text('{"where": "network", "address": "http://192.0.2.5:11434/v1", "name": "m"}')
     assert "warn" not in dict(said())
     (doctor.state / "panic").write_text("hard\n")

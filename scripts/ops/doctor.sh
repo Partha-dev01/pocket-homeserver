@@ -194,7 +194,8 @@ else
     if panic_stops assistant; then _p "the assistant is stopped by the panic"
     elif _supervisor_alive "$as_pid" assistant; then _p "the assistant runs"
     else _f "the assistant does not run: bash scripts/ops/restart.sh assistant"; fi
-    grep -q '"where": *"' "$as_home/model.json" 2>/dev/null || _w "the assistant has no model yet: choose one in the admin panel, page Assistant"
+    if grep -q '"where": *"none"' "$as_home/model.json" 2>/dev/null; then _p "the assistant answers without a language model, as you chose"
+    elif ! grep -q '"where": *"' "$as_home/model.json" 2>/dev/null; then _w "nobody has chosen yet how the assistant answers, with or without a language model: admin panel, page Assistant, Model"; fi
   fi
 fi
 
