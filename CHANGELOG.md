@@ -11,6 +11,21 @@ What is here belongs to 1.2.0 and is not released yet. After `git pull`, the new
 `bash scripts/steps/70-install-admin.sh` and `bash scripts/ops/restart.sh adminweb`. Chat and apps go
 on running. Everybody has to sign in to the panel once more.
 
+### New
+
+- **Alerts** (`ENABLE_ALERTS=true`, or run `./setup.sh`). One message when something starts and one
+  when it is over: power, battery, storage, services, the tunnel, old backups, apps that are open
+  to everybody. Through ntfy, healthchecks.io, Matrix or a command of your own. Off until you turn
+  them on. See [docs/ALERTS.md](docs/ALERTS.md).
+- **Heartbeat** (`HEARTBEAT_URL`): a monitor on the internet warns you when the phone is dead or
+  offline.
+- **Can I get my data back?** `bash scripts/ops/verify-backup.sh` unpacks the newest backups on the
+  side, compares their checksums and checks the databases in them. Your live data is not touched.
+- **Who can reach my apps?** `bash scripts/ops/exposure-check.sh` asks each of your addresses over the
+  internet without a sign-in and says what a stranger gets.
+- The page Problems shows what is wrong and since when, with *Check now* and *Send a test message*.
+- `./pocket.sh` has a thirteenth entry, *Alerts*, and *Prove the backups* under *Backups & restore*.
+
 ### Changed
 
 - **The dashboard draws the way from the internet to your apps**: tunnel, web server, apps. The
