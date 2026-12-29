@@ -177,9 +177,20 @@ def test_the_assistants_chats_and_jobs_are_saved_without_its_keys(with_key):
 
 def rounds(box):
     """What the watchdog's round says about the assistant's chats: (its line about their backup, the problems)."""
-    r = box.ops("alerts.sh")
+    r = box.ops("alerts.sh", "check")
     state = json.loads((box.home / ".pocket/health/health.json").read_text())
     return state["backups"].get("assistant"), {p["id"] for p in state["problems"] if p["name"] == "assistant"}, r
+
+
+def saved_long_ago(box):
+    """The assistant's only backup, with an old date in its name."""
+    assert box.ops("backup-apps.sh", "assistant").returncode == 0
+    (arc,) = box.archives("assistant", "tar.zst.age")
+    new, old = str(arc).removesuffix(".age"), str(arc.with_name("assistant-2026-01-02T03-04Z.tar.zst"))
+    for end in (".age", ".age.sha256", ".holds"):
+        Path(new + end).rename(old + end)
+    assert Path(old + ".holds").read_text().startswith("yes")
+    return Path(old + ".age")
 
 
 @needs_age
@@ -188,13 +199,7 @@ def test_chats_whose_key_was_taken_away_are_neither_missing_nor_lost(with_key):
     box = with_key
     key = box.home / "key"
     d = assistant(box)
-    assert box.ops("backup-apps.sh", "assistant").returncode == 0
-    (arc,) = box.archives("assistant", "tar.zst.age")
-    assert Path(str(arc).removesuffix(".age") + ".holds").read_text().startswith("yes")
-    old = arc.with_name("assistant-2026-01-02T03-04Z.tar.zst.age")
-    for end in ("", ".sha256"):
-        Path(f"{arc}{end}").rename(f"{old}{end}")
-    Path(str(arc).removesuffix(".age") + ".holds").rename(str(old).removesuffix(".age") + ".holds")
+    old = saved_long_ago(box)
     box.conf(BACKUP_KEEP_APPS=1, ENABLE_ALERTS="true", ALERT_SKIP="exposed")
     r = box.ops("backup-apps.sh")
     assert r.returncode == 0 and "NOT in any backup: the assistant's chats and jobs" in r.stderr and "LOST" not in r.stderr.upper(), r.stderr
@@ -213,8 +218,7 @@ def test_chats_that_are_really_gone_are_lost_and_their_backup_is_kept(with_key, 
     """With and without a key in .env: there is a backup that had them, and now they are not on the phone."""
     box, private = with_key, with_key.home / "key"
     d = assistant(box)
-    assert box.ops("backup-apps.sh", "assistant").returncode == 0
-    (arc,) = box.archives("assistant", "tar.zst.age")
+    arc = saved_long_ago(box)
     shutil.rmtree(d)
     if not key:
         box.conf()

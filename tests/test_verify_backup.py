@@ -141,7 +141,7 @@ class Phone:
     def live(self, *apps):
         """The apps have data on this phone: backups without that mean that it was lost (test_lost_data.py)."""
         for app in apps:
-            f = {"snappymail": self.data / "snappymail/x", "sites-forms": self.tmp / "state/sites-forms.db"}.get(app, self.home / ".pocket" / app / "x")
+            f = {"snappymail": self.data / "snappymail/x", "sites-forms": self.tmp / "state/sites-forms.db", "assistant": self.home / ".pocket/assistant/jobs.json"}.get(app, self.home / ".pocket" / app / "x")
             f.parent.mkdir(parents=True, exist_ok=True)
             f.write_text("x")
 
