@@ -5,15 +5,32 @@ All notable changes to pocket-homeserver are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.2.0] - 2026-12-29
 
-What is here belongs to 1.2.0 and is not released yet. After `git pull`, the new panel comes with
-`bash scripts/steps/70-install-admin.sh` and `bash scripts/ops/restart.sh adminweb`. The first one also
-mends what the web server writes down, and restarts it once: your addresses don't answer for a moment.
-Chat and apps go on running. Everybody has to sign in to the panel once more.
+The panel shows what is broken and where, whether you could get your data back, and what happened
+on the phone. It can send you a message when something breaks. Nothing new is switched on by itself.
 
-**Before you update, open each app once** and see whether your data is there. The first repair below
-says why.
+**Update also if you don't use the panel:** the first repair below is about your backups.
+
+### Update from 1.1.1
+
+1. **Open each app once** and see whether your data is there. The first repair below says why. If
+   something is missing, copy the folder `backups/apps` to another place before you go on.
+2. In Termux or over SSH, in the folder `pocket-homeserver`:
+
+   ```sh
+   git pull
+   bash scripts/steps/70-install-admin.sh
+   bash scripts/ops/restart.sh adminweb
+   ```
+
+   Chat and apps go on running. The web server restarts once, so your addresses don't answer for a
+   moment. Everybody has to sign in to the panel once more.
+3. If you ever closed the registration of the chat: `bash scripts/ops/close-registration.sh` once.
+4. If you want messages: `./setup.sh`, or [docs/ALERTS.md](docs/ALERTS.md).
+
+`bash scripts/ops/doctor.sh` says whether something is left to do. From 1.1.0, follow
+[Update from 1.1.0](#update-from-110). It brings you to this version.
 
 ### New
 
@@ -60,20 +77,26 @@ says why.
   backup is looked into when it is made. If the data is missing, the script, the page and an alert
   say so, and the newest backup that has it stays until you delete it. It doesn't notice every loss,
   for example not when the app has already made a new database that is more than half as large.
-  `update.sh` doesn't update an app whose data is missing.
   So look into your apps now and then: [docs/BACKUPS.md](docs/BACKUPS.md#when-an-app-has-lost-its-data).
+  `update.sh` doesn't update an app whose data is missing, and names the backup that brings it back.
+- **After a failed test, `restore-app.sh` took the newest backup, also a damaged one.** It takes the
+  newest one that was read to its end, and says why.
 - **The web server wrote down every visit to your apps**, with the whole address, where some apps put
   a sign-in. The lines are in `caddy.log`, or in `sites-access.log` with
-  `ENABLE_SITES_ANALYTICS=true`. *What to do:* the update ends it; how to delete the old lines is in
+  `ENABLE_SITES_ANALYTICS=true`. If an app didn't answer, the headers of the request stood there too.
+  *What to do:* the update ends it; how to delete the old lines is in
   [docs/ADMIN.md](docs/ADMIN.md#where-visits-are-written).
-- **The watchdog did nothing at all when the memory card was gone**, because its log is on the card.
-  Now you get the message, and its rounds no longer make an empty data folder and start the chat on
-  it. Stop the server before you rename or move the data folder: a backup still makes a new one.
+- **A loose memory card, or a data folder that was renamed or emptied:** the server made a new, empty
+  folder, started the chat, the web server and the tunnel a second time and saved the emptiness as
+  a backup. Now nothing new is started and nothing is saved until the folder is back, every script
+  says what is missing, and with alerts on you get a message. An emergency stop works without the
+  folder too. To begin with an empty folder: `bash scripts/install.sh --new-data-dir`.
 - **Old invites worked again** after registration had been closed and opened with a shared token.
   Closing it now cancels them on the chat server. *What to do:* if you ever closed it, run
   `bash scripts/ops/close-registration.sh` once.
 - **Two versions of a site at the same time:** a large old upload that ended later could replace the
-  newer one, and sites published at the same moment could be missing in the list.
+  newer one, and sites published at the same moment could be missing in the list. A site that you
+  delete while a new version is on its way stays deleted.
 - The installers of Vaultwarden, Forgejo and Audiobookshelf told you to make a backup before an
   upgrade, and named the one that holds only the chat. They name the right one now.
 - Wrong passwords sent at the same moment count one by one. Before, eight could be tried instead
@@ -1320,7 +1343,8 @@ productized from a real deployment that has run for ~20 users for months.
   for now (see the setup guide), and the watchdog is on the roadmap. The
   per-service supervisor (crash-respawn) does ship.
 
-[Unreleased]: https://github.com/Partha-dev01/pocket-homeserver/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/Partha-dev01/pocket-homeserver/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/Partha-dev01/pocket-homeserver/releases/tag/v1.2.0
 [1.1.1]: https://github.com/Partha-dev01/pocket-homeserver/releases/tag/v1.1.1
 [1.1.0]: https://github.com/Partha-dev01/pocket-homeserver/releases/tag/v1.1.0
 [1.1.0-pre4]: https://github.com/Partha-dev01/pocket-homeserver/releases/tag/v1.1.0-pre4
