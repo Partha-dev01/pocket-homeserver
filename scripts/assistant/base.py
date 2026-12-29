@@ -45,7 +45,7 @@ AS_KEY = r"(\bbearer\s{1,4}|\bauthorization\W{1,5}|\bapi[ _-]?key\W{1,5}|\bkey\W
 def hide(value, beside=""):
     """From now on, clean() removes this value from everything that goes out. One shorter than 12 characters, as programs at home
     have it, is looked for as a whole word. If it is an ordinary word or number, such as "ollama", or stands in the model's name or
-    address (`beside`), then only where it stands as a key: "Bearer ollama", "api_key=ollama"."""
+    address (`beside`), then only where it stands as a key, as in "Bearer ollama"."""
     if not value:
         return
     if len(value) >= 12:

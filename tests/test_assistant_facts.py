@@ -409,7 +409,7 @@ def test_a_short_key_is_masked_where_it_can_be_told_from_a_word(facts):
             base.hide(key, beside)
             sentence = f"Install {key} on port 1234, model {key}:8b."
             assert base.clean(sentence) == sentence, key
-            for text_ in (f"Authorization: Bearer {key}", f'"api_key": "{key}"', f"x-api-key: {key}", f"API key={key}", f"my key is {key}"):
+            for text_ in (f"Authorization: Bearer {key}", f'"api_key": "{key}"', "x-api-key: " + key, "API key=" + key, f"my key is {key}"):
                 assert key not in base.clean(text_) and "<hidden>" in base.clean(text_), text_
         base.hide("")
         assert base.clean("nothing here") == "nothing here"

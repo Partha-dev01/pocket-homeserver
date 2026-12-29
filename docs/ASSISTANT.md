@@ -149,7 +149,7 @@ was read on 2026-12-28 on their own pages, and they can change it:
 for. It is never shown again, and it is in no log, chat or backup. *Remove the key* deletes the
 file; delete it at the company too if you no longer need it. A key for a computer at home can be
 short. If it is an ordinary word such as `ollama`, or shorter than six characters, it is only masked
-in a log or a chat where it stands as a key, for example after `Bearer` or `api_key=`.
+in a log or a chat where it stands as a key, for example after the word `Bearer`.
 
 ## What it may do
 
