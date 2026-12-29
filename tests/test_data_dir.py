@@ -69,9 +69,9 @@ def emptied(u):
 
 
 def emptied_while_the_panel_goes_on(u):
-    """It writes its log, its key for the sessions and the wrong passwords, without asking anybody."""
+    """It writes its log, its key for the sessions and the wrong passwords, and the user filter its list, without asking anybody."""
     emptied(u)
-    for name in ("logs/admin-audit.log", "secrets/adminweb-session.bin", "state/adminweb-fails.json", "state/matrix.degraded"):
+    for name in ("logs/admin-audit.log", "secrets/adminweb-session.bin", "secrets/private-users.txt", "auth-gw/authgw-session-epoch", "state/adminweb-fails.json", "state/matrix.degraded"):
         (u.data / name).parent.mkdir(exist_ok=True)
         (u.data / name).write_text("x")
 
@@ -93,7 +93,8 @@ def test_without_the_folder_nothing_starts_and_nothing_is_made(running, how, say
     how(running)
     before = files(running) if running.data.exists() else None
     for script, *args in (("start-stack.sh",), ("start-stack.sh", "--auto"), ("ops/backup-apps.sh",), ("ops/backup-db.sh",), ("ops/backup-all.sh",),
-                          ("ops/restart.sh", "caddy"), ("ops/restore-app.sh", "memos", "--from=/dev/null"), ("steps/00-prereqs.sh",), ("apps/memos.sh",)):
+                          ("ops/restart.sh", "caddy"), ("ops/restore-app.sh", "memos", "--from=/dev/null"), ("steps/00-prereqs.sh",), ("apps/memos.sh",),
+                          ("ops/rotate-registration-token.sh", "-q"), ("ops/rotate-authgw-rs.sh", "new"), ("ops/rotate-admin-password.sh",), ("sites/site-webhook-secret.sh", "blog")):
         r = running.run(script, *args)
         assert r.returncode != 0, script
         assert says in r.stderr or script == "ops/restore-app.sh", (script, r.stderr)
@@ -156,7 +157,7 @@ def test_an_emergency_stop_without_the_folder(running, how, level, left):
 
 # What 1.0.0, 1.1.0 and 1.1.1 leave there, each on its own: also a phone where most of it was cleaned away.
 @pytest.mark.parametrize("left", ["state/step-prereqs.done", "state/userland-apt.done", "state/matrix.cmd", "binaries/cloudflared-linux-arm64",
-                                  "backups/apps/memos-2026-01-01T04-00Z.tar.zst", "auth-gw/authgw-secret.key", "secrets/admin-credentials.env", ".pocket-homeserver"])
+                                  "backups/apps/memos-2026-01-01T04-00Z.tar.zst", "state/matrix.pid", ".pocket-homeserver"])
 def test_a_phone_of_an_older_version_is_not_refused(phone, left):
     (phone.data / left).parent.mkdir(parents=True, exist_ok=True)
     (phone.data / left).write_text("sleep\n300\n")

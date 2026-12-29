@@ -51,9 +51,11 @@ load_env() {
     . "$POCKET_ROOT/config/versions.env"
   fi
   _apply_env_defaults
-  # An installer writes new passwords and keys long before it starts anything.
-  case "$(cd "$(dirname "$0")" 2>/dev/null && pwd)" in
-    "$POCKET_ROOT"/scripts/steps|"$POCKET_ROOT"/scripts/apps|"$POCKET_ROOT"/scripts/bootstrap)
+  # These write new passwords and keys there long before they start anything, or never take a lock.
+  case "$(cd "$(dirname "$0")" 2>/dev/null && pwd)/${0##*/}" in
+    "$POCKET_ROOT"/scripts/ops/rotate-backups.sh) ;;
+    "$POCKET_ROOT"/scripts/steps/*|"$POCKET_ROOT"/scripts/apps/*|"$POCKET_ROOT"/scripts/bootstrap/*|"$POCKET_ROOT"/scripts/ops/rotate-*|\
+    "$POCKET_ROOT"/scripts/ops/user-*|"$POCKET_ROOT"/scripts/sites/site-webhook-secret.sh)
       if data_dir_wrong; then die "nothing was done: ${DATA_DIR_WRONG}"; fi ;;
   esac
 }
@@ -236,7 +238,8 @@ lock_backups() {
 # a second time beside what still runs, a panic would be forgotten, and a backup would save the emptiness.
 # In doubt the answer is no, because a phone that works must not be refused. It is yes only if the chat has a database
 # already (before that there is nothing to lose) and DATA_DIR has nothing that an installer, a start or a backup leaves
-# there. Every version has left state/*.done, state/*.cmd and binaries/. Logs prove nothing: what still runs makes them.
+# there. Every version has left state/*.done, state/*.cmd and binaries/. Logs and secrets/ prove nothing: the panel, the
+# user filter and the honeypot, still running, make files there anew by themselves.
 DATA_DIR_WRONG=""
 _state_in_data_dir() { [ -n "${DATA_DIR:-}" ] && [[ "$POCKET_STATE_DIR/" = "${DATA_DIR%/}"/* ]]; }
 data_dir_wrong() {
@@ -244,8 +247,7 @@ data_dir_wrong() {
   DATA_DIR_WRONG=""
   _state_in_data_dir || return 1      # the pidfiles are somewhere else, so they are safe
   for f in "$DATA_DIR/.pocket-homeserver" "$POCKET_STATE_DIR"/*.done "$POCKET_STATE_DIR"/*.cmd "$POCKET_STATE_DIR"/*.pid \
-           "$DATA_DIR"/binaries/* "$DATA_DIR"/backups/*/* "$DATA_DIR"/auth-gw/* "$DATA_DIR"/secrets/*; do
-    case "$f" in */secrets/adminweb-*) continue ;; esac      # the panel, still running, makes these anew by itself
+           "$DATA_DIR"/binaries/* "$DATA_DIR"/backups/*/*; do
     [ ! -e "$f" ] || return 1
   done
   for f in "$(debian_rootfs)"/var/lib/conduwuit/db/*; do
