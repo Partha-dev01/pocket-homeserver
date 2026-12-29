@@ -55,7 +55,7 @@ def whole(value):
         return int(value)
     if isinstance(value, str):
         text = value.strip()
-        if re.fullmatch(r"[+-]?[0-9]+(?:_[0-9]+)*(?:\.0*)?", text) and len(text) <= 4300:
+        if re.fullmatch(r"[+-]?[0-9]+(?:_[0-9]+)*(?:\.0+)?", text) and len(text) <= 4300:
             return int(text.partition(".")[0])
         raise Wrong("int_parsing", "Input should be a valid integer, unable to parse string as an integer")
     raise Wrong("int_type", "Input should be a valid integer")
@@ -69,7 +69,7 @@ def yes_or_no(value):
     if isinstance(value, str) and value.lower() in YES + NO:
         return value.lower() in YES
     if isinstance(value, (int, float, str)):
-        if isinstance(value, float) and value != value // 1:
+        if isinstance(value, float) and value != value // 1 or isinstance(value, int) and abs(value) >= 1 << 63:
             raise Wrong("bool_type", "Input should be a valid boolean")
         raise Wrong("bool_parsing", "Input should be a valid boolean, unable to interpret input")
     raise Wrong("bool_type", "Input should be a valid boolean")
