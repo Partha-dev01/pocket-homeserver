@@ -36,7 +36,7 @@ def install(u, transport):
 
 
 def greets(u):
-    r = subprocess.run([str(u.prefix / "bin/pocket-mcp")], input=HELLO + "\n", capture_output=True, text=True, env=u.env, timeout=60)
+    r = subprocess.run(["bash", str(u.prefix / "bin/pocket-mcp")], input=HELLO + "\n", capture_output=True, text=True, env=u.env, timeout=60)
     return json.loads(r.stdout)["result"]["serverInfo"]["name"] == "pocket-homeserver"
 
 
