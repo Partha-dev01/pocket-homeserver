@@ -293,8 +293,9 @@ class FastMCP:
         if not isinstance(method, str) or params is not None and not isinstance(params, dict):
             return self.not_understood()
         if number is None:
-            if method == "notifications/cancelled" and (params or {}).get("requestId") in self.running:
-                self.running[params["requestId"]].cancel()
+            unwanted = (params or {}).get("requestId")
+            if method == "notifications/cancelled" and isinstance(unwanted, (int, str)) and unwanted in self.running:
+                self.running[unwanted].cancel()
             return None
         self.running[number] = asyncio.get_running_loop().create_task(self.handle(number, method, params or {}))
         return None

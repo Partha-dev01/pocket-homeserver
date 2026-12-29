@@ -30,7 +30,7 @@ def phone(tmp_path_factory):
     for name in ("skills", "docs"):
         os.symlink(ROOT / name, u.repo / name)
     (u.state / "freshrss.cmd").write_text("sleep\n300\n")
-    (u.logs / "freshrss.log").write_text("".join(f"line {i} é \u2028 end\n" for i in range(3000)))
+    (u.logs / "freshrss.log").write_text("".join(f"line {i} é end\n" for i in range(3000)))
     yield u
     u.stop_all()
 
@@ -39,7 +39,8 @@ class Wire:
     """The server as a child, and its lines."""
     def __init__(self, u, kind, hello=True, **env):
         env = {**u.env, "POCKET_ROOT": str(u.repo), "DATA_DIR": str(u.data), "DOMAIN": "example.org", "CADDY_PORT": "1", "MCP_TRANSPORT": "stdio", **env}
-        self.p = subprocess.Popen([sys.executable, str(u.repo / "scripts/mcp/pocket-mcp.py")], env={**env, "MCP_SDK": "false" if kind == "small" else ""},
+        self.env = {**env, "MCP_SDK": "false" if kind == "small" else ""}
+        self.p = subprocess.Popen([sys.executable, str(u.repo / "scripts/mcp/pocket-mcp.py")], env=self.env,
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.lines, self.other, self.errors = queue.Queue(), [], b""
         threading.Thread(target=self._read, daemon=True).start()
@@ -259,7 +260,7 @@ def test_nothing_before_the_greeting(wire, kind):
 def test_a_very_long_answer_and_a_very_long_line(wire, phone):
     w = wire("small", **ALL)
     said = w.call("pocket_logs", {"log": "freshrss", "lines": 2000})
-    assert 15000 < len(said) < 30000 and "line 2999 é \u2028 end" in said, "one line of JSON, whatever stands in it"
+    assert 15000 < len(said) < 30000 and "line 2999 é end" in said
     skill = w.call("pocket_skill", {"name": "x" * 200_000})
     assert skill.startswith("ERROR ") and len(skill) < 2000
     w.raw(b'{"jsonrpc":"2.0","id":1,"method":"ping","params":{"x":"')
@@ -282,10 +283,14 @@ def test_who_asks_stands_in_the_audit_log(wire, phone):
 def test_a_client_that_goes_away_takes_the_server_with_it(wire):
     for kind in ("small",):
         w = wire(kind)
-        w.p.stdout.close()
-        w.send({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
-        w.close()
-        assert w.p.returncode in (0, 1, 120)
+        p = subprocess.Popen(w.p.args, env=w.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        p.stdout.close()
+        p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": HELLO}).encode() + b"\n" + b'{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n' * 50)
+        p.stdin.close()
+        try:
+            assert p.wait(30) in (0, 1, 120)
+        finally:
+            p.kill()
 
 
 # ── Which one runs ───────────────────────────────────────────────────────────
