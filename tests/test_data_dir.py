@@ -210,7 +210,7 @@ def test_the_message_and_the_doctor_say_what_is_wrong(running):
     emptied(running)
     running.run("ops/alerts.sh", "check", TERMUX_API_WAIT_SECS="1")
     assert "(DATA_DIR) is empty" in sent.read_text()
-    assert ANOTHER in running.run("ops/doctor.sh").stdout
+    assert ANOTHER in running.run("ops/doctor.sh", FAKE_SERVICE="exit 0").stdout
     back(running)
     sent.unlink()
     running.run("ops/alerts.sh", "check", TERMUX_API_WAIT_SECS="1")
