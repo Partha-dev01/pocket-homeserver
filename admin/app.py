@@ -1994,18 +1994,25 @@ def _age(iso):
 
 
 def _watch():
-    """The state file, reduced to the parts that have the shape the guide promises. After an hour without a round
+    """The state file, or the newer one on the card, which the checks write when the phone's own storage is full (`load` in
+    scripts/ops/alerts.py), reduced to the parts that have the shape the guide promises. After an hour without a round
     `fresh` is False, and `problems` is empty: what was wrong then says nothing about now."""
-    try:
-        st = os.stat(HEALTH_FILE)
-        stamp = (HEALTH_FILE, st.st_mtime_ns, st.st_size, st.st_ino)
-    except OSError:
-        stamp = (HEALTH_FILE,)
-    if stamp != _WATCH["stamp"]:
+    stamp = []
+    for path in (HEALTH_FILE, os.path.join(STATE, "health-spare.json")):
         try:
-            raw = json.loads(read_file(HEALTH_FILE, "{}"))
-        except ValueError:
-            raw = {}
+            st = os.stat(path)
+            stamp.append((path, st.st_mtime_ns, st.st_size, st.st_ino))
+        except OSError:
+            stamp.append((path,))
+    if stamp != _WATCH["stamp"]:
+        raw = {}
+        for path, *_ in stamp:
+            try:
+                found = json.loads(read_file(path, "{}"))
+            except ValueError:
+                continue
+            if not isinstance(raw, dict) or not raw or isinstance(found, dict) and str(found.get("saved", "")) > str(raw.get("saved", "")):
+                raw = found
 
         def part(of, key):
             return of[key] if isinstance(of, dict) and isinstance(of.get(key), dict) else {}
@@ -6771,6 +6778,8 @@ def _site_row_html(s, probes, visits, job, chosen, days, zone):
                 f'href="/sites?site={e(name)}&amp;v={e(v["id"])}#st-more" aria-label="{e(name)}, version of {time.strftime("%Y-%m-%d %H:%M", time.gmtime(v["ts"]))} UTC, {word}">{_ico("check") if v["on"] else ""}</a>')
     p = (probes or {}).get(name)
     state, says = ("run", "asking…") if probes is None else ("", "not asked") if p is None else ("ok", f"answers in {p['latency_ms']} ms") if p.get("ok") else ("down", f"answers with {p['code']}" if p.get("code") and not p.get("error") else "doesn't answer")
+    if state == "down" and panic_mode() == "hard":
+        state, says = "", "stopped on purpose"
     if job and job["state"] == "running":
         state, says = "run", "is being published"
     small = "" if week is None else f"{_n(week, 'visitor')} in 7 days"

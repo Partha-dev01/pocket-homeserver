@@ -97,6 +97,17 @@ def test_it_doesnt_promise_what_the_tunnel_doesnt_keep(store, monkeypatch):
     assert answer() == "No." and "stopped on purpose" in page("/sites")
 
 
+def test_what_was_stopped_on_purpose_is_not_a_fault(store, monkeypatch):
+    """On top it said "on purpose", and below each site was red with "doesn't answer"."""
+    store.add("blog", [3])
+    monkeypatch.setattr(A, "_probe_http", lambda p, timeout=5: {"ok": False, "code": 0, "latency_ms": 3, "error": "connection refused"})
+    text = page("/sites?ask=1")
+    assert 'data-b="down"' in text and "doesn't answer" in text
+    (STATE / "panic").write_text("hard")
+    text = page("/sites?ask=1")
+    assert 'data-b="down"' not in text and "doesn't answer" not in text and "<b>stopped on purpose</b>" in text
+
+
 def test_a_version_that_was_not_published_is_told(store):
     store.add("blog", [3])
     job("blog", 600, "failed", "publish root has no index.html (pass --allow-no-index to publish anyway): /secret/path")

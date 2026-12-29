@@ -57,6 +57,24 @@ def test_without_a_problem_the_page_says_how_old_the_check_is(health):
     assert "No problems" in text and "checked 12m ago" in text and "Nothing is wrong." in text
 
 
+def test_the_state_file_on_the_card_counts_when_the_phone_is_full(health, tmp_path, monkeypatch):
+    """The checks went on and wrote it there. The page read the old one, and said after an hour that nothing checks any more."""
+    monkeypatch.setattr(A, "STATE", str(tmp_path))
+    spare = tmp_path / "health-spare.json"
+    new = {"version": 1, "saved": "1798000100.000", "checked": stamp(60), "problems": [HEAT], "ended": []}
+    health(checked=5 * 3600, saved="1798000000.000")
+    spare.write_text(json.dumps(new), encoding="utf-8")
+    assert "The battery is hot" in words("/problems") and "Nothing is wrong." not in words("/problems")
+    health(checked=30, saved="1798000200.000")
+    assert "Nothing is wrong." in words("/problems"), "the newer one counts, wherever it is"
+    for broken in ("{", "[]", "3"):
+        spare.write_text(broken, encoding="utf-8")
+        assert "Nothing is wrong." in words("/problems")
+    health.file.write_text("")
+    spare.write_text(json.dumps(new), encoding="utf-8")
+    assert "The battery is hot" in words("/problems")
+
+
 def test_a_battery_nobody_read_is_not_called_fine(health):
     """Without the Termux:API app the phone says nothing about its battery."""
     health(phone={"battery": None, "plugged": None, "temperature": None, "disks": {"phone": {"used": 7.7, "free_gb": 90}}})
