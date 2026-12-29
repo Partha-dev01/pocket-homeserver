@@ -8,8 +8,12 @@ and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2
 ## [Unreleased]
 
 What is here belongs to 1.2.0 and is not released yet. After `git pull`, the new panel comes with
-`bash scripts/steps/70-install-admin.sh` and `bash scripts/ops/restart.sh adminweb`. Chat and apps go
-on running. Everybody has to sign in to the panel once more.
+`bash scripts/steps/70-install-admin.sh` and `bash scripts/ops/restart.sh adminweb`. The first one also
+mends what the web server writes down, and restarts it once: your addresses don't answer for a moment.
+Chat and apps go on running. Everybody has to sign in to the panel once more.
+
+**Before you update, open each app once** and see whether your data is there. The first repair below
+says why.
 
 ### New
 
@@ -24,6 +28,15 @@ on running. Everybody has to sign in to the panel once more.
 - **Who can reach my apps?** `bash scripts/ops/exposure-check.sh` asks each of your addresses over the
   internet without a sign-in and says what a stranger gets.
 - The page Problems shows what is wrong and since when, with *Check now* and *Send a test message*.
+- **The page Backups** answers one question: could you get everything back today? Each backup is a
+  point on a line through time, with its age, its size and the commands that restore it. Make a
+  backup, test one or delete one from there. The restore itself stays in Termux.
+- **The page Logs** shows every log on one strip through time, with errors and restarts, and finds
+  lines by log, level, text and time. It says what it could not read instead of calling it quiet.
+- **The page Sites** says whether your pages are online, shows visitors and versions through time
+  and what each version changed. Publishing works without JavaScript too.
+- The panel and `doctor.sh` show the version, and say so when the files are newer than the running
+  panel.
 - `./pocket.sh` has a thirteenth entry, *Alerts*, and *Prove the backups* under *Backups & restore*.
 
 ### Changed
@@ -37,6 +50,35 @@ on running. Everybody has to sign in to the panel once more.
   reduced motion and without JavaScript.
 - The health page is faster: the panel looks once for all running programs, not once for each
   app, and several apps that hang delay it by one timeout instead of one each.
+- The logs show your own domain again, and visits to the chat's address don't count as errors of a
+  service.
+
+### Repaired
+
+- **The rotation could delete your last good backup.** If an app had lost its database, the next
+  backup was made from what was left, without a word, and pushed the older ones out. Now each
+  backup is looked into when it is made. If the data is missing, the script, the page and an alert
+  say so, and the newest backup that has it stays until you delete it. It doesn't notice every loss,
+  for example not when the app has already made a new database that is more than half as large.
+  So look into your apps now and then: [docs/BACKUPS.md](docs/BACKUPS.md#when-an-app-has-lost-its-data).
+- **The web server wrote down every visit to your apps**, with the whole address, where some apps put
+  a sign-in. The lines are in `caddy.log`, or in `sites-access.log` with
+  `ENABLE_SITES_ANALYTICS=true`. They never left the phone. *What to do:* the update ends it; how to
+  delete the old lines is in [docs/ADMIN.md](docs/ADMIN.md#where-visits-are-written).
+- **The watchdog did nothing at all when the memory card was gone**, because its log is on the card.
+  Now you get the message, and its rounds no longer make an empty data folder and start the chat on
+  it. Stop the server before you rename or move the data folder: a backup still makes a new one.
+- **Old invites worked again** after registration had been closed and opened with a shared token.
+  Closing it now cancels them on the chat server. *What to do:* if you ever closed it, run
+  `bash scripts/ops/close-registration.sh` once.
+- **Two versions of a site at the same time:** a large old upload that ended later could replace the
+  newer one, and sites published at the same moment could be missing in the list.
+- The installers of Vaultwarden, Forgejo and Audiobookshelf told you to make a backup before an
+  upgrade, and named the one that holds only the chat. They name the right one now.
+- Wrong passwords sent at the same moment count one by one. Before, eight could be tried instead
+  of five.
+- Passwords inside an address (`https://name:password@host`) are masked in the panel's logs, and so
+  are passwords that JSON writes with escapes.
 
 ## [1.1.1] - 2026-12-25
 
