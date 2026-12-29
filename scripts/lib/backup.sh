@@ -203,7 +203,7 @@ to_restore() {
     elif is_proven "$f"; then
       [ -n "$damaged" ] || break
       CHOSEN="$f"; [ -f "$f" ] || CHOSEN="$f.age"
-      CHOSEN_WHY="$(basename "$damaged") failed its test, and no newer one has passed it since. So this is the newest one that was read to its end without a fault"
+      CHOSEN_WHY="$(basename "$damaged") failed its test, and no newer one has passed it since. So this is the newest one that was read to its end without a fault. If the newest one passes the test (bash scripts/ops/verify-backup.sh ${2%-}), that one is taken"
       return 0
     fi
   done < <(archives_of "$1" "$2" | sort -r)
