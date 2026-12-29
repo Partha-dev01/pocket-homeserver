@@ -30,7 +30,7 @@ FILE = ENV.get("POCKET_HEALTH_FILE") or os.path.expanduser("~/.pocket/health/hea
 SPARE = os.path.join(ENV.get("POCKET_STATE_DIR") or "/nowhere", "health-spare.json")      # on the card, for when the phone's own storage is full
 SEND_SECS = 30
 DAY = 86400
-KINDS = ("power", "battery_low", "battery_hot", "card", "disk", "interrupted", "service", "tunnel", "lost", "backup", "restore", "exposed")
+KINDS = ("power", "battery_low", "battery_hot", "card", "disk", "interrupted", "service", "tunnel", "lost", "smaller", "backup", "restore", "exposed")
 LABELS = {"matrix": "chat (Matrix)", "caddy": "the web server (Caddy)", "adminweb": "the admin panel",
           "phone": "the internal storage", "card": "the storage for your data", "system": "the whole system",
           "settings": "the settings and keys", "snappymail": "the webmail", "sites-forms": "messages from site forms"}
@@ -202,6 +202,8 @@ def check_backups(facts, state, now):
         if inside:                                      # yes, no and why, none: see lib/backup.sh. Empty: nobody has looked
             holds, why, good = (*inside, "", "")[:3]
             yield f"lost:{name}", {"no": True, "gone": True, "": None}.get(holds, False), why + (f". Kept: the backup of {made(good)[:10]}" if made(good) else ". No older backup has it")
+            # Only a guess, see "much smaller" in ops/backup-apps.sh. It ends when the owner deletes what was kept for it.
+            yield f"smaller:{name}", None if holds in ("no", "gone") else bool(made(good)), (made(good) or "")[:10]
         # Without any backup the time runs from the first round that missed it.
         since = last or before.get(name, {}).get("missing_since") or iso(now)
         state["backups"][name] = {"file": os.path.basename(path), "time": last} if last else {"missing_since": since}
@@ -267,6 +269,9 @@ def start_text(kind, problems):
     if kind == "lost":
         return ("An app has lost its data: " + "; ".join(f"{names_of([p])} ({p['value']})" for p in problems)
                 + ". Before you start or update the app: docs/BACKUPS.md, \"When an app has lost its data\".")
+    if kind == "smaller":
+        return ("The database of an app is less than half as large as before: " + "; ".join(f"{names_of([p])} (kept: the backup of {p['value']})" for p in problems)
+                + ". Look into the app. If your data is missing: docs/BACKUPS.md, \"When an app has lost its data\". If all is well, delete the backup that is kept, on the page Backups.")
     if kind == "restore":
         failed, open_ = ([p for p in problems if bool(p.get("value")) == later] for later in (False, True))
         return " ".join(([f"The last test of a backup failed: {names_of(failed)}. For the reason: bash scripts/ops/verify-backup.sh"] if failed else [])
@@ -289,6 +294,7 @@ def end_text(kind, problems, now):
         "tunnel": f"The tunnel to Cloudflare is connected again, after {lasted}.",
         "backup": f"There is a new backup again: {who}.",
         "lost": f"There is data again: {who}. If the app looks empty, it began anew, and what you had is in the older backup, which is kept.",
+        "smaller": f"The backup that was kept because of its size was deleted: {who}.",
         "restore": f"The test of the backup passed again: {who}.",
         "exposed": f"No longer open to everybody: {who}.",
     }[kind]
@@ -415,7 +421,7 @@ def compare(state, facts, now, alerts):
         elif p:
             ended.append({**p, "over": iso(now), "value": value, **({"waiting": True} if alerts and p["kind"] not in muted else {})})
     if not known:
-        problems += [p for p in old.values() if p["kind"] in ("service", "tunnel", "backup", "lost", "interrupted")]
+        problems += [p for p in old.values() if p["kind"] in ("service", "tunnel", "backup", "lost", "smaller", "interrupted")]
     # The rest of `old` belongs to apps and addresses that are not there any more.
     for p in problems:
         p["muted"] = p["kind"] in muted
@@ -564,6 +570,8 @@ def doctor():
     for p in state.get("problems", []):
         if p["kind"] == "lost":
             yield "fail", p["text"]
+        elif p["kind"] == "smaller":
+            yield "warn", p["text"]
     tests = state.get("restore_test", {}).get("items", {})
     for name, test in sorted(tests.items()):
         if test["result"] == "failed":

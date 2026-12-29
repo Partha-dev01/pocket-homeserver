@@ -396,6 +396,55 @@ def test_not_more_than_two_are_kept_because_of_their_size(server):
     assert "without the data" in server.note(8, "keep"), "a real loss has a mark of its own"
 
 
+def test_of_those_the_largest_stays_too(server):
+    """The first loss was real. Then the new database grows and is tidied up, again and again."""
+    db = server.seed()
+    small = b"SQLite format 3\0" + bytes(4080)
+    db.write_bytes(db.read_bytes() + bytes(900_000))
+    server.night(1)
+    for day in range(2, 9):
+        db.write_bytes(small if day % 2 == 0 else small + bytes(100_000))
+        server.night(day)
+    assert server.days() == [1, 5, 7, 8], "the one with the owner's data, the newest two because of their size, the newest two"
+
+
+def damaged_in_the_middle(db):
+    raw = db.read_bytes()
+    db.write_bytes(raw[:8192] + b"\xff" * 8192 + raw[16384:])
+    return raw
+
+
+def test_a_restore_takes_the_proven_one(server):
+    """The short look at a new archive can't see such damage: those after the failed test look good, and are as bad."""
+    db = server.seed()
+    server.night(1)
+    raw = damaged_in_the_middle(db)
+    for day in (2, 3):
+        server.night(day)
+    server.verify("vaultwarden", ok=False)
+    server.night(4)
+    assert server.note(1).splitlines()[1].startswith("proven 20") and server.note(4).startswith("yes")
+    r = server.run("restore-app.sh", "vaultwarden")
+    assert r.returncode == 0 and "archive : " + str(server.folder / "vaultwarden-2026-01-01T") in r.stderr
+    assert "vaultwarden-2026-01-03T04-00Z.tar.zst failed its test" in r.stderr and "--from=" in r.stderr
+    db.write_bytes(raw)                                     # repaired, and tested
+    server.night(5)
+    assert "vaultwarden-2026-01-01T" in server.run("restore-app.sh", "vaultwarden").stderr, "nobody has tested the new one yet"
+    server.verify("vaultwarden")
+    r = server.run("restore-app.sh", "vaultwarden")
+    assert "archive : " + str(server.folder / "vaultwarden-2026-01-05T") in r.stderr and "failed" not in r.stderr
+
+
+def test_a_restore_without_any_proven_one_says_so(server):
+    db = server.seed()
+    damaged_in_the_middle(db)
+    server.night(1)
+    server.verify("vaultwarden", ok=False)
+    server.night(2)
+    r = server.run("restore-app.sh", "vaultwarden")
+    assert "archive : " + str(server.folder / "vaultwarden-2026-01-02T") in r.stderr and "nobody knows whether this one is whole" in r.stderr
+
+
 def test_a_copy_of_the_owner_is_not_the_newest_backup(server):
     db = server.seed()
     server.night(1)
@@ -477,6 +526,33 @@ def test_the_page_says_it_and_foretells_the_rotation(server, see):
     server.verify()
     answer, points, _ = see()
     assert answer == "Yes." and "Vaultwarden: an older backup is kept for you" in points and server.days() == [2, 6, 7]
+
+
+def test_a_loss_that_only_the_size_shows(server, see):
+    """No "Yes." and one message, until the owner has looked and deletes the backup that was kept for it."""
+    db = server.seed()
+    server.night(1)
+    sent = server.tmp / "sent"
+    server.conf(BACKUP_KEEP_APPS=2, BACKUP_APPS_SKIP="settings", ALERT_BACKUP_DAYS=99999, ENABLE_ALERTS="true", POCKET_ALERT_CMD=f"echo \\$POCKET_ALERT_TEXT >> {sent}")
+    db.unlink()
+    c = sqlite3.connect(db)
+    c.execute("CREATE TABLE note (text TEXT)")
+    c.commit()
+    c.close()
+    assert "less than half" in server.night(2)
+    server.verify()
+    answer, points, text = see()
+    assert answer == "Perhaps not everything." and "Vaultwarden: the database is less than half as large as before" in points
+    assert re.search(r"much smaller than before</b><small>The one of .*? is kept", text)
+    for _ in range(2):
+        server.run("alerts.sh", "check")
+    said = sent.read_text()
+    assert said.count("less than half as large as before: vaultwarden (kept: the backup of 2026-01-01)") == 1
+    assert "less than half" in page("/problems")
+    for f in server.folder.glob("vaultwarden-2026-01-01T*"):
+        f.unlink()
+    server.run("alerts.sh", "check")
+    assert "was deleted: vaultwarden" in sent.read_text().replace(said, "") and see()[0] == "Yes."
 
 
 def test_the_page_when_the_whole_folder_is_gone(server, see):

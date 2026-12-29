@@ -94,7 +94,11 @@ battery() {
 # The newest archive of an app, and if the app's data is not in it: what is missing, and the last archive that has it.
 app_backup() {
   local arc good; arc="$(latest_archive "${BACKUP_DIR}/apps" "$1-")"
-  if [ "$(holds_of "$arc")" != no ]; then fact backup "$1" "$arc" "$(holds_of "$arc")"; return; fi
+  if [ "$(holds_of "$arc")" != no ]; then
+    good="$(kept_by_size "$1" | tail -n 1)"
+    fact backup "$1" "$arc" "$(holds_of "$arc")" "" "${good##*/}"
+    return
+  fi
   good="$(newest_with_data "${BACKUP_DIR}/apps" "$1-")"
   fact backup "$1" "$arc" no "$(head -n 1 "${arc%.age}.holds" | cut -f 2 -s)" "${good##*/}"
 }

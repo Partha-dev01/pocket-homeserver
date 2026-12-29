@@ -36,11 +36,9 @@ done
 is_data_app "$app" || die "unknown app '$app' — known: ${POCKET_DATA_APPS[*]}"
 
 if [ -z "$from" ]; then
-  from="$(latest_archive "${BACKUP_DIR}/apps" "${app}-")" newest="$from"
-  case "$(holds_of "$from")" in no|none|broken) from="$(newest_with_data "${BACKUP_DIR}/apps" "${app}-")" ;; esac
-  if [ -z "$from" ]; then from="$newest"; elif [ "$from" != "$newest" ]; then
-    warn "the newest backup, $(basename "$newest"), is without the app's data, so this is the newest one that has it. For another one: --from=<archive>"
-  fi
+  to_restore "${BACKUP_DIR}/apps" "${app}-"
+  from="$CHOSEN"
+  [ -z "$CHOSEN_WHY" ] || warn "taking $(basename "$from"): ${CHOSEN_WHY}. For another one: --from=<archive>"
 fi
 [ -n "$from" ] && [ -f "$from" ] || die "no backup of '$app' in ${BACKUP_DIR}/apps — pass --from=<archive>"
 case "$(basename "$from")" in

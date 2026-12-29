@@ -148,7 +148,7 @@ for name in "${names[@]}"; do
   # The rotation has to know, and later nobody can look into an encrypted one.
   why="the backup $(basename "$arc") can't be used: $DETAIL"
   case "${section:+$SAW}" in
-    0) [ "$(holds_of "$arc")" = yes ] || note_beside "$arc" holds yes || true ;;
+    0) note_proven "$arc" || true ;;
     1|3) if [ "$section" = restore_test ] && ! keep_before "$name" "$arc" "$why" && [ "$SAW" -eq 3 ] && never_ran "$name"; then
            RESULT="no data" DETAIL="$DETAIL, and no older backup had it. That is fine if the app has never run. If you use it, its data is missing"
            note_beside "$arc" holds none$'\t'"$DETAIL" || true
@@ -167,7 +167,7 @@ for name in "${names[@]}"; do
       prove "$name" "$old"
       empty "$SCRATCH"
       case "$RESULT" in
-        proven) [ "$(holds_of "$old")" = yes ] || note_beside "$old" holds yes || true
+        proven) note_proven "$old" || true
                 [ -f "${old%.age}.keep" ] || note_beside "$old" keep "$why" || true
                 ok "$name: this one is proven, and is kept: $(basename "$old")"
                 break ;;

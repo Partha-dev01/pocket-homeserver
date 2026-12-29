@@ -180,6 +180,50 @@ keep_before() {
   return "$kept"
 }
 
+# note_proven ARCHIVE: verify-backup.sh has read all of it, without a fault. The second line of ARCHIVE.holds says so.
+note_proven() {
+  local first=yes$'\t'
+  if [ "$(holds_of "$1")" = yes ]; then
+    if is_proven "$1"; then return 0; fi
+    IFS= read -r first < "${1%.age}.holds" || true
+    [[ "$first" = *$'\t'* ]] || first+=$'\t'
+  fi
+  note_beside "$1" holds "$first"$'\n'"proven $(date -u +%F)"
+}
+is_proven() { sed -n 2p "${1%.age}.holds" 2>/dev/null | grep '^proven ' >/dev/null; }
+
+# to_restore DIR PREFIX: the archive that a restore takes if nobody names one, in CHOSEN, and in CHOSEN_WHY the reason if it
+# isn't simply the newest. The short look at a new archive doesn't see damage in the middle of a database. So if one failed
+# its test and no newer one has passed it, those after it may be damaged as well: then it is the newest one that has.
+to_restore() {
+  local f newest damaged=""
+  newest="$(latest_archive "$1" "$2")" CHOSEN="" CHOSEN_WHY=""
+  while IFS= read -r f; do
+    if [ "$(holds_of "$f")" = broken ]; then damaged="${damaged:-$f}"
+    elif is_proven "$f"; then
+      [ -n "$damaged" ] || break
+      CHOSEN="$f"; [ -f "$f" ] || CHOSEN="$f.age"
+      CHOSEN_WHY="$(basename "$damaged") failed its test, and no newer one has passed it since. So this is the newest one that was read to its end without a fault"
+      return 0
+    fi
+  done < <(archives_of "$1" "$2" | sort -r)
+  case "$(holds_of "$newest")" in no|none|broken) CHOSEN="$(newest_with_data "$1" "$2")" ;; *) CHOSEN="$newest" ;; esac
+  if [ -z "$CHOSEN" ]; then CHOSEN="$newest"
+  elif [ -n "$damaged" ]; then CHOSEN_WHY="$(basename "$damaged") failed its test, and none has passed it. So nobody knows whether this one is whole"
+  elif [ "$CHOSEN" != "$newest" ]; then CHOSEN_WHY="the newest backup, $(basename "$newest"), is without the app's data, so this is the newest one that has it"; fi
+}
+
+# kept_by_size APP: the archives that are kept because the next one was much smaller, one per line, the one with the largest
+# database last. That is most likely the one with the owner's data, if it was a loss.
+kept_by_size() {
+  local f size
+  while IFS= read -r f; do
+    f="${f%.keep}"
+    size="$(sed -n '1s/.*(\([0-9][0-9]*\) bytes)$/\1/p' "$f.holds" 2>/dev/null)" || true
+    printf '%s %s\n' "${size:-0}" "$f"
+  done < <(grep -l ' is much smaller: ' "${BACKUP_DIR}/apps/$1-"*.tar.zst.keep 2>/dev/null) | sort -s -n -k 1,1 | cut -d ' ' -f 2-
+}
+
 # newest_with_data DIR PREFIX: like latest_archive, but not one that is known to lack the data.
 newest_with_data() {
   local f found=""

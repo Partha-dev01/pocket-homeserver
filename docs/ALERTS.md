@@ -37,6 +37,7 @@ for example without internet, it goes out in the next round.
 | `interrupted` | a restore was cut off in the middle, and nothing starts until it has run again | |
 | `tunnel` | not connected to Cloudflare | |
 | `lost` | the database of an app is gone or empty, or its whole folder is ([what to do](BACKUPS.md#when-an-app-has-lost-its-data)) | |
+| `smaller` | the database of an app is less than half as large as in the backup before: tidied up, or begun anew ([what to do](BACKUPS.md#when-an-app-has-lost-its-data)) | |
 | `backup` | no new backup of the chat, an app or the settings for too long | `ALERT_BACKUP_DAYS` (2, 8 or 32, from your backup schedule) |
 | `restore` | the last test of a backup failed (below) | |
 | `exposed` | an app without a login is open to everybody (below) | |

@@ -4431,7 +4431,8 @@ def _backup_files():
                 ts = int(st.st_mtime)
             prefix = fn[:m.start()] if m else re.split(r"-?\d|\.", fn)[0]
             holds, _, why = note(fn, "holds").partition("\t")
-            some.append({"bucket": bucket, "file": fn, "id": f"{bucket}/{fn}", "kind": {"db": "chat", "rootfs": "system"}.get(bucket) or prefix or fn, "ts": ts,
+            size = re.search(r"\((\d+) bytes\)$", why.split("\n")[0])
+            some.append({"bucket": bucket, "bytes": int(size[1]) if size else 0, "file": fn, "id": f"{bucket}/{fn}", "kind": {"db": "chat", "rootfs": "system"}.get(bucket) or prefix or fn, "ts": ts,
                          "holds": holds, "why": why, "keep": note(fn, "keep"), "size": st.st_size, "locked": fn.endswith(".age"), "open": "inflight" in fn, "sum": os.path.isfile(os.path.join(d, fn + ".sha256"))})
         out += sorted(some, key=lambda f: -f["ts"])[:_BACKUP_MAX]
     return sorted(out, key=lambda f: -f["ts"])
@@ -4519,6 +4520,8 @@ def _backup_things(files, cfg):
             row.update(bad="no" if kind == "system" or not needed else "down", say="no backup yet", more="")
         elif row["late"]:
             row.update(bad="warn", say=f'{int((time.time() - newest) // 86400)} days old', more="newest: " + _when_ts(newest))
+        elif smaller := next((f for f in sorted(mine, key=lambda f: (-f["bytes"], f["ts"])) if " is much smaller: " in f["keep"]), None):
+            row.update(bad="warn", say="much smaller than before", more=f"The one of {_when_ts(smaller['ts'])} is kept. Look into the app. If all is well, delete that one")
         elif result == "proven":
             row.update(bad="no", say="can be read back", more=("an older one was, " if row["older"] else "tested ") + last if last else "")
         elif result == "checksum only":
@@ -4565,6 +4568,7 @@ def _backup_answer(files, rows, cfg):
         return ", ".join(out) + (f" and {len(some) - 4} more" if len(some) > 4 else "")
     lost = [r for r in want if r["say"] in ("without its data", "its data is gone")]
     broken = [r for r in want if r["say"] == "can't be read back"]
+    smaller = [r for r in want if r["say"] == "much smaller than before"]
     locked = [r for r in want if r["kind"] == "settings" and r["say"] == "in no backup"]
     missing = [r for r in want if not r["files"] and not r["seen"] and r not in locked and r not in broken]
     late = [r for r in want if r["late"] and r not in broken + lost]
@@ -4574,6 +4578,8 @@ def _backup_answer(files, rows, cfg):
         points.append(("down", f"{names(lost)}: the app on this phone has lost its data, so the newest backups are without it. Before you start or update the app: docs/BACKUPS.md, “When an app has lost its data”."))
     if broken:
         points.append(("down", f"{names(broken)}: the last test failed, so the newest backup is worth nothing."))
+    if smaller:
+        points.append(("warn", f"{names(smaller)}: the database is less than half as large as before. The app may have lost its data and begun anew. Look into it. If your data is missing: docs/BACKUPS.md, “When an app has lost its data”. If all is well, delete the backup that is kept."))
     if missing:
         points.append(("down", f"{names(missing)}: there is no backup yet."))
     if locked:
@@ -4587,9 +4593,9 @@ def _backup_answer(files, rows, cfg):
         points.append(("no", f"{names(blind)}: {'keeps' if len(blind) == 1 else 'keep'} no database. The files are there, and nobody has looked into them."))
     if sealed:
         points.append(("no", f"{names(sealed)}: encrypted, so here only the checksum could be compared. To read them back you need your private key: docs/BACKUPS.md."))
-    kept = [r for r in want if r not in lost and any(f["keep"] for f in r["files"])]
+    kept = [r for r in want if r not in lost + smaller and any(f["keep"] for f in r["files"])]
     if kept:
-        points.append(("no", f"{names(kept)}: an older backup is kept for you, because a later one was without the data, or much smaller, or damaged. If the app is as you know it, you can delete that backup."))
+        points.append(("no", f"{names(kept)}: an older backup is kept for you, because a later one was without the data, or damaged. If the app is as you know it, you can delete that backup."))
     if void:
         points.append(("no", f"{names(void)}: no backup has any data of {'it' if len(void) == 1 else 'them'}. That is fine if {'the app has' if len(void) == 1 else 'these apps have'} never run. If you use {'it' if len(void) == 1 else 'one of them'}, its data is missing."))
     only, since = _only_in_the_system(rows)
@@ -4601,6 +4607,8 @@ def _backup_answer(files, rows, cfg):
     proven, before = sum(r["proven"] for r in saved), sum(r["proven"] and r["older"] for r in saved)
     if lost or broken or missing:
         return "down", "Not everything.", "", points
+    if smaller:
+        return "warn", "Perhaps not everything.", "", points
     if locked or only:
         return "warn", "Almost everything.", "", points
     if late:
@@ -8356,7 +8364,7 @@ def _watch_html():
     on = watch["fresh"] or ENABLE.get("alerts") or _switch("ENABLE_ASSISTANT") == "true"
     rows, buttons = "", ""
     for p in found:
-        page_ = {"backup": '<a href="/backups">Backups</a>', "lost": '<a href="/backups">Backups</a>', "restore": '<a href="/backups">Backups</a>'}.get(p["kind"], '<a href="/stats">Stats</a>')
+        page_ = {"backup": '<a href="/backups">Backups</a>', "lost": '<a href="/backups">Backups</a>', "smaller": '<a href="/backups">Backups</a>', "restore": '<a href="/backups">Backups</a>'}.get(p["kind"], '<a href="/stats">Stats</a>')
         muted = ". You get no message about it: ALERT_SKIP in .env" if p.get("muted") else ""
         rows += f'<li><p><b>{e(p["text"])}</b><small>since {_when(p["since"]) or "?"}{muted}</small></p>{page_}</li>'
     if watch["fresh"]:

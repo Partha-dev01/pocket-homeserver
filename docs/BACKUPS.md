@@ -118,7 +118,7 @@ Some stay longer:
   older ones stay. This is noted beside the archive, in a small file that ends in `.holds`.
 - **The one from before a loss.** If a backup is without the app's data, or its database is less than half
   as large as the time before, or it fails the [test](#prove-that-they-can-be-read-back), the newest good
-  one before it stays until you delete it. (Of those kept because of the size, the newest two.) After a failed test the script goes back until one is proven. The
+  one before it stays until you delete it. (Of those kept because of the size, the newest two and the largest.) After a failed test the script goes back until one is proven. The
   file beside it that ends in `.keep` says why. To keep any other archive, make such a file yourself:
   `touch FILE.tar.zst.keep` (without `.age`).
 - **Files with a name of your own** in these folders are neither counted nor deleted.
@@ -131,7 +131,8 @@ more. A full card or a power cut can do that.
 
 1. **Don't start or update the app yet.** Many apps make a new, empty database at their next start.
    They then look as if you had just installed them.
-2. **Bring the data back.** Without `--from=` this takes the newest backup that has it:
+2. **Bring the data back.** Without `--from=` this takes the newest backup that has it. If one failed the
+   test and no newer one has passed it, this takes the newest one that did, and says so:
 
    ```sh
    bash scripts/ops/restore-app.sh vaultwarden                         # only looks
@@ -145,8 +146,10 @@ more. A full card or a power cut can do that.
   ends. The last backup with the old data still stays until you delete it.
 - **You removed the app?** Write `ENABLE_...=false` for it into `.env`. Its old backups stay until you
   delete them.
-- **The app was started before you noticed?** Then its new, empty database is in the newest backups.
-  Restore the one that was kept, with `--from=FILE`.
+- **The app was started before you noticed?** Then its new, empty database is in the newest backups. If
+  it is less than half as large as the old one, the page Backups says *much smaller than before*, and
+  with alerts on you get a message. Restore the one that was kept, with `--from=FILE`. If you have only
+  tidied up, delete that one, and the message ends.
 
 What this can't see:
 
