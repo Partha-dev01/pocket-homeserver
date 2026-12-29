@@ -417,6 +417,7 @@ def damaged_in_the_middle(db):
 def test_a_restore_takes_the_proven_one(server):
     """The short look at a new archive can't see such damage: those after the failed test look good, and are as bad."""
     db = server.seed()
+    server.conf(BACKUP_KEEP_APPS=9)
     server.night(1)
     raw = damaged_in_the_middle(db)
     for day in (2, 3):
