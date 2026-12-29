@@ -135,7 +135,8 @@ ANALYTICS_LOG=""
 if [ "${ENABLE_SITES_ANALYTICS:-false}" = "true" ]; then
   [ "${ENABLE_SITES:-false}" = "true" ] \
     || die "ENABLE_SITES_ANALYTICS=true requires ENABLE_SITES=true (it is a Pocket Pages sub-feature, not a standalone app)"
-  ANALYTICS_LOG=$'\tlog {\n\t\toutput file /var/log/pocket/sites-access.log {\n\t\t\troll_size 10MiB\n\t\t\troll_keep 5\n\t\t}\n\t\tformat json\n\t}'
+  # The name and no_hostname: see "Where the visits are written" in lib/edge.sh.
+  ANALYTICS_LOG=$'\tlog sites {\n\t\tno_hostname\n\t\toutput file /var/log/pocket/sites-access.log {\n\t\t\troll_size 10MiB\n\t\t\troll_keep 5\n\t\t}\n\t\tformat json\n\t}\n\tlog_name sites'
 fi
 
 say "writing the wildcard vhost -> /etc/caddy/apps/sites.caddy (*.${DOMAIN}; site label = {labels.${LABEL_INDEX}}; SPA mode: ${SITES_SPA_MODE:-false})"
@@ -154,15 +155,17 @@ VHOST_RENDERED="$(sed \
         print line
       }'
 )"
-proot-distro login debian -- bash -lc 'mkdir -p /etc/caddy/apps && cat > /etc/caddy/apps/sites.caddy' <<EOF || die "failed to write /etc/caddy/apps/sites.caddy"
-${VHOST_RENDERED}
-EOF
+was="$(proot-distro login debian -- bash -lc 'set -e; mkdir -p /etc/caddy/apps; f=/etc/caddy/apps/sites.caddy; cat > "$f.tmp"
+  if [ ! -f "$f" ]; then echo none; elif cmp -s "$f" "$f.tmp"; then echo same; else echo other; cp -p "$f" "$f.before"; fi
+  mv -f "$f.tmp" "$f"' <<<"${VHOST_RENDERED}")" || die "failed to write /etc/caddy/apps/sites.caddy"
 ok "wrote /etc/caddy/apps/sites.caddy"
 
 # ── 3. Validate the FULL Caddyfile (fail closed; do NOT restart) ──────────────
 say "validating the Caddyfile inside the userland"
 check_caddy /etc/caddy/Caddyfile \
-  || die "caddy validate FAILED — refusing to leave a broken vhost in place (fix /etc/caddy/apps/sites.caddy)"
+  || { [ "$was" != same ] || die "Caddy rejects its configuration, but the address of the sites has not changed: look at the other files in /etc/caddy/apps"
+       proot-distro login debian -- bash -lc 'f=/etc/caddy/apps/sites.caddy; mv -f "$f" "$f.new"; [ "$1" = none ] || mv -f "$f.before" "$f"' _ "$was" </dev/null
+       die "Caddy rejects its configuration with the address of the sites. It is as it was before; what was refused is in /etc/caddy/apps/sites.caddy.new"; }
 ok "Caddyfile still valid with the sites wildcard vhost added"
 
 # ── 4. Share-sheet deploy hook (CORRECTION C-1; ENABLE_SITES_SHARE_DEPLOY) ───

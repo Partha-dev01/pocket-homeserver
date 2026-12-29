@@ -211,6 +211,9 @@ ${ACCESS_GATE}
 }
 EOF
 
+# Every update runs this step, so it also mends the logs of the visits on a phone that had 1.1.1.
+mend_visit_logs || true
+
 # ── 6. Supervise gunicorn (Termux-native) + health-check ─────────────────────
 supervise adminweb -- bash "${ADMIN_DIR}/run.sh"
 

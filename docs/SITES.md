@@ -244,6 +244,9 @@ few minutes, **no daemon, no cookies, no client-side JS, nothing per-visitor
 stored** (unique counts come from a truncated-prefix set that lives only for
 the length of one aggregation pass; query strings are never recorded at all).
 
+**From 1.1.1 or older:** this log also has visits to your apps in it. What that means and how to delete
+them: [ADMIN.md](ADMIN.md#where-visits-are-written).
+
 One caveat, stated plainly: the log rotates by **size** (10 MiB × 5), not by
 calendar — so "the last `SITES_ANALYTICS_RETENTION_DAYS` days" is an upper
 bound. A busy site may hold less history than the window; a quiet one, more. Of

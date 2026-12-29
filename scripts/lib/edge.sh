@@ -270,6 +270,83 @@ apply_gates() {
   [ -z "$missing" ] || die "these have files from an older version, run their installers:${missing}"
 }
 
+# ── Where the visits are written ─────────────────────────────────────────────
+# Only the chat, the start page, MCP and the sites have a log of their visits. Up to v1.1.1 those to every other app were
+# written down as well, with what stands behind the question mark, where some apps put a sign-in: Caddy looks up a
+# visitor's address without the port in a list of addresses without a log that it made with the port. They went into
+# Caddy's own log, caddy.log, or, with ENABLE_SITES_ANALYTICS, into sites-access.log.
+# Now Caddy's own log takes no visits, and the log of the sites has a name that only the sites' address asks for.
+# These two change one block each and leave the lines of an owner alone. What they don't understand they print as it is.
+_quiet_caddy_log() {
+  awk '
+    { l[++n] = $0; if ($0 ~ /^[ \t]*exclude[ \t].*http\.log\.access([ \t\r]|$)/) had = 1 }
+    END {
+      for (i = 1; i <= n && l[i] ~ /^[ \t\r]*(#.*)?$/; i++);
+      if (l[i] !~ /^\{[ \t\r]*$/) had = 1                    # no global options
+      for (j = i + 1; j <= n && l[j] !~ /^\}/; j++) if (l[j] ~ /^[ \t]*log([ \t]+default)?[ \t]*(\{.*)?$/) had = 1      # the owner has settled it
+      for (j = 1; j <= n; j++) {
+        print l[j]
+        if (j == i && !had) print "\t# Caddy'"'"'s own log takes no visits: docs/ADMIN.md, \"Where visits are written\"\n\tlog default {\n\t\texclude http.log.access\n\t\tformat filter {\n\t\t\trequest>uri regexp \\?.* ?\n\t\t}\n\t}\n"
+      }
+    }'
+}
+_name_sites_log() {
+  awk '
+    { l[++n] = $0 }
+    END {
+      for (i = 1; i <= n; i++) {
+        if (l[i] !~ /^[ \t]*log[ \t]*\{[ \t\r]*$/) { print l[i]; continue }
+        ours = 0; d = 1
+        for (j = i; d > 0 && ++j <= n; ) {
+          if (l[j] ~ /^[ \t]*output[ \t]+file[ \t]+[^ \t]*\/sites-access\.log([ \t\r]|$)/) ours = 1
+          if (l[j] ~ /^[ \t]*(no_hostname|hostnames)/) { ours = 0; break }
+          if (l[j] ~ /\{[ \t\r]*$/) d++; else if (l[j] ~ /^[ \t]*\}/) d--
+        }
+        if (!ours || d) { print l[i]; continue }
+        t = l[i]; sub(/log.*/, "", t)
+        print t "log sites {"; print t "\tno_hostname"
+        while (++i < j) print l[i]
+        print l[j]; print t "log_name sites"
+      }
+    }'
+}
+
+# mend_visit_logs — the same in the files that are in use. rc 1 if one of them still has the old log afterwards.
+mend_visit_logs() {
+  local f old new rc bad=0 done=0
+  for f in /etc/caddy/Caddyfile /etc/caddy/apps/sites.caddy /etc/caddy/apps/sites.caddy.off; do       # .off: the module is switched off now
+    old="$(proot-distro login debian -- bash -lc '[ ! -f "$1" ] || cat "$1"' _ "$f" </dev/null)" || { warn "could not read ${f}"; bad=1; continue; }
+    [ -n "$old" ] || continue
+    if [ "$f" = /etc/caddy/Caddyfile ]; then new="$(_quiet_caddy_log <<<"$old")"; else new="$(_name_sites_log <<<"$old")"; fi
+    if [ "$new" = "$old" ]; then
+      if [ "$f" = /etc/caddy/Caddyfile ]; then ! grep -Eq '^[[:space:]]*exclude[[:space:]].*http\.log\.access' <<<"$old" || continue
+      else [[ "$old" = *sites-access.log* && "$old" != *no_hostname* ]] || continue; fi
+      warn "${f} was changed by hand, so its log was left alone. Visits to your apps are written into a log: docs/ADMIN.md, \"Where visits are written\""
+      bad=1; continue
+    fi
+    if [ -n "$(panic_mode)" ]; then
+      warn "visits to your apps are written into a log. That is not changed during an emergency stop. Afterwards: bash ${POCKET_ROOT}/scripts/steps/70-install-admin.sh"
+      return 1
+    fi
+    rc=0
+    proot-distro login debian -- bash -lc "${CADDY_CHECK}"'
+      set -e
+      cp -p "$1" "$1.before"; cat > "$1.tmp"; mv -f "$1.tmp" "$1"
+      rc=0; caddy_check /etc/caddy/Caddyfile || rc=$?
+      [ "$rc" = 0 ] || mv -f "$1.before" "$1"
+      exit "$rc"' _ "$f" <<<"$new" || rc=$?
+    if [ "$rc" != 0 ]; then warn "Caddy did not accept the change of ${f}, so it is as it was before (exit code ${rc})"; bad=1; continue; fi
+    done=1
+  done
+  if [ "$done" = 1 ]; then
+    ok "visits to your apps are no longer written into Caddy's own log or into that of your sites"
+    warn "Older visits are still in ${POCKET_LOG_DIR}: caddy.log and sites-access*.log, some with a sign-in in the address. How to delete them: docs/ADMIN.md, \"Where visits are written\""
+    say "Caddy starts again for this, once: the chat and all apps are away for a few seconds"
+    restart_caddy_if_running
+  fi
+  return "$bad"
+}
+
 # ── php-fpm pools ────────────────────────────────────────────────────────────
 # FastCGI has no login, and any Android app can connect to a loopback port, so each
 # pool listens on a Unix socket that only the Termux user can open. Caddy and php-fpm

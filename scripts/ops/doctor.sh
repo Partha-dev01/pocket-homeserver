@@ -158,6 +158,12 @@ if [ -n "${CADDY_PORT:-}" ] && command -v curl >/dev/null 2>&1; then
   fi
 fi
 
+# Up to v1.1.1, see mend_visit_logs in lib/edge.sh.
+caddy_dir="$(debian_rootfs)/etc/caddy" loud=""
+if [ -f "$caddy_dir/Caddyfile" ] && ! grep -Eqs '^[[:space:]]*exclude[[:space:]].*http\.log\.access' "$caddy_dir/Caddyfile"; then loud="Caddy's own log"
+elif grep -qs 'sites-access\.log' "$caddy_dir/apps/sites.caddy" && ! grep -qs 'no_hostname' "$caddy_dir/apps/sites.caddy"; then loud="the log of your sites"; fi
+[ -z "$loud" ] || _w "visits to your apps are written into $loud, with the whole address. To change that: bash scripts/steps/70-install-admin.sh"
+
 # ── Alerts and backups: what the last checks of ops/alerts.sh found ──────────
 _section "Alerts and backups"
 if command -v python3 >/dev/null 2>&1; then

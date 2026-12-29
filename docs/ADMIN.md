@@ -142,6 +142,27 @@ the lines around it. *Follow* adds new lines while you look.
 - The visits to your sites and what scanners asked for have views of their own. They are not
   among the other lines.
 
+### Where visits are written
+
+The web server writes the visits to the chat (`caddy-access.log`), the start page, MCP and, with
+`ENABLE_SITES_ANALYTICS=true`, your sites (`sites-access.log`) into files in `${POCKET_LOG_DIR}`. Visits to
+the other apps are written nowhere by it. Only when an app doesn't answer, its own log (`caddy.log`) names the
+address, without what stands behind the question mark.
+
+**From 1.1.1 or older:** the visits to every other app were written down too, with the whole address:
+into `caddy.log`, or into `sites-access.log` if the analytics of your sites are on. Some apps
+put a sign-in behind the question mark of an address. This page never showed that part, but it is in the
+files. `bash scripts/steps/70-install-admin.sh`, which every update of the panel runs, ends it, and
+`bash scripts/ops/doctor.sh` says if it is still so. The old lines stay until you delete them:
+
+```sh
+rm /path/to/logs/caddy.log /path/to/logs/sites-access*      # the folder is DATA_DIR/logs, or POCKET_LOG_DIR in .env
+bash scripts/ops/restart.sh caddy
+```
+
+With `sites-access.log` you also delete the numbers of visits to your sites so far. If you gave somebody a
+copy of these files, or an app with such a sign-in is open to others, change its passwords and keys.
+
 ### The danger zone
 
 Destructive actions require a **two-page confirmation**: an impact-review page,

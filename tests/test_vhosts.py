@@ -6,6 +6,7 @@ wrote are in OLD, with the lines its texts told owners to uncomment.
 """
 import http.client
 import http.server
+import json
 import re
 import shutil
 import socket
@@ -508,3 +509,153 @@ def test_the_start_page_in_the_real_caddy(box, gate):
     finally:
         caddy.kill()
         gw.shutdown()
+
+
+# ── Where the visits are written ────────────────────────────────────────────
+def sites_vhost(box, port="8443", **env):
+    r = box.run("apps/sites.sh", **{"ENABLE_SITES": "true", "ENABLE_SITES_ANALYTICS": "true", "CADDY_PORT": port, **env})
+    assert r.returncode == 0, r.stderr
+    return box.apps / "sites.caddy"
+
+
+def of_v111(text):
+    old = text.replace("\tlog sites {", "\tlog {").replace("\t\tno_hostname\n", "").replace("\tlog_name sites\n", "")
+    assert old.count("\n") == text.count("\n") - 2 and "\tlog {\n\t\toutput file /var/log/pocket/sites-access.log {" in old
+    return old
+
+
+def options(quiet=True):
+    """The global options of our Caddyfile, now or as in v1.1.1."""
+    text = re.search(r"^\{.*?^\}\n", (REPO_ROOT / "config/Caddyfile.tmpl").read_text(encoding="utf-8"), re.M | re.S)[0]
+    new = re.sub(r"\n\t# Caddy's own log.*?\n\t\}\n", "\n", text, flags=re.S)
+    assert new != text and "log default" not in new
+    return text if quiet else new
+
+
+def mend(box, **env):
+    return box.lib('. "$POCKET_ROOT/scripts/lib/edge.sh"; mend_visit_logs', **env)
+
+
+@pytest.mark.skipif(not shutil.which("caddy"), reason="caddy not installed")
+@pytest.mark.parametrize("sites", [True, False], ids=["analytics", "no analytics"])
+@pytest.mark.parametrize("way", ["new", "mended"])
+def test_visits_to_an_app_are_written_nowhere(box, way, sites):
+    """Up to v1.1.1 they were all in caddy.log, or in the log of the sites, with what stands behind the question mark."""
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        port = s.getsockname()[1]
+    core = box.root / "etc/caddy/Caddyfile"
+    core.write_text(options(way == "new") + "\nimport /etc/caddy/apps/*.caddy\n")
+    f = sites_vhost(box, str(port), ENABLE_SITES_ANALYTICS="true" if sites else "false")
+    if way == "mended":
+        f.write_text(of_v111(f.read_text()) if sites else f.read_text())
+        assert mend(box, CADDY_PORT=str(port)).returncode == 0
+    home = box.root / "var/www/sites/blog/current"
+    home.mkdir(parents=True)
+    (home / "index.html").write_text("my blog")
+    logs = box.tmp / "caddylogs"
+    logs.mkdir()
+    chat = f'http://chat.example.org:{port} {{\n\tbind 127.0.0.1\n\tlog {{\n\t\toutput file /var/log/pocket/caddy-access.log\n\t\tformat json\n\t}}\n\trespond "chat"\n}}\n'
+    app = f'http://notes.example.org:{port} {{\n\tbind 127.0.0.1\n\trespond "notes"\n}}\nhttp://down.example.org:{port} {{\n\tbind 127.0.0.1\n\treverse_proxy 127.0.0.1:1\n}}\n'
+    start = f'http://example.org:{port} {{\n\tbind 127.0.0.1\n\tlog {{\n\t\toutput file /var/log/pocket/landing-access.log\n\t}}\n\trespond "start"\n}}\n'
+    text = core.read_text().replace("import /etc/caddy/apps/*.caddy", chat + app + start + f.read_text())
+    conf = box.tmp / "Caddyfile"
+    conf.write_text(text.replace("/var/log/pocket", str(logs)).replace("/var/www/sites", str(box.root / "var/www/sites")))
+    with open(box.tmp / "stderr", "w") as err:
+        caddy = subprocess.Popen([shutil.which("caddy"), "run", "--config", str(conf), "--adapter", "caddyfile"], stderr=err)
+    try:
+        for _ in range(100):
+            with socket.socket() as s:
+                if s.connect_ex(("127.0.0.1", port)) == 0:
+                    break
+            assert caddy.poll() is None, (box.tmp / "stderr").read_text()[-600:]
+            time.sleep(0.05)
+        for host in ("notes", "chat", "blog", "nowhere", "down", ""):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            c.request("GET", "/?key=for-" + host, headers={"Host": f"{host}.example.org".strip(".")})
+            assert c.getresponse().read() == {"notes": b"notes", "chat": b"chat", "blog": b"my blog", "nowhere": b"", "down": b"", "": b"start"}[host]
+        time.sleep(0.3)
+    finally:
+        caddy.terminate()
+        caddy.wait()
+    hosts = {n.name: [json.loads(x)["request"]["host"] for x in n.read_text().splitlines()] for n in logs.iterdir()}
+    assert hosts == {**({"sites-access.log": ["blog.example.org", "nowhere.example.org"]} if sites else {}), "caddy-access.log": ["chat.example.org"], "landing-access.log": ["example.org"]}
+    own = (box.tmp / "stderr").read_text()                                      # caddy.log, for the panel's page Logs
+    assert "for-" not in own and "serving initial configuration" in own
+    down, = [json.loads(x) for x in own.splitlines() if "down.example.org" in x]
+    assert down["level"] == "error" and down["request"]["uri"] == "/?" and "refused" in down["msg"]
+
+
+def test_the_log_of_an_installed_phone_is_mended(box):
+    """With the step that every update runs. The owner's own lines stay, also in the block itself."""
+    f = sites_vhost(box)
+    core = box.root / "etc/caddy/Caddyfile"
+    core.write_text("# mine\n\n" + options(False).replace("\tadmin off\n", "\tadmin off\n\tlog mine {\n\t\tinclude http.log.access\n\t\toutput file /tmp/mine.log\n\t}\n") + "# my own line\nhttp://chat.example.org:8443 {\n}\n")
+    was = core.read_text()
+    old = of_v111(f.read_text()).replace("\t\tformat json\n", "\t\tformat json\n\t\tlevel ERROR\n").replace("\t@dot path", "\t@mine path /private/*\n\trespond @mine 403   # my own\n\t@dot path")
+    assert old.count("my own") == 1 and old.count("level ERROR") == 1
+    f.write_text(old)
+    r = step(box, "admin")
+    assert r.returncode == 0 and "no longer written into Caddy's own log" in r.stderr and "How to delete them" in r.stderr
+    quiet = core.read_text()
+    assert quiet.replace("\t# Caddy's own log takes no visits: docs/ADMIN.md, \"Where visits are written\"\n\tlog default {\n\t\texclude http.log.access\n\t\tformat filter {\n\t\t\trequest>uri regexp \\?.* ?\n\t\t}\n\t}\n\n", "") == was != quiet
+    assert "Caddy starts again for this, once" in r.stderr
+    new = f.read_text()
+    assert of_v111(new) == old and "\tlog sites {\n\t\tno_hostname\n" in new and "\t}\n\tlog_name sites\n" in new
+    assert (box.apps / "sites.caddy.before").read_text() == old
+    r = step(box, "admin")
+    assert "Caddy's own log" not in r.stderr and f.read_text() == new and core.read_text() == quiet
+    f.rename(f.with_name("sites.caddy.off"))                                    # switched off now, and on again one day
+    f.with_name("sites.caddy.off").write_text(old)
+    assert mend(box).returncode == 0 and f.with_name("sites.caddy.off").read_text() == new
+
+
+def test_the_log_is_not_mended_during_an_emergency_stop(box):
+    f = sites_vhost(box)
+    old = of_v111(f.read_text())
+    f.write_text(old)
+    (box.state / "panic").write_text("soft\n")
+    r = mend(box)
+    assert r.returncode == 1 and "not changed during an emergency stop" in r.stderr and f.read_text() == old and not (box.apps / "sites.caddy.before").exists()
+
+
+def test_a_log_that_nobody_understands_is_left_alone(box):
+    f = sites_vhost(box)
+    own = of_v111(f.read_text()).replace("\tlog {\n", "\tlog mine {\n")
+    f.write_text(own)
+    r = mend(box)
+    assert r.returncode == 1 and "changed by hand" in r.stderr and f.read_text() == own
+    core = box.root / "etc/caddy/Caddyfile"
+    core.write_text("{\n\tadmin off\n\tlog default {\n\t\toutput file /mine\n\t}\n}\n")
+    r = mend(box)
+    assert "Caddyfile was changed by hand" in r.stderr and "/mine" in core.read_text() and "exclude" not in core.read_text()
+    core.unlink()
+    f.write_text(f.read_text().replace("sites-access", "another"))
+    assert mend(box).returncode == 0 and "another" in f.read_text()
+
+
+def test_caddy_does_not_accept_the_mended_log(box):
+    f = sites_vhost(box)
+    old = of_v111(f.read_text())
+    f.write_text(old)
+    box.stub("caddy", "#!/bin/sh\nexit 1\n")
+    r = mend(box)
+    assert r.returncode == 1 and "as it was before" in r.stderr and f.read_text() == old
+    r = box.run("apps/sites.sh", ENABLE_SITES="true")
+    assert r.returncode == 1 and f.read_text() == old, "the installer puts it back too"
+    now = f.with_name("sites.caddy.new").read_text()
+    f.write_text(now)
+    r = box.run("apps/sites.sh", ENABLE_SITES="true")
+    assert r.returncode == 1 and "has not changed" in r.stderr and f.read_text() == now, "it is not the sites' fault"
+    f.unlink()
+    assert box.run("apps/sites.sh", ENABLE_SITES="true").returncode == 1 and not f.exists()
+
+
+def test_without_analytics_there_is_nothing_to_mend(box):
+    r = box.run("apps/sites.sh", ENABLE_SITES="true")
+    f = box.apps / "sites.caddy"
+    before = f.read_text()
+    assert r.returncode == 0 and "log" not in re.sub(r"(?m)^\s*#.*$", "", before)
+    r = mend(box)
+    assert r.returncode == 0 and r.stderr == "" and f.read_text() == before
+    f.unlink()
+    assert mend(box).returncode == 0
