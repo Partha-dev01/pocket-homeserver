@@ -611,7 +611,7 @@ def test_the_log_of_an_installed_phone_is_mended(box):
 
 def test_a_phone_that_was_mended_before_gets_the_new_line(box):
     core = box.root / "etc/caddy/Caddyfile"
-    new = options() + "\n"
+    new = options()
     core.write_text(new.replace("\t\t\trequest>headers delete\n", ""))
     assert core.read_text() != new
     for _ in range(2):

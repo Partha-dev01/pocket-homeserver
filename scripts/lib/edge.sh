@@ -311,7 +311,7 @@ _name_sites_log() {
         if (l[i] !~ /^[ \t]*log([ \t]+[A-Za-z0-9_-]+)?[ \t]*\{[ \t\r]*$/) { bad = 1; continue }
         name = l[i]; sub(/^[ \t]*log[ \t]*/, "", name); sub(/[ \t]*\{[ \t\r]*$/, "", name)
         if (i == ours) name = "sites"; else if (name == "sites") bad = 1; else if (name == "") name = "sites-" (++more + 1)
-        names = names (names == "" ? "" : " ") name
+        if (i != ours) names = names " " name
         start = i; called[start] = name
         for (d = 1; d > 0 && ++i <= n; d += brace(l[i])) if (l[i] ~ /^[ \t]*(no_hostname|hostnames)/) bad = 1
         if (d) bad = 1
@@ -321,7 +321,7 @@ _name_sites_log() {
         if (!ours || bad || !((i in called) || i == last)) { print l[i]; continue }
         t = l[i]; sub(/[^ \t].*/, "", t)
         if (i in called) { print t "log " called[i] " {"; print t "\tno_hostname" }
-        else { print l[i]; print t "log_name " names }
+        else { print l[i]; print t "log_name sites" names }
       }
     }'
 }
