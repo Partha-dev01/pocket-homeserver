@@ -1,5 +1,7 @@
 # pocket-homeserver — optional MCP server dependencies (scripts/mcp/pocket-mcp.py)
 #
+# Only for MCP_TRANSPORT=http or both. Over stdio the server needs none of this.
+#
 # Installed into a DEDICATED venv (e.g. ~/pocket-mcp) by
 # scripts/steps/87-install-mcp.sh, which then runs a fail-loud
 # `python -c "import mcp"` import check. The server is OFF by default

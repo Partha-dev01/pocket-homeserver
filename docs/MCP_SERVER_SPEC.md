@@ -43,8 +43,9 @@ channel needs **no new authentication** and no new public attack surface.
 - Offer an **optional remote HTTP transport** that is fail-closed behind Cloudflare Access,
   reusing the exact pattern the webmail-admin vhost and the admin panel already use.
 - Never return secrets; redact logs; audit every call.
-- Built on the **official MCP Python SDK** (FastMCP) in a Termux-native venv, the same venv
-  pattern the admin panel (`~/pocket-admin`) already uses.
+- Built for the interface of the **official MCP Python SDK** (FastMCP). Over HTTP that SDK runs, in a
+  Termux-native venv like the admin panel's (`~/pocket-admin`). Over stdio a small module of our own
+  is enough, because the SDK can't be installed on most phones (§7).
 
 **Non-goals**
 
@@ -94,14 +95,13 @@ Concretely:
 - Sources `scripts/lib/common.sh` semantics via a small Python env loader (same keys:
   `DATA_DIR`, `POCKET_ROOT`, `POCKET_STATE_DIR`, `POCKET_LOG_DIR`, `BACKUP_DIR`, the
   `ENABLE_*` flags).
-- **Dependency:** the `mcp` SDK is installed into a dedicated venv (e.g. `~/pocket-mcp`) at
+- **Dependency, only for HTTP:** the `mcp` SDK is installed into a dedicated venv (e.g. `~/pocket-mcp`) at
   install time from a **version-pinned** `requirements.txt` (`==` pins; **not**
   `--require-hashes`: per the project's standing pip policy, frozen cross-platform hash sets
   are their own liability, so we rely on `==` pins + pip's per-wheel integrity check). The SDK
-  pulls `pydantic-core` (a compiled Rust extension); on Termux this needs a prebuilt wheel or
-  a local Rust build. The install step **fails loud** if the SDK cannot be imported after
-  install, and the on-device build is an operator-verified step (documented in `docs/MCP.md`,
-  like the BYO-llama and Maddy builds).
+  pulls `pydantic-core` (a compiled Rust extension). For Android there is no prebuilt wheel, so this
+  needs a local Rust build (`docs/MCP.md`). If it fails, the step sets up stdio if that is
+  wanted, publishes nothing, and ends with an error.
 - `ENABLE_MCP=false` by default. In HTTP mode it is supervised like any other service and
   appears in the admin panel health list; in stdio mode it is launched on demand by the
   client (nothing to supervise).
@@ -161,9 +161,15 @@ version is negotiated in `initialize` and echoed in the `MCP-Protocol-Version` h
 
 Built on the **official MCP Python SDK** (`mcp`), using its high-level **FastMCP** server.
 The SDK owns the JSON-RPC 2.0 wire protocol, capability negotiation, and both transports
-(`stdio` and Streamable HTTP), so our code is just **tool/resource/prompt registrations plus
-the security wrapper**. We add no protocol code of our own. The SDK tracks the current MCP
-revision; we pin the SDK version (`==`) so the wire behaviour is reproducible.
+(`stdio` and Streamable HTTP), so `pocket-mcp.py` is just **tool/resource/prompt registrations plus
+the security wrapper**. The SDK tracks the current MCP revision; we pin the SDK version (`==`) so
+the wire behaviour is reproducible.
+
+**Without the SDK**, `scripts/mcp/small_server.py` takes its place, for stdio only and with the standard
+library only. It offers the few names that `pocket-mcp.py` uses, so tools, limits, masking and audit
+are the same code in both cases. `tests/test_mcp_small.py` sends both the same lines and compares
+the lists, the conversion of arguments and the errors. One difference is on purpose: an unknown
+method gets `-32601`, as the specification says, where the SDK answers `-32602`.
 
 Tools are registered with typed signatures (the SDK derives the JSON Schema from the Python
 type hints via `pydantic`). Each registration is a thin wrapper that performs the tier
@@ -185,9 +191,8 @@ SDK handles both encodings.
   CF-Access JWT validation) is **ASGI middleware** in front of the MCP app; the Caddy
   `@no_cf_jwt` presence gate sits in front of that at the edge (§6.2).
 
-The official SDK was chosen over a hand-written stdlib server (§13) for
-spec conformance and lower maintenance; the cost is the `pydantic-core`/`uvicorn`
-dependency, handled by the pinned venv + fail-loud import check in §6.1.
+For HTTP the official SDK was chosen over a server of our own (§13) for spec conformance and
+lower maintenance; the cost is the `pydantic-core`/`uvicorn` dependency (§6.1).
 
 ## 8. The tools
 
@@ -323,6 +328,7 @@ always behaved.
 | File | What |
 | --- | --- |
 | `scripts/mcp/pocket-mcp.py` | the server; the installer copies it to `~/pocket-mcp` |
+| `scripts/mcp/small_server.py` | the protocol over stdio when the SDK is not there |
 | `scripts/mcp/update-app.sh` | updates one app within the limits of §8.6 |
 | `scripts/mcp/requirements.txt` | the exact versions of the SDK and of `uvicorn` |
 | `scripts/mcp/mcp.caddy.tmpl` | the address for HTTP |
@@ -334,8 +340,9 @@ always behaved.
 
 1. **Both transports, SSH as the default.** HTTP exists for claude.ai.
 2. **Look by default.** The other levels are the owner's decision, each on its own.
-3. **The official SDK** instead of a protocol of our own. The price is `pydantic-core`, which some
-   phones have to build. We stay on 1.x: it gets security fixes, and 2.x renames the server class.
+3. **The official SDK for HTTP, a small module of our own for stdio.** The SDK needs
+   `pydantic-core`, and for Android nobody offers it ready-made. Over stdio the protocol is a few
+   messages. We stay on 1.x of the SDK: it gets security fixes, and 2.x renames the server class.
 4. **App logs may be read.** Without them a client can't say why an app is down. An owner who
    doesn't want that writes a list of their own into `MCP_ALLOWED_LOGS`.
 5. **Texts are sent once.** The SDK would add a structured copy of each text answer.
