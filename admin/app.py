@@ -6745,8 +6745,8 @@ def _site_answer(sites, probes, jobs):
     if bad:
         return "down", "No." if not fine else f"Not all: {fine} of {fine + len(bad)}.", "Each one was asked just now, on this phone.", points
     if not up:
-        why = "it was stopped on purpose" if mode == "soft" else f"it is {e(words)}"
-        return ("warn" if mode == "soft" or "doesn't say" in words else "down"), "Not from outside." if "doesn't say" not in words else "Probably.", f"They answer on this phone, but about the tunnel to Cloudflare: {why}.", points
+        why = "was stopped on purpose" if mode == "soft" else f"is {e(words)}"
+        return ("warn" if mode == "soft" or "doesn't say" in words else "down"), "Not from outside." if "doesn't say" not in words else "Probably.", f"They answer on this phone. The tunnel {why}.", points
     return "ok", "Yes." if len(sites) == 1 else f"Yes, all {fine}.", "Asked just now on this phone, and the tunnel to Cloudflare is connected. Nobody has looked from outside.", points
 
 

@@ -90,7 +90,7 @@ def test_the_answer(store, monkeypatch):
 def test_it_doesnt_promise_what_the_tunnel_doesnt_keep(store, monkeypatch):
     store.add("blog", [3])
     monkeypatch.setattr(A, "tunnel_status", lambda: (False, "running, but not connected to Cloudflare"))
-    assert answer() == "Not from outside."
+    assert answer() == "Not from outside." and "They answer on this phone. The tunnel is running, but not connected to Cloudflare." in page("/sites")
     monkeypatch.setattr(A, "tunnel_status", lambda: (False, "running, but it doesn't say whether it is connected"))
     assert answer() == "Probably."
     (STATE / "panic").write_text("hard")
