@@ -146,15 +146,25 @@ class Meter:
     """Tokens that went to a provider and came back today, on the owner's clock. Written down before the request goes out, with a
     guess, and put right by what the provider counted: whoever ends this program in the middle does not get them for free.
     Each day has a line of its own, because the clock of a phone can jump back after a boot and forward again. `held` is the longest
-    answer that a request under way may bring; if this program is ended in the middle, that much counts."""
+    answer that a request under way may bring; if this program is ended in the middle, that much counts. `lost`: the count of that day
+    was damaged. It may have been a full one, so with a limit nothing more goes out on that day."""
     FILE, LOCK, KEPT, LEAST = "usage.json", threading.Lock(), 60, 300
 
     @classmethod
     def _of(cls, day):
         days = base.load(cls.FILE, {}).get("days")
-        days = days if isinstance(days, dict) else {}
-        d = days.get(day) if isinstance(days.get(day), dict) else {}
-        return days, {k: d[k] if type(d.get(k)) is int and d[k] >= 0 else 0 for k in ("tokens", "requests", "held")}
+        if not isinstance(days, dict):
+            days = {}
+            if os.path.lexists(base.path(cls.FILE)):        # damaged. Written down now, or tomorrow would be lost too
+                days[day] = {"tokens": 0, "requests": 0, "held": 0, "lost": True}
+                try:
+                    base.save(cls.FILE, {"days": days})
+                except OSError as e:
+                    base.log(f"{cls.FILE}: {e.strerror}")
+        d = days.get(day, {"tokens": 0, "requests": 0, "held": 0})
+        d = d if isinstance(d, dict) else {}
+        good = {k: d[k] for k in ("tokens", "requests", "held") if type(d.get(k)) is int and d[k] >= 0}
+        return days, {"tokens": 0, "requests": 0, "held": 0, **good, **({"lost": True} if d.get("lost") or len(good) < 3 else {})}
 
     @classmethod
     def _keep(cls, days, day, d):
@@ -164,8 +174,9 @@ class Meter:
     @classmethod
     def today(cls):
         day = time.strftime("%Y-%m-%d")
-        d = cls._of(day)[1]
-        return {"day": day, "tokens": d["tokens"], "requests": d["requests"]}
+        with cls.LOCK:
+            d = cls._of(day)[1]
+        return {"day": day, "tokens": d["tokens"], "requests": d["requests"], "lost": "lost" in d}
 
     @classmethod
     def begin(cls, choice, guess, most=0):
@@ -173,11 +184,14 @@ class Meter:
         day = time.strftime("%Y-%m-%d")
         with cls.LOCK:
             days, d = cls._of(day)
+            if choice.limit and "lost" in d:
+                raise base.Problem("limit_reached", "How much was used today can't be read any more: the file with the count is damaged. So today's limit counts as reached.",
+                                   "It begins again at midnight. If you need it today, take the limit away on this page, under Model. What needs no model still works.")
             used = d["tokens"] + d["held"]          # held is left over from a request whose end nobody has seen
             if choice.limit and used + guess + most > choice.limit:
                 raise base.Problem("limit_reached", f"Your limit for today is {choice.limit:,} tokens: {used:,} are used, and this needs about {guess + most:,}.",
                                    "It begins again at midnight. You can change it on this page, under Model. What needs no model still works.")
-            cls._keep(days, day, {"tokens": used + guess, "requests": d["requests"] + 1, "held": most})
+            cls._keep(days, day, {**d, "tokens": used + guess, "requests": d["requests"] + 1, "held": most})
         return day, guess
 
     @classmethod

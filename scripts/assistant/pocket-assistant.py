@@ -60,7 +60,7 @@ class App:
         used = model.Meter.today()
         return {"where": "none" if c.none else c.where, "name": c.name, "address": c.address, "key_set": bool(c.key), "reachable": last.get("reachable"),
                 "tools": last.get("tools"), "seconds": last.get("seconds"), "error": last.get("error"), "leaves": c.leaves(), "checked": last.get("checked"),
-                "provider": c.provider, "company": c.company() if c.where == "provider" else None, "limit": c.limit, "agreed": c.agreed, "used": used["tokens"], "requests": used["requests"]}
+                "provider": c.provider, "company": c.company() if c.where == "provider" else None, "limit": c.limit, "agreed": c.agreed, "used": used["tokens"], "requests": used["requests"], "count_lost": used["lost"]}
 
     def choices(self):
         """All that the page needs to explain the choice before it is made."""

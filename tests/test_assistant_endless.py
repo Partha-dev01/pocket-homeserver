@@ -134,12 +134,24 @@ def test_a_request_across_midnight_belongs_to_the_day_on_which_it_began(run):
     assert out.split() == ["0", "1200", "0"]
 
 
-def test_only_the_last_days_are_kept_and_a_strange_file_is_no_error(run, tmp_path):
+def test_a_damaged_count_does_not_begin_the_day_again(run, tmp_path):
+    """Nobody knows how much was used, so with a limit nothing more goes out until midnight. Without a file nothing was ever used."""
     folder = tmp_path / "a"
     folder.mkdir()
-    for strange in ("", "[]", '{"days": 5}', '{"days": {"2026-12-29": [1]}}', '{"days": {"2026-12-29": {"tokens": "x", "held": -5}}}'):
+    full = '{"days": {"2026-12-28": {"tokens": 70, "requests": 1, "held": 0}, "2026-12-29": %s}}'
+    for strange in ("", "[]", '{"days": {"2026-12-29": {"tok', '{"days": 5}', '{"days": null}', full % "[1]", full % '{"tokens": "4900", "requests": 1, "held": 0}', full % '{"tokens": 1, "requests": 1, "held": -5}', full % "{}"):
         (folder / "usage.json").write_text(strange)
-        assert run(METER + "print(spend())").split() == ["5000"], strange
+        assert run(METER + "print(spend(), model.Meter.today()['lost'])\nday[0] = '2026-12-30'\nprint(spend(), model.Meter.today()['lost'])\nday[0] = '2026-12-29'\nprint(spend())").split() == ["0", "True", "5000", "False", "0"], strange
+        (folder / "usage.json").write_text(strange)
+        assert run(METER + "c.limit = None\nmodel.Meter.end(model.Meter.begin(c, 10), 7)\nc.limit = 5000\nprint(model.Meter.today()['tokens'], spend())").split()[1] == "0", strange
+    (folder / "usage.json").write_text(full % '{"tokens": 4000, "requests": 1, "held": 0}')
+    assert run(METER + "print(spend())").split() == ["1000"]
+    (folder / "usage.json").unlink()
+    assert run(METER + "print(spend())").split() == ["5000"]
+
+
+def test_only_the_last_days_are_kept(run, tmp_path):
+    folder = tmp_path / "a"
     run(METER + "for n in range(200):\n    day[0] = f'2027-{n}'\n    model.Meter.end(model.Meter.begin(c, 10), 10)")
     days = json.loads((folder / "usage.json").read_text())["days"]
     assert len(days) == 60 and "2027-199" in days

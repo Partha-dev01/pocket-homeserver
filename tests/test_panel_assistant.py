@@ -456,6 +456,9 @@ def test_what_leaves_the_phone_is_said_before_it_leaves(fake):
     text = page("/assistant")
     assert "go to <b>Mistral AI</b>, model <b>m</b>" in text and "Today: 12,400 tokens of 50,000." in text
     assert text.index("go to <b>Mistral AI") < text.index("Its model"), "at the field for the question"
+    fake.model["count_lost"] = True
+    text = page("/assistant")
+    assert "Until midnight the limit counts as reached" in text and "tokens of 50,000" not in text
 
 
 def test_a_draft_comes_back_without_the_key(fake):

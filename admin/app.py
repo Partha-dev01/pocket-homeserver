@@ -10175,7 +10175,8 @@ def _model_card(model):
               '<p class=small>What you ask and what it reads stay at home.</p>')
     if where == "provider":
         limit = model.get("limit")
-        leaves += (f'<p class=small>Today: {model.get("used") or 0:,} tokens' + (f" of {limit:,}." if limit else ", without a limit.") + "</p>"
+        leaves += ("<p class=small>How much was used today can't be read any more: the file with the count is damaged. Until midnight the limit counts as reached.</p>" if limit and model.get("count_lost") else
+                   f'<p class=small>Today: {model.get("used") or 0:,} tokens' + (f" of {limit:,}." if limit else ", without a limit.") + "</p>"
                    + (f'<div class=mem role=img aria-label="{100 * (model.get("used") or 0) // limit} percent of the limit are used"><i class=used style="--w:{min(100, 100 * (model.get("used") or 0) / limit):.0f}%"></i></div>' if limit else ""))
     return f"""<section class=box><h2><span class=chip>{_ico("bot")}</span>Its model<a class="btn small push" href="/assistant/model">Change</a></h2>
 <p class=mname><b>{e(model.get("name") or "")}</b><small>{"at " + e(model["company"]) if where == "provider" and model.get("company") else _WHERE.get(where, "")}</small></p>
