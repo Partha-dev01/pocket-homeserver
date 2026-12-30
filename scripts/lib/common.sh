@@ -255,7 +255,7 @@ data_dir_wrong() {
   done
   [ "$chat" = 1 ] || return 1
   if [ ! -d "$DATA_DIR" ]; then
-    DATA_DIR_WRONG="DATA_DIR ($DATA_DIR) is not there. Is the memory card loose, or was the folder moved or renamed? Put it back, or write its new path into .env and run: bash ${POCKET_ROOT}/scripts/install.sh --force"
+    DATA_DIR_WRONG="DATA_DIR ($DATA_DIR) is not there. Is the memory card loose, or was the folder moved or renamed? Put it back, or write its new path into .env and run: bash ${POCKET_ROOT}/scripts/install.sh --force. If this is a new path on purpose, to begin with an empty folder: bash ${POCKET_ROOT}/scripts/install.sh --new-data-dir"
     return 0
   fi
   # A folder that can't be read shows nothing either. Then the card is the problem.

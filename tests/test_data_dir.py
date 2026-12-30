@@ -307,6 +307,21 @@ def test_the_installer_asks_before_it_begins_anew(running):
     assert running.run("install.sh", "--reset").returncode == 0 and running.lib("data_dir_wrong").returncode == 1
 
 
+def test_a_new_path_on_purpose_is_told_how(running):
+    """The folder of a new path doesn't exist yet. The message named only --force, which gave the same answer again."""
+    stand_ins(running)
+    new = running.tmp / "new/pocket"
+    env = running.repo / ".env"
+    env.write_text(env.read_text().replace(str(running.data), str(new)))
+    r = running.run("install.sh", "--force")
+    assert r.returncode != 0 and NOT_THERE in r.stderr and "install.sh --new-data-dir" in r.stderr and not new.exists(), r.stderr
+    for line in supervisors(running):                      # the phone is restarted
+        subprocess.run(["kill", "-KILL", "--", f"-{line.split()[0]}"], check=True)
+    r = running.run("install.sh", "--new-data-dir")
+    assert r.returncode == 0 and started(running) == sorted(CORE) and (new / "state/data-dir.done").exists(), r.stderr
+    assert running.run("start-stack.sh", "--auto").returncode == 0
+
+
 def test_a_first_install_that_broke_off_goes_on(phone):
     stand_ins(phone)
     (phone.db / "CURRENT").unlink()
