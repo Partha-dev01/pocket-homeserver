@@ -273,11 +273,6 @@ state_writable() {
   STATE_UNWRITABLE="$_CARD_UNWRITABLE"
   { mkdir -p "$POCKET_STATE_DIR" && printf 'x\n' > "$probe"; } 2>/dev/null || rc=1
   rm -f "$probe" 2>/dev/null || true
-  if [ "$rc" = 0 ]; then
-    if [ -e "$PANIC_ASIDE/panic" ] && [ "$POCKET_STATE_DIR" != "$PANIC_ASIDE" ]; then
-      panic_set "$(cat "$PANIC_ASIDE/panic")" && rm -f "$PANIC_ASIDE/panic"
-    fi
-  fi
   return "$rc"
 }
 
@@ -522,11 +517,16 @@ _kill_later() {
 #
 # A panic stop records itself as "soft" (tunnel off) or "hard" (everything off).
 # It holds until somebody starts the stack deliberately.
+# One that was made without DATA_DIR is recorded in PANIC_ASIDE and stays there. Moving it to its place, once the folder
+# was back, could write it down again in the very moment in which a start ended it. The harder of the two holds.
 panic_mode() {
-  local mode
-  [ -e "$POCKET_STATE_DIR/panic" ] || return 0
-  mode="$(cat "$POCKET_STATE_DIR/panic" 2>/dev/null || true)"
-  printf '%s\n' "${mode:-soft}"     # empty: the card was full. The tunnel at least stays off
+  local f mode=""
+  for f in "$POCKET_STATE_DIR/panic" "$PANIC_ASIDE/panic"; do
+    if [ "$mode" = hard ] || [ ! -e "$f" ]; then continue; fi
+    mode="$(cat "$f" 2>/dev/null || true)"
+    mode="${mode:-soft}"             # empty: the card was full. The tunnel at least stays off
+  done
+  [ -z "$mode" ] || printf '%s\n' "$mode"
 }
 panic_clear() { rm -f "$POCKET_STATE_DIR/panic" "$PANIC_ASIDE/panic"; }
 # panic_stops NAME — does the active panic keep this service stopped?
@@ -552,7 +552,7 @@ panic_set() {
   { mkdir -p "$POCKET_STATE_DIR" && printf '%s\n' "$1" > "$POCKET_STATE_DIR/panic"; } 2>/dev/null
 }
 # A panic without DATA_DIR. The list of what runs was in there, so it is made again from the processes, on the phone's own
-# storage, and the panic is recorded beside it. state_writable moves that to its place when DATA_DIR is back.
+# storage, and the panic is recorded beside it, where panic_mode and the panel look too.
 PANIC_ASIDE="$HOME/.pocket/panic-without-data-dir"
 # running_supervisors — "PID NAME" of each one that this folder has started.
 running_supervisors() {

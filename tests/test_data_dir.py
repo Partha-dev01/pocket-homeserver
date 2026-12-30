@@ -159,9 +159,28 @@ def test_an_emergency_stop_without_the_folder(running, how, level, left):
     assert running.run("start-stack.sh").returncode != 0
     back(running)
     r = running.run("start-stack.sh", "--auto")
-    assert r.returncode == 0 and started(running) == left and (running.state / "panic").read_text() == f"{level}\n", r.stderr
+    assert r.returncode == 0 and started(running) == left and running.lib("panic_mode").stdout == f"{level}\n", r.stderr
     assert running.run("start-stack.sh").returncode == 0 and started(running) == sorted([*CORE, "adminweb"])
-    assert running.run("start-stack.sh", "--auto").returncode == 0 and not (running.state / "panic").exists()
+    assert running.run("start-stack.sh", "--auto").returncode == 0 and running.lib("panic_mode").stdout == ""
+
+
+def test_a_start_ends_such_a_stop_also_beside_the_watchdog(running):
+    """The watchdog had read the record and wrote it down in its place, after the owner's start had taken both away: the next reboot started nothing."""
+    aside = running.home / ".pocket/panic-without-data-dir"
+    aside.mkdir(parents=True)
+    (aside / "panic").write_text("hard\n")
+    r = running.lib('panic_mode; echo then; cat() { command cat "$@"; panic_clear; }; state_writable; panic_mode >/dev/null; unset -f cat; panic_mode')
+    assert r.stdout == "hard\nthen\n", r.stdout
+
+
+@pytest.mark.parametrize("here,aside,mode", [("soft", "hard", "hard"), ("hard", "soft", "hard"), ("", "hard", "hard"), ("soft", "", "soft"), (None, "", "soft"), (None, None, "")])
+def test_of_two_emergency_stops_the_harder_one_holds(running, here, aside, mode):
+    for folder, text in ((running.state, here), (running.home / ".pocket/panic-without-data-dir", aside)):
+        folder.mkdir(parents=True, exist_ok=True)
+        if text is not None:
+            (folder / "panic").write_text(text)
+    assert running.lib("panic_mode").stdout.strip() == mode
+    assert running.run("start-stack.sh").returncode == 0 and running.lib("panic_mode").stdout == ""
 
 
 def test_an_emergency_stop_through_a_link_to_the_repository(running):

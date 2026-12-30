@@ -1542,9 +1542,10 @@ def _port_open(port):
 
 def panic_mode():
     """"soft" or "hard" while a panic stop holds, else "". Recorded by scripts/ops/panic-*.sh. An empty file is a soft one,
-    as in scripts/lib/common.sh: the card was full when it was written."""
-    path = os.path.join(STATE, "panic")
-    return (read_file(path).strip() or "soft") if os.path.exists(path) else ""
+    as in scripts/lib/common.sh: the card was full when it was written. One that was made without DATA_DIR is recorded on
+    the phone's own storage. The harder of the two holds."""
+    modes = [read_file(path).strip() or "soft" for path in (os.path.join(STATE, "panic"), os.path.expanduser("~/.pocket/panic-without-data-dir/panic")) if os.path.exists(path)]
+    return "hard" if "hard" in modes else modes[0] if modes else ""
 
 
 def _stopped_by_panic(name, mode=None):

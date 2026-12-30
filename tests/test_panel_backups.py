@@ -424,6 +424,23 @@ def test_an_empty_panic_file_is_an_emergency_stop_everywhere(store):
     assert A.panic_mode() == "" and "panic is active" not in page("/")
 
 
+def test_an_emergency_stop_without_the_data_folder_is_shown_too(store, monkeypatch, tmp_path):
+    """scripts/lib/common.sh records it beside the folder, on the phone's own storage."""
+    aside = tmp_path / "home/.pocket/panic-without-data-dir"
+    aside.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    assert A.panic_mode() == "" and "panic is active" not in page("/")
+    (aside / "panic").write_text("hard\n")
+    assert A.panic_mode() == "hard" and "A hard panic is active" in page("/")
+    try:
+        (STATE / "panic").write_text("soft\n")
+        assert A.panic_mode() == "hard"
+        (aside / "panic").write_text("")
+        assert A.panic_mode() == "soft"
+    finally:
+        (STATE / "panic").unlink()
+
+
 def test_backups_close_together_are_thin_marks(store):
     for i in range(100):
         store.add("chat", i)
