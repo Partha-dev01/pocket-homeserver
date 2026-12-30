@@ -372,7 +372,8 @@ _name_sites_log() {
     END {
       # The block of the sites: the one with our log in it.
       for (i = 1; i <= n && !ours; i++) {
-        if (l[i] ~ /^[^ \t#}].*\{[ \t\r]*$/) top = i
+        t = l[i]; sub(/[ \t]#.*/, "", t)          # a comment may stand behind the brace
+        if (t ~ /^[^ \t#}].*\{[ \t\r]*$/) top = i
         if (l[i] !~ /^[ \t]*log[ \t]*\{[ \t\r]*$/) continue
         j = i
         for (d = 1; d > 0 && ++j <= n; d += brace(l[j])) if (l[j] ~ /^[ \t]*output[ \t]+file[ \t]+[^ \t]*\/sites-access\.log([ \t\r]|$)/) ours = i
@@ -389,6 +390,7 @@ _name_sites_log() {
         if (d) bad = 1
         if (start == ours) last = i
       }
+      if (!last) bad = 1
       for (i = 1; i <= n; i++) {
         if (!ours || bad || !((i in called) || i == last)) { print l[i]; continue }
         t = l[i]; sub(/[^ \t].*/, "", t)

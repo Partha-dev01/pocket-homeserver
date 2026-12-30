@@ -838,6 +838,16 @@ def test_other_logs_that_nobody_understands_are_told(box, own):
     assert r.returncode == 1 and "changed by hand" in r.stderr and f.read_text() == text
 
 
+@pytest.mark.parametrize("before", ["", "http://own.example.org:8443 {   # mine {\n\tlog {\n\t\toutput file /var/log/pocket/own.log\n\t}\n}\n\n"])
+def test_a_comment_behind_the_brace_of_the_sites_changes_nothing(box, before):
+    """The block of the other site was taken for that of the sites, the log was left as it was, and nobody said so."""
+    f = sites_vhost(box)
+    new, n = re.subn(r"(?m)^(http://\S+ \{)$", r"\1   # my sites", f.read_text())
+    assert n == 1
+    f.write_text(before + of_v111(new))
+    assert mend(box).returncode == 0 and f.read_text() == before + new
+
+
 def test_the_log_is_not_mended_during_an_emergency_stop(box):
     f = sites_vhost(box)
     old = of_v111(f.read_text())
