@@ -61,7 +61,7 @@ class FakeAssistant:
         self.chats, self.runs, self.jobs, self.seen, self.problems = {}, {}, {}, [], []
         self.test = {"ok": True, "reachable": True, "tools": True, "name": "qwen3:4b", "names": ["qwen3:4b", "gemma3:1b"], "ms": 3100,
                      "text": "It answers and can use tools.", "todo": None}
-        self.test_takes, self.test_ends = 0, threading.Event()
+        self.test_takes, self.test_late, self.testing, self.test_ends = 0, 0, False, threading.Event()
         self.names = 200, {"names": ["model-large-2", "model-small-2"]}
         self.phone = {"total": 7_900_000_000, "free": 3_100_000_000, "program": False, "model": None, "size": None, "bot": False, "verdict": "tight"}
         for ident, name, task, when in READY:
@@ -331,13 +331,17 @@ class FakeAssistant:
             return 200, {"providers": [{k: p[k] for k in ("id", "name", "company", "address", "key", "prices", "data", "says")} for p in have["PROVIDERS"]], "checked": have["CHECKED"],
                          "programs": have["PROGRAMS"], "phone": self.phone, "phone_model": have["PHONE_MODEL"]}
         if path == "/model/test":
+            time.sleep(self.test_late)
             self.test_ends.clear()
-            if self.test_ends.wait(self.test_takes or 3 * self.pace):
+            self.testing = True
+            stopped = self.test_ends.wait(self.test_takes or 3 * self.pace)
+            self.testing = False
+            if stopped:
                 return 409, {"code": "stopped", "error": "You stopped the test.", "todo": "So nobody knows yet whether the model answers."}
             return 200, self.test
         if path == "/model/test/stop":
             self.test_ends.set()
-            return 200, {"stopped": True}
+            return 200, {"stopped": self.testing}
         if path == "/connect":
             return 200, {"clients": CLIENTS, "may": "Other AI programs can only look."}
         if path == "/connect/test":

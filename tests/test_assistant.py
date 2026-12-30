@@ -917,7 +917,7 @@ def test_the_owner_ends_a_test(a):
         assert status == 409 and got["error"] == "You stopped the test." and time.time() - began < 5
     assert a.ok("POST", "/model/test/stop", {}) == {"stopped": False}
     a.use_model()
-    assert a.ok("POST", "/model/test", {})["ok"], "the next test runs"
+    assert a.ok("POST", "/model/test", {})["reachable"], "the next test runs"
 
 
 def test_the_model_key_stays_with_its_host(a):

@@ -427,9 +427,10 @@ def test_four_ways_side_by_side_and_none_chosen_beforehand(fake):
     assert not sent(fake, "POST", "/model")
 
 
-def test_a_test_of_the_model_can_be_stopped(fake):
-    """On a phone it takes minutes, and the only way out was to ask something else."""
-    fake.test_takes = 30
+@pytest.mark.parametrize("late", [0, 1])
+def test_a_test_of_the_model_can_be_stopped(fake, late):
+    """On a phone it takes minutes, and the only way out was to ask something else. `late`: the tap comes before the test has begun."""
+    fake.test_takes, fake.test_late = 30, late
     began = time.time()
     post("/assistant/model", **{"password": T.PW, "do": "test", "where": "network", "program": "ollama", "address": "192.168.1.20", "name": "m"})
     text = page("/assistant/model?way=network")
@@ -437,7 +438,7 @@ def test_a_test_of_the_model_can_be_stopped(fake):
     r = post("/assistant/model/test/stop")
     assert r.status_code == 302 and r.headers["Location"].endswith("/assistant/model?way=network#test")
     text = page("/assistant/model?way=network")
-    assert "You stopped the test." in text and "Stop the test" not in text and 'value="m"' in text and time.time() - began < 15
+    assert "You stopped the test." in text and "Stop the test" not in text and 'value="m"' in text and time.time() - began < 25
     assert "assistant-model-test-stop" in audit() and post("/assistant/model/test/stop").status_code == 302, "a second tap is no error"
 
 

@@ -11068,14 +11068,16 @@ def _save_model():
 def assistant_model_test_stop():
     _assistant_on()
     if not csrf_ok(): abort(403)
-    t = _LATER.get("model") or {}
+    t, end = _LATER.get("model") or {}, time.time() + 4
     status, got = _engine("POST", "/model/test/stop", {}, 10)
     log_audit("assistant-model-test-stop", ok=0 < status < 400)
     if not 0 < status < 400:
         flash_msg(f'{got["error"]} {got.get("todo") or ""}', "err")
-    end = time.time() + 2                       # so that the page has the end of it at once, as a rule
-    while t.get("busy") and time.time() < end:
-        time.sleep(.05)
+    # So that the page has the end of it at once. A tap can also come before the test has begun there: then it is said again.
+    while t.get("busy") and 0 < status < 400 and time.time() < end:
+        time.sleep(.1)
+        if t["busy"] and not got.get("stopped"):
+            status, got = _engine("POST", "/model/test/stop", {}, 10)
     return redirect(url_for("assistant_model", way=(t.get("draft") or {}).get("where")) + "#test")
 
 
