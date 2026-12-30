@@ -10962,6 +10962,8 @@ def _provider_way(c, model, now, names, stored):
 @app.route("/assistant/model", methods=["GET", "POST"])
 @login_required
 def assistant_model():
+    if request.method == "GET" and not ENABLE.get("assistant"):
+        return _assistant_page("model", _first_steps())
     _assistant_on()
     if request.method == "POST":
         return _save_model()

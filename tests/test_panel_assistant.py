@@ -124,7 +124,7 @@ def test_the_key_stays_in_the_panel(fake):
 def test_switched_off_it_explains_itself_and_asks_nobody(env, fake, monkeypatch):
     env("ENABLE_ASSISTANT=false")
     fake.seen.clear()
-    for path in ("/assistant", "/assistant/jobs", "/assistant/connect"):
+    for path in ("/assistant", "/assistant/jobs", "/assistant/connect", "/assistant/model", "/assistant/model?way=provider"):
         assert "Switch it on" in page(path)
     assert "Skills" in page("/assistant/skills")
     for path in [p for p in POSTS if p != "/assistant/switch-on"]:
