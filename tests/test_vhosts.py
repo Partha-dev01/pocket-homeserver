@@ -227,6 +227,74 @@ def test_step_60_applies_the_setting_to_what_is_installed(box):
     assert r.returncode != 0 and "scripts/apps/searxng.sh" in r.stderr
 
 
+@pytest.mark.parametrize("before", ["gated in 1.2.0", "not gated"])
+def test_step_60_reaches_an_app_that_is_switched_off(box, before):
+    """Its file lies aside as searxng.caddy.off, and start-stack.sh publishes it as it is. Step 60 passed it over: the app came back
+    without the rule for dots, or with no sign-in at all."""
+    on, off = (f"ENABLE_AUTH_GATEWAY=true\nGATED_APPS={{}}\nENABLE_SEARXNG={x}\n" for x in ("true", "false"))
+    was = "searxng" if before != "not gated" else ""
+    box.dotenv(on.format(was))
+    assert box.write().returncode == 0
+    aside = box.apps / "searxng.caddy.off"
+    if was:
+        box.file.write_text(as_v120(box.file.read_text()))
+    box.dotenv(off.format(was))
+    assert box.run("start-stack.sh").returncode == 0 and aside.exists() and not box.file.exists()
+    box.dotenv(off.format("searxng"))
+    pid = (box.state / "caddy.pid").read_text()
+    r = box.lib(APPLY)
+    assert r.returncode == 0 and "searxng is not published now" in r.stderr + r.stdout, r.stderr
+    assert not box.file.exists() and aside.exists() and [f.name for f in box.apps.iterdir()] == [aside.name], "nothing is published by it"
+    assert (box.state / "caddy.pid").read_text() == pid, "and Caddy goes on"
+    first = aside.read_text()
+    assert box.lib(APPLY).returncode == 0 and aside.read_text() == first
+    box.dotenv(on.format("searxng"))
+    assert box.run("start-stack.sh", "--restart").returncode == 0
+    text = box.file.read_text()
+    assert gated(text) and "@authgw_dots vars_regexp" in text and not aside.exists()
+    assert box.lib(APPLY).returncode == 0 and box.file.read_text() == text
+
+
+@pytest.mark.parametrize("ending", [".off", ".held"])
+def test_step_60_treats_what_lies_aside_like_the_rest(box, ending):
+    """Lines of the owner stay, a sign-in switched on by hand too, and an app that can't get what GATED_APPS says is named."""
+    assert box.write(GATED_APPS="searxng").returncode == 0
+    ours = box.file.read_text()
+    box.file.rename(f := box.apps / f"searxng.caddy{ending}")
+    mine = "\tbasic_auth {\n\t\talice $2a$14$x\n\t}\n"
+    f.write_text(as_v120(ours).replace("\tbind 127.0.0.1\n", "\tbind 127.0.0.1\n" + mine))
+    assert box.lib(APPLY, GATED_APPS="searxng").returncode == 0
+    text = f.read_text()
+    assert mine in text and text.replace(mine, "").rsplit("\n", 2)[0] == ours.rsplit("\n", 2)[0]
+    r = box.lib(APPLY)
+    assert r.returncode == 0 and "no longer asks" in r.stderr and mine in f.read_text() and "forward_auth" not in f.read_text()
+    f.write_text(ours.replace("gate=setting", "gate=hand"))                                 # as somebody had it before there was a setting
+    assert box.lib(APPLY).returncode == 0 and f.read_text() == ours.replace("gate=setting", "gate=hand")
+    # Without the line where the sign-in goes: with a login of the owner's own it stays, without one it is an error.
+    bare = re.sub(r"\t# @gate.*?# @end\n", "", as_v120(ours), flags=re.S)
+    f.write_text(bare)
+    r = box.lib(APPLY, GATED_APPS="searxng")
+    assert r.returncode != 0 and f"searxng.caddy{ending}" in r.stderr and "switch them on" in r.stderr and f.read_text() == bare
+    assert box.lib(APPLY).returncode == 0 and f.read_text().rsplit("\n", 2)[0] == bare.rsplit("\n", 2)[0], "nobody asks for a sign-in"
+    own = bare.replace("\tbind 127.0.0.1\n", "\tbind 127.0.0.1\n\tforward_auth 127.0.0.1:9091 {\n\t\turi /check\n\t}\n")
+    f.write_text(own)
+    r = box.lib(APPLY, GATED_APPS="searxng")
+    assert r.returncode == 0 and f.read_text() == own and "changed by hand" in r.stderr and "/page/../health" in r.stderr
+    f.write_text(OLD)                                                                       # from 1.1.0
+    r = box.lib(APPLY, GATED_APPS="searxng")
+    assert r.returncode != 0 and "scripts/apps/searxng.sh" in r.stderr and f.read_text() == OLD
+    assert not box.file.exists()
+
+
+def test_an_old_file_beside_the_one_in_use_does_not_come_back(box):
+    """The module was off, its installer wrote a new file, and then the address was taken away for a moment: the next start published the old one."""
+    assert box.write(GATED_APPS="searxng").returncode == 0
+    now = box.file.read_text()
+    (box.apps / "searxng.caddy.off").write_text(NEW)
+    assert box.lib(APPLY, GATED_APPS="searxng").returncode == 0
+    assert box.file.read_text() == now and not (box.apps / "searxng.caddy.off").exists() and (box.apps / "searxng.caddy.old").read_text() == NEW
+
+
 def test_routes_of_the_owner_can_be_gated_too(box):
     box.dotenv("ENABLE_AUTH_GATEWAY=true\nPROXY_ROUTES='grafana=127.0.0.1:3000 kavita=127.0.0.1:3001'\nGATED_APPS='grafana byo-kavita'\n")
     (box.root / "etc/caddy/Caddyfile").touch()
