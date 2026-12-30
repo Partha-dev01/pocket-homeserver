@@ -1139,7 +1139,8 @@ def restore(known, hand):
         older = many and re.search(r"For an older one use (--from=\S+|--db=\S+)", said)
         return (f"{text}\nIn Termux, in the pocket-homeserver folder:\n1. `{commands[0]}`\nThis only checks the backup.\n2. `{commands[1]}`\n"
                 "This puts it in place; what is there now is kept next to it. What was entered since then is not in the backup."
-                + (f" For an older one add {older[1]} to both; the page Backups has the names of the files." if older else ""))
+                + (" These commands take the backup that is kept from before the database became so much smaller. If you have tidied up and all is well, leave --from out, and the newest one is taken."
+                   if " --from=" in commands[0] else f" For an older one add {older[1]} to both; the page Backups has the names of the files." if older else ""))
     except (ValueError, KeyError, TypeError, AttributeError, IndexError):
         return first + there
 

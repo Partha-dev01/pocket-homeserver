@@ -180,6 +180,8 @@ def test_a_panic_is_the_reason_not_down(phone):
     aside.mkdir(parents=True)
     (aside / "panic").write_text("hard\n")
     assert mcpmod._panic_mode() == "hard", "made while the data folder was away"
+    (phone.state / "panic").write_text("soft\n")
+    assert mcpmod._panic_mode() == "hard", "of two the harder one"
 
 
 # ── logs ─────────────────────────────────────────────────────────────────────

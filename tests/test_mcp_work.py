@@ -291,7 +291,10 @@ def test_a_backup_without_the_data_is_not_listed_like_a_good_one(app):
     row = json.loads(M.pocket_backups_list())["backups"][0]
     assert "lost its data" in row["the_newest_is_less_than_half_as_large_as_before"] and row["kept_from_before"].startswith("apps/memos-2026-01-01T04-00Z.tar.zst, ")
     assert not {"bytes", "for_size"} & set(json.loads(M.pocket_backups_list(of="memos"))["backups"][0])
+    text, kept = M.pocket_restore_describe("memos"), str(app.backups / "apps/memos-2026-01-01T04-00Z.tar.zst")
+    assert text.count(f"restore-app.sh memos --from={kept}") == 2 and "brings back the emptiness" in text and "leave --from out" in text and "memos-2026-01-02T04-00Z" in text
     saved(app, "2026-01-02T04-00Z", "yes\tmemos_prod.db is in it (80000 bytes)")
+    assert f"--from={kept}" not in M.pocket_restore_describe("memos")
     assert "kept_from_before" not in json.loads(M.pocket_backups_list())["backups"][0], "it was restored, or has grown again"
     saved(app, "2026-01-02T04-00Z", "none\tmemos_prod.db is not in it")
     row = json.loads(M.pocket_backups_list())["backups"][0]

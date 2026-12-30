@@ -35,6 +35,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import subprocess
 import sys
 import threading
@@ -740,12 +741,10 @@ def _service_live(name):
 
 def _panic_mode():
     """"soft" (tunnel off) or "hard" (everything off) while a panic stop holds, else "". An empty file is a soft one, as in
-    scripts/lib/common.sh. One that was made while the data folder was away stands beside the state folder until the next start."""
-    for folder in (STATE, os.path.expanduser("~/.pocket/panic-without-data-dir")):
-        path = os.path.join(folder, "panic")
-        if os.path.exists(path):
-            return "hard" if _read_file(path).strip() == "hard" else "soft"
-    return ""
+    scripts/lib/common.sh. One that was made while the data folder was away stands beside the state folder until the next start; of two the harder one counts."""
+    marks = [os.path.join(folder, "panic") for folder in (STATE, os.path.expanduser("~/.pocket/panic-without-data-dir"))]
+    modes = [_read_file(path).strip() for path in marks if os.path.exists(path)]
+    return "hard" if "hard" in modes else "soft" if modes else ""
 
 
 def _held(name):
@@ -1970,9 +1969,16 @@ def pocket_restore_describe(app: str = "") -> str:
         return f"There is no backup of {name}, so there is nothing to bring back."
     chosen, reason = _chosen(name) if name not in ("chat", "settings") else ("", "")
     new = next((r for r in rows if os.path.basename(r["file"]) == chosen), rows[0])
-    which = " that has its data" if new is not rows[0] else ""
+    # The newest one can hold what the app made after it had lost everything. Only the owner knows, so both ways are named, first the one with more in it.
+    kept = _much_smaller(rows) if name not in ("chat", "settings") else None
+    kept = kept if kept is not new and 2 * new["bytes"] < (kept or new)["bytes"] else None
+    if kept:
+        small, new = new, kept
+        reason = (f"in the newest one, {small['file']}, the database is less than half as large. If the app has lost its data and begun anew, the newest one "
+                  "brings back the emptiness. If the owner has tidied up, leave --from out in both commands, and the newest one is taken")
+    which = " from before its database became much smaller" if kept else " that has its data" if new is not rows[0] else ""
     newer = (f"\nBut {'a newer one is damaged' if rows[0]['holds'] == 'broken' else 'a newer one is without it'}: {rows[0]['file']}, {rows[0]['why'].rstrip('.')}."
-             if which and rows[0]["holds"] in ("no", "none", "broken") else "") + (f"\nWhy this one: {_redact(reason).rstrip('.')}." if reason else "")
+             if which and not kept and rows[0]["holds"] in ("no", "none", "broken") else "") + (f"\nWhy this one: {_redact(reason).rstrip('.')}." if reason else "")
     if name == "chat":
         cmd, phrase = "scripts/ops/restore.sh --db-only", "ERASE-AND-RESTORE"
         does = "stops the chat, renames its present database to db.before-restore-<time>, puts the backup in its place and starts the chat again"
@@ -1982,7 +1988,7 @@ def pocket_restore_describe(app: str = "") -> str:
         does = "renames the present .env and keys to <name>.before-restore-<time> and puts those of the backup in their place"
         older = "its path instead of this one"
     else:
-        cmd, phrase = f"scripts/ops/restore-app.sh {name}", "RESTORE-APP"
+        cmd, phrase = f"scripts/ops/restore-app.sh {name}" + (f" --from={shlex.quote(os.path.join(BACKUP_DIR, new['file']))}" if kept else ""), "RESTORE-APP"
         does = (f"stops {name}, renames its present data to a folder that ends in .before-restore-<time>, puts the backup in its "
                 f"place and starts {name} again")
         older = f"--from={BACKUP_DIR}/<file>"
@@ -1993,7 +1999,7 @@ def pocket_restore_describe(app: str = "") -> str:
             "The owner runs this in Termux, in the pocket-homeserver folder:\n"
             f"1. bash {cmd}\n   checks the backup and changes nothing\n"
             f"2. bash {cmd} --confirm={phrase}\n   {does}\n"
-            f"What was entered during the last {new['age']} is not in this backup. For an older one use {older} in both, with a "
+            f"What was entered during the last {new['age']} is not in this backup. For {'another' if kept else 'an older'} one use {older} in both, with a "
             f"file from pocket_backups_list(of={name!r}).")
 
 
