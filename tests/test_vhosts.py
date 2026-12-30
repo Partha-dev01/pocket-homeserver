@@ -410,7 +410,7 @@ def test_no_spelling_of_an_open_page_gets_past_the_sign_in(box, app):
 
 def as_v120(text):
     """The file as 1.2.0 wrote it: without the rule for dots."""
-    text = re.sub(r"\t# @dots .*?\n\t\}\n", "", text, count=1, flags=re.S).rsplit("\n# pocket-homeserver", 1)[0]
+    text = re.sub(r"\t# @authgw_dots .*?\n\t\}\n", "", text, count=1, flags=re.S).rsplit("\n# pocket-homeserver", 1)[0]
     return text + "\n# pocket-homeserver: gate=setting sum=" + hashlib.sha256((text + "\n").encode()).hexdigest()[:16] + "\n"
 
 
@@ -423,7 +423,7 @@ def test_an_update_brings_the_rule_for_dots_into_what_is_there(box, app):
     assert box.write(new, name=app, **env).returncode == 0
     now = f.read_text()
     old = as_v120(now)
-    assert "@dots" in now and "@dots" not in old and gated(old)
+    assert "@authgw_dots" in now and "@authgw_dots" not in old and gated(old)
     f.write_text(old)
     assert box.lib(APPLY, **env).returncode == 0 and f.read_text() == now
     f.write_text(old)
@@ -432,12 +432,30 @@ def test_an_update_brings_the_rule_for_dots_into_what_is_there(box, app):
     mine = "\t@home remote_ip 192.0.2.0/24\n\tbasic_auth @home {\n\t\talice $2a$14$x\n\t}\n"
     f.write_text(old.replace("\tbind 127.0.0.1\n", "\tbind 127.0.0.1\n" + mine))
     r = box.write(new, name=app, **env)                     # a login may be in it: the installer leaves it alone and says what is missing
-    assert r.returncode == 0 and "@dots" not in f.read_text() and "/page/../health" in r.stderr and "@dots" in (box.apps / f"{app}.caddy.new").read_text()
+    assert r.returncode == 0 and "@authgw_dots" not in f.read_text() and "/page/../health" in r.stderr and "@authgw_dots" in (box.apps / f"{app}.caddy.new").read_text()
     for _ in range(2):
         assert box.lib(APPLY, **env).returncode == 0
         text = f.read_text()
         assert text.replace(mine, "").rsplit("\n", 2)[0] == now.rsplit("\n", 2)[0] and mine in text
-    assert box.lib(APPLY, **{**env, "GATED_APPS": ""}).returncode == 0 and "@dots" not in f.read_text() and mine in f.read_text()
+    assert box.lib(APPLY, **{**env, "GATED_APPS": ""}).returncode == 0 and "@authgw_dots" not in f.read_text() and mine in f.read_text()
+
+
+@pytest.mark.skipif(not shutil.which("caddy"), reason="caddy not installed")
+@pytest.mark.parametrize("app", ["navidrome", "memos"])
+def test_a_rule_of_the_owner_with_a_name_like_ours_stays(box, app):
+    """In a file from 1.2.0. A matcher that went without its `respond` would be a rule less, or a Caddy that doesn't start."""
+    new = render(box, app, BLOCKS[app])
+    f = box.apps / f"{app}.caddy"
+    assert box.write(new, name=app, GATED_APPS=app).returncode == 0
+    mine = ("\t# @dots my own\n\t@dots path /.*\n\trespond @dots 404\n\t@authgw_dots2 path /b\n\tforward_auth @dots2 127.0.0.1:9091 {\n\t\turi /check\n\t}\n\t@dots2 path /c\n"
+            "\trespond @authgw_dots2 404\n")
+    f.write_text(as_v120(f.read_text()).replace("\tbind 127.0.0.1\n", "\tbind 127.0.0.1\n" + mine))
+    for gates in (app, app, "", app):
+        assert box.lib(APPLY, GATED_APPS=gates).returncode == 0
+        text = f.read_text()
+        assert mine in text and text.count("@authgw_dots vars_regexp") == text.count("forward_auth @authgw_dots ") == bool(gates)
+        r = subprocess.run([shutil.which("caddy"), "adapt", "--config", str(f), "--adapter", "caddyfile"], capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr[-600:]
 
 
 # ── the panel and the start page: steps write these ──────────────────────────

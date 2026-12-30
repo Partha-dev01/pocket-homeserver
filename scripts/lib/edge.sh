@@ -85,8 +85,8 @@ _DOTS="^(?:[^/]|//|[^?]*${_DOTS})"
 # doesn't cover the rest of the site: such a site block has a request_header of its own.
 _vhost_gate() {
   dots="${_DOTS}" awk -v on="$1" -v port="${AUTHGW_PORT:-9095}" '
-    /^[ \t]*(# )?@dots / { next }                         # what is there from the last time
-    /^[ \t]*forward_auth @dots / { old = 1 }
+    /^[ \t]*(# @authgw_dots |@authgw_dots vars_regexp \{http\.request\.orig_uri\} )/ { next }        # what is there from the last time
+    /^[ \t]*forward_auth @authgw_dots / { old = 1 }
     old { if ($0 ~ /^[ \t]*\}/) old = 0; next }
     { all[++n] = $0; if ($0 ~ /^[ \t]*# @end$/) filled = 1 }
     /^[ \t]*# @gate( |$)/ { first[top ? top : n] = 1 }
@@ -97,9 +97,9 @@ _vhost_gate() {
       for (i = 1; i <= n; i++) {
         print all[i]
         if (first[i] && on == "on") {
-          print "\t# @dots Addresses like /page/../health, which mean one page here and another one for the app"
-          print "\t@dots vars_regexp {http.request.orig_uri} `" ENVIRON["dots"] "`"
-          print "\tforward_auth @dots 127.0.0.1:" port " {"
+          print "\t# @authgw_dots Addresses like /page/../health, which mean one page here and another one for the app"
+          print "\t@authgw_dots vars_regexp {http.request.orig_uri} `" ENVIRON["dots"] "`"
+          print "\tforward_auth @authgw_dots 127.0.0.1:" port " {"
           print "\t\turi /authgw/verify"
           print "\t}"
         }
@@ -159,9 +159,9 @@ _vhost_core() {
         if (l == "handle {") { d = 1; for (j = i; d > 0 && ++j <= n; ) { if (line[j] ~ /\{$/) d++; else if (line[j] == "}") d-- } if (!d) line[j] = "}#"; continue }
         if (l == "}#") continue
         if (l ~ /^http:\/\/[^ ]+ \{$/ || l ~ /^request_header (@gated |@open )?-Remote[-_a-zA-Z]*\*?$/ ||
-            l ~ /^@(gated not|open) path \/authgw\/\*/ || l ~ /^@dots vars_regexp /) continue
+            l ~ /^@(gated not|open) path \/authgw\/\*/ || l ~ /^@authgw_dots vars_regexp \{http\.request\.orig_uri\} /) continue
         if (l == "handle /authgw/* {" || l == "forward_auth 127.0.0.1:9095 {" || l == "forward_auth 127.0.0.1:" gw " {" ||
-            l == "forward_auth @gated 127.0.0.1:" gw " {" || l == "forward_auth @dots 127.0.0.1:" gw " {") { j = ours(i); if (j) { i = j; continue } }
+            l == "forward_auth @gated 127.0.0.1:" gw " {" || l == "forward_auth @authgw_dots 127.0.0.1:" gw " {") { j = ours(i); if (j) { i = j; continue } }
         if (l == "@dot path /.*") l = "@dot path /.* */.*"       # since v1.0.0, the start page
         # since v1.1.0: PHP on a socket, Wallabag and IT-Tools addresses, the visitor in front of the vault
         if (l == "try_files {path} /app.php?{query}" || l == "index app.php" || l == "try_files {path} /index.html") continue
@@ -233,9 +233,9 @@ install_vhost() {
       || die "could not write ${f}.new"
     warn "${f} was changed by hand, so it stays as it is: a login may be part of it."
     warn "What this version would have written is in ${f##*/}.new. If ${name} does not answer, compare the two."
-    if grep -q '^[[:space:]]*@dots ' <<<"$text" && ! grep -q '^[[:space:]]*@dots ' <<<"$old"; then
+    if grep -q '^[[:space:]]*@authgw_dots ' <<<"$text" && ! grep -q '^[[:space:]]*@authgw_dots ' <<<"$old"; then
       warn "One thing is missing in yours: with an address like /page/../health a stranger can get past the sign-in."
-      warn "Copy the five lines from '# @dots' on out of ${f##*/}.new to the same place in ${f##*/}, then restart Caddy: scripts/ops/restart.sh caddy"
+      warn "Copy the five lines from '# @authgw_dots' on out of ${f##*/}.new to the same place in ${f##*/}, then restart Caddy: scripts/ops/restart.sh caddy"
     fi
     [ "$kind" = file ] || restart_caddy_if_running
     return 0

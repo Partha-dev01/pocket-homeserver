@@ -68,8 +68,8 @@ again; [APP_AUTH.md](APP_AUTH.md) has the details. Each of them then gets this i
 `/etc/caddy/apps/<app>.caddy`:
 
 ```caddy
-	@dots vars_regexp {http.request.orig_uri} `^(?:[^/]|//|[^?]*(?:[/\\]|%(?:25)*(?:2[Ff]|5[Cc]))(?:[.]|%(?:25)*2[Ee])(?:[.]|%(?:25)*2[Ee])?(?:[/\\;?#]|%(?:25)*(?:2[Ff]|5[Cc]|3[BbFf]|23)|$))`
-	forward_auth @dots 127.0.0.1:9095 {
+	@authgw_dots vars_regexp {http.request.orig_uri} `^(?:[^/]|//|[^?]*(?:[/\\]|%(?:25)*(?:2[Ff]|5[Cc]))(?:[.]|%(?:25)*2[Ee])(?:[.]|%(?:25)*2[Ee])?(?:[/\\;?#]|%(?:25)*(?:2[Ff]|5[Cc]|3[BbFf]|23)|$))`
+	forward_auth @authgw_dots 127.0.0.1:9095 {
 		uri /authgw/verify
 	}
 	@gated not path /authgw/* /health
