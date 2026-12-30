@@ -149,6 +149,33 @@ def test_encrypted_ones_that_nobody_can_look_into_are_kept(server, tmp_path):
     assert server.days(end=".age") == [1, 2, 7, 8]
 
 
+@pytest.mark.parametrize("app", ["vaultwarden", "radicale"])
+def test_an_app_whose_installation_broke_off_has_lost_nothing(server, app):
+    """v1.1.1 saved its empty folders every night, without a note, and the first answer was that its data is gone."""
+    d = server.home / ".pocket" / app
+    (d / "attachments").mkdir(parents=True)
+    server.folder.mkdir(parents=True)
+    for day in (1, 2):
+        subprocess.run(["tar", "--zstd", "-cf", str(server.folder / f"{app}-2026-01-{day:02}T04-00Z.tar.zst"), "-C", str(d.parent), app], check=True)
+    r = server.run("backup-apps.sh")
+    assert "GONE" not in r.stderr and r.returncode == 0, r.stderr
+    assert "HAS NO DATA any more" not in server.verify(ok=None) and server.note(2, app=app).startswith("no\t")
+
+
+def test_a_loss_is_seen_without_notes_too(server):
+    """The backups of v1.1.1 have none. The newest one is without the data, the one before has it."""
+    db = server.seed()
+    server.night(1)
+    shutil.rmtree(db.parent)
+    (db.parent / "attachments").mkdir(parents=True)
+    subprocess.run(["tar", "--zstd", "-cf", str(server.folder / "vaultwarden-2026-01-02T04-00Z.tar.zst"), "-C", str(db.parent), "."], check=True)
+    for f in server.folder.glob("*.holds"):
+        f.unlink()
+    r = server.run("backup-apps.sh")
+    assert "vaultwarden: ITS DATA IS GONE" in r.stderr and r.returncode == 1
+    assert server.note(1).startswith("yes") and server.note(2).startswith("no") and server.note(1, "keep")
+
+
 @pytest.mark.parametrize("left", ["no folder", "empty folders"])
 def test_the_whole_folder_is_gone(server, left):
     """Such an app left every list: no backup, no test, no message, and the next database pushed the old ones out."""

@@ -166,29 +166,34 @@ archives_of() {
   shopt -u nullglob
 }
 
+# look_once APP ARCHIVE: like holds_of, but an archive without a note is looked into, and what is seen is noted. Prints
+# nothing if nobody can say.
+look_once() {
+  local said file="${2%.age}" saw rc=0
+  said="$(holds_of "$file")"
+  if [ -z "$said" ] && [ -f "$file" ]; then           # not there: only its encrypted twin is
+    say "looking into $(basename "$file"): does it have the data of $1?"
+    saw="$(look_into "$1" "$file")" || rc=$?
+    case "$rc" in 0) said=yes saw="" ;; 1|3) said=no ;; 2) said=broken ;; esac
+    [ -z "$said" ] || note_beside "$file" holds "$said${saw:+$'\t'$saw}" 2>/dev/null || true
+  fi
+  printf '%s\n' "$said"
+}
+
 # keep_before NAME ARCHIVE WHY: the rotation must leave the newest archive alone that is older than ARCHIVE and has the
 # data of NAME (an app, chat or settings). Those that nobody can look into are kept as well, back to one that surely
 # has it. rc 1 if there is none.
 keep_before() {
-  local name="$1" new="${2%.age}" why="$3" old file saw rc kept=1 dir prefix="$1-"
+  local name="$1" new="${2%.age}" why="$3" old held rc kept=1 dir prefix="$1-"
   dir="$(dirname "$2")"
   [ "$name" != chat ] || prefix=db-
   while IFS= read -r old; do
     [[ "$old" < "$new" ]] || continue
-    case "$(holds_of "$old")" in
+    if is_data_app "$name"; then held="$(look_once "$name" "$old")"; else held="$(holds_of "$old")"; fi
+    case "$held" in
       no|none|broken) continue ;;
       yes) rc=0 ;;
-      *) rc=0
-         if is_data_app "$name"; then
-           file="$old"; [ -f "$file" ] || file="$old.age"
-           say "looking into $(basename "$file"): does it have the data of $name?"
-           saw="$(look_into "$name" "$file")" || rc=$?
-           case "$rc" in
-             0) note_beside "$old" holds yes ;;
-             1|3) note_beside "$old" holds "no"$'\t'"$saw"; continue ;;
-             2) note_beside "$old" holds "broken"$'\t'"$saw"; continue ;;
-           esac
-         fi ;;
+      *) rc=0; if is_data_app "$name"; then rc=4; fi ;;
     esac
     [ -f "$old.keep" ] || note_beside "$old" keep "$why"
     kept=0
@@ -253,13 +258,14 @@ newest_with_data() {
 }
 
 # app_gone APP: it had data once, for there are backups with it, and now its folder is empty or not there. Not if .env switches
-# the app off: then somebody has removed it.
+# the app off: then somebody has removed it. The backups of v1.1.1 have no notes, and there may be some of an app whose
+# installation broke off, with nothing but its empty folders. So they are looked into, the newest first, each one once.
 app_switch() { case "$1" in snappymail) echo ENABLE_EMAIL ;; sites-forms) echo ENABLE_SITES_FORMS ;; *) module_switches "$1" ;; esac; }
 app_gone() {
   local f switch; switch="$(app_switch "$1")"
   if app_has_data "$1"; then return 1; fi
   case "${!switch:-}" in [Ff]alse|FALSE|[Nn]o|NO|[Oo]ff|OFF|0) return 1 ;; esac
-  while IFS= read -r f; do case "$(holds_of "$f")" in no|none) ;; *) return 0 ;; esac; done < <(archives_of "${BACKUP_DIR}/apps" "$1-")
+  while IFS= read -r f; do case "$(look_once "$1" "$f")" in no|none) ;; *) return 0 ;; esac; done < <(archives_of "${BACKUP_DIR}/apps" "$1-" | sort -r)
   return 1
 }
 # Its backups must outlive what the app makes at its next start: an empty database, saved every night.
