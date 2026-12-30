@@ -295,6 +295,20 @@ def test_an_old_file_beside_the_one_in_use_does_not_come_back(box):
     assert box.file.read_text() == now and not (box.apps / "searxng.caddy.off").exists() and (box.apps / "searxng.caddy.old").read_text() == NEW
 
 
+@pytest.mark.parametrize("ending", ["", ".off"])
+def test_the_doctor_names_a_file_without_the_rule_for_dots(box, ending):
+    """From an older backup, or changed by hand. Step 60 mends it."""
+    assert box.write(GATED_APPS="searxng").returncode == 0
+
+    def says():
+        return re.findall("strangers can get past the Matrix sign-in.*", box.run("ops/doctor.sh", GATED_APPS="searxng", FAKE_SERVICE="exit 0").stdout)
+    assert says() == []
+    box.file.rename(f := box.apps / f"searxng.caddy{ending}")
+    f.write_text(as_v120(f.read_text()))
+    assert len(says()) == 1 and f": searxng.caddy{ending}. " in says()[0] and "60-install-auth-gw.sh" in says()[0]
+    assert box.lib(APPLY, GATED_APPS="searxng").returncode == 0 and says() == []
+
+
 def test_routes_of_the_owner_can_be_gated_too(box):
     box.dotenv("ENABLE_AUTH_GATEWAY=true\nPROXY_ROUTES='grafana=127.0.0.1:3000 kavita=127.0.0.1:3001'\nGATED_APPS='grafana byo-kavita'\n")
     (box.root / "etc/caddy/Caddyfile").touch()
