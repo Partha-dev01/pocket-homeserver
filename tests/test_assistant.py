@@ -1000,7 +1000,6 @@ def test_connect(a):
 
 
 # ── The installer ────────────────────────────────────────────────────────────
-@pytest.mark.parametrize("python_of_its_own", [True, False])
 def test_the_tools_stay_when_the_folder_of_mcp_is_deleted(a):
     """docs/MCP.md says how to switch it off: delete ~/pocket-mcp. The assistant had learned at its start which Python is in there."""
     a.kill()
@@ -1017,6 +1016,7 @@ def test_the_tools_stay_when_the_folder_of_mcp_is_deleted(a):
     assert tools(a.answer("Is FreshRSS running?"))[-1]["state"] == "done" and a.ok("GET", "/state")["mcp"]["ok"]
 
 
+@pytest.mark.parametrize("python_of_its_own", [True, False])
 def test_the_installer(tmp_path, root, python_of_its_own):
     """On most phones the MCP SDK can't be installed. The step needs none, and installs nothing: pip is not even asked."""
     a = Assistant(tmp_path, None, root)
