@@ -326,11 +326,16 @@ def test_who_somebody_is_goes_to_no_provider(facts):
     for line, left in (("from 198.51.100.77:50122 and [2001:db8:4::77]:443", "from <address>:50122 and [<address>]:443"), ("::ffff:198.51.100.77 - GET /", "::ffff:<address> - GET /"),
                        ("client:2001:db8:4::77 ip=198.51.100.77;x", "client:<address> ip=<address>;x"), ("2001:0DB8:0:0:0:0:0:77", "<address>"), ("fe80::1c2%wlan0", "<address>%wlan0"),
                        ("host 198-51-100-77.isp.example", "host <address>.isp.example"), ("device AA:bb:cc:dd:ee:0f", "device <address>"), ("192.168.1.20 asked", "<address> asked"),
-                       ("anna@example.org, <a.b+c@mail.example.co.uk>, ben%40example.com", "<e-mail>, <<e-mail>>, <e-mail>"), ("@anna:example.org %40anna%3Aexample.org", "@<account>:example.org @<account>%3Aexample.org")):
+                       ("anna@example.org, <a.b+c@mail.example.co.uk>, ben%40example.com", "<e-mail>, <<e-mail>>, <e-mail>"), ("@anna:example.org %40anna%3Aexample.org", "@<account>:example.org @<account>%3Aexample.org"),
+                       ("?ip=2001%3Adb8%3A%3A7%3A44312&a=1 %5B2001%3adb8%3a%3a7%5D peer%253A2001%253Adb8%253A%253A7", "?ip=<address>&a=1 %5B<address>%5D peer<address>"),
+                       ("anna@m\u00fcller.example, anna%40m%C3%BCller.example", "<e-mail>, <e-mail>"), ("anna@localhost, user@host: anna@198.51.100.77 anna@[2001:db8::7]", "<e-mail>, <e-mail>: <e-mail> <e-mail>"),
+                       ("@anna:matrix @anna:localhost:8448 %2540anna%253Amatrix", "@<account>:matrix @<account>:localhost:8448 @<account>%253Amatrix"),
+                       ("0.100.51.198.in-addr.arpa host-0.100.51.198 v1.2.3.4 10.10.3.0", "<address>.in-addr.arpa host-<address> v<address> <address>")):
         assert rules.without_people(line) == left, line
-    for line in ("2026-12-29T04:12:33Z 12:30:45 [04:12]", "127.0.0.1:5230 refused, [::1]:80, 0.0.0.0, ::", "std::sync::add core::cell dead::beefy a:b", "version 0.26.1, notes.example.org/?a=1:2:3", "user@host @types/node", "1/2:3:4"):
+    for line in ("2026-12-29T04:12:33Z 12:30:45 [04:12]", "127.0.0.1:5230 refused, [::1]:80, 0.0.0.0, ::", "std::sync::add core::cell dead::beefy a:b", "version 0.26.1, notes.example.org/?a=1:2:3", "@types/node vue@3.4.1 checkout@v4 caddy@sha256:" + "ab" * 32, "1/2:3:4",
+                 "Kavita v0.8.7.0 is installed, 0.8.8.1 is new", "?t=12%3A30%3A45&u=http%3A%2F%2F127.0.0.1%3A80 %3A%3A1", "@12:30:45 @daily: a job, postgres://<redacted>@localhost:5432/db"):
         assert rules.without_people(line) == line
-    for piece in ("a", "a.", "1.", "1-", "ab:", ":", "@a", "a@", "%40", "@a:", "f:", "1.2.3."):
+    for piece in ("a", "a.", "1.", "1-", "ab:", ":", "@a", "a@", "%40", "@a:", "f:", "1.2.3.", "a%40", "%3A", "a%3A", "%25", "%2540", "0.1.2.3 "):
         text_, began = (piece * 150000)[:150000], time.process_time()
         rules.without_people(text_)
         assert time.process_time() - began < 2, piece

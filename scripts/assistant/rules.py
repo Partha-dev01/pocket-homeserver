@@ -412,10 +412,14 @@ def for_provider(text):
     return re.sub(IN_ANSWER.pattern + r"[^\n]*\n<log id=(\w+)>\n.*?</log id=\1>", STAYS, text, flags=re.S)
 
 
-# In every other log people stand by their address, chat name or e-mail address.
-CHAT_NAME = re.compile(r"(?:@|%40)[\w.=/+-]+?(:|%3A)(?=[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+|localhost\b)", re.I)
-MAIL = re.compile(r"(?<![\w.+%-])[\w.+%-]+?(?:@|%40)(?=[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})[A-Za-z0-9.-]*[A-Za-z0-9]", re.I)
+# In every other log people stand by their address, chat name or e-mail address. In a web address @ and : are written %40 and %3A, and %2540 if that
+# was written once more. A host needs no dot ("anna@localhost") and can have other letters, but "vue@3.4.1" and "caddy@sha256:..." are no people.
+AT, COLON = r"(?:@|%(?:25)*40)", r"(?::|%(?:25)*3A)"
+MAIL = re.compile(r"(?<![\w.+%\\-])[\w.+%\\-]+?" + AT + r"(?:\[[0-9a-f:.]{2,60}\]|(?!v?\d+(?:\.\d+){0,2}(?![\w.%\\-])|sha\d+:[0-9a-f]{32})[\w%\\-]{1,100}(?:\.[\w%\\-]{1,100}){0,10})", re.I)
+CHAT_NAME = re.compile(AT + r"(?!sha\d+:[0-9a-f]{32})(?:(?!%(?:25)*40)[\w.=/+%\\-]){1,255}?(" + COLON + r")(?=\[|(?!\d+(?![\w.-]))\w)", re.I)
+IN_URL = re.compile(r"(?:[0-9a-f]{0,4}%(?:25)*3A){2,}[0-9a-f]{0,5}", re.I)
 FOUR = re.compile(r"(?<![\d.])(?:\d{1,3}([.-]))(?:\d{1,3}\1){2}\d{1,3}(?!\d|\.\d)")
+ALONE, PART, COLONS = re.compile(r"(?<![\w.-])v?\Z"), re.compile(r"[.-]?[^\W\d]"), re.compile(COLON, re.I)
 SIX = re.compile(r"(?<![0-9a-f])[0-9a-f]*:[0-9a-f]*:[0-9a-f:]*", re.I)
 DEVICE = re.compile(r"(?<![\w:-])[0-9a-f]{2}([:-])(?:[0-9a-f]{2}\1){4}[0-9a-f]{2}(?![\w:-])", re.I)
 
@@ -443,8 +447,19 @@ def without_people(text):
         core = run.lstrip(":") if run.startswith(":") and not run.startswith("::") else run
         core = core[:-1] if core.endswith(":") and not core.endswith("::") else core
         return m[0][:len(m[0]) - len(run)] + (":" if core != run and run[0] == ":" else "") + "<address>" if address(core, core.partition(":")[2], core.rpartition(":")[0]) else m[0]
-    text = MAIL.sub("<e-mail>", CHAT_NAME.sub(r"@<account>\1", text))
-    text = DEVICE.sub("<address>", FOUR.sub(lambda m: "<address>" if address(m[0].replace("-", ".")) else m[0], text))
+
+    def four(m):
+        # No visitor has an address that begins with 0. So "Kavita v0.8.7.0" is a version, unless it is a part of a name such as 0.100.51.198.isp.example, which is an address backwards.
+        if m[0].startswith("0.") and ALONE.search(text, max(0, m.start() - 2), m.start()) and not PART.match(text, m.end()):
+            return m[0]
+        return "<address>" if address(m[0].replace("-", ".")) else m[0]
+
+    def in_url(m):
+        run = COLONS.sub(":", m[0])
+        inner = run[1:] if run[0] == ":" else run
+        return "<address>" if run.count(":") > 4 or address(run, inner, run.rpartition(":")[0], inner.rpartition(":")[0]) else m[0]
+    text = CHAT_NAME.sub(r"@<account>\1", MAIL.sub("<e-mail>", text))
+    text = DEVICE.sub("<address>", IN_URL.sub(in_url, FOUR.sub(four, text)))
     return SIX.sub(six, text)
 
 
