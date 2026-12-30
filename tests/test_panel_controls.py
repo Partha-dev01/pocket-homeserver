@@ -46,6 +46,12 @@ def test_a_filter_of_the_scanner_list_can_be_taken_off_again(scanners, query):
     assert "3 match" in shown and "no filters" in shown
 
 
+@pytest.mark.parametrize("number", ["99999999999999999999", "-99999999999999999999", "9" * 5000, "\u0663", "1e9", ""])
+def test_no_page_number_ends_in_an_error(scanners, number):
+    """SQLite takes no number that large, and Python reads none of 5000 digits."""
+    assert "3 match" in page("/honeypot/hits?page=" + number)
+
+
 def test_the_bot_box_says_which_command_changes_something(monkeypatch):
     monkeypatch.setitem(A.ENABLE, "adminbot", True)
     box = re.search(r"Ask the admin bot</h2>.*?</section>", page("/"), re.S)[0]

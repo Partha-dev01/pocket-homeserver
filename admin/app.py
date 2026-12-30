@@ -7793,11 +7793,7 @@ def sites_forms_inbox(name):
     if not SITE_SUB_RE.fullmatch(name) or name in SITE_RESERVED:
         abort(400)
     include_spam = request.args.get("spam") == "1"
-    try:
-        page = max(0, int(request.args.get("page", "0")))
-    except ValueError:
-        page = 0
-    per = 50
+    page, per = _logs_number("page"), 50
     db = _forms_db()
     conn = db.connect(SITES_FORMS_DB)
     try:
@@ -9221,11 +9217,7 @@ def honeypot_hits():
         action = "actioned" if args.get("action") == "actioned" else None
         sort = args.get("sort") or "ts"
         desc = (args.get("dir") or "desc") != "asc"
-        try:
-            page = max(1, int(args.get("page") or 1))
-        except ValueError:
-            page = 1
-        PER = 100
+        page, PER = _logs_number("page", low=1, default=1), 100
         rows, total = hdb.query_hits(conn, q=q or None, rule=rule or None,
                                      host=host or None, country=country or None,
                                      action=action, order=sort, desc=desc,

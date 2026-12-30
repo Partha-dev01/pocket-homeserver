@@ -334,6 +334,12 @@ def test_inbox_escapes_field_values(authed):
     assert "&lt;script&gt;" in html
 
 
+@pytest.mark.parametrize("number", ["99999999999999999999", "-5", "9" * 5000])
+def test_no_page_number_of_the_inbox_ends_in_an_error(authed, number):
+    _submit(authed)
+    assert authed.get("/sites/blog/forms?page=" + number).status_code == 200
+
+
 def test_delete_selected_and_spam(authed):
     _submit(authed)
     _submit(authed, data={"a": "b", "_pocket_hp": "x"})
