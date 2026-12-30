@@ -1725,7 +1725,8 @@ def _backups():
             holds, _, why = _read_file(os.path.join(folder, fn.removesuffix(".age") + ".holds")).partition("\n")[0].partition("\t")
             found.setdefault(_BUCKETS.get(bucket, m[1]), []).append(
                 {"file": f"{bucket}/{fn}", "made": _owner_time(taken), "age": _age(taken), "size": _size(size), "encrypted": bool(m[5]), "taken": taken,
-                 "holds": holds, "why": _redact(why)[:200]})
+                 "holds": holds, "why": _redact(why)[:200], "bytes": int((re.search(r"\((\d+) bytes\)$", why) or [0, 0])[1]),
+                 "for_size": " is much smaller: " in _read_file(os.path.join(folder, fn.removesuffix(".age") + ".keep"))})
     for rows in found.values():
         rows.sort(key=lambda r: -r["taken"])
     return found
@@ -1790,6 +1791,12 @@ def _use_of(row):
     return {"no": {"without_the_data": row["why"]}, "broken": {"damaged": row["why"]}, "none": {"no_data_yet": "as far as anybody can see, the app has never run"}}.get(row["holds"], {})
 
 
+def _much_smaller(rows):
+    """What was kept because the database is less than half as large since, or None. The rule is the one of app_backup in scripts/ops/alerts.sh."""
+    good = max((r for r in rows if r["for_size"]), key=lambda r: (r["bytes"], r["taken"]), default=None)
+    return good if good and rows[0]["holds"] != "no" and 2 * rows[0]["bytes"] < good["bytes"] else None
+
+
 def _backup_name(name):
     """What the owner calls it, as a name in _backups()."""
     name = name.strip().lower()
@@ -1813,7 +1820,7 @@ def pocket_backups_list(of: str = "") -> str:
         rows = found.get(_backup_name(of))
         if not rows:
             raise ValueError(f"no backup of {of[:80]!r}. There are backups of: {', '.join(sorted(found)) or 'nothing'}")
-        return _rows({"of": _backup_name(of), "backups": [{**{k: v for k, v in r.items() if k not in ("taken", "holds", "why")}, **_use_of(r)} for r in rows]})
+        return _rows({"of": _backup_name(of), "backups": [{**{k: v for k, v in r.items() if k not in ("taken", "holds", "why", "bytes", "for_size")}, **_use_of(r)} for r in rows]})
     doc = {"backups": []}
     for n, rows in sorted(found.items()):
         row = {"of": n, "newest": rows[0]["file"], "made": rows[0]["made"], "age": rows[0]["age"], "size": rows[0]["size"], "encrypted": rows[0]["encrypted"], "count": len(rows)}
@@ -1821,6 +1828,9 @@ def pocket_backups_list(of: str = "") -> str:
         if rows[0]["holds"] in ("no", "broken"):
             good = next((r for r in rows if r["holds"] in ("yes", "")), None)
             row["newest_with_the_data"] = f"{good['file']}, {good['age']} old" + ("" if good["holds"] else ", but nobody has looked into it") if good else "none"
+        if kept := _much_smaller(rows):
+            row["the_newest_is_less_than_half_as_large_as_before"] = "the app may have lost its data and begun anew. Ask the owner to look into it"
+            row["kept_from_before"] = f"{kept['file']}, {kept['age']} old"
         doc["backups"].append(row)
     apps = _data_apps()
     gone = [a for a, data in apps.items() if data == "gone"]

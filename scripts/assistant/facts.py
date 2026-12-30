@@ -510,7 +510,10 @@ def no_use(b):
     """What is wrong with the newest backup of one app, or None. A backup without the data is a good archive all the same."""
     lacks, damaged = b.get("the_newest_is_without_the_data"), b.get("the_newest_is_damaged")
     if not lacks and not damaged:
-        return None
+        if not b.get("the_newest_is_less_than_half_as_large_as_before"):
+            return None
+        return (f"The database of {label(b['of'])} is less than half as large as before. The app may have lost its data and begun anew, so look into it. "
+                f"The backup from {when(taken(b['kept_from_before'])).removeprefix('on ')} is kept.")
     good = str(b.get("newest_with_the_data") or "none")
     return (f"The newest backup of {label(b['of'])} is {'without its data' if lacks else 'damaged'}: {base.one_line(lacks or damaged, 120).rstrip('.')}."
             + (f" The one from {when(taken(good)).removeprefix('on ')} {'may have' if 'nobody has looked' in good else 'has'} it." if lacks and good != "none" else f" The one from {when(taken(good)).removeprefix('on ')} is older." if good != "none" else " No older one has it." if lacks else ""))
@@ -1168,7 +1171,7 @@ def worth(kind, line):
         return None
     m, old = re.search(r"There is no backup (?:yet|of [^.]+)", line), re.match(r"The last backup was made .*?, (\d+) days ago", line)
     locked = re.search(r"([A-Z][^.]* are in no backup|Nothing new of [^.]+ is saved), because they are only saved encrypted", line)
-    lost, useless = re.search(r"([A-Z][^.]* ha(?:s|ve) lost (?:its|their) data) on this phone", line), re.findall(r"(The newest backup of [^.:]+ is (?:without its data|damaged)):", line)
+    lost, useless = re.search(r"([A-Z][^.]* ha(?:s|ve) lost (?:its|their) data) on this phone", line), re.findall(r"(The newest backup of [^.:]+ is (?:without its data|damaged)(?=:)|The database of [^.:]+ is less than half as large as before)", line)
     return " ".join(filter(None, [lost[1] + "." if lost else None, *(x + "." for x in useless[:3]), f"The last backup is {old[1]} days old." if old and int(old[1]) > 7 else None, m[0] + "." if m else None,
                                   locked[1] + "." if locked else None])) or None
 

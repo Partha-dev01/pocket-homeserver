@@ -285,6 +285,14 @@ def test_a_backup_without_the_data_is_not_listed_like_a_good_one(app):
     assert text.startswith("Newest backup of memos that has its data: apps/memos-2026-01-01T04-00Z.tar.zst") and "a newer one is without it" in text
     saved(app, "2026-01-02T04-00Z", "broken\tthe archive can't be read to its end")
     assert "can't be read to its end" in json.loads(M.pocket_backups_list())["backups"][0]["the_newest_is_damaged"]
+    saved(app, "2026-01-02T04-00Z", "yes\tmemos_prod.db is in it (4096 bytes)")
+    assert not [k for k in json.loads(M.pocket_backups_list())["backups"][0] if "large" in k], "nobody has noted that it was a loss"
+    (app.backups / "apps/memos-2026-01-01T04-00Z.tar.zst.keep").write_text("the backup of 2026-01-02T04-00Z is much smaller: memos_prod.db is in it (4096 bytes)\n")
+    row = json.loads(M.pocket_backups_list())["backups"][0]
+    assert "lost its data" in row["the_newest_is_less_than_half_as_large_as_before"] and row["kept_from_before"].startswith("apps/memos-2026-01-01T04-00Z.tar.zst, ")
+    assert not {"bytes", "for_size"} & set(json.loads(M.pocket_backups_list(of="memos"))["backups"][0])
+    saved(app, "2026-01-02T04-00Z", "yes\tmemos_prod.db is in it (80000 bytes)")
+    assert "kept_from_before" not in json.loads(M.pocket_backups_list())["backups"][0], "it was restored, or has grown again"
     saved(app, "2026-01-02T04-00Z", "none\tmemos_prod.db is not in it")
     row = json.loads(M.pocket_backups_list())["backups"][0]
     assert "the_newest_is_without_the_data" not in row and "never run" in row["no_data_yet"]

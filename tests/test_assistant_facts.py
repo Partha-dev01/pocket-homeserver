@@ -402,6 +402,10 @@ def test_a_backup_without_the_data_is_said(facts):
         assert "Memos has lost its data on this phone" in said and 'docs/BACKUPS.md, "When an app has lost its data"' in said, said
     assert "Memos has lost its data" in facts.worth("backup", facts.backup(lost)) and "Make a backup" not in facts.backup({**lost, "backups": listing(newest="apps/memos-2025-01-02T04-00Z.tar.zst")["backups"]})
     assert "is damaged" in facts.backup(listing(the_newest_is_damaged="the archive can't be read to its end"))
+    small = listing(the_newest_is_less_than_half_as_large_as_before="x", kept_from_before="apps/memos-2026-01-01T04-00Z.tar.zst, 3 days old")
+    for said in (facts.backup(small), facts.backup(small, "memos"), facts.missing(small)):
+        assert "The database of Memos is less than half as large as before." in said and "The backup from 1 January at" in said and "is kept." in said, said
+    assert "The database of Memos is less than half as large as before." in facts.worth("missing", facts.missing(small))
     assert "no data in it" in facts.backup(listing(no_data_yet="as far as anybody can see, the app has never run"), "memos")
     assert facts.worth("backup", facts.backup(listing(no_data_yet="x", newest="apps/memos-2099-01-02T04-00Z.tar.zst"))) is None
 
