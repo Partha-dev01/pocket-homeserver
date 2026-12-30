@@ -615,6 +615,33 @@ echo late > "$to/index.html"
     assert_deleted(sites_env, removed, late)
 
 
+def test_a_site_is_deleted_while_its_first_version_is_being_copied(sites_env):
+    """The copying goes on in the folder that was put aside, so the deletion can't empty it. The rest stayed there: nothing cleans it up later."""
+    begun, stop = (sites_env["tmp_path"] / n for n in ("begun", "stop"))
+    path = slow(sites_env, "cp", f"""[ "$1" = -a ] || exec {shutil.which("cp")} "$@"
+cd "${{@: -1}}" && : > "{begun}"; i=0
+while [ ! -e "{stop}" ]; do : > "f$i"; i=$((i+1)); done
+""")
+    late = spawn(sites_env, "site-deploy.sh", "shop", staged(sites_env, "late", "late"), PATH=path)
+    wait_for(begun)
+    time.sleep(0.3)
+    removed = delete(sites_env, "shop", ["--yes"])
+    stop.touch()
+    assert removed.returncode == 0 and "daily" not in removed.stderr, removed.stderr
+    assert late.wait(timeout=60) == 1 and not (sites_env["sites_root"] / "shop").exists()
+    assert not list(sites_env["staging"].glob("deleted-*"))
+
+
+@pytest.mark.parametrize("how", ["publish", "delete", "tidy up"])
+def test_the_rest_of_a_deleted_site_goes_with_the_next_change(sites_env, how):
+    assert deploy(sites_env, "shop", staged(sites_env, "one", "one")).returncode == 0
+    rest = sites_env["staging"] / "deleted-20260101T000000Z-aaaa/releases/x.tmp"
+    rest.mkdir(parents=True)
+    (rest / "index.html").write_text("old")
+    r = {"publish": lambda: deploy(sites_env, "shop", staged(sites_env, "two", "two")), "delete": lambda: delete(sites_env, "shop", ["--yes"]), "tidy up": lambda: gc(sites_env)}[how]()
+    assert r.returncode == 0 and not list(sites_env["staging"].glob("deleted-*")), r.stderr
+
+
 def test_a_site_is_deleted_right_after_a_publishing_began(sites_env):
     """That began when its script did, not when it had written its first note."""
     assert deploy(sites_env, "shop", staged(sites_env, "one", "one")).returncode == 0

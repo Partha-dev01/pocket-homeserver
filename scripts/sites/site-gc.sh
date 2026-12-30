@@ -16,7 +16,8 @@
 #      sites_gc_site() the deploy pipeline uses, never touches the active
 #      release even if it is older than the retention window),
 #   2. purge .staging/ entries — uploaded artifacts (the panel/MCP write into
-#      .staging/ themselves) older than SITES_JOB_RETENTION_DAYS,
+#      .staging/ themselves) older than SITES_JOB_RETENTION_DAYS, and what is
+#      left of deleted sites at once,
 #   3. purge job state files + their paired per-job logs (AD-6) once older
 #      than the same retention window, UNLESS a job's own state is still
 #      "running" (never delete evidence of something apparently still in
@@ -69,6 +70,7 @@ case "${RETENTION_DAYS}" in
   *[!0-9]*|'') die "SITES_JOB_RETENTION_DAYS must be a whole number of days (got '${RETENTION_DAYS}')" ;;
 esac
 if [ -d "${STAGING}" ]; then
+  sites_drop_deleted || true
   say "GC: purging .staging/ entries older than ${RETENTION_DAYS}d"
   find "${STAGING}" -mindepth 1 -maxdepth 1 -mtime "+${RETENTION_DAYS}" -exec rm -rf {} + 2>/dev/null || true
 fi

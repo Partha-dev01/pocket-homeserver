@@ -520,6 +520,10 @@ job_log() {
   say "${msg}"
 }
 
+# sites_drop_deleted — what is left of deleted sites. site-delete.sh puts a site aside and then empties that folder, but a
+# version that is still being unpacked goes on in it. So the publishing cleans up behind itself, and so does every later change.
+sites_drop_deleted() { rm -rf "${STAGING:?}"/deleted-* 2>/dev/null; }
+
 # ── stale job/log purge (site-gc.sh) ────────────────────────────────────────
 # sites_job_is_purgeable FILE — rc 0 (purgeable) unless the job's recorded
 # state is "running" (never delete evidence of a job that, per its own state

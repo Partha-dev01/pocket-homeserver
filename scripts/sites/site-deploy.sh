@@ -124,6 +124,7 @@ cleanup_on_exit() {
       job_log "${JOB_ID}" "cleaning up incomplete release: ${RELEASE_TMP}"
       rm -rf "${RELEASE_TMP}"
     fi
+    sites_drop_deleted          # this site may have been deleted meanwhile
     # The list could not be written: put back what was online before.
     if [ "${SWAPPED}" = 1 ]; then
       if { if [ -n "${WAS}" ]; then atomic_swap "${SITE_NAME}" "${WAS}"; else rm -f "${SITE_DIR}/current"; fi; }; then
@@ -404,6 +405,7 @@ fi
 
 # ── post-deploy GC (AD-5) — never touches the release we just published ────
 sites_gc_site "${SITE_NAME}" || warn "post-deploy GC for '${SITE_NAME}' hit a problem (non-fatal — the deploy itself already succeeded)"
+sites_drop_deleted || true
 job_log "${JOB_ID}" "post-deploy GC complete (keep=${SITES_KEEP_RELEASES:-5})"
 
 DEPLOY_OK=1

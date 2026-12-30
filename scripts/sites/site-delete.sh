@@ -95,7 +95,7 @@ job_log "${JOB_ID}" "deleting site '${SITE_NAME}' (${SITE_DIR})"
 GONE="${STAGING}/deleted-${JOB_ID}"
 mv -T "${SITE_DIR}" "${GONE}" || fail "failed to remove the site directory ${SITE_DIR}"
 job_log "${JOB_ID}" "site directory removed"
-rm -rf "${GONE:?}" 2>/dev/null || rm -rf "${GONE:?}" || warn "a rest of it is still in ${GONE}, not online. The daily cleaning takes it away"
+sites_drop_deleted || sites_drop_deleted || warn "a new version was being unpacked, so a rest is still in ${GONE}. It is not online, and goes when that has ended, or with the next change of a site"
 # With its webhook secret, the next push to the old repository would publish it again.
 rm -f "${POCKET_STATE_DIR}/sites-webhook/${SITE_NAME}.secret"
 
