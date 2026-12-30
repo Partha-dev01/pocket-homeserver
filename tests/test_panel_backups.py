@@ -149,6 +149,31 @@ def test_the_assistants_chats_without_a_key_are_not_called_missing(store):
     assert "there is no backup yet" in page("/backups"), "with a key it is missing until the next backup"
 
 
+def test_a_key_that_was_taken_away(store, monkeypatch):
+    """An old backup of the chats is there, and no new one can be made. "Older than 8 days" was the only word about it, and the button ended with an error."""
+    def row(kind):
+        return re.search(rf'id="bk-{kind}".*?</li>', page("/backups"), re.S)[0]
+    monkeypatch.setattr(A.shutil, "which", lambda name: "/bin/age")
+    store.data.update({"assistant", "memos"})
+    monkeypatch.setattr(A, "_app_gone", lambda a, mine: a == "vaultwarden")
+    chat = store.add("chat", 0)
+    for name, days in (("settings", 1), ("assistant", 20), ("memos", 0)):
+        store.add(name, days, ".tar.zst.age")
+    store.health(chat=("proven", chat))
+    assert "days old" in row("assistant") and "Back up" in row("assistant") and "Back up" in row("settings"), "with a key"
+    store.env.write_text("DOMAIN=ci.example.org\n")
+    for kind in ("assistant", "settings"):
+        assert "nothing new is saved" in row(kind) and "there is no key any more" in row(kind) and "Back up" not in row(kind)
+    text = page("/backups")
+    assert re.search(r'<a href="#bk-assistant">[^<]+</a>, <a href="#bk-settings">[^<]+</a>: nothing new is saved, because they are only saved encrypted', text)
+    assert "is older than" not in text and "Back up" in row("memos") and "Back up" not in row("vaultwarden"), "nothing is left there that could be saved"
+    (store.dir / "apps" / store.add("assistant", 20, ".tar.zst.age")).unlink()
+    assert "in no backup" in row("assistant") and "Back up" not in row("assistant")
+    store.env.write_text("BACKUP_AGE_RECIPIENT=age1example\n")
+    monkeypatch.setattr(A.shutil, "which", lambda name: None)
+    assert "Back up" not in row("assistant") and "Back up" not in row("settings") and "Back up" in row("memos"), "age is missing"
+
+
 def test_an_old_backup_is_not_called_fine(store):
     store.env.write_text("BACKUP_AGE_RECIPIENT=age1x\nALERT_BACKUP_DAYS=3\n")
     store.health(chat=("proven", store.add("chat", 5)), settings=("proven", store.add("settings", 1, ".tar.zst.age")))

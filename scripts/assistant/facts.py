@@ -527,7 +527,7 @@ def backup(d, app=None):
             return f"There is no backup of {label(app)}." + ("" if app in (d.get("data_without_a_backup") or []) else " It may have no data of its own here.")
         return (f"The newest backup of {label(app)} was made {when(taken(one['newest']))}, {one['age']} ago ({one['size']}). "
                 + ("It is the only one." if one["count"] == 1 else f"There are {one['count']} in all.") + (" There is no data in it: it seems that the app has never run." if one.get("no_data_yet") else "")
-                + "".join(" " + x for x in ([has_lost([app])] if app in lost else []) + [no_use(one)] if x))
+                + "".join(" " + x for x in ([has_lost([app])] if app in lost else []) + [no_use(one), no_key([app], NOTHING_NEW) if app in (d.get(STALE) or []) else None] if x))
     if not rows:
         return f"There is no backup yet. {MAKE}"
     first = rows[0]
@@ -538,14 +538,17 @@ def backup(d, app=None):
         for b in rows[1:]:
             ages.setdefault(b["age"], []).append(label(b["of"]))
         text += " The newest of the others: " + ", ".join(f"{listed(names)} {age} ago" for age, names in ages.items()) + "."
-    bad = missing(d) if d.get("data_without_a_backup") or d.get("only_saved_with_a_key_and_there_is_none") or lost or any(map(no_use, rows)) else ""
+    bad = missing(d) if d.get("data_without_a_backup") or d.get("only_saved_with_a_key_and_there_is_none") or d.get(STALE) or lost or any(map(no_use, rows)) else ""
     return text + (" " + bad if bad else "") + (f" {MAKE}" if old and not lost else "")
 
 
-def no_key(names):
-    """Of these there can be no backup, and nothing is broken."""
-    mine = [("my chats and jobs" if n == "assistant" else label(n)) for n in names]
-    return f"{upper(listed(mine))} are in no backup, because they are only saved encrypted and there is no key for that yet. The page Backups says how to make one, once."
+STALE = "nothing_new_is_saved_because_there_is_no_key_any_more"
+NOTHING_NEW = "Nothing new of {} is saved, because they are only saved encrypted and there is no key for that any more. The page Backups says how to make one."
+
+
+def no_key(names, text="{} are in no backup, because they are only saved encrypted and there is no key for that yet. The page Backups says how to make one, once."):
+    """Of these there can be no backup, or no new one, and nothing is broken."""
+    return upper(text.format(listed([("my chats and jobs" if n == "assistant" else label(n)) for n in names])))
 
 
 def working(d, app=None):
@@ -560,7 +563,8 @@ def missing(d, app=None):
     if app:
         return backup(d, app)
     names, locked, lost = (d.get(k) or [] for k in ("data_without_a_backup", "only_saved_with_a_key_and_there_is_none", "lost_their_data"))
-    said = [f"There is no backup of {listed(map(label, names))}." if names else None, no_key(locked) if locked else None, has_lost(lost) if lost else None, *map(no_use, d["backups"])]
+    said = [f"There is no backup of {listed(map(label, names))}." if names else None, no_key(locked) if locked else None,
+            no_key(d[STALE], NOTHING_NEW) if d.get(STALE) else None, has_lost(lost) if lost else None, *map(no_use, d["backups"])]
     if any(said):
         return " ".join(filter(None, said))
     return "Everything that has data here has a backup. Music, books and shared files are never in one."
@@ -1163,7 +1167,7 @@ def worth(kind, line):
     if kind not in ("backup", "missing"):
         return None
     m, old = re.search(r"There is no backup (?:yet|of [^.]+)", line), re.match(r"The last backup was made .*?, (\d+) days ago", line)
-    locked = re.search(r"([A-Z][^.]* are in no backup), because they are only saved encrypted", line)
+    locked = re.search(r"([A-Z][^.]* are in no backup|Nothing new of [^.]+ is saved), because they are only saved encrypted", line)
     lost, useless = re.search(r"([A-Z][^.]* ha(?:s|ve) lost (?:its|their) data) on this phone", line), re.findall(r"(The newest backup of [^.:]+ is (?:without its data|damaged)):", line)
     return " ".join(filter(None, [lost[1] + "." if lost else None, *(x + "." for x in useless[:3]), f"The last backup is {old[1]} days old." if old and int(old[1]) > 7 else None, m[0] + "." if m else None,
                                   locked[1] + "." if locked else None])) or None

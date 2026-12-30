@@ -1820,12 +1820,14 @@ def pocket_backups_list(of: str = "") -> str:
         doc["backups"].append(row)
     apps = _data_apps()
     gone = [a for a, data in apps.items() if data == "gone"]
-    locked = [a for a in ("settings", "assistant") if apps.get(a) == "key" and a not in found]
+    locked, stale = ([a for a in ("settings", "assistant") if apps.get(a) == "key" and (a in found) is there] for there in (False, True))
     without = [n for n in ("chat", "settings") if n not in found and n not in locked] + [a for a, data in apps.items() if data and a not in found and a not in locked]
     if without:
         doc["data_without_a_backup"] = without
     if locked:
         doc["only_saved_with_a_key_and_there_is_none"] = locked
+    if stale:
+        doc["nothing_new_is_saved_because_there_is_no_key_any_more"] = stale
     if gone:
         doc["lost_their_data"] = gone
     return _rows(doc)

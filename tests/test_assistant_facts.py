@@ -234,6 +234,11 @@ def test_backups_on_the_clock_of_the_owner(facts, monkeypatch):
         assert facts.missing(d) == ("There is no backup of Navidrome. Your settings and my chats and jobs are in no backup, because they are only saved encrypted and there is no key for "
                                     "that yet. The page Backups says how to make one, once.")
         assert facts.backup(d, "assistant").startswith("My chats and jobs are in no backup") and facts.backup(d, "navidrome") == "There is no backup of Navidrome."
+        old = {"of": "assistant", "newest": "apps/assistant-2026-12-01T08-24Z.tar.zst.age", "age": "22 days", "size": "2 KB", "count": 1}
+        without = {"backups": [*d["backups"], old], facts.STALE: ["assistant"]}
+        said = "Nothing new of my chats and jobs is saved, because they are only saved encrypted and there is no key for that any more. The page Backups says how to make one."
+        assert facts.missing(without) == said and facts.backup(without).endswith(said) and "22 days ago (2 KB). It is the only one. " + said in facts.backup(without, "assistant")
+        assert facts.worth("missing", facts.missing(without)) == "Nothing new of my chats and jobs is saved."
         assert facts.backup(d, "vaultwarden") == "The newest backup of Vaultwarden was made on 12 December at 13:54, 11 days ago (2 KB). There are 3 in all."
         assert facts.backup(d, "navidrome") == "There is no backup of Navidrome."
         assert facts.when(now - 5 * 3600) == "yesterday at 23:30"

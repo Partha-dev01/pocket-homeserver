@@ -4511,6 +4511,9 @@ def _backup_test(f):
     return newest if newest.get("archive") == f["file"] else _watch()["proofs"].get(f["file"], {})
 
 
+_ONLY_ENCRYPTED = ("settings", "assistant")
+
+
 def _backup_things(files, cfg):
     """One row for each thing that has a backup or should have one: its archives, what the last test said, what is wrong.
     `bad` is no (fine), warn or down; `say` the words for it."""
@@ -4544,7 +4547,8 @@ def _backup_things(files, cfg):
             result, detail = "gone", f"the one that was tested{' ' + last if last else ''} is no longer there"
             row.update(proven=False, blind=False)
         row["late"] = bool(newest and time.time() - newest > row["days"] * 86400)
-        if kind in ("settings", "assistant") and not cfg["key"] and not mine and needed and not skipped:
+        locked = kind in _ONLY_ENCRYPTED and not cfg["key"] and needed and not skipped
+        if locked and not mine:
             row.update(bad="warn", say="in no backup", more="only saved encrypted, and there is no key yet")
         elif skipped and not mine:
             row.update(bad="no", say="left out", more="BACKUP_APPS_SKIP in .env")
@@ -4560,6 +4564,8 @@ def _backup_things(files, cfg):
             row.update(bad="down", say="can't be read back", more=detail + (f". The one of {_when_ts(fine['ts'])} can be read back" if fine else f". It last worked on {last}" if last else ". It never worked"))
         elif not mine and not row["seen"]:
             row.update(bad="no" if kind == "system" or not needed else "down", say="no backup yet", more="")
+        elif locked:
+            row.update(bad="warn", say="nothing new is saved", more=f"only saved encrypted, and there is no key any more. Newest: {_when_ts(newest)}")
         elif row["late"]:
             row.update(bad="warn", say=f'{int((time.time() - newest) // 86400)} days old', more="newest: " + _when_ts(newest))
         elif smaller := next((f for f in sorted(mine, key=lambda f: (-f["bytes"], f["ts"])) if " is much smaller: " in f["keep"] and 2 * mine[0]["bytes"] < f["bytes"]), None):
@@ -4613,7 +4619,8 @@ def _backup_answer(files, rows, cfg):
     smaller = [r for r in want if r["say"] == "much smaller than before"]
     locked = [r for r in want if r["say"] == "in no backup"]
     missing = [r for r in want if not r["files"] and not r["seen"] and r not in locked and r not in broken]
-    late = [r for r in want if r["late"] and r not in broken + lost]
+    stale = [r for r in want if r["say"] == "nothing new is saved"]
+    late = [r for r in want if r["late"] and r not in broken + lost + stale]
     sealed = [r for r in want if r["files"] and r["sealed"] and r not in lost]
     open_ = [r for r in want if r["files"] and not r["proven"] and r not in broken + lost + sealed]
     if lost:
@@ -4626,6 +4633,8 @@ def _backup_answer(files, rows, cfg):
         points.append(("down", f"{names(missing)}: there is no backup yet."))
     if locked:
         points.append(("warn", f'{names(locked)}: in no backup, because they are only saved encrypted. <a href="#bk-key">Make a key, once</a>.'))
+    if stale:
+        points.append(("warn", f'{names(stale)}: nothing new is saved, because they are only saved encrypted and there is no key any more. <a href="#bk-key">Make a key</a>, or write the old one into <code>.env</code> again.'))
     if late:
         points.append(("warn", f"{names(late)}: the newest backup is older than {cfg['days']} days. What came later would be lost."))
     if open_:
@@ -4653,7 +4662,7 @@ def _backup_answer(files, rows, cfg):
         return "warn", "Perhaps not everything.", "", points
     if locked or only:
         return "warn", "Almost everything.", "", points
-    if late:
+    if late or stale:
         return "warn", "Not the last days.", "", points
     if open_:
         return "warn", "Probably.", f"{proven} of {len(want)} were read back as a test.", points
@@ -4790,7 +4799,8 @@ def _backup_lines_html(files, rows, cfg, chosen, days, job, busy):
             line += f'<a class=early href="/backups?days={ranges[-1]}#bk-{e(r["kind"])}">{_ico("chevron")}{len(early)} older</a>'
         small = f'{human_bytes(mine[0]["size"])}, {_ago(r["newest"])}' if mine else f'newest seen: {r["seen"]}' if r["seen"] else ""
         what = {"chat": ("backup-now", ""), "settings": ("backup-apps", "settings"), "system": ("full-backup", "")}.get(r["kind"], ("backup-apps", r["kind"]))
-        can = r["kind"] in ("chat", "system") or (r["kind"] == "settings" and cfg["key"]) or (r["needed"] and r["kind"] != "settings")
+        # Not where the script would refuse it: without a key, without age, or when there is nothing left to save.
+        can = r["kind"] in ("chat", "system") or (cfg["key"] and shutil.which("age") if r["kind"] in _ONLY_ENCRYPTED else True) and (r["needed"] or r["kind"] == "settings") and r["say"] != "its data is gone"
         btn = _run_btn(*what[:1], "Back up", what[1], "quiet", "archive", busy, f"Back up now: {r['label']}") if can else "<span></span>"
         points = "".join(_backup_point(f, chosen, gone, days, f["id"] in thin) for f in reversed(mine))
         out += (f'<li class="tl{" live" if job["now"] == r["kind"] else ""}" id="bk-{e(r["kind"])}" data-k="{e(r["kind"])}" data-b={r["bad"]}>'

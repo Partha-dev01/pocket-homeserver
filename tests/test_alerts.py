@@ -635,7 +635,9 @@ def test_the_doctor_tells_about_alerts_and_backups(quick):
         return r.stdout[r.stdout.index("== Alerts and backups"):r.stdout.index("== Health")]
     quick.config(on="false")
     out = doctor()
-    assert "alerts are off" in out and "no backup was ever read back" in out and "settings and keys are in no backup" in out
+    assert "alerts are off" in out and "no backup was ever read back" in out and "settings and keys are in no new backup" in out and "chats with" not in out
+    quick.config("ENABLE_ASSISTANT=true", on="false")
+    assert "your settings and keys, and the chats with the assistant, are in no new backup" in doctor()
     quick.config("BACKUP_AGE_RECIPIENT=age1x", on="false")
     assert "settings and keys" not in doctor()
     quick.config(cmd="")

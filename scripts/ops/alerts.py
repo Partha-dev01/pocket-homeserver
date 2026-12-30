@@ -588,7 +588,8 @@ def doctor():
     elif not tests:
         yield "warn", "no backup was ever read back. To prove yours: bash scripts/ops/verify-backup.sh"
     if not ENV.get("BACKUP_AGE_RECIPIENT"):
-        yield "warn", "your settings and keys are in no backup, because they are only saved encrypted. How: bash scripts/ops/backup-settings.sh"
+        chats = ", and the chats with the assistant," if ENV.get("ENABLE_ASSISTANT") == "true" else ""
+        yield "warn", f"your settings and keys{chats} are in no new backup, because they are only saved encrypted and there is no key. How: bash scripts/ops/backup-settings.sh"
     where = state.get("exposure", {}).get("addresses", {})
     for host, item in where.items():
         if item["result"] == "open":

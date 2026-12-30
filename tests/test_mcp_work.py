@@ -211,6 +211,10 @@ def test_what_is_only_saved_with_a_key_is_not_called_missing(app):
     (folder / "jobs.json").write_text("{}")
     doc = json.loads(M.pocket_backups_list())
     assert doc["only_saved_with_a_key_and_there_is_none"] == ["settings", "assistant"] and doc["data_without_a_backup"] == ["chat", "memos"]
+    (app.backups / "apps").mkdir(parents=True, exist_ok=True)
+    (app.backups / "apps/assistant-2026-12-01T01-00Z.tar.zst.age").write_text("x")
+    doc = json.loads(M.pocket_backups_list())
+    assert doc["only_saved_with_a_key_and_there_is_none"] == ["settings"] and doc["nothing_new_is_saved_because_there_is_no_key_any_more"] == ["assistant"], "an old one is there, and the key was taken away"
 
 
 @pytest.mark.parametrize("name", ["gatus", "../memos", "memos --confirm=RESTORE-APP", "chat; reboot", "vaultwarden"])
