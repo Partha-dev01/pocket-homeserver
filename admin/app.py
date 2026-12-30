@@ -11506,8 +11506,12 @@ function fresh() {
     if (D.hidden || $("details.edit[open],details.ask[open]", x)) return fresh();
     fetch(location.href, {credentials: "same-origin"}).then(function (r) { if (r.url.indexOf("/login") > 0) { location.href = "/login"; throw 0; } return r.text(); }).then(function (t) {
       var n = new DOMParser().parseFromString(t, "text/html").getElementById(x.id); if (!n) return location.reload();
-      var open = $$(".looks,.look", x).map(function (d) { return d.open; }); x.replaceWith(D.importNode(n, true)); x = D.getElementById(n.id);
-      runs(x); $$(".looks,.look", x).forEach(function (d, i) { if (open[i]) d.open = true; }); times(x); fresh();
+      if ($(":active", x)) return fresh();          /* a button that is held down now would be gone before it is let go */
+      var open = $$(".looks,.look", x).map(function (d) { return d.open; }), at = $$("a,button,summary", x).indexOf(D.activeElement);
+      x.replaceWith(D.importNode(n, true)); x = D.getElementById(n.id);
+      runs(x); $$(".looks,.look", x).forEach(function (d, i) { if (open[i]) d.open = true; }); times(x);
+      var same = $$("a,button,summary", x)[at]; if (same) same.focus({preventScroll: true});
+      fresh();
     }).catch(function (e) { if (e !== 0) fresh(); });
   }, 1000 * x.dataset.fresh);
 }

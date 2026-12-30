@@ -61,7 +61,7 @@ class FakeAssistant:
         self.chats, self.runs, self.jobs, self.seen, self.problems = {}, {}, {}, [], []
         self.test = {"ok": True, "reachable": True, "tools": True, "name": "qwen3:4b", "names": ["qwen3:4b", "gemma3:1b"], "ms": 3100,
                      "text": "It answers and can use tools.", "todo": None}
-        self.test_takes, self.test_late, self.testing, self.test_ends = 0, 0, False, threading.Event()
+        self.test_takes, self.test_late, self.testing, self.test_ends = float(os.environ.get("FAKE_TEST_SECS", 0)), 0, False, threading.Event()
         self.names = 200, {"names": ["model-large-2", "model-small-2"]}
         self.phone = {"total": 7_900_000_000, "free": 3_100_000_000, "program": False, "model": None, "size": None, "bot": False, "verdict": "tight"}
         for ident, name, task, when in READY:
