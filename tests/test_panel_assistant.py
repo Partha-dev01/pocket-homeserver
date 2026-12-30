@@ -22,7 +22,7 @@ KEY = "key-of-the-panel-4711"
 JSON = {"Accept": "application/json"}
 POSTS = ["/assistant/chat", "/assistant/answer", "/assistant/stop", "/assistant/chat/c-1/delete", "/assistant/jobs", "/assistant/jobs/morning/change",
          "/assistant/jobs/morning/switch", "/assistant/jobs/morning/run", "/assistant/jobs/morning/stop", "/assistant/jobs/morning/delete",
-         "/assistant/pause", "/assistant/model", "/assistant/model/names", "/assistant/model/key", "/assistant/connect/test", "/assistant/switch-on"]
+         "/assistant/pause", "/assistant/model", "/assistant/model/names", "/assistant/model/key", "/assistant/model/test/stop", "/assistant/connect/test", "/assistant/switch-on"]
 GETS = ["/assistant", "/assistant/jobs", "/assistant/jobs/morning", "/assistant/runs/r-1", "/assistant/chat/c-1", "/assistant/skills", "/assistant/skills.zip",
         "/assistant/connect", "/assistant/model", "/assistant/model?way=provider"]
 
@@ -425,6 +425,20 @@ def test_four_ways_side_by_side_and_none_chosen_beforehand(fake):
     assert page("/assistant/model?way=nonsense").count("settle on") == 0
     assert text.count("<span>Read more</span>") == 4 and ">Choose<" not in text.split("<ul class=ways>")[1].split("</ul>")[0], "looking at one does not choose it"
     assert not sent(fake, "POST", "/model")
+
+
+def test_a_test_of_the_model_can_be_stopped(fake):
+    """On a phone it takes minutes, and the only way out was to ask something else."""
+    fake.test_takes = 30
+    began = time.time()
+    post("/assistant/model", **{"password": T.PW, "do": "test", "where": "network", "program": "ollama", "address": "192.168.1.20", "name": "m"})
+    text = page("/assistant/model?way=network")
+    assert "The model is being tested" in text and "Stop the test" in text and "data-fresh=2" in text
+    r = post("/assistant/model/test/stop")
+    assert r.status_code == 302 and r.headers["Location"].endswith("/assistant/model?way=network#test")
+    text = page("/assistant/model?way=network")
+    assert "You stopped the test." in text and "Stop the test" not in text and 'value="m"' in text and time.time() - began < 15
+    assert "assistant-model-test-stop" in audit() and post("/assistant/model/test/stop").status_code == 302, "a second tap is no error"
 
 
 def test_without_a_model_is_a_choice(fake):

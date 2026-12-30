@@ -10846,7 +10846,7 @@ _WAYS = (
     ("provider", "globe", "At a provider, with your key", (
         "Large models that fit on no phone, in many languages. We have not tested how well they answer here.",
         "Keeping things at home. It can be wrong too.",
-        "Your questions, and what the assistant reads for them: names of apps, versions, lines of logs with names and addresses. All of it goes to the company you choose.",
+        "Your questions, and what the assistant reads for them: names of apps, versions, lines of logs with the names of people and files. IP and e-mail addresses are masked before. All of it goes to the company you choose.",
         "You pay that company for every question, at its prices. You can set a limit for each day.", "That depends on the company and the model.", "An account there and a key.",
         "Without internet, or when your limit or your credit is used up, only what needs no model is answered.")),
 )
@@ -10974,7 +10974,7 @@ def assistant_model():
     if t:
         now = t["draft"] or now
         if t["busy"]:
-            seen = _waiting(t["at"], "The model is being tested. On a phone that can take some minutes.")
+            seen = _waiting(t["at"], "The model is being tested. On a phone that can take some minutes.") + _job_button("/assistant/model/test/stop", "Stop the test", "Stop the test of the model", csrf, "small")
         else:
             code, r = t["got"]
             good, names = code == 200 and r.get("ok"), r.get("names") or []
@@ -11059,6 +11059,22 @@ def _save_model():
         body = {}
     _later("model", lambda: _engine("POST", "/model/test", body, 310), draft=_without_key(draft), saved=not body)
     return redirect(back)
+
+
+@app.route("/assistant/model/test/stop", methods=["POST"])
+@login_required
+def assistant_model_test_stop():
+    _assistant_on()
+    if not csrf_ok(): abort(403)
+    t = _LATER.get("model") or {}
+    status, got = _engine("POST", "/model/test/stop", {}, 10)
+    log_audit("assistant-model-test-stop", ok=0 < status < 400)
+    if not 0 < status < 400:
+        flash_msg(f'{got["error"]} {got.get("todo") or ""}', "err")
+    end = time.time() + 2                       # so that the page has the end of it at once, as a rule
+    while t.get("busy") and time.time() < end:
+        time.sleep(.05)
+    return redirect(url_for("assistant_model", way=(t.get("draft") or {}).get("where")) + "#test")
 
 
 @app.route("/assistant/model/names", methods=["POST"])

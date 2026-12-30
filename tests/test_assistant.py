@@ -14,6 +14,7 @@ import socket
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -892,6 +893,22 @@ def test_the_model_key_never_comes_out(a):
     assert len(pids) >= 2                        # the service and its MCP server
     for pid in pids:
         assert MODEL_KEY.encode() not in Path("/proc", pid, "cmdline").read_bytes() + Path("/proc", pid, "environ").read_bytes()
+
+
+def test_the_owner_ends_a_test(a):
+    """Of a computer that takes the question and never answers."""
+    with socket.create_server(("127.0.0.1", 0)) as silent, ThreadPoolExecutor(1) as beside:
+        silent.settimeout(20)
+        said = beside.submit(a.call, "POST", "/model/test", {"where": "network", "address": f"http://127.0.0.1:{silent.getsockname()[1]}/v1", "name": "x"})
+        conn, _ = silent.accept()
+        began = time.time()
+        assert a.ok("POST", "/model/test/stop", {}) == {"stopped": True}
+        status, got = said.result(20)
+        conn.close()
+        assert status == 409 and got["error"] == "You stopped the test." and time.time() - began < 5
+    assert a.ok("POST", "/model/test/stop", {}) == {"stopped": False}
+    a.use_model()
+    assert a.ok("POST", "/model/test", {})["ok"], "the next test runs"
 
 
 def test_the_model_key_stays_with_its_host(a):

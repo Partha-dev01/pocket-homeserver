@@ -122,7 +122,12 @@ class App:
         model.end_test()                        # a new one takes the place of the old one
         if not model.USING.acquire(timeout=3):
             raise Problem("busy", "The model is in use.", "Try again when the answer is finished.", 409)
-        over, ended = threading.Event(), Problem("stopped", "The test was ended, because something else needed the model.", "Test again when that is done.", 409)
+        over = threading.Event()
+
+        def ended():
+            if over.by_owner:
+                return Problem("stopped", "You stopped the test.", "So nobody knows yet whether the model answers.", 409)
+            return Problem("stopped", "The test was ended, because something else needed the model.", "Test again when that is done.", 409)
         began, client, never = time.monotonic(), model.Client(choice), over.is_set
         model.TESTS.append((client, over))
         out = {"ok": False, "reachable": False, "tools": None, "name": choice.name, "names": [], "ms": None, "text": "", "todo": None}
@@ -144,10 +149,10 @@ class App:
             out["todo"] = None if out["tools"] else "Choose a model that supports tools (function calling). docs/ASSISTANT.md names some."
         except Problem as e:
             if over.is_set():
-                raise ended from None
+                raise ended() from None
             out.update(reachable=e.code not in ("model_unreachable",), tools=False if e.code == "no_tools" else None, text=e.text, todo=e.todo)
         except model.Stopped:
-            raise ended from None
+            raise ended() from None
         finally:
             model.TESTS.clear()
             model.USING.release()
@@ -222,6 +227,8 @@ class App:
                 return 200, self.choices()
             case ("POST", "model", "test", None):
                 return 200, self.test_model(body)
+            case ("POST", "model", "test", "stop"):
+                return 200, {"stopped": model.end_test(by_owner=True)}
             case ("GET", "skills", None, None):
                 return 200, self.skills.all()
             case ("GET", "connect", None, None):

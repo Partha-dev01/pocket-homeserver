@@ -237,14 +237,18 @@ def at_home(sock):
     return there.version == 6 == here.version and int(there) >> 64 == int(here) >> 64
 
 
-# Another thing can end a test of the connection: a question, another choice, a new test. Nobody sees it, so nobody could stop it.
+# The owner can end a test of the connection, and so can another thing: a question, another choice, a new test.
 TESTS = []          # (client, event) of the one that runs
 
 
-def end_test():
-    for client, over in list(TESTS):
+def end_test(by_owner=False):
+    """True if there was one."""
+    tests = list(TESTS)
+    for client, over in tests:
+        over.by_owner = by_owner
         over.set()
         client.cut()
+    return bool(tests)
 
 
 class Client:
