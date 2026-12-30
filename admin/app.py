@@ -10976,12 +10976,12 @@ def assistant_model():
     if t:
         now = t["draft"] or now
         if t["busy"]:
-            seen = _waiting(t["at"], "The model is being tested. On a phone that can take some minutes.") + _job_button("/assistant/model/test/stop", "Stop the test", "Stop the test of the model", csrf, "small")
+            seen = _waiting(t["at"], "The model is being tested. On a phone that can take some minutes.") + f'<div class=go>{_job_button("/assistant/model/test/stop", "Stop the test", "Stop the test of the model", csrf, "small")}</div>'
         else:
             code, r = t["got"]
             good, names = code == 200 and r.get("ok"), r.get("names") or []
             words = r.get("text") or r.get("error") or ""
-            seen = f'<p class=st data-s={"up" if good else "down"}><i class=dot></i><span><b>{e(words)}</b> {e(r.get("todo") or "")}</span></p>'
+            seen = f'<p class=st data-s={"up" if good else "found" if r.get("code") == "stopped" else "down"}><i class=dot></i><span><b>{e(words)}</b> {e(r.get("todo") or "")}</span></p>'
             if good and t["saved"]:
                 seen += '<div class=go><a class="btn primary" href="/assistant">Ask your server something</a></div>'
         seen = f'<section class=box id=test{" data-fresh=2" if t["busy"] else ""}><h2><span class=chip>{_ico("pulse")}</span>{"Your choice is saved" if t["saved"] else "Only a test, nothing is saved yet"}</h2>{seen}</section>'
@@ -11205,7 +11205,7 @@ form.mad { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--s-3); ma
 .memkey { display:flex; flex-wrap:wrap; gap:var(--s-1) var(--s-5); color:var(--text-dim); font-size:var(--fs-xs) } .memkey i { display:inline-block; width:10px; height:10px; margin-right:.5em; border-radius:3px } .have { display:grid; gap:var(--s-2); margin:0; padding:0; list-style:none } .model .st { display:flex; align-items:baseline; gap:.8em; font-size:var(--fs-sm) }
 .goes { display:flex; align-items:baseline; gap:var(--s-2); margin:var(--s-2) var(--s-2) 0; color:var(--text-muted); font-size:var(--fs-xs); line-height:1.4 } .goes .ic { flex:none; width:13px; height:13px; align-self:center } .goes span { min-width:0; overflow-wrap:anywhere } .goes b { color:var(--text-dim); font-weight:600 }
 .by { display:flex; align-items:center; gap:var(--s-2); margin:0; color:var(--text-muted); font-size:var(--fs-xs); overflow-wrap:anywhere } .by .ic { flex:none; width:13px; height:13px }
-.model .box>label:not(.tickbox) { display:block; margin:var(--s-4) 0 var(--s-1); font-weight:600 } .model label small { color:var(--text-muted); font-weight:400 } .model .box>label:first-child { margin-top:0 } .model .box>input { width:min(34rem,100%); margin:0 } .model .box p { margin:var(--s-2) 0 0 } .go:has(>.btn),.model .box .go { margin-top:var(--s-4) } .model .tickbox { margin-top:var(--s-3) }
+.model .box>label:not(.tickbox) { display:block; margin:var(--s-4) 0 var(--s-1); font-weight:600 } .model label small { color:var(--text-muted); font-weight:400 } .model .box>label:first-child { margin-top:0 } .model .box>input { width:min(34rem,100%); margin:0 } .model .box p { margin:var(--s-2) 0 0 } .go:has(>.btn,>form),.model .box .go { margin-top:var(--s-4) } .model .tickbox { margin-top:var(--s-3) }
 
 /* beside it */
 .mname { display:grid; margin:0; line-height:1.35 } .mname b { font-family:var(--font-mono); font-weight:600; overflow-wrap:anywhere } .mname small { color:var(--text-muted); font-size:var(--fs-xs) }
