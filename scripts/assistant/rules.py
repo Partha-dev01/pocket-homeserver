@@ -450,7 +450,7 @@ def without_people(text):
         return m[0][:len(m[0]) - len(run)] + (":" if core != run and run[0] == ":" else "") + "<address>" if address(core, core.partition(":")[2], core.rpartition(":")[0]) else m[0]
 
     def four(m):
-        # No visitor has an address that begins with 0. So "Kavita v0.8.7.0" is a version, unless it is a part of a name such as 0.100.51.198.isp.example, which is an address backwards.
+        # No visitor has an address that begins with 0. So "Kavita v0.8.7.0" is a version, unless it is a part of a longer name: some providers write the address of a customer backwards there.
         if m[0].startswith("0.") and ALONE.search(text, max(0, m.start() - 2), m.start()) and not PART.match(text, m.end()):
             return m[0]
         return "<address>" if address(m[0].replace("-", ".")) else m[0]

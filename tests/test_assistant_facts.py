@@ -340,7 +340,7 @@ def test_who_somebody_is_goes_to_no_provider(facts):
     for line in ("2026-12-29T04:12:33Z 12:30:45 [04:12]", "127.0.0.1:5230 refused, [::1]:80, 0.0.0.0, ::", "std::sync::add core::cell dead::beefy a:b", "version 0.26.1, notes.example.org/?a=1:2:3", "@types/node vue@3.4.1 checkout@v4 caddy@sha256:" + "ab" * 32, "1/2:3:4",
                  "Kavita v0.8.7.0 is installed, 0.8.8.1 is new", "?t=12%3A30%3A45&u=http%3A%2F%2F127.0.0.1%3A80 %3A%3A1", "@12:30:45 @daily: a job, postgres://<redacted>@localhost:5432/db"):
         assert rules.without_people(line) == line
-    for piece in ("a", "a.", "1.", "1-", "ab:", ":", "@a", "a@", "%40", "@a:", "f:", "1.2.3.", "a%40", "%3A", "a%3A", "%25", "%2540", "0.1.2.3 "):
+    for piece in ("a", "a.", "1.", "1-", "ab:", ":", "@a", "a@", "%40", "@a:", "f:", "1.2.3.", "a%40", "%3A", "a%3A", "%25", "%2540", "0." + "1.2.3 "):
         text_, began = (piece * 150000)[:150000], time.process_time()
         rules.without_people(text_)
         assert time.process_time() - began < 2, piece

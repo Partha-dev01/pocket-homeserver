@@ -135,7 +135,8 @@ was read on 2026-12-28 on their own pages, and they can change it:
   the chat server and the filter for its users. In the other logs, and in your question, IP
   addresses, e-mail addresses and chat names like `@anna:example.org` are masked before anything is
   sent, and so are passwords and keys, as far as they can be recognised. The masks rather take too
-  much: `git@github.com` is taken for an e-mail address, and a version such as 1.2.3.4 for an IP address.
+  much: `git@github.com` is taken for an e-mail address, and a version with four numbers for an IP
+  address, unless the first of them is 0.
 - Nothing is sent before you have ticked that you agree, for each company again.
 - **It can cost money.** Set a limit of tokens for each day. It is checked before each request, for
   the chat, the jobs and the test together, and begins again at midnight. If the file with the count
