@@ -4,6 +4,8 @@ A Matrix sign-in in front of an app was switched on by editing its Caddy file, a
 run of the installer wrote that file anew: the app was open again. The files that v1.1.0
 wrote are in OLD, with the lines its texts told owners to uncomment.
 """
+import contextlib
+import hashlib
 import http.client
 import http.server
 import json
@@ -310,15 +312,9 @@ PATHS = ("/", "/health", "/api/health", "/api/healthz", "/ping", "/rest/x", "/sh
          "/feed/x", "/hls/x", "/status", "/healthcheck", "/api/opds/x", "/login.html", "/HEALTH", "//health", "/x/../health")
 
 
-@pytest.mark.skipif(not shutil.which("caddy"), reason="caddy not installed")
-@pytest.mark.parametrize("gate", [True, False], ids=["gate", "no-gate"])
-@pytest.mark.parametrize("app", BLOCKS)
-def test_every_app_in_the_real_caddy(box, app, gate):
-    """Uncommented, the old block was an endless redirect: the sign-in page asked for a sign-in.
-    An app may trust Remote-User, so it must only ever come from the gateway."""
-    if gate and app in CANNOT_SIGN_IN:
-        assert "# @gate" not in BLOCKS[app]
-        return
+@contextlib.contextmanager
+def in_caddy(box, app, gate):
+    """The app's address as its installer writes it, in the real Caddy: (port, name of the host)."""
     backend, gw = serve(app_seen), serve(gateway)
     with socket.create_server(("127.0.0.1", 0)) as s:
         port = s.getsockname()[1]
@@ -332,12 +328,6 @@ def test_every_app_in_the_real_caddy(box, app, gate):
     conf = box.tmp / "Caddyfile"
     conf.write_text("{\n\tadmin off\n\tauto_https off\n}\n" + (box.apps / f"{name}.caddy").read_text())
     caddy = subprocess.Popen([shutil.which("caddy"), "run", "--config", str(conf), "--adapter", "caddyfile"], stderr=subprocess.PIPE, text=True)
-
-    def get(path="/", **headers):
-        c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-        c.request("GET", path, headers={"Host": re.search(r"http://([\w.-]+):", body)[1], **headers})
-        a = c.getresponse()
-        return a.status, a.getheader("Location") or a.read().decode()
     try:
         for _ in range(100):
             with socket.socket() as s:
@@ -345,6 +335,28 @@ def test_every_app_in_the_real_caddy(box, app, gate):
                     break
             assert caddy.poll() is None, caddy.stderr.read()[-600:]
             time.sleep(0.05)
+        yield port, re.search(r"http://([\w.-]+):", body)[1]
+    finally:
+        caddy.kill()
+        backend.shutdown()
+        gw.shutdown()
+
+
+@pytest.mark.skipif(not shutil.which("caddy"), reason="caddy not installed")
+@pytest.mark.parametrize("gate", [True, False], ids=["gate", "no-gate"])
+@pytest.mark.parametrize("app", BLOCKS)
+def test_every_app_in_the_real_caddy(box, app, gate):
+    """Uncommented, the old block was an endless redirect: the sign-in page asked for a sign-in.
+    An app may trust Remote-User, so it must only ever come from the gateway."""
+    if gate and app in CANNOT_SIGN_IN:
+        assert "# @gate" not in BLOCKS[app]
+        return
+    with in_caddy(box, app, gate) as (port, host):
+        def get(path="/", **headers):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            c.request("GET", path, headers={"Host": host, **headers})
+            a = c.getresponse()
+            return a.status, a.getheader("Location") or a.read().decode()
         plain = "app static" if app == "ittools" else "app "
         if gate:
             assert get() == (302, "/authgw/login") == get(**FORGED)
@@ -357,10 +369,75 @@ def test_every_app_in_the_real_caddy(box, app, gate):
         for path in PATHS:
             answer = get(path, **FORGED)[1]
             assert "root" not in answer and "Remote" not in answer.title(), path
-    finally:
-        caddy.kill()
-        backend.shutdown()
-        gw.shutdown()
+
+
+# Addresses that Caddy reads as one of the pages that stay open, {}, and the app perhaps as another one.
+DOTS = ("/secret/..{}", "/secret/page/../..{}", "/secret%2f..{}", "/secret/%2e%2e{}", "/secret/.%2E{}", "/secret/./..{}", "/secret%2F%2E%2e{}", "/secret#/..{}",
+        "/x/..{}?a=b", "/.{}", "/%2e{}", "/{}", "//x/..{}", "http://HOST/secret/..{}")
+IN = ("{}/../../../secret", "{}/..;/secret", "{}\\..\\..\\secret", "{}/%252e%252e/secret", "{}/..%252fsecret", "{}/..%5csecret", "{}/x/..", "{}/..")
+FINE = ("/a..b", "/..c", "/c..", "/...", "/.hidden", "/a.b/..c", "/x//y", "/M%C3%BCll%20100%25%20%5B1%5D.cbz", "/feature%2Fa.b", "/x%2F..name", "/a;b=1.2", "/@me:example.org", "/%252F")
+OPEN_TO_PROGRAMS = {"navidrome": {"/ping", "/rest/*", "/share/*"}, "audiobookshelf": {"/api/*", "/public/*", "/feed/*", "/hls/*", "/status", "/healthcheck", "/ping"}, "adguard": {"/dns-query*"},
+                    "kavita": {"/api/opds/*", "/api/health"}, "forgejo": {"/api/healthz"}, "linkding": {"/health"}, "pingvin": {"/api/health"}, "trilium": {"/api/health-check"}}
+
+
+@pytest.mark.skipif(not shutil.which("caddy"), reason="caddy not installed")
+@pytest.mark.parametrize("app", [a for a in BLOCKS if a not in CANNOT_SIGN_IN])
+def test_no_spelling_of_an_open_page_gets_past_the_sign_in(box, app):
+    """Caddy follows the dots before it compares and passes on what was sent: /secret/../health was the open page /health for
+    it, and the app got /secret/../health. What programs really send stays open."""
+    pages = " ".join(re.findall(r"^\s*(?:# @gate|handle|@absapi path) (/[^\n{]*)", BLOCKS[app], re.M)).split()
+    with in_caddy(box, app, True) as (port, host):
+        def ask(address, cookie=""):
+            """The status. As bytes: a library would tidy up the address."""
+            with socket.create_connection(("127.0.0.1", port), 5) as s:
+                s.sendall(f"GET {address.replace('HOST', host)} HTTP/1.1\r\nHost: {host}\r\n{cookie}Connection: close\r\n\r\n".encode())
+                return int(s.makefile("rb").read()[9:12])
+        signed_in = "Cookie: session=good\r\n"
+        pages = [x for x in pages if ask(x.replace("*", "x")) == 200]
+        assert set(pages) >= OPEN_TO_PROGRAMS.get(app, set())
+        past, shut = [], []
+        for page in pages:
+            one, below = page.replace("*", "x"), page.endswith("/*")
+            for w in [x.format(one) for x in DOTS] + [x.format(page[:-2]) for x in IN if below]:
+                past += [w] if ask(w) != 302 else []
+                assert ask(w, signed_in) == 200, w
+            shut += [w for w in [one, one + "?to=/a/../b&u=http://c.example.org//d", *(page[:-2] + x for x in FINE if below)] if ask(w) != 200]
+        assert (past, shut) == ([], [])
+        for w in ("/secret", *FINE, "/.well-known/x", "/authgwx", "/secret/../authgw/login"):         # a page like any other
+            assert ask(w) == 302 and ask(w, signed_in) in ((200, 404) if app == "ittools" else (200,)), w
+        assert ask("/authgw/login?next=/a/../b") == 200
+
+
+def as_v120(text):
+    """The file as 1.2.0 wrote it: without the rule for dots."""
+    text = re.sub(r"\t# @dots .*?\n\t\}\n", "", text, count=1, flags=re.S).rsplit("\n# pocket-homeserver", 1)[0]
+    return text + "\n# pocket-homeserver: gate=setting sum=" + hashlib.sha256((text + "\n").encode()).hexdigest()[:16] + "\n"
+
+
+@pytest.mark.parametrize("app", ["navidrome", "forgejo", "byo-x"])
+def test_an_update_brings_the_rule_for_dots_into_what_is_there(box, app):
+    """Step 60 alone is enough, also for a file that the owner changed. What they changed stays."""
+    env = {"GATED_APPS": app, "PROXY_ROUTES": "x=127.0.0.1:3000"}
+    new = render(box, app, BLOCKS[app.split("-")[0]])
+    f = box.apps / f"{app}.caddy"
+    assert box.write(new, name=app, **env).returncode == 0
+    now = f.read_text()
+    old = as_v120(now)
+    assert "@dots" in now and "@dots" not in old and gated(old)
+    f.write_text(old)
+    assert box.lib(APPLY, **env).returncode == 0 and f.read_text() == now
+    f.write_text(old)
+    r = box.write(new, name=app, **env)                     # its own installer does it too
+    assert r.returncode == 0 and f.read_text() == now and "by hand" not in r.stderr
+    mine = "\t@home remote_ip 192.0.2.0/24\n\tbasic_auth @home {\n\t\talice $2a$14$x\n\t}\n"
+    f.write_text(old.replace("\tbind 127.0.0.1\n", "\tbind 127.0.0.1\n" + mine))
+    r = box.write(new, name=app, **env)                     # a login may be in it: the installer leaves it alone and says what is missing
+    assert r.returncode == 0 and "@dots" not in f.read_text() and "/page/../health" in r.stderr and "@dots" in (box.apps / f"{app}.caddy.new").read_text()
+    for _ in range(2):
+        assert box.lib(APPLY, **env).returncode == 0
+        text = f.read_text()
+        assert text.replace(mine, "").rsplit("\n", 2)[0] == now.rsplit("\n", 2)[0] and mine in text
+    assert box.lib(APPLY, **{**env, "GATED_APPS": ""}).returncode == 0 and "@dots" not in f.read_text() and mine in f.read_text()
 
 
 # ── the panel and the start page: steps write these ──────────────────────────
