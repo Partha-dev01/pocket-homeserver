@@ -6,6 +6,7 @@ import re
 import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 
@@ -171,6 +172,14 @@ def test_a_panic_is_the_reason_not_down(phone):
     found, doc = apps()
     assert found["freshrss"]["process"] == "stopped by the hard panic"
     assert "Only the owner can end it" in doc["panic"]
+    (phone.state / "panic").write_text("")
+    assert mcpmod._panic_mode() == "soft", "the card was full when it was written"
+    (phone.state / "panic").unlink()
+    assert mcpmod._panic_mode() == ""
+    aside = Path(os.path.expanduser("~/.pocket/panic-without-data-dir"))
+    aside.mkdir(parents=True)
+    (aside / "panic").write_text("hard\n")
+    assert mcpmod._panic_mode() == "hard", "made while the data folder was away"
 
 
 # ── logs ─────────────────────────────────────────────────────────────────────

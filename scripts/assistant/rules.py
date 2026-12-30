@@ -223,8 +223,11 @@ def check_args(name, given):
 # ── Not now ──────────────────────────────────────────────────────────────────
 def panic():
     """'soft', 'hard', or None. If the state can't be read, no change is safe."""
-    mode = base.read_state("panic")
-    return None if mode is None else (mode or "soft")
+    for file in ("panic", os.path.expanduser("~/.pocket/panic-without-data-dir/panic")):         # the second: made while the data folder was away
+        mode = base.read_state(file)
+        if mode is not None:
+            return mode or "soft"
+    return None
 
 
 OPS = re.compile(r"scripts/(?:ops|mcp)/(backup-db|backup-all|backup-apps|restore|restore-app|update|update-app|migrate-mail)\.sh|scripts/(start-stack)\.sh")

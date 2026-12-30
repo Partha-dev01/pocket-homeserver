@@ -514,6 +514,15 @@ def test_brakes(a):
     assert "2 times in the last hour" in tools(events)[-1]["result"] and not [e for e in events if e["type"] == "ask"]
 
 
+def test_an_emergency_stop_that_was_made_without_the_data_folder(a):
+    """It is kept on the phone's own storage until the folder is back and something is started."""
+    aside = a.home / ".pocket/panic-without-data-dir"
+    aside.mkdir(parents=True)
+    (aside / "panic").write_text("hard\n")
+    assert a.ok("GET", "/state")["paused"] == "panic"
+    assert "emergency stop is active" in tools(a.answer(RESTART))[-1]["result"].lower()
+
+
 def test_nothing_during_an_emergency_stop(a):
     a.lib("panic_set soft")
     before = a.pid("freshrss")

@@ -739,9 +739,13 @@ def _service_live(name):
 
 
 def _panic_mode():
-    """"soft" (tunnel off) or "hard" (everything off) while a panic stop holds, else ""."""
-    mode = _read_file(os.path.join(STATE, "panic")).strip()
-    return mode if mode in ("soft", "hard") else ""
+    """"soft" (tunnel off) or "hard" (everything off) while a panic stop holds, else "". An empty file is a soft one, as in
+    scripts/lib/common.sh. One that was made while the data folder was away stands beside the state folder until the next start."""
+    for folder in (STATE, os.path.expanduser("~/.pocket/panic-without-data-dir")):
+        path = os.path.join(folder, "panic")
+        if os.path.exists(path):
+            return "hard" if _read_file(path).strip() == "hard" else "soft"
+    return ""
 
 
 def _held(name):
@@ -1115,7 +1119,7 @@ _FROM_FILE = {       # what to do about the kinds of problems that only the file
     "power": "ask the owner to look at the charger and the socket",
     "battery_low": "the phone switches itself off soon if it isn't charged; start nothing that takes long",
     "battery_hot": "start nothing heavy. The owner should give the phone air and shade, or take it off the charger for a while",
-    "card": "the memory card is gone or loose. The owner must look at the phone; until then backups and large files are missing",
+    "card": "the owner must look at the phone and put the memory card or the old folder back. Until then start, restart and update nothing",
     "disk": "see pocket_skill('storage-full')",
     "lost": "don't restart, update or back it up: at its next start it can make a new, empty database. The owner brings the data back first, see pocket_restore_describe",
     "smaller": "ask the owner whether something is missing in the app. Until then don't update it, and delete no backup",
