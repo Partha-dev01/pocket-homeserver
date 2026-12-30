@@ -223,11 +223,9 @@ def check_args(name, given):
 # ── Not now ──────────────────────────────────────────────────────────────────
 def panic():
     """'soft', 'hard', or None. If the state can't be read, no change is safe."""
-    for file in ("panic", os.path.expanduser("~/.pocket/panic-without-data-dir/panic")):         # the second: made while the data folder was away
-        mode = base.read_state(file)
-        if mode is not None:
-            return mode or "soft"
-    return None
+    # The second: made while the data folder was away. Of two the harder one counts.
+    modes = [base.read_state(file) for file in ("panic", os.path.expanduser("~/.pocket/panic-without-data-dir/panic"))]
+    return "hard" if "hard" in modes else "soft" if modes != [None, None] else None
 
 
 OPS = re.compile(r"scripts/(?:ops|mcp)/(backup-db|backup-all|backup-apps|restore|restore-app|update|update-app|migrate-mail)\.sh|scripts/(start-stack)\.sh")
@@ -424,7 +422,7 @@ IN_URL = re.compile(r"(?:[0-9a-f]{0,4}%(?:25)*3A){2,}[0-9a-f]{0,5}", re.I)
 FOUR = re.compile(r"(?<![\d.])(?:\d{1,3}([.-]))(?:\d{1,3}\1){2}\d{1,3}(?!\d|\.\d)")
 ALONE, PART, COLONS = re.compile(r"(?<![\w.-])v?\Z"), re.compile(r"[.-]?[^\W\d]"), re.compile(COLON, re.I)
 SIX = re.compile(r"(?<![0-9a-f])[0-9a-f]*:[0-9a-f]*:[0-9a-f:]*", re.I)
-DEVICE = re.compile(r"(?<![\w:-])[0-9a-f]{2}([:-])(?:[0-9a-f]{2}\1){4}[0-9a-f]{2}(?![\w:-])", re.I)
+DEVICE = re.compile(r"(?<![0-9a-f])[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5,}(?![0-9a-f])", re.I)
 
 
 def without_people(text):
@@ -462,7 +460,8 @@ def without_people(text):
         inner = run[1:] if run[0] == ":" else run
         return "<address>" if run.count(":") > 4 or address(run, inner, run.rpartition(":")[0], inner.rpartition(":")[0]) else m[0]
     text = CHAT_NAME.sub(r"@<account>\1", MAIL.sub("<e-mail>", text))
-    text = DEVICE.sub("<address>", IN_URL.sub(in_url, FOUR.sub(four, text)))
+    text = DEVICE.sub("<address>", text)
+    text = IN_URL.sub(in_url, FOUR.sub(four, text))
     return SIX.sub(six, text)
 
 

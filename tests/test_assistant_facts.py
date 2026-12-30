@@ -330,7 +330,7 @@ def test_who_somebody_is_goes_to_no_provider(facts):
     import rules
     for line, left in (("from 198.51.100.77:50122 and [2001:db8:4::77]:443", "from <address>:50122 and [<address>]:443"), ("::ffff:198.51.100.77 - GET /", "::ffff:<address> - GET /"),
                        ("client:2001:db8:4::77 ip=198.51.100.77;x", "client:<address> ip=<address>;x"), ("2001:0DB8:0:0:0:0:0:77", "<address>"), ("fe80::1c2%wlan0", "<address>%wlan0"),
-                       ("host 198-51-100-77.isp.example", "host <address>.isp.example"), ("device AA:bb:cc:dd:ee:0f", "device <address>"), ("192.168.1.20 asked", "<address> asked"),
+                       ("host 198-51-100-77.isp.example", "host <address>.isp.example"), ("device AA:bb:cc:dd:ee:0f", "device <address>"), ("client:49:b7:aa:01:2f:0d ap-49-17-22-10-2f-0d: wrong", "client:<address> ap-<address>: wrong"), ("192.168.1.20 asked", "<address> asked"),
                        ("anna@example.org, <a.b+c@mail.example.co.uk>, ben%40example.com", "<e-mail>, <<e-mail>>, <e-mail>"), ("@anna:example.org %40anna%3Aexample.org", "@<account>:example.org @<account>%3Aexample.org"),
                        ("?ip=2001%3Adb8%3A%3A7%3A44312&a=1 %5B2001%3adb8%3a%3a7%5D peer%253A2001%253Adb8%253A%253A7", "?ip=<address>&a=1 %5B<address>%5D peer<address>"),
                        ("anna@m\u00fcller.example, anna%40m%C3%BCller.example", "<e-mail>, <e-mail>"), ("anna@localhost, user@host: anna@198.51.100.77 anna@[2001:db8::7]", "<e-mail>, <e-mail>: <e-mail> <e-mail>"),
