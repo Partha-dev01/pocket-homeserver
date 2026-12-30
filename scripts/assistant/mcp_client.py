@@ -146,7 +146,7 @@ class Mcp:
 
     @staticmethod
     def installed():
-        return os.access(base.MCP_PYTHON, os.X_OK) and os.path.isfile(base.MCP_SERVER)
+        return os.path.isfile(base.MCP_SERVER)
 
     def start(self, change, who="checks"):
         if not self.installed():
@@ -154,7 +154,7 @@ class Mcp:
         env = {**os.environ, "POCKET_ROOT": base.ROOT, "ENABLE_MCP": "true", "MCP_TRANSPORT": "stdio", "MCP_ALLOW_DANGER": "false",
                "MCP_ALLOW_OPERATE": "true" if change else "false", "MCP_LOG_REDACT": "true",
                "MCP_CALLER": f"assistant, {who}"}       # for the audit log
-        return Server([base.MCP_PYTHON, base.MCP_SERVER], env)
+        return Server([base.mcp_python(), base.MCP_SERVER], env)
 
     def _started(self, server):
         for tool in server.tools:

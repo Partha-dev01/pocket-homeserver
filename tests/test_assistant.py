@@ -1001,6 +1001,22 @@ def test_connect(a):
 
 # ── The installer ────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("python_of_its_own", [True, False])
+def test_the_tools_stay_when_the_folder_of_mcp_is_deleted(a):
+    """docs/MCP.md says how to switch it off: delete ~/pocket-mcp. The assistant had learned at its start which Python is in there."""
+    a.kill()
+    own = a.home / "pocket-mcp/.venv/bin/python"
+    own.parent.mkdir(parents=True)
+    own.write_text(f'#!/bin/bash\necho used >>"$HOME/own-python"\nexec {sys.executable} "$@"\n')
+    own.chmod(0o755)
+    del a.env["ASSISTANT_MCP_PYTHON"]
+    a.start()
+    assert tools(a.answer("Is FreshRSS running?"))[-1]["state"] == "done" and (a.home / "own-python").exists()
+    shutil.rmtree(a.home / "pocket-mcp")
+    subprocess.run(["pkill", "-f", str(a.root / "scripts/mcp/pocket-mcp.py")])
+    wait(lambda: not subprocess.run(["pgrep", "-f", str(a.root / "scripts/mcp/pocket-mcp.py")], capture_output=True).stdout)
+    assert tools(a.answer("Is FreshRSS running?"))[-1]["state"] == "done" and a.ok("GET", "/state")["mcp"]["ok"]
+
+
 def test_the_installer(tmp_path, root, python_of_its_own):
     """On most phones the MCP SDK can't be installed. The step needs none, and installs nothing: pip is not even asked."""
     a = Assistant(tmp_path, None, root)
@@ -1032,6 +1048,19 @@ def test_the_installer(tmp_path, root, python_of_its_own):
         assert b"not-for-the-assistant" not in environ and b"nor this" not in environ and b"TZ=Europe/Berlin" in environ
         _, again, second = install()
         assert again == key and second != first and a.ok("GET", "/state")          # new settings need a new process
+    finally:
+        a.lib("unsupervise assistant")
+
+
+def test_the_installer_when_another_program_has_the_port(tmp_path, root):
+    """It asked only whether somebody takes the connection, and said that the assistant runs."""
+    a = Assistant(tmp_path, None, root)
+    (tmp_path / "env").write_text(f"DATA_DIR={tmp_path}/data\nENABLE_ASSISTANT=true\nASSISTANT_PORT={a.port}\n")
+    env = {k: v for k, v in a.env.items() if not k.startswith(("ASSISTANT_", "ENABLE_")) and k not in ("TZ", "DATA_DIR", "POCKET_ROOT")}
+    try:
+        with socket.create_server(("127.0.0.1", a.port)):
+            r = subprocess.run(["bash", str(root / "scripts/steps/91-install-assistant.sh")], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90)
+        assert r.returncode == 1 and f"another program uses port {a.port}" in r.stderr and "is running" not in r.stdout + r.stderr
     finally:
         a.lib("unsupervise assistant")
 

@@ -41,7 +41,7 @@ python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' || die "the assist
 # ── 1. The tools of the MCP server ───────────────────────────────────────────
 # As the assistant starts it, with one line on its input. Without the MCP SDK it needs only the standard library
 # (scripts/mcp/small_server.py), so there is nothing to install and nothing to build.
-py="$(env -u ASSISTANT_MCP_PYTHON PYTHONPATH="${SRC}" PYTHONDONTWRITEBYTECODE=1 python3 -c 'import base; print(base.MCP_PYTHON)')" || die "the assistant's files are not complete: ${SRC}"
+py="$(env -u ASSISTANT_MCP_PYTHON PYTHONPATH="${SRC}" PYTHONDONTWRITEBYTECODE=1 python3 -c 'import base; print(base.mcp_python())')" || die "the assistant's files are not complete: ${SRC}"
 hello='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"install","version":"1"}}}'
 said="$(printf '%s\n' "${hello}" | ENABLE_MCP=true MCP_TRANSPORT=stdio MCP_ALLOW_OPERATE=false MCP_ALLOW_DANGER=false "${py}" "${POCKET_ROOT}/scripts/mcp/pocket-mcp.py" 2>&1 || true)"
 grep -q '"name": *"pocket-homeserver"' <<<"${said}" || die "the MCP server, whose tools the assistant uses, does not start: $(tail -n 3 <<<"${said}")"
@@ -83,11 +83,29 @@ if [ -n "${was}" ] && [ "${was}" = "$(cat "${POCKET_STATE_DIR}/assistant.pid" 2>
   bash "${POCKET_ROOT}/scripts/ops/restart.sh" assistant || die "the assistant could not be restarted"
 fi
 
-up=0
-for _ in $(seq 1 30); do
-  if python3 -c "import socket; socket.create_connection(('127.0.0.1', ${PORT}), 2)" >/dev/null 2>&1; then up=1; break; fi
+# Asked without the key, so that no other program on this port gets it. The assistant refuses, and says who it is.
+who() {
+  python3 - "${PORT}" <<'PY' 2>/dev/null || true
+import http.client, sys
+c = http.client.HTTPConnection("127.0.0.1", int(sys.argv[1]), timeout=3)
+try:
+    c.connect()
+except OSError:
+    sys.exit()
+try:
+    c.request("GET", "/state")
+    print("assistant" if (c.getresponse().getheader("Server") or "").startswith("pocket-assistant") else "another")
+except (OSError, http.client.HTTPException):
+    print("another")
+PY
+}
+up=""
+for i in $(seq 1 30); do
+  up="$(who)"
+  if [ "${up}" = assistant ] || { [ "${up}" = another ] && [ "$i" -ge 5 ]; }; then break; fi
   sleep 1
 done
-[ "${up}" = 1 ] || die "the assistant does not answer on 127.0.0.1:${PORT}: see ${POCKET_LOG_DIR}/assistant.log"
+[ "${up}" != another ] || die "another program uses port ${PORT}, so the assistant can't start. Put a free one into .env as ASSISTANT_PORT and run this step again"
+[ "${up}" = assistant ] || die "the assistant does not answer on 127.0.0.1:${PORT}: see ${POCKET_LOG_DIR}/assistant.log"
 
 ok "the assistant is running. Open the admin panel, page Assistant, and choose a model"

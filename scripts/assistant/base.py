@@ -22,8 +22,14 @@ FOLDER = env("ASSISTANT_HOME") or os.path.join(HOME, ".pocket", "assistant")
 PORT = int(env("ASSISTANT_PORT", "9140"))
 MCP_HOME = os.path.join(HOME, "pocket-mcp")
 # The MCP server's own Python if there is one: it can have the SDK. Without it the server needs only the standard library, so ours will do.
+# Looked for at each start of the server, because the owner may delete that folder, or install into it, while we run.
 _VENV = os.path.join(MCP_HOME, ".venv", "bin", "python")
-MCP_PYTHON = env("ASSISTANT_MCP_PYTHON") or (_VENV if os.access(_VENV, os.X_OK) else sys.executable)
+
+
+def mcp_python():
+    return env("ASSISTANT_MCP_PYTHON") or (_VENV if os.access(_VENV, os.X_OK) else sys.executable)
+
+
 MCP_SERVER = env("ASSISTANT_MCP_SERVER") or os.path.join(ROOT, "scripts", "mcp", "pocket-mcp.py")
 HEALTH = env("POCKET_HEALTH_FILE") or os.path.join(HOME, ".pocket", "health", "health.json")
 AUDIT = os.path.join(LOGS, "admin-audit.log")
