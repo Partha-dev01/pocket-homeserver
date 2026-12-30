@@ -172,6 +172,13 @@ caddy_dir="$(debian_rootfs)/etc/caddy" loud=""
 if [ -f "$caddy_dir/Caddyfile" ] && ! grep -Eqs '^[[:space:]]*exclude[[:space:]].*http\.log\.access' "$caddy_dir/Caddyfile"; then loud="Caddy's own log"
 elif grep -qs 'sites-access\.log' "$caddy_dir/apps/sites.caddy" && ! grep -qs 'no_hostname' "$caddy_dir/apps/sites.caddy"; then loud="the log of your sites"; fi
 [ -z "$loud" ] || _w "visits to your apps are written into $loud, with the whole address. To change that: bash scripts/steps/70-install-admin.sh"
+# Since v1.2.1, _vhost_gate in lib/edge.sh: from an older backup, or in a file that was changed by hand, it can be missing.
+# Files of apps that are switched off count too, they are published again as they are.
+open=""
+for f in "$caddy_dir"/apps/*.caddy "$caddy_dir"/apps/*.caddy.off "$caddy_dir"/apps/*.caddy.held; do
+  if grep -Eqs '^[[:space:]]*forward_auth[[:space:]]+@gated' "$f" && ! grep -Eq '^[[:space:]]*forward_auth[[:space:]]+@authgw_dots' "$f"; then open+=" ${f##*/}"; fi
+done
+[ -z "$open" ] || _f "strangers can get past the Matrix sign-in with an address like /page/../health:${open}. To change that: bash scripts/steps/60-install-auth-gw.sh"
 
 # ── Alerts and backups: what the last checks of ops/alerts.sh found ──────────
 _section "Alerts and backups"
