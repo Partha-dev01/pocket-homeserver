@@ -5,6 +5,34 @@ All notable changes to pocket-homeserver are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1] - 2026-12-30
+
+One repair, for everybody who has put the Matrix sign-in in front of apps (`GATED_APPS` in `.env`).
+If you don't use it, you have nothing to do.
+
+### Update from 1.2.0
+
+In Termux or over SSH, in the folder `pocket-homeserver`:
+
+```sh
+git pull
+bash scripts/steps/60-install-auth-gw.sh
+```
+
+The web server restarts once. Lines that you have added to an app's file in `/etc/caddy/apps` stay.
+The panel still calls itself 1.2.0 afterwards, because nothing in it has changed. From 1.1.1, follow
+[Update from 1.1.1](#update-from-111) first, then run the second command above.
+
+### Repaired
+
+- **A stranger could get past the Matrix sign-in** with an address like `/page/../api/health`. The web
+  server took it for the open page `/api/health` and asked for no sign-in, but the app got the address
+  as it was sent. This was so in 1.1.1 and 1.2.0 in front of AdGuard Home, Audiobookshelf, Forgejo,
+  Kavita, Linkding, Navidrome, Pingvin Share and Trilium. The app's own login was still there, and
+  nobody was signed in under somebody else's name. Now every such address needs the sign-in. If you
+  have put the gateway in front of a site block of your own, copy the new lines from
+  [docs/MATRIX_AUTH_GW.md](docs/MATRIX_AUTH_GW.md).
+
 ## [1.2.0] - 2026-12-29
 
 The panel shows what is broken and where, whether you could get your data back, and what happened
