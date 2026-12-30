@@ -60,14 +60,15 @@ one goes. **What the assistant may do is the same for all four** and is checked 
 |---|---|---|---|---|
 | **Good at** | short questions in English about the state of your server, clear orders, the ready-made jobs. It never guesses | questions in your own words and in other languages | the same, with a larger model if the computer is strong | large models that fit on no phone. We have not tested how well they answer here |
 | **Not good at** | other languages, questions in your own words | being right, see below | a small model makes the same mistakes there | keeping things at home. It can be wrong too |
-| **What leaves the phone** | nothing | nothing | your questions and what the assistant reads for them, to that computer. Plain `http`: somebody in the same Wi-Fi could read along | the same, to that company: names of apps, versions, lines of logs with names and addresses |
+| **What leaves the phone** | nothing | nothing | your questions and what the assistant reads for them, to that computer. Plain `http`: somebody in the same Wi-Fi could read along | the same, to that company: names of apps, versions, lines of logs with the names of people and files. IP and e-mail addresses are masked |
 | **What it costs** | nothing | battery and heat | the electricity of that computer | that company's price for every question |
 | **How fast** | a few seconds | about 30 seconds, up to 3 minutes, on a PC with four cores. A phone is probably slower | depends on the computer | depends on the company |
 | **What you need** | nothing more | 12 GB of memory, a model file, `llama-server` | Ollama, LM Studio or llama.cpp | an account and a key |
 | **When it is away** | can't be | if the memory runs out, Android ends programs, in the worst case your server | what needs no model is still answered, and a job says that the model was missing | the same, also when your limit or credit is used up |
 
 A model must support **tools** (also called function calling). The test on the page tells you
-whether it does.
+whether it does. *Only test* tries a model without saving the choice, and *Stop the test* ends a
+test that takes too long. At a provider the test sends one question, and it counts.
 
 ### On this phone
 
@@ -133,10 +134,12 @@ was read on 2026-12-28 on their own pages, and they can change it:
   who has a chat account, who tried to break in, and the logs of the sign-in gateway, the honeypot,
   the chat server and the filter for its users. In the other logs, and in your question, IP
   addresses, e-mail addresses and chat names like `@anna:example.org` are masked before anything is
-  sent, and so are passwords and keys, as far as they can be recognised.
+  sent, and so are passwords and keys, as far as they can be recognised. The masks rather take too
+  much: `git@github.com` is taken for an e-mail address, and a version such as 1.2.3.4 for an IP address.
 - Nothing is sent before you have ticked that you agree, for each company again.
 - **It can cost money.** Set a limit of tokens for each day. It is checked before each request, for
-  the chat, the jobs and the test together, and begins again at midnight. A provider that doesn't
+  the chat, the jobs and the test together, and begins again at midnight. If the file with the count
+  is damaged, nobody knows what was used, and the limit counts as reached until then. A provider that doesn't
   tell how many tokens it counted is counted by the length of the text. One answer can have 8,192
   tokens, but the assistant never asks for more than what is left of your limit. In our test one
   question took about 3,000 tokens without a look and 14,000 with a look at a log.
@@ -221,11 +224,11 @@ Clock times are in the time zone from `TZ` in `.env`.
 
 - `~/.pocket/assistant/`: the chats (the last 50), runs (the last 30 of each job), jobs and
   keys. `backup-apps.sh` saves the chats, runs, jobs and which model you chose, **but only
-  encrypted**, because they can hold lines of your logs. Without a key for backups they are in
-  none, and the page Backups says so. `bash scripts/ops/restore-app.sh assistant` brings them back
-  ([BACKUPS.md](BACKUPS.md)). The keys are in no backup: on a new phone the install step makes a new one for the panel, and you
-  enter the key of a provider again. The log is `assistant.log` in the log folder. It contains no
-  questions and no keys.
+  encrypted**, because they can hold lines of your logs. Without a key for backups nothing of them
+  is saved, or nothing new if there was a key once, and the page Backups says so.
+  `bash scripts/ops/restore-app.sh assistant` brings them back ([BACKUPS.md](BACKUPS.md)). The keys are
+  in no backup: on a new phone the install step makes a new one for the panel, and you enter the key of
+  a provider again. The log is `assistant.log` in the log folder. It contains no questions and no keys.
 - The service takes about 30 MB of memory. The tools (the MCP server) take about as much again
   or more while they are used, and for five minutes after. A model on the phone takes the size
   of its file and more. It is ended ten minutes after the last answer, and when the assistant
