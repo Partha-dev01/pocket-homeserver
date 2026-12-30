@@ -19,9 +19,14 @@ git pull
 bash scripts/steps/60-install-auth-gw.sh
 ```
 
-The web server restarts once. Lines that you have added to an app's file in `/etc/caddy/apps` stay.
-The panel still calls itself 1.2.0 afterwards, because nothing in it has changed. From 1.1.1, follow
+The web server restarts once for each of these apps, so your addresses don't answer for a moment. Apps
+that are switched off now are repaired too. Lines that you have added to an app's file in
+`/etc/caddy/apps` stay. If something is left for you to do, the command says so. The panel still calls
+itself 1.2.0 afterwards, because nothing in it has changed. From 1.1.1, follow
 [Update from 1.1.1](#update-from-111) first, then run the second command above.
+
+If you ever restore a backup of the whole system that was made before this update, run the second
+command again: the backup brings the old files back.
 
 ### Repaired
 
@@ -32,6 +37,8 @@ The panel still calls itself 1.2.0 afterwards, because nothing in it has changed
   nobody was signed in under somebody else's name. Now every such address needs the sign-in. If you
   have put the gateway in front of a site block of your own, copy the new lines from
   [docs/MATRIX_AUTH_GW.md](docs/MATRIX_AUTH_GW.md).
+- An app that you put into `GATED_APPS` while it was switched off came back without the sign-in. Now
+  `60-install-auth-gw.sh` sets it for apps that are switched off too.
 
 ## [1.2.0] - 2026-12-29
 
