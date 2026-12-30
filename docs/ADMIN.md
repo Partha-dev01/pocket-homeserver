@@ -60,6 +60,7 @@ break-glass path if the edge is misbehaving.
 | **problems** (`/problems`) | services that are down or keep crashing, each with a restart button; with [alerts](ALERTS.md) on also power, battery, storage and the age of the backups, *Check now* and *Send a test message*; which addresses are open to everybody; a *run doctor* button |
 | **calendar** (`/dav`) | how to connect a phone or computer to your calendars and contacts (when `ENABLE_RADICALE`): see [DAV.md](DAV.md) |
 | **security** (`/honeypot`) | who probed this server (when `ENABLE_HONEYPOT`) |
+| **assistant** (`/assistant`) | ask your server questions and give it jobs; before it changes something it asks you, or it does only what you have ticked for that job (when `ENABLE_ASSISTANT`): see [ASSISTANT.md](ASSISTANT.md) |
 | **apps** (`/catalog`) | one-click enable + install of an optional module (when `ENABLE_APP_CATALOG`) — see below |
 | **sites** (`/sites`) | whether your pages are online; each site with its visitors and versions through time; publish a zip file, go back to an older version, QR code, delete (when `ENABLE_SITES`): see below |
 | **danger** (`/danger`) | rotations + panic kill-switches, behind a two-page typed confirmation |
