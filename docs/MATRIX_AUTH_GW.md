@@ -68,6 +68,10 @@ again; [APP_AUTH.md](APP_AUTH.md) has the details. Each of them then gets this i
 `/etc/caddy/apps/<app>.caddy`:
 
 ```caddy
+	@dots vars_regexp {http.request.orig_uri} `^(?:[^/]|//|[^?]*(?:[/\\]|%(?:25)*(?:2[Ff]|5[Cc]))(?:[.]|%(?:25)*2[Ee])(?:[.]|%(?:25)*2[Ee])?(?:[/\\;?#]|%(?:25)*(?:2[Ff]|5[Cc]|3[BbFf]|23)|$))`
+	forward_auth @dots 127.0.0.1:9095 {
+		uri /authgw/verify
+	}
 	@gated not path /authgw/* /health
 	@open path /authgw/* /health
 	forward_auth @gated 127.0.0.1:9095 {
@@ -89,7 +93,7 @@ again; [APP_AUTH.md](APP_AUTH.md) has the details. Each of them then gets this i
 	}
 ```
 
-If you put the gateway in front of a site block of your own, three things matter:
+If you put the gateway in front of a site block of your own, four things matter:
 
 - **The sign-in page must not be behind the sign-in.** Caddy runs `forward_auth` before
   every `handle`, wherever it stands in the file, so `/authgw/*` has to be left out with a
@@ -99,6 +103,10 @@ If you put the gateway in front of a site block of your own, three things matter
   `forward_auth` and takes away the name the app should get. On every page that is not
   gated, do remove it. The apps' files do this with and without a gate, so an app that
   trusts the name can't be fooled when you switch its gate off.
+- **A page that stays open must not open the others.** For Caddy `/page/../health` is `/health`,
+  so it asks for no sign-in, but the app gets the address as it was sent and may show `/page`.
+  The first block above asks for the sign-in for every such address. No browser and no app sends one;
+  names with dots like `/notes..txt` are not affected.
 - **Leave the session cookie alone before the gate.** To hide it from the app, use
   `header_up -Cookie` inside the app's `reverse_proxy`.
 
