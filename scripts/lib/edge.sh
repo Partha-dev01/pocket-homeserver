@@ -204,6 +204,13 @@ _vhost_state() {
   fi
 }
 
+# _dots_missing FILE TEXT — a file that an owner has changed stays as it is: say what it lacks.
+_dots_missing() {
+  grep -Eq '^[[:space:]]*forward_auth[[:space:]]' <<<"$2" && ! grep -q '^[[:space:]]*@authgw_dots vars_regexp' <<<"$2" || return 0
+  warn "One thing is missing in it: if its sign-in leaves a page open, a stranger can get past it with an address like /page/../health."
+  warn "The lines for that begin with @authgw_dots in docs/MATRIX_AUTH_GW.md. Put them at the top of the site block in ${1##*/}, then restart Caddy: bash scripts/ops/restart.sh caddy"
+}
+
 # install_vhost NAME [changed] < SITE-BLOCK — write the file, check the whole Caddy
 # configuration, and let a running Caddy load it. The app is reachable from here on.
 # "changed": the block has lines of the owner in it, so later installers must keep the file.
@@ -233,10 +240,7 @@ install_vhost() {
       || die "could not write ${f}.new"
     warn "${f} was changed by hand, so it stays as it is: a login may be part of it."
     warn "What this version would have written is in ${f##*/}.new. If ${name} does not answer, compare the two."
-    if grep -q '^[[:space:]]*@authgw_dots ' <<<"$text" && ! grep -q '^[[:space:]]*@authgw_dots ' <<<"$old"; then
-      warn "One thing is missing in yours: with an address like /page/../health a stranger can get past the sign-in."
-      warn "Copy the five lines from '# @authgw_dots' on out of ${f##*/}.new to the same place in ${f##*/}, then restart Caddy: scripts/ops/restart.sh caddy"
-    fi
+    _dots_missing "$f" "$old"
     [ "$kind" = file ] || restart_caddy_if_running
     return 0
   fi
@@ -275,25 +279,67 @@ unpublish_vhost() {
   [ "$moved" != moved ] || restart_caddy_if_running
 }
 
+# _gate_aside NAME .held|.off GATED-APPS < FILE-TEXT — the gate for an address file that was put aside, because its module is off
+# (start-stack.sh) or its installation wasn't finished (unpublish_vhost). It is written back under the same name, so nothing is
+# published by it. Fails if GATED_APPS names the app and the file can't get the sign-in.
+_gate_aside() {
+  local name="$1" f="/etc/caddy/apps/$1.caddy$2" list="$3" old new text was gate=off changed=""
+  old="$(cat)"; new="${old%$'\n'*}"
+  _vhost_ours "$old" || changed=changed
+  was="$(_vhost_state "$old" "$new")"
+  if grep -qx "$name" <<<"$list"; then gate=setting; elif [ "$was" = hand ]; then gate=hand; fi
+  if [ "$was" = edited ] || { [ "$gate" != off ] && ! grep -q '^[[:space:]]*# @gate' <<<"$new"; }; then
+    grep -Eq '^[[:space:]]*forward_auth[[:space:]]' <<<"$old" || { [ "$gate" = off ]; return; }
+    warn "${f} was changed by hand, so it stays as it is: a login may be part of it."
+    _dots_missing "$f" "$old"
+    return 0
+  fi
+  text="$(_vhost_gate "$([ "$gate" = off ] && echo off || echo on)" <<<"$new")" || return 1       # nobody stops here by himself: the caller asks how it went
+  text+=$'\n'"# pocket-homeserver: gate=${gate} sum=${changed:-$(_vhost_sum <<<"$text")}"
+  [ "$old" != "$text" ] || return 0
+  # Not if it was published in this moment: then it would lie there a second time.
+  proot-distro login debian -- bash -lc 'cat > "$1.tmp" && [ -f "$1" ] && mv -f "$1.tmp" "$1" || { rm -f "$1.tmp"; exit 1; }' _ "$f" <<<"$text" \
+    || die "could not write ${f}. Was ${name} switched on in this moment? Run this again"
+  if [ "$gate" != off ]; then ok "${name} is not published now. When it is, it asks for a Matrix sign-in first"
+  elif [ "$was" != off ]; then warn "${name} is not published now. When it is, it no longer asks for a Matrix sign-in: it is not in GATED_APPS any more"
+  fi
+}
+
 # apply_gates — after a change of GATED_APPS: every installed app gets the gate it should
-# have, without its installer.
+# have, without its installer. Also one that is not published at the moment.
 apply_gates() {
-  local list name text changed missing="" routes="" route
+  local list there name kinds kind text changed missing="" cannot="" routes="" route
   list="$(gated_apps)" || exit 1
+  there="$(proot-distro login debian -- bash -lc 'cd /etc/caddy/apps 2>/dev/null && ls -1 || true' </dev/null)" || die "could not read /etc/caddy/apps in the userland"
   for route in ${PROXY_ROUTES:-}; do route="${route%%=*}"; routes+=" byo-${route,,}"; done
   for name in ${GATEABLE_APPS}${routes}; do
-    text="$(proot-distro login debian -- bash -lc '[ ! -f "$1" ] || cat "$1"' _ "/etc/caddy/apps/${name}.caddy" </dev/null)" \
-      || die "could not read the address file of ${name}"
-    [ -n "$text" ] || continue
-    if [[ "${text##*$'\n'}" = "# pocket-homeserver: gate="* ]]; then
-      if _vhost_ours "$text"; then changed=""; else changed=changed; fi
-      install_vhost "$name" "$changed" <<<"${text%$'\n'*}"
-    elif grep -qx "$name" <<<"$list"; then
-      case "$name" in byo-*) missing+=" scripts/apps/proxy-routes.sh" ;; landing) missing+=" scripts/steps/84-install-landing.sh" ;;
-        exobot-ui) missing+=" scripts/steps/81-install-exobot.sh" ;; *) missing+=" scripts/apps/${name}.sh" ;; esac
+    kinds=".held .off"
+    if grep -qxF "${name}.caddy" <<<"$there"; then
+      # It is in use. An older one beside it must not come back one day (start-stack.sh does the same).
+      kinds="-"; ! grep -qxF "${name}.caddy.off" <<<"$there" ||
+        proot-distro login debian -- bash -lc 'mv -f "$1.off" "$1.old"' _ "/etc/caddy/apps/${name}.caddy" </dev/null || die "could not move ${name}.caddy.off away"
     fi
+    for kind in $kinds; do
+      kind="${kind#-}"
+      grep -qxF "${name}.caddy${kind}" <<<"$there" || continue
+      text="$(proot-distro login debian -- bash -lc '[ ! -f "$1" ] || cat "$1"' _ "/etc/caddy/apps/${name}.caddy${kind}" </dev/null)" \
+        || die "could not read the address file of ${name}"
+      [ -n "$text" ] || continue
+      if [[ "${text##*$'\n'}" != "# pocket-homeserver: gate="* ]]; then
+        grep -qx "$name" <<<"$list" || continue
+        case "$name" in byo-*) missing+=" scripts/apps/proxy-routes.sh" ;; landing) missing+=" scripts/steps/84-install-landing.sh" ;;
+          exobot-ui) missing+=" scripts/steps/81-install-exobot.sh" ;; *) missing+=" scripts/apps/${name}.sh" ;; esac
+      elif [ -n "$kind" ]; then
+        _gate_aside "$name" "$kind" "$list" <<<"$text" || cannot+=" /etc/caddy/apps/${name}.caddy${kind}"
+      else
+        if _vhost_ours "$text"; then changed=""; else changed=changed; fi
+        install_vhost "$name" "$changed" <<<"${text%$'\n'*}"
+      fi
+    done
   done
+  [ -z "$cannot" ] || warn "GATED_APPS names these apps, but their files were changed by hand and have no sign-in in them:${cannot}. They are not published now. Move the files away and run the installers of these apps before you switch them on"
   [ -z "$missing" ] || die "these have files from an older version, run their installers:${missing}"
+  [ -z "$cannot" ] || exit 1
 }
 
 # ── Where the visits are written ─────────────────────────────────────────────
