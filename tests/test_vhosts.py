@@ -309,6 +309,30 @@ def test_the_doctor_names_a_file_without_the_rule_for_dots(box, ending):
     assert box.lib(APPLY, GATED_APPS="searxng").returncode == 0 and says() == []
 
 
+def test_a_file_with_the_line_ends_of_windows(box):
+    """Edited on a PC. The marks in it were not found, so the sign-in was written a second time; Caddy refused that, and step 60 stopped
+    before all the apps that come after it."""
+    env = {"GATED_APPS": "gatus searxng vikunja"}
+    names = env["GATED_APPS"].split()
+    assert all(box.write(NEW.replace("search.", n + "."), name=n, **env).returncode == 0 for n in names)
+    now = {n: (box.apps / f"{n}.caddy").read_text() for n in names}
+    mine = "\tbasic_auth {\n\t\talice $2a$14$x\n\t}\n"
+    for n in names:
+        (box.apps / f"{n}.caddy").write_bytes(as_v120(now[n]).replace("\tbind 127.0.0.1\n", "\tbind 127.0.0.1\n" + mine if n == "gatus" else "\tbind 127.0.0.1\n").replace("\n", "\r\n").encode())
+    (box.apps / "vikunja.caddy").rename(box.apps / "vikunja.caddy.off")
+    box.stub("caddy", f"#!/bin/bash\n! grep -c 'forward_auth @gated' {box.apps}/*.caddy | grep -v ':[01]$'\n")
+    r = box.lib(APPLY, **env)
+    assert r.returncode == 0, r.stderr
+    got = {n: (box.apps / f"{n}.caddy{'.off' if n == 'vikunja' else ''}").read_bytes().decode() for n in names}
+    assert got["searxng"] == now["searxng"] and got["vikunja"] == now["vikunja"] and mine in got["gatus"]
+    assert got["gatus"].replace(mine, "").rsplit("\n", 2)[0] == now["gatus"].rsplit("\n", 2)[0] and "gate=setting" in got["gatus"]
+    # Only the line ends: that is no change by the owner, and without the setting the sign-in goes.
+    box.file.write_bytes(now["searxng"].replace("\n", "\r\n").encode())
+    assert box.write(NEW.replace("search.", "searxng."), **env).returncode == 0 and box.file.read_bytes().decode() == now["searxng"]
+    box.file.write_bytes(now["searxng"].replace("\n", "\r\n").encode())
+    assert box.lib(APPLY).returncode == 0 and "forward_auth" not in box.file.read_text()
+
+
 def test_routes_of_the_owner_can_be_gated_too(box):
     box.dotenv("ENABLE_AUTH_GATEWAY=true\nPROXY_ROUTES='grafana=127.0.0.1:3000 kavita=127.0.0.1:3001'\nGATED_APPS='grafana byo-kavita'\n")
     (box.root / "etc/caddy/Caddyfile").touch()
