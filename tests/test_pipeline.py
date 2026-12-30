@@ -632,14 +632,15 @@ while [ ! -e "{stop}" ]; do : > "f$i"; i=$((i+1)); done
     assert not list(sites_env["staging"].glob("deleted-*"))
 
 
-@pytest.mark.parametrize("how", ["publish", "delete", "tidy up"])
+@pytest.mark.parametrize("how", ["publish", "delete", "delete once more", "tidy up"])
 def test_the_rest_of_a_deleted_site_goes_with_the_next_change(sites_env, how):
     assert deploy(sites_env, "shop", staged(sites_env, "one", "one")).returncode == 0
     rest = sites_env["staging"] / "deleted-20260101T000000Z-aaaa/releases/x.tmp"
     rest.mkdir(parents=True)
     (rest / "index.html").write_text("old")
-    r = {"publish": lambda: deploy(sites_env, "shop", staged(sites_env, "two", "two")), "delete": lambda: delete(sites_env, "shop", ["--yes"]), "tidy up": lambda: gc(sites_env)}[how]()
-    assert r.returncode == 0 and not list(sites_env["staging"].glob("deleted-*")), r.stderr
+    r = {"publish": lambda: deploy(sites_env, "shop", staged(sites_env, "two", "two")), "delete": lambda: delete(sites_env, "shop", ["--yes"]),
+         "delete once more": lambda: delete(sites_env, "gone", ["--yes"]), "tidy up": lambda: gc(sites_env)}[how]()
+    assert r.returncode == (how == "delete once more") and not list(sites_env["staging"].glob("deleted-*")), r.stderr
 
 
 def test_a_site_is_deleted_right_after_a_publishing_began(sites_env):

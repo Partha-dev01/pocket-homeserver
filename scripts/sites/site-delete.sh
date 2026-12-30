@@ -51,7 +51,7 @@ SITE_DIR="${SITES_ROOT}/${SITE_NAME}"
 trap sites_unlock EXIT
 SITES_LOCK_WAIT="${SITES_LOCK_WAIT:-45}"
 if [ ! -d "${SITE_DIR}" ]; then
-  if sites_lock; then registry_remove_site "${SITE_NAME}" || true; fi      # half deleted, by a run that was killed
+  if sites_lock; then registry_remove_site "${SITE_NAME}" || true; sites_drop_deleted || true; fi      # half deleted, by a run that was killed
   die "no such site: ${SITE_NAME}"
 fi
 
