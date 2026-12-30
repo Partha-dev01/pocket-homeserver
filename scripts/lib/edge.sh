@@ -215,13 +215,14 @@ _dots_missing() {
 # configuration, and let a running Caddy load it. The app is reachable from here on.
 # "changed": the block has lines of the owner in it, so later installers must keep the file.
 install_vhost() {
-  local name="$1" changed="${2:-}" new text old kind="" list was="" gate=off rc=0 f="/etc/caddy/apps/$1.caddy"
+  local name="$1" changed="${2:-}" new text old kind="" list was="" gate=off rc=0 windows="" f="/etc/caddy/apps/$1.caddy"
   new="$(cat)"
   list="$(gated_apps)" || exit 1
   # The file in use, or the one put aside: by unpublish_vhost, or with the module off.
   old="$(proot-distro login debian -- bash -lc '
     for kind in "" .held .off; do [ ! -f "$1$kind" ] || { echo "file$kind"; cat "$1$kind"; exit; }; done' _ "$f" </dev/null)" \
     || die "could not read ${f} in the userland"
+  case "$old" in *$'\r'*) windows=1; old="${old//$'\r'/}" ;; esac         # its line ends, from an editor on a PC
   if [ -n "$old" ]; then kind="${old%%$'\n'*}"; old="${old#*$'\n'}"; was="$(_vhost_state "$old" "$new")"; fi
 
   if grep -qx "$name" <<<"$list"; then gate=setting; elif [ "$was" = hand ]; then gate=hand; fi
@@ -254,7 +255,7 @@ install_vhost() {
   if [ "$gate" != off ] && [ "${ENABLE_AUTH_GATEWAY:-false}" != true ]; then
     warn "The sign-in gateway is off (ENABLE_AUTH_GATEWAY in .env), so nobody can open ${name}."
   fi
-  if [ "$kind" = file ] && [ "$old" = "$text" ]; then ok "${f} is up to date"; return 0; fi
+  if [ "$kind" = file ] && [ "$old" = "$text" ] && [ -z "$windows" ]; then ok "${f} is up to date"; return 0; fi
   proot-distro login debian -- bash -lc "${CADDY_CHECK}"'
     set -e
     mkdir -p "${1%/*}"; cat > "$1.tmp"
@@ -324,6 +325,7 @@ apply_gates() {
       grep -qxF "${name}.caddy${kind}" <<<"$there" || continue
       text="$(proot-distro login debian -- bash -lc '[ ! -f "$1" ] || cat "$1"' _ "/etc/caddy/apps/${name}.caddy${kind}" </dev/null)" \
         || die "could not read the address file of ${name}"
+      text="${text//$'\r'/}"
       [ -n "$text" ] || continue
       if [[ "${text##*$'\n'}" != "# pocket-homeserver: gate="* ]]; then
         grep -qx "$name" <<<"$list" || continue
