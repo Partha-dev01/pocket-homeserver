@@ -4434,8 +4434,42 @@ def _app_switch(app_):
 
 
 def _app_gone(app_, mine):
-    """As app_gone there: it has backups and no data any more, and .env doesn't say that it was switched off."""
-    return not _app_has_data(app_) and _switch(_app_switch(app_), "") not in ("false", "no", "off", "0") and any(f["holds"] not in ("no", "none") for f in mine)
+    """As app_gone there: it has backups and no data any more, and .env doesn't say that it was switched off. None: not known yet."""
+    if _app_has_data(app_) or _switch(_app_switch(app_), "") in ("false", "no", "off", "0"):
+        return False
+    if any(f["holds"] not in ("", "no", "none") for f in mine):
+        return True
+    new = tuple((f["file"], f["size"]) for f in mine if not f["holds"])
+    if not new:
+        return False
+    gone = _look_into_backups(app_, new)
+    for f in mine:
+        f["holds"], _, f["why"] = read_file(os.path.join(BACKUP_DIR, "apps", f["file"].removesuffix(".age") + ".holds")).strip().partition("\t")
+    return gone
+
+
+_LOOKS, _LOOKS_LOCK = {}, threading.Lock()
+BACKUP_LOOK_S = 3
+
+
+def _look_into_backups(app_, files):
+    """app_gone itself, for backups without a note, from v1.1.1 and before: it looks into them and writes the notes, so each is read
+    once. On a memory card that can take minutes. So it goes on by itself, and the page waits only a moment. None: it still looks."""
+    def look(this):
+        try:
+            p = subprocess.run(["bash", "-c", '. "$1/lib/common.sh"; . "$1/lib/backup.sh"; load_env; if app_gone "$2"; then echo gone; else echo never; fi', "_", SCRIPTS, app_],
+                               capture_output=True, text=True, timeout=1800, stdin=subprocess.DEVNULL)
+            this["gone"] = p.stdout.strip() != "never"      # when in doubt it had data
+        except (OSError, subprocess.SubprocessError):
+            this["gone"] = True
+        this["done"].set()
+    with _LOOKS_LOCK:
+        this = _LOOKS.get((app_, files))
+        if not this:
+            this = _LOOKS[app_, files] = {"done": threading.Event(), "gone": None}
+            threading.Thread(target=look, args=(this,), daemon=True).start()
+    this["done"].wait(BACKUP_LOOK_S)
+    return this["gone"]
 
 
 def _backup_label(kind):
@@ -4528,7 +4562,8 @@ def _backup_things(files, cfg):
         made, test = watch["backups"].get(kind, {}), watch["tests"].get(kind)
         test = mine and _backup_test(mine[0]) or test       # the newest one was deleted: what about the one that is left?
         gone = kind in apps and _app_gone(kind, mine)
-        needed = kind in ("chat", "settings") or (kind in apps and (gone or _app_has_data(kind)))
+        needed = kind in ("chat", "settings") or (kind in apps and (gone is not False or _app_has_data(kind)))
+        never = kind in apps and gone is False and not _app_has_data(kind) and all(f["holds"] in ("no", "none") for f in mine)
         if not (mine or needed or made or test or kind == "system"):
             continue
         skipped = kind in cfg["skip"]
@@ -4553,11 +4588,13 @@ def _backup_things(files, cfg):
             row.update(bad="warn", say="in no backup", more="only saved encrypted, and there is no key yet")
         elif skipped and not mine:
             row.update(bad="no", say="left out", more="BACKUP_APPS_SKIP in .env")
-        elif gone or mine and mine[0]["holds"] == "no":
+        elif gone is None:
+            row.update(bad="warn", say="being looked into", more="The app has no data here. Did it ever have any? Load the page again in a minute")
+        elif gone or mine and mine[0]["holds"] == "no" and not never:
             good = next((f for f in mine if f["holds"] == "yes"), None)
             row.update(bad="down", say="its data is gone" if gone else "without its data", more=(f"If you removed the app yourself: {_app_switch(kind)}=false in .env" if gone else e(mine[0]["why"]))
                        + (f". The one of {_when_ts(good['ts'])} has it, and is kept" if good else ""))
-        elif mine and mine[0]["holds"] == "none":
+        elif mine and (never or mine[0]["holds"] == "none"):
             row.update(bad="no", say="no data yet", more="and in no older one. Fine if the app has never run")
         elif result == "failed" and row["older"]:
             row.update(bad="warn", say="not proven", more="an older one could not be read back. Prove the newest")
@@ -4621,11 +4658,14 @@ def _backup_answer(files, rows, cfg):
     locked = [r for r in want if r["say"] == "in no backup"]
     missing = [r for r in want if not r["files"] and not r["seen"] and r not in locked and r not in broken]
     stale = [r for r in want if r["say"] == "nothing new is saved"]
-    late = [r for r in want if r["late"] and r not in broken + lost + stale]
+    looking = [r for r in want if r["say"] == "being looked into"]
+    late = [r for r in want if r["late"] and r not in broken + lost + stale + looking]
     sealed = [r for r in want if r["files"] and r["sealed"] and r not in lost]
-    open_ = [r for r in want if r["files"] and not r["proven"] and r not in broken + lost + sealed]
+    open_ = [r for r in want if r["files"] and not r["proven"] and r not in broken + lost + sealed + looking]
     if lost:
         points.append(("down", f"{names(lost)}: the app on this phone has lost its data, so the newest backups are without it. Before you start or update the app: docs/BACKUPS.md, “When an app has lost its data”."))
+    if looking:
+        points.append(("warn", f"{names(looking)}: the app has no data here. Whether its backups have any is being looked into. Load the page again in a minute."))
     if broken:
         points.append(("down", f"{names(broken)}: the last test failed, so the newest backup is worth nothing."))
     if smaller:
@@ -4659,6 +4699,8 @@ def _backup_answer(files, rows, cfg):
     proven, before = sum(r["proven"] for r in saved), sum(r["proven"] and r["older"] for r in saved)
     if lost or broken or missing:
         return "down", "Not everything.", "", points
+    if looking:
+        return "warn", "Not known yet.", "", points
     if smaller:
         return "warn", "Perhaps not everything.", "", points
     if locked or only:
@@ -4801,7 +4843,7 @@ def _backup_lines_html(files, rows, cfg, chosen, days, job, busy):
         small = f'{human_bytes(mine[0]["size"])}, {_ago(r["newest"])}' if mine else f'newest seen: {r["seen"]}' if r["seen"] else ""
         what = {"chat": ("backup-now", ""), "settings": ("backup-apps", "settings"), "system": ("full-backup", "")}.get(r["kind"], ("backup-apps", r["kind"]))
         # Not where the script would refuse it: without a key, without age, or when there is nothing left to save.
-        can = r["kind"] in ("chat", "system") or (cfg["key"] and shutil.which("age") if r["kind"] in _ONLY_ENCRYPTED else True) and (r["needed"] or r["kind"] == "settings") and r["say"] != "its data is gone"
+        can = r["kind"] in ("chat", "system") or (cfg["key"] and shutil.which("age") if r["kind"] in _ONLY_ENCRYPTED else True) and (r["needed"] or r["kind"] == "settings") and r["say"] not in ("its data is gone", "being looked into")
         btn = _run_btn(*what[:1], "Back up", what[1], "quiet", "archive", busy, f"Back up now: {r['label']}") if can else "<span></span>"
         points = "".join(_backup_point(f, chosen, gone, days, f["id"] in thin) for f in reversed(mine))
         out += (f'<li class="tl{" live" if job["now"] == r["kind"] else ""}" id="bk-{e(r["kind"])}" data-k="{e(r["kind"])}" data-b={r["bad"]}>'
