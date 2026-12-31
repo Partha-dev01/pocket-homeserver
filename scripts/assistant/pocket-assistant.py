@@ -290,6 +290,11 @@ class Handler(BaseHTTPRequestHandler):
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
+    def handle_error(self, request, client_address):
+        """Somebody who only looks whether the port is open, or hangs up, is no fault: no twenty lines of Python for that."""
+        if not isinstance(sys.exc_info()[1], ConnectionError):
+            super().handle_error(request, client_address)
+
 
 def main():
     if base.env("ENABLE_ASSISTANT") != "true":
