@@ -114,6 +114,32 @@ def test_an_environment_whose_pip_does_not_start_is_made_anew(phone, how):
     assert ("made anew" in said) and len((phone.home / "venv").read_text().splitlines()) == 1
 
 
+def test_a_folder_behind_a_link_is_not_emptied(phone):
+    """Somebody put the environment on another card, with a link. "--clear" deleted all that was in that folder."""
+    phone.stub("python3", VENV)
+    d = left_behind(phone, "another Python")
+    other = phone.home / "on-the-card"
+    d.rename(other)
+    (other / "photo.jpg").write_text("mine")
+    d.symlink_to(other)
+    r = install(phone, "both")
+    said = r.stdout + r.stderr
+    assert r.returncode != 0 and "is a link" in said and "Remove the link" in said and "made anew" not in said, said
+    assert (other / "photo.jpg").read_text() == "mine" and (other / "lib/old").exists() and d.is_symlink()
+    assert greets(phone) and not (phone.home / "venv").exists(), "the way over SSH works all the same"
+
+
+def test_an_environment_stays_when_its_pip_was_ended_once(phone):
+    phone.stub("python3", VENV)
+    install(phone, "http")
+    pip = phone.home / "pocket-mcp/.venv/bin/pip"
+    pip.write_text(pip.read_text().replace("#!/bin/bash\n", '#!/bin/bash\n[ -e "$HOME/ended" ] || { touch "$HOME/ended"; kill -9 $$; }\n'))
+    r = install(phone, "http")
+    said = r.stdout + r.stderr
+    assert (phone.home / "ended").exists() and "MCP venv ready" in said and "made anew" not in said, said
+    assert len((phone.home / "venv").read_text().splitlines()) == 1
+
+
 def test_a_good_environment_is_kept(phone):
     phone.stub("python3", VENV)
     for _ in range(2):
