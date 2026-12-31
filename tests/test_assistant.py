@@ -11,6 +11,7 @@ import re
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -880,6 +881,19 @@ def test_the_panel_key(a):
     assert (a.folder / "panel.key").stat().st_mode & 0o777 == 0o600 and a.folder.stat().st_mode & 0o777 == 0o700
     lines = [x.split() for f in ("tcp", "tcp6") for x in Path("/proc/net", f).read_text().splitlines()[1:]]
     assert [x[1] for x in lines if x[3] == "0A" and x[1].endswith(f":{a.port:04X}")] == [f"0100007F:{a.port:04X}"], "it listens, and only on 127.0.0.1"
+
+
+def test_somebody_who_hangs_up_is_no_fault_in_the_log(a):
+    """A look whether the port is open left "Exception occurred" and twenty lines of Python there."""
+    for sent in (b"", b"GET /state HTTP/1.1\r\n", b"POST /chat HTTP/1.1\r\nContent-Length: 50\r\nX-Pocket-Key: " + a.key().encode() + b"\r\n\r\n{"):
+        with socket.create_connection(("127.0.0.1", a.port)) as c:
+            c.sendall(sent)
+            time.sleep(0.2)
+            c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))      # a reset, not a goodbye
+    time.sleep(0.5)
+    assert a.up()
+    said = (a.logs / "assistant.log").read_text()
+    assert "Traceback" not in said and "Exception occurred" not in said, said
 
 
 def test_the_model_key_never_comes_out(a):
