@@ -653,7 +653,7 @@ def without_notes(server, see, monkeypatch):
     server.folder.mkdir(parents=True, exist_ok=True)
 
     def add(day, d):
-        subprocess.run(["tar", "--zstd", "-cf", str(server.folder / f"{d.name}-2026-01-{day:02}T04-00Z.tar.zst"), "-C", str(d.parent), d.name], check=True)
+        subprocess.run(["tar", "--zstd", "-cf", str(server.folder / f"{d.name}-2026-01-{day:02}T04-00Z.tar.zst"), "-C", str(d), "."], check=True)
     return add
 
 
