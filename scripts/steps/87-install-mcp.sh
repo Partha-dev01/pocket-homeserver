@@ -104,9 +104,12 @@ chmod 700 "${SECRETS_DIR}" 2>/dev/null || true
 # the same, and the step ends with an error before anything is published.
 sdk_fails=""
 sdk() {
-if [ ! -x "${MCP_VENV}/bin/python" ]; then
-  say "creating the MCP venv at ${MCP_VENV}"
-  python3 -m venv "${MCP_VENV}" || { sdk_fails="failed to create the MCP venv (is python3-venv installed?)"; return; }
+# An environment whose pip doesn't start can't be mended by installing: the step was ended while it made it, or Termux
+# has another Python since. Then it is made anew.
+if ! "${MCP_VENV}/bin/pip" --version >/dev/null 2>&1; then
+  if [ -e "${MCP_VENV}" ]; then warn "the MCP venv at ${MCP_VENV} can't be used, its pip does not start. It is made anew"
+  else say "creating the MCP venv at ${MCP_VENV}"; fi
+  python3 -m venv --clear "${MCP_VENV}" || { sdk_fails="failed to create the MCP venv (is python3-venv installed?)"; return; }
 fi
 say "installing the MCP SDK into the venv from ${MCP_REQS} (first run downloads it)"
 "${MCP_VENV}/bin/pip" install --upgrade pip wheel >/dev/null 2>&1 || warn "pip self-upgrade reported a problem (continuing)"
@@ -304,10 +307,19 @@ fi
 # ── Closing notes ─────────────────────────────────────────────────────────────
 echo
 ok "MCP server installed (transport: ${MCP_TRANSPORT})"
+# From HTTP to SSH: the server from before and its address go with the next restart of everything, not before.
+still=0
+if [ "${want_http}" -eq 0 ] && { _service_group mcp >/dev/null || [ -f "$(debian_rootfs)/etc/caddy/apps/mcp.caddy" ]; }; then
+  still=1 first=""
+  # Without the line in .env the restart would start it again: unset is not "off" there.
+  grep -q ' mcp$' <<<"$(in_use_but_off)" || first="write MCP_TRANSPORT=stdio into .env, then "
+  warn "the MCP server for the internet still runs, with the settings from before, and ${MCP_HTTP_HOST}.${DOMAIN:-your-domain} still leads to it."
+  warn "To end both: ${first}bash ${POCKET_ROOT}/scripts/start-stack.sh --restart   (everything is offline for some minutes)"
+fi
 if [ "${want_stdio}" -eq 1 ]; then
   say "stdio (recommended): point your MCP client at it over SSH, e.g. in .mcp.json:"
   say '    { "mcpServers": { "pocket": { "command": "ssh", "args": ["phone", "pocket-mcp"] } } }'
-  say "  (the SSH/Cloudflare-Access channel is the authentication; nothing is published)."
+  say "  (the SSH/Cloudflare-Access channel is the authentication$([ "${still}" -eq 1 ] || [ "${want_http}" -eq 1 ] || echo "; nothing is published"))."
 fi
 say "Tool tiers: read tools are always on; the OPERATE tier needs MCP_ALLOW_OPERATE=true,"
 say "  and the DANGER tier (panic) needs MCP_ALLOW_DANGER=true AND a per-call typed confirm."

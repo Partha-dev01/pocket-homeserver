@@ -236,6 +236,9 @@ deleted after some days (`SITES_JOB_RETENTION_DAYS`).
 After a change: `bash scripts/steps/87-install-mcp.sh`. With `http` also
 `bash scripts/ops/restart.sh mcp`. **This also applies when you take a permission away.**
 
+From `http` or `both` to `stdio`, the old server and its address stay until
+`bash scripts/start-stack.sh --restart`. The step says so.
+
 ## When something doesn't work
 
 - **"The MCP SDK could not be installed":** only for `http` and `both`. `pydantic-core` could not be
