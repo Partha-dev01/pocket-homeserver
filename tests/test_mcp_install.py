@@ -65,3 +65,72 @@ def test_both_ways_when_the_sdk_can_not_be_built(phone):
     venv_python.write_text("#!/bin/bash\nexit 0\n")
     r = install(phone, "http")
     assert r.returncode != 0 and "does not start" in r.stdout + r.stderr, "installed, but it can't be loaded"
+
+
+# What "python3 -m venv [--clear] FOLDER" does, with a Python that has an SDK and a pip that installs nothing.
+VENV = """#!/bin/bash
+if [ "$1 $2" = "-m venv" ]; then
+  echo "$*" >> "$HOME/venv"
+  d="${@: -1}"
+  if [[ " $* " = *" --clear "* ]] && [ -d "$d" ]; then find "$d" -mindepth 1 -delete; fi
+  [ ! -e "$d/bin/pip" ] || exit 0
+  mkdir -p "$d/bin"
+  printf '#!/bin/bash\\n[ "$2" != "import mcp" ] || exit 0\\nexec "PYTHON" -S "$@"\\n' > "$d/bin/python"
+  printf '#!/bin/bash\\necho "$*" >> "$HOME/pip"\\n' > "$d/bin/pip"
+  chmod +x "$d/bin/python" "$d/bin/pip"; exit 0
+fi
+exec "PYTHON" "$@"
+""".replace("PYTHON", sys.executable)
+
+
+def left_behind(u, how):
+    """An environment that is there and can't be used."""
+    d = u.home / "pocket-mcp/.venv"
+    (d / "bin").mkdir(parents=True)
+    (d / "lib").mkdir()
+    (d / "lib/old").write_text("x")
+    if how == "broken off":                                 # ended before pip was in it
+        (d / "bin/python").symlink_to(sys.executable)
+    elif how == "another Python":                           # pip was made for a Python that is gone
+        (d / "bin/python").symlink_to(sys.executable)
+        (d / "bin/pip").write_text("#!/usr/bin/python-that-is-gone\n")
+        (d / "bin/pip").chmod(0o755)
+    else:                                                   # the link leads nowhere
+        (d / "bin/python").symlink_to("/usr/bin/python-that-is-gone")
+    return d
+
+
+@pytest.mark.parametrize("how", ["broken off", "another Python", "a dead link"])
+def test_an_environment_whose_pip_does_not_start_is_made_anew(phone, how):
+    """Every further run said "pkg install rust binutils, then run this step again", and that never helped."""
+    phone.stub("python3", VENV)
+    d = left_behind(phone, how)
+    r = install(phone, "http")
+    said = r.stdout + r.stderr
+    assert "could not be installed" not in said and "MCP venv ready" in said, said
+    assert not (d / "lib/old").exists() and "requirements.txt" in (phone.home / "pip").read_text(), "all of the old one is gone"
+    assert ("made anew" in said) and len((phone.home / "venv").read_text().splitlines()) == 1
+
+
+def test_a_good_environment_is_kept(phone):
+    phone.stub("python3", VENV)
+    for _ in range(2):
+        r = install(phone, "http")
+        assert "MCP venv ready" in r.stdout + r.stderr and "made anew" not in r.stdout + r.stderr
+    assert len((phone.home / "venv").read_text().splitlines()) == 1
+
+
+def test_from_http_to_ssh_the_old_server_is_named(phone):
+    """The step said "nothing is published" while the server and its address went on until the next restart of everything."""
+    phone.stub("python3", VENV)
+    r = install(phone, "http")
+    assert r.returncode == 0 and phone.running("mcp") and (phone.root / "etc/caddy/apps/mcp.caddy").exists(), r.stdout + r.stderr
+    r = install(phone, "stdio")
+    said = r.stdout + r.stderr
+    assert r.returncode == 0 and "nothing is published" not in said, said
+    assert "still runs" in said and "mcp.example.org" in said and "start-stack.sh --restart" in said
+    phone.lib("unsupervise mcp")
+    (phone.root / "etc/caddy/apps/mcp.caddy").unlink()
+    (phone.state / "mcp.cmd").unlink()
+    r = install(phone, "stdio")
+    assert "nothing is published" in r.stdout + r.stderr and "still runs" not in r.stdout + r.stderr
