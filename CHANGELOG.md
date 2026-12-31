@@ -24,9 +24,12 @@ bash scripts/ops/restart.sh adminweb
 Chat and apps go on running. You have to sign in to the panel once more.
 
 - **If you use the MCP server,** also run `bash scripts/steps/87-install-mcp.sh` once, and start your
-  AI client again. With `MCP_ALLOW_OPERATE=true` it can now also back up and update single apps.
-- **If you put the Matrix sign-in in front of apps** and come from 1.2.0, also run
-  `bash scripts/steps/60-install-auth-gw.sh`. See [Update from 1.2.0](#update-from-120).
+  AI client again. With `MCP_TRANSPORT=http` or `both`, run `bash scripts/ops/restart.sh mcp` after
+  it, or the old server goes on running. With `MCP_ALLOW_OPERATE=true` an AI program can now also back
+  up and update single apps.
+- **If you put the Matrix sign-in in front of apps** (`GATED_APPS`) and come from 1.2.0 or 1.1.1, also
+  run `bash scripts/steps/60-install-auth-gw.sh`. It closes the gap described under
+  [1.2.1](#update-from-120).
 - From 1.1.1, follow [Update from 1.1.1](#update-from-111). It brings you to this version.
 
 ### New
@@ -143,7 +146,11 @@ on the phone. It can send you a message when something breaks. Nothing new is sw
    Chat and apps go on running. The web server restarts once, so your addresses don't answer for a
    moment. Everybody has to sign in to the panel once more.
 3. If you ever closed the registration of the chat: `bash scripts/ops/close-registration.sh` once.
-4. If you want messages: `./setup.sh`, or [docs/ALERTS.md](docs/ALERTS.md).
+4. If you put the Matrix sign-in in front of apps (`GATED_APPS`): `bash scripts/steps/60-install-auth-gw.sh`
+   once. Without it, strangers can still get past the sign-in, as described under [1.2.1](#update-from-120).
+5. If you use the MCP server: `bash scripts/steps/87-install-mcp.sh` once, and with `MCP_TRANSPORT=http`
+   or `both` also `bash scripts/ops/restart.sh mcp`.
+6. If you want messages: `./setup.sh`, or [docs/ALERTS.md](docs/ALERTS.md).
 
 `bash scripts/ops/doctor.sh` says whether something is left to do. From 1.1.0, follow
 [Update from 1.1.0](#update-from-110). It brings you to this version.
