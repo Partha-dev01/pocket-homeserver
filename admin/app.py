@@ -4665,7 +4665,7 @@ def _backup_answer(files, rows, cfg):
     if lost:
         points.append(("down", f"{names(lost)}: the app on this phone has lost its data, so the newest backups are without it. Before you start or update the app: docs/BACKUPS.md, “When an app has lost its data”."))
     if looking:
-        points.append(("warn", f"{names(looking)}: the app has no data here. Whether its backups have any is being looked into. Load the page again in a minute."))
+        points.append(("warn", f"{names(looking)}: no data here. Whether there is any in the backups is being looked into. Load the page again in a minute."))
     if broken:
         points.append(("down", f"{names(broken)}: the last test failed, so the newest backup is worth nothing."))
     if smaller:

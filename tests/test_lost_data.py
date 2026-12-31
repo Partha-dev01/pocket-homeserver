@@ -693,7 +693,7 @@ def test_the_page_does_not_wait_for_a_slow_card(server, see, without_notes, monk
     without_notes(2, db.parent)
     monkeypatch.setattr(A, "BACKUP_LOOK_S", 0)
     answer, points, text = see()
-    assert answer == "Not known yet." and "Vaultwarden: the app has no data here" in points and "being looked into" in text
+    assert answer == "Not known yet." and "Vaultwarden: no data here. Whether there is any in the backups" in points and "being looked into" in text
     monkeypatch.setattr(A, "BACKUP_LOOK_S", 30)
     assert see()[0] == ("Not everything." if lost else "Yes.")
 
