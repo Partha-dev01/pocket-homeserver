@@ -14,7 +14,7 @@ import pytest
 
 from test_panel_status import A, LOGS, PROC_ALIVE, PW, REPO_ROOT, STATE, page, panel, signed_in  # noqa: F401
 
-NOW = int(time.time())
+NOW = int(time.time())          # each test takes it anew: the whole suite can run longer than the minutes the tests speak of
 
 
 def iso(ts):
@@ -28,6 +28,7 @@ def ident(ago, tail="a1b2"):
 @pytest.fixture(autouse=True)
 def store(tmp_path, monkeypatch):
     """store.add("blog", [ages in days], on=index) makes a site with real folders."""
+    monkeypatch.setitem(globals(), "NOW", int(time.time()))
     root = tmp_path / "sites"
     (root / ".staging").mkdir(parents=True)
     for k, v in {"SITES_ROOT": root, "SITES_STAGING": root / ".staging", "SITES_REGISTRY": root / ".registry.json", "SITES_FORMS_DB": tmp_path / "forms.db"}.items():

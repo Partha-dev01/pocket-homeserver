@@ -14,7 +14,7 @@ import pytest
 from test_panel_security import PW, signed_in as signed_in_with_csrf
 from test_panel_status import A, LOGS, REPO_ROOT, STATE, page, panel, signed_in  # noqa: F401
 
-NOW = int(time.time())
+NOW = int(time.time())          # each test takes it anew: the whole suite can run longer than the minutes the tests speak of
 
 
 def utc(ts, form="%Y-%m-%dT%H-%MZ"):
@@ -24,6 +24,7 @@ def utc(ts, form="%Y-%m-%dT%H-%MZ"):
 @pytest.fixture()
 def store(tmp_path, monkeypatch):
     """store.add("chat", days_ago) makes an archive; store.health(name=result) says what the last test found."""
+    monkeypatch.setitem(globals(), "NOW", int(time.time()))
     monkeypatch.setattr(A, "BACKUP_DIR", str(tmp_path / "backups"))
     monkeypatch.setattr(A, "HEALTH_FILE", str(tmp_path / "health.json"))
     monkeypatch.setattr(A, "ENV_FILE", str(tmp_path / "env"))

@@ -13,7 +13,7 @@ import pytest
 
 from test_panel_status import A, LOGS, STATE, page, panel, signed_in  # noqa: F401
 
-NOW = int(time.time())
+NOW = int(time.time())          # each test takes it anew: the whole suite can run longer than the minutes the tests speak of
 
 
 def utc(ts, form="%Y-%m-%dT%H:%M:%SZ"):
@@ -22,6 +22,7 @@ def utc(ts, form="%Y-%m-%dT%H:%M:%SZ"):
 
 @pytest.fixture(autouse=True)
 def empty(monkeypatch):
+    monkeypatch.setitem(globals(), "NOW", int(time.time()))
     signed_in()
     (LOGS / "admin-audit.log").unlink(missing_ok=True)
     A._LOGS_SEEN.clear()
