@@ -649,6 +649,7 @@ def without_notes(server, see, monkeypatch):
     for k, v in {"HOME": server.home, "POCKET_ENV": server.tmp / "env", "POCKET_STATE_DIR": server.tmp / "state", "POCKET_LOG_DIR": server.tmp / "logs"}.items():
         monkeypatch.setenv(k, str(v))
     monkeypatch.setattr(A, "_app_has_data", HAS_DATA)
+    getattr(A, "_LOOKS", {}).clear()                        # the archives of the test before have the same names
     server.verify("chat")
     server.folder.mkdir(parents=True, exist_ok=True)
 
