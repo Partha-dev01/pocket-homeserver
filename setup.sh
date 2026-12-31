@@ -891,7 +891,8 @@ if [ -n "$POCKET_ALERT_CMD$HEARTBEAT_URL" ] || [ "$_alert_kind" = 5 ]; then
   say "Try your alerts when the stack is up:  bash scripts/ops/alerts.sh test"
 fi
 if [ "$ENABLE_ASSISTANT" = "true" ]; then
-  say "The assistant needs a model: open the admin panel, page Assistant, when the stack is up."
+  say "The assistant is on the page Assistant of the admin panel, when the stack is up. It answers without a"
+  say "language model. On that page you can choose one."
 fi
 
 printf '\n'
