@@ -10542,7 +10542,7 @@ class=g-hours><input type=text name=hours value="{e(w.get("hours") or 6)}" size=
 {box("repair", "restart a service and make a backup, at most twice an hour for the same service")}
 {box("update", "update apps, after a fresh backup")}<span class=g-win>between {clock("win_from", win[0], "From")} and {clock("win_to", win[1], "To")}</span></fieldset>
 <p class=line>Send me a message {pick("tell", j.get("tell") or "found", (("found", "when it found something"), ("always", "every time"), ("never", "never, I read it here")), "Message")}</p>
-<p class="line opt">Name <input type=text name=name value="{e(j["name"])}" maxlength=60 placeholder="Morning report" aria-label="Name"></p>
+<p class=line>Name <input type=text name=name value="{e(j["name"])}" maxlength=60 placeholder="Morning report" aria-label="Name"></p>
 <div class=g-pw><label for="pw-{tag}">Admin password</label><input id="pw-{tag}" type=password name=password autocomplete=current-password>
 <p class=small>Such a job changes things while nobody watches. That is why it asks who you are.</p></div>
 <div class=go><button class=primary type=submit>{"Save" if ident else "Create the job"}</button><span class=small>Times are those of the phone.</span></div></form>"""
