@@ -878,7 +878,8 @@ def test_the_panel_key(a):
     for wrong in ("", "x", a.key()[:-1], "ä"):
         assert a.call("GET", "/state", key=wrong.encode("latin-1").decode("latin-1"))[0] == 401
     assert (a.folder / "panel.key").stat().st_mode & 0o777 == 0o600 and a.folder.stat().st_mode & 0o777 == 0o700
-    assert subprocess.run(["ss", "-ltnH"], capture_output=True, text=True).stdout.count(f"127.0.0.1:{a.port} ") == 1
+    lines = [x.split() for f in ("tcp", "tcp6") for x in Path("/proc/net", f).read_text().splitlines()[1:]]
+    assert [x[1] for x in lines if x[3] == "0A" and x[1].endswith(f":{a.port:04X}")] == [f"0100007F:{a.port:04X}"], "it listens, and only on 127.0.0.1"
 
 
 def test_the_model_key_never_comes_out(a):
