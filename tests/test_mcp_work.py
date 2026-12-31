@@ -331,11 +331,8 @@ def test_an_app_that_has_lost_its_data_is_left_alone(app, monkeypatch):
 
 def test_a_lost_app_has_the_name_that_it_has_everywhere(box):
     """"FreshRSS keeps crashing. Freshrss has lost its data", in one answer."""
-    folder = box.data / "backups/apps"
-    folder.mkdir(parents=True, exist_ok=True)
     for app_, name in (("freshrss", "FreshRSS"), ("snappymail", "SnappyMail"), ("memos", "Memos")):
-        (folder / f"{app_}-2026-01-01T04-00Z.tar.zst").write_bytes(b"x")
-        (folder / f"{app_}-2026-01-01T04-00Z.tar.zst.holds").write_text("yes\tits data is in it (9 bytes)\n")
+        saved(box, "2026-01-01T04-00Z", "yes\tits data is in it (9 bytes)", app_)
         assert M._lost(app_).startswith(f"{name} has lost its data: its folder is empty or gone")
 
 
