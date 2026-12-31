@@ -16,6 +16,7 @@ from test_panel_status import A, page, panel, signed_in  # noqa: F401
 from test_verify_backup import APPS, Phone, needs_age, needs_zstd, small_database
 
 pytestmark = needs_zstd
+HAS_DATA = A._app_has_data
 DATABASES = {"vaultwarden": "db.sqlite3", "forgejo": "data/forgejo.db"}
 
 
@@ -640,6 +641,60 @@ def test_the_page_is_calm_about_an_app_that_never_ran(server, see):
     server.verify()
     answer, points, _ = see()
     assert answer == "Yes." and "no backup has any data of it. That is fine if the app has never run" in points
+
+
+@pytest.fixture()
+def without_notes(server, see, monkeypatch):
+    """The panel right after the update from v1.1.1: no backup has a note yet. add(day, folder) packs the folder as v1.1.1 did."""
+    for k, v in {"HOME": server.home, "POCKET_ENV": server.tmp / "env", "POCKET_STATE_DIR": server.tmp / "state", "POCKET_LOG_DIR": server.tmp / "logs"}.items():
+        monkeypatch.setenv(k, str(v))
+    monkeypatch.setattr(A, "_app_has_data", HAS_DATA)
+    server.verify("chat")
+    server.folder.mkdir(parents=True, exist_ok=True)
+
+    def add(day, d):
+        subprocess.run(["tar", "--zstd", "-cf", str(server.folder / f"{d.name}-2026-01-{day:02}T04-00Z.tar.zst"), "-C", str(d.parent), d.name], check=True)
+    return add
+
+
+def test_the_page_looks_into_backups_without_a_note(server, see, without_notes):
+    """The installation broke off, and v1.1.1 saved the empty folders every night. The page said "its data is gone" until the first nightly backup."""
+    d = server.home / ".pocket/vaultwarden"
+    (d / "attachments").mkdir(parents=True)
+    for day in (1, 2):
+        without_notes(day, d)
+    for _ in range(2):                                      # the second time from the notes
+        answer, points, text = see()
+        assert answer == "Yes." and "lost its data" not in points and "its data is gone" not in text and "without its data" not in text, points
+        assert re.search(r'id="bk-vaultwarden".*?no data yet', text, re.S)
+        assert server.note(1).startswith("no\t") and server.note(2).startswith("no\t")
+
+
+def test_a_loss_without_notes_is_on_the_page_at_once(server, see, without_notes):
+    db = server.seed()
+    without_notes(1, db.parent)
+    shutil.rmtree(db.parent)
+    (db.parent / "attachments").mkdir(parents=True)
+    without_notes(2, db.parent)
+    for _ in range(2):
+        answer, points, text = see()
+        assert answer == "Not everything." and "Vaultwarden: the app on this phone has lost its data" in points
+        assert re.search(r"its data is gone</b><small>If you removed the app yourself: ENABLE_VAULTWARDEN=false in .env. The one of .*? has it, and is kept", text)
+
+
+@pytest.mark.parametrize("lost", [True, False])
+def test_the_page_does_not_wait_for_a_slow_card(server, see, without_notes, monkeypatch, lost):
+    """Nothing is promised while it still looks."""
+    db = server.seed()
+    without_notes(1, db.parent) if lost else None
+    shutil.rmtree(db.parent)
+    (db.parent / "attachments").mkdir(parents=True)
+    without_notes(2, db.parent)
+    monkeypatch.setattr(A, "BACKUP_LOOK_S", 0)
+    answer, points, text = see()
+    assert answer == "Not known yet." and "Vaultwarden: the app has no data here" in points and "being looked into" in text
+    monkeypatch.setattr(A, "BACKUP_LOOK_S", 30)
+    assert see()[0] == ("Not everything." if lost else "Yes.")
 
 
 def test_a_copy_from_elsewhere_proves_nothing_about_the_file_here(server):
