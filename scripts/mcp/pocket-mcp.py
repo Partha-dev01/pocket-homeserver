@@ -1769,7 +1769,8 @@ def _lost(name):
     except (OSError, subprocess.SubprocessError):
         return ""
     why, _, good = p.stdout.strip().partition("\t")
-    return f'{app[:1].upper() + app[1:]} has lost its data: {_redact(why)[:120]}. Its backup {good} is kept. See docs/BACKUPS.md, "When an app has lost its data".' if good else ""
+    title = _APPS.get({"snappymail": "webmail"}.get(app, app), (app,))[0].split(",")[0]
+    return f'{title[:1].upper() + title[1:]} has lost its data: {_redact(why)[:120]}. Its backup {good} is kept. See docs/BACKUPS.md, "When an app has lost its data".' if good else ""
 
 
 def _chosen(app):
