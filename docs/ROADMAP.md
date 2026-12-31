@@ -8,17 +8,6 @@ For the per-release detail (dates, commits, fixes), see the
 
 ## Planned
 
-**v1.3: you can ask your server**
-
-- a page in the panel for questions such as "Why is my RSS reader down?" It looks by itself,
-  answers in plain words, and asks you before it changes anything
-- you choose where its language model runs: on the phone, on a computer at home, or at a
-  provider with your own key. The page says what leaves your house in each case. Questions
-  about the state of the server are also answered without a model
-- jobs, such as a report every morning. They work without a model too
-- AI clients that speak MCP can read the logs of installed apps, see which apps are there and
-  whether they answer, and back up their data ([MCP.md](MCP.md))
-
 **v1.4: you see who tries your doors, and decide what happens to them**
 
 - a page that shows from which countries scanners come, what they asked for and what became of
@@ -64,6 +53,16 @@ For the per-release detail (dates, commits, fixes), see the
   since when
 - charts of the last 24 hours ([OBSERVABILITY.md](OBSERVABILITY.md))
 
+**Ask your server**
+
+- a page in the panel for questions such as "Why is my RSS reader down?" It looks by itself, answers in
+  plain words, and asks you before it changes anything. Questions about the state of the server are
+  answered without a language model ([ASSISTANT.md](ASSISTANT.md), since v1.3)
+- a model if you want one: on the phone, on a computer at home, or at a provider with your own key. The
+  page says what leaves your house in each case (since v1.3)
+- jobs, such as a report every morning or a restart when an app is down. They work without a model too
+  (since v1.3)
+
 **Get your data back**
 
 - backups of the chat, of each app's data, of the settings and keys, and of the whole Debian
@@ -106,4 +105,5 @@ For the per-release detail (dates, commits, fixes), see the
 - bots with a model at a provider or on the phone ([CHATBOTS.md](CHATBOTS.md)), a bot that takes
   commands only from you ([ADMINBOT.md](ADMINBOT.md)), stickers ([STICKERS.md](STICKERS.md)),
   and rooms to start with ([BOOTSTRAP.md](BOOTSTRAP.md))
-- an MCP server with three levels: read, operate, danger ([MCP.md](MCP.md))
+- an MCP server with three levels: look, repair, emergency. AI programs see which apps are there and why
+  one is down, read their logs, and back up and update them if you allow it ([MCP.md](MCP.md))

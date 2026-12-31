@@ -5,6 +5,87 @@ All notable changes to pocket-homeserver are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-31
+
+You can ask your server what is wrong, in the panel, and it can look after itself while you sleep.
+It works without a language model. If you want one, you choose where it runs. The Assistant is off
+until you switch it on.
+
+### Update from 1.2.1
+
+In Termux or over SSH, in the folder `pocket-homeserver`:
+
+```sh
+git pull
+bash scripts/steps/70-install-admin.sh
+bash scripts/ops/restart.sh adminweb
+```
+
+Chat and apps go on running. You have to sign in to the panel once more.
+
+- **If you use the MCP server,** also run `bash scripts/steps/87-install-mcp.sh` once, and start your
+  AI client again. With `MCP_ALLOW_OPERATE=true` it can now also back up and update single apps.
+- **If you put the Matrix sign-in in front of apps** and come from 1.2.0, also run
+  `bash scripts/steps/60-install-auth-gw.sh`. See [Update from 1.2.0](#update-from-120).
+- From 1.1.1, follow [Update from 1.1.1](#update-from-111). It brings you to this version.
+
+### New
+
+- **The page Assistant.** Ask "Why is my RSS reader down?" or "Which of my apps have no backup?". It
+  looks by itself and answers in plain words. It also takes clear orders, such as "Restart Navidrome",
+  and asks you before it changes anything. Deleting, restoring, the emergency stop, users and
+  passwords stay with you. To switch it on: `ENABLE_ASSISTANT=true` in `.env`, then
+  `bash scripts/steps/91-install-assistant.sh`. See [docs/ASSISTANT.md](docs/ASSISTANT.md).
+- **It works without a language model.** Short questions in English about the state of the server are
+  answered by plain code. If you want a model, choose one on the phone, on a computer at home, or at a
+  provider with your own key. The page says for each what leaves your house and what it costs, before
+  anything is sent. For a provider you can set a limit for each day.
+- **What a provider doesn't get:** the logs about people stay on the phone. IP addresses, e-mail
+  addresses and chat names are masked in the others, as far as they can be recognised.
+- **Jobs:** a report every morning, a check of the backups every week, a repair when something breaks,
+  a look for updates. Four are ready, all off, and all work without a model. A job restarts or updates
+  something only if you have ticked that for it.
+- **AI programs that speak MCP** see which apps are installed and why one is down, and read the logs of
+  apps. If you allow it, they back up an app, prove its backup and update it. Eight skills tell them
+  how to look after this server. See [docs/MCP.md](docs/MCP.md).
+- `./pocket.sh` has a fourteenth entry, *Assistant*.
+- `bash scripts/ops/doctor.sh --json` gives the result of the checks to a program.
+- `doctor.sh` names an address file whose Matrix sign-in a stranger could get past, for example after
+  you have restored a backup from before 1.2.1.
+
+### Changed
+
+- The MCP server needs no Python packages over SSH any more. Only MCP over the internet needs the SDK,
+  and a part of that has to be built on the phone.
+- An app that has lost its data is not restarted, updated or backed up by the Assistant or by another
+  AI program. At its next start it could make a new, empty database.
+- The Assistant's chats are only in a backup when you have a key for backups, because they can hold
+  lines of your logs. If you take that key away later, the page Backups says that nothing new of your
+  settings and chats is saved.
+- The alert about an old backup names the oldest one and its day on your own clock, and says which
+  apps have no backup at all.
+
+### Repaired
+
+- **An emergency stop that you made while the data folder was away** ends with your next start, and the
+  panel shows it at once. Before, the watchdog could write it down again at the moment of that start.
+- An app whose installation broke off is no longer said to have lost its data. Its old backups are
+  looked into first.
+- With a new path in `DATA_DIR` whose folder isn't there yet, the message also says how to begin with an
+  empty folder.
+- What is left of a deleted site goes at once, also if a new version of it was being unpacked.
+- With `ENABLE_SITES_ANALYTICS=true`, visits to your apps are kept out of the log of the sites also if
+  you have written a comment behind the brace of a block in `sites.caddy`.
+- An address file that was edited on a Windows PC no longer stops `60-install-auth-gw.sh`.
+- In the panel, a page number that is far too large no longer ends in an error.
+- Without JavaScript, the field for a site's zip file shows the file you chose, and the button *Follow*
+  on the page Logs is not there, because it can't work.
+- MCP: a password in an address without a name (`redis://:password@host`), in JSON with escapes, or with
+  a quotation mark in it is masked too in the logs that an AI program reads.
+- MCP over the internet: `87-install-mcp.sh` makes its Python environment anew if that was left half
+  made. Before, it asked for the same packages every time. If you go from the internet back to SSH, it
+  says that the old address stays until the next restart of everything.
+
 ## [1.2.1] - 2026-12-30
 
 One repair, for everybody who has put the Matrix sign-in in front of apps (`GATED_APPS` in `.env`).
