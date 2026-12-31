@@ -123,7 +123,7 @@ Some apps are built on the phone. That can take 40 minutes or more for one app, 
 `./pocket.sh` is the menu, in Termux or over SSH. Each entry runs a script that you can also run by hand.
 
 <p align="center">
-<img src="docs/img/pocket-tui.gif" alt="Recording of a terminal. pocket.sh shows its menu with thirteen entries. Somebody opens Status, which lists nine running services, then restarts Memos, then looks at the entries for chat accounts and for alerts." width="100%">
+<img src="docs/img/pocket-tui.gif" alt="Recording of a terminal. pocket.sh shows its menu with fourteen entries. Somebody opens Status, which lists nine running services, then restarts Memos, then looks at the entries for chat accounts and for alerts." width="100%">
 <br><sub>The program is real. The domain and the services behind it are examples.</sub>
 </p>
 
@@ -137,7 +137,7 @@ Some apps are built on the phone. That can take 40 minutes or more for one app, 
  4) Status                          11) Doctor / diagnostics
  5) Restart a service               12) Chat accounts
  6) Backups & restore               13) Alerts
- 7) View logs
+ 7) View logs                       14) Assistant
 ```
 
 </details>
@@ -170,8 +170,27 @@ where something is broken, and the restart button is next to it.
 <br><sub>The page Backups says what you could get back today, and what not. Example data.</sub>
 </p>
 
-If you use an AI client that speaks MCP, such as Claude Desktop or Claude Code, it can look after the server
-over SSH: it may only read until you allow more ([docs/MCP.md](docs/MCP.md)). It is off by default.
+### Ask it
+
+The page [Assistant](docs/ASSISTANT.md) of the panel takes questions such as "Why is my RSS reader down?" or "Which of
+my apps have no backup?". It looks by itself, answers in plain words, and asks you before it restarts, backs up or
+updates something. Deleting, restoring and passwords stay with you. It is off until you set `ENABLE_ASSISTANT=true`.
+
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/panel-assistant-dark.webp">
+  <img src="docs/img/panel-assistant-light.webp" alt="The page Assistant of the web panel. To the question why the RSS reader is down it answers that FreshRSS keeps crashing since 06:21, that its log says that its database was locked by another program, and that a restart alone will not help. To the order to back up all apps it asks for permission first, with the buttons Allow once and Don’t. Beside the chat stands what it may do: look by itself, restart, back up and update only after asking, delete and restore never." width="100%">
+</picture>
+<br><sub>The real assistant without a language model, with example data.</sub>
+</p>
+
+Short questions in English about the state of the server need no language model. If you want one, it can run on the
+phone, on a computer at home, or at a provider with your own key, and the page says what leaves your house in each
+case. Jobs work without a model too: a report every morning, a check of the backups every week, a restart when
+something breaks. A job changes something only if you have ticked that for it.
+
+AI clients that speak MCP, such as Claude Desktop or Claude Code, can look after the server over SSH. They may only
+read until you allow more ([docs/MCP.md](docs/MCP.md)). This is off by default too.
 
 ## Guides
 
@@ -180,7 +199,7 @@ over SSH: it may only read until you allow more ([docs/MCP.md](docs/MCP.md)). It
 | set it up | [Setup](docs/SETUP.md), [Android settings](docs/ANDROID.md), [Troubleshooting](docs/TROUBLESHOOTING.md) |
 | choose apps | [All apps](docs/APPS.md), and the guides linked in the table above |
 | let people in, and keep others out | [Accounts and invites](docs/USERS.md), [Protecting apps](docs/APP_AUTH.md), [One login for all apps](docs/MATRIX_AUTH_GW.md), [Security](docs/SECURITY.md), [Honeypot](docs/HONEYPOT.md) |
-| keep it running | [Backups](docs/BACKUPS.md), [Restore and new passwords](docs/RESTORE_AND_ROTATION.md), [Updates](docs/UPDATING.md), [Crashes and recovery](docs/RESILIENCE.md), [Alerts](docs/ALERTS.md), [History and message channels](docs/OBSERVABILITY.md) |
+| keep it running | [Backups](docs/BACKUPS.md), [Restore and new passwords](docs/RESTORE_AND_ROTATION.md), [Updates](docs/UPDATING.md), [Crashes and recovery](docs/RESILIENCE.md), [Alerts](docs/ALERTS.md), [Assistant](docs/ASSISTANT.md), [History and message channels](docs/OBSERVABILITY.md) |
 | do more with the chat | [Rooms to start with](docs/BOOTSTRAP.md), [Bots](docs/CHATBOTS.md), [Admin bot](docs/ADMINBOT.md), [Stickers](docs/STICKERS.md), [Filters](docs/FILTERS.md) |
 | run my own mail | [Mail server](docs/EMAIL.md), [Webmail](docs/WEBMAIL.md) |
 | understand or change it | [Architecture](docs/ARCHITECTURE.md), [MCP design](docs/MCP_SERVER_SPEC.md), [Roadmap](docs/ROADMAP.md), [Contributing](CONTRIBUTING.md), [For AI agents](AGENTS.md) |
