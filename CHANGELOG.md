@@ -61,7 +61,8 @@ Chat and apps go on running. You have to sign in to the panel once more.
 - The MCP server needs no Python packages over SSH any more. Only MCP over the internet needs the SDK,
   and a part of that has to be built on the phone.
 - An app that has lost its data is not restarted, updated or backed up by the Assistant or by another
-  AI program. At its next start it could make a new, empty database.
+  AI program. At its next start it could make a new, empty database. Only the order "Restart
+  everything" starts it again too.
 - The Assistant's chats are only in a backup when you have a key for backups, because they can hold
   lines of your logs. If you take that key away later, the page Backups says that nothing new of your
   settings and chats is saved.
@@ -73,7 +74,7 @@ Chat and apps go on running. You have to sign in to the panel once more.
 - **An emergency stop that you made while the data folder was away** ends with your next start, and the
   panel shows it at once. Before, the watchdog could write it down again at the moment of that start.
 - An app whose installation broke off is no longer said to have lost its data. Its old backups are
-  looked into first.
+  looked into first, unless they are encrypted.
 - With a new path in `DATA_DIR` whose folder isn't there yet, the message also says how to begin with an
   empty folder.
 - What is left of a deleted site goes at once, also if a new version of it was being unpacked.

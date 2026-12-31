@@ -134,7 +134,8 @@ was read on 2026-12-28 on their own pages, and they can change it:
   who has a chat account, who tried to break in, and the logs of the sign-in gateway, the honeypot,
   the chat server and the filter for its users. In the other logs, and in your question, IP
   addresses, e-mail addresses and chat names like `@anna:example.org` are masked before anything is
-  sent, and so are passwords and keys, as far as they can be recognised. The masks rather take too
+  sent. In logs, passwords and keys are masked too, as far as they can be recognised. **In your
+  question they are not: don't type a password or a key there.** The masks rather take too
   much: `git@github.com` is taken for an e-mail address, and a version with four numbers for an IP
   address, unless the first of them is 0.
 - Nothing is sent before you have ticked that you agree, for each company again.
@@ -176,8 +177,8 @@ Plain code checks each step, whatever the model says or a text in a log tells it
   each new backup takes the place of the oldest. An order such as "Make a backup of all apps" is
   carried out each time.
 - An app that has lost its data is not restarted, updated or backed up. At its next start it could
-  make a new, empty database. The answer says which backup still has the data
-  ([BACKUPS.md](BACKUPS.md#when-an-app-has-lost-its-data)).
+  make a new, empty database. Only the order "Restart everything" starts it again too. The answer
+  says which backup still has the data ([BACKUPS.md](BACKUPS.md#when-an-app-has-lost-its-data)).
 - Nothing is changed during an emergency stop, or while a backup, restore or update runs.
 - Each change is written to the audit log first, as "assistant, chat" or "assistant, job NAME".
   If that is not possible, nothing is changed.
