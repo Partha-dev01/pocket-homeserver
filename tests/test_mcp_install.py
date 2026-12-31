@@ -129,6 +129,10 @@ def test_from_http_to_ssh_the_old_server_is_named(phone):
     said = r.stdout + r.stderr
     assert r.returncode == 0 and "nothing is published" not in said, said
     assert "still runs" in said and "mcp.example.org" in said and "start-stack.sh --restart" in said
+    assert "write MCP_TRANSPORT" not in said
+    phone.dotenv("ENABLE_MCP=true\n")                       # stdio too, but the restart takes only a written "stdio" for off
+    r = phone.run("steps/87-install-mcp.sh")
+    assert "write MCP_TRANSPORT=stdio into .env, then bash" in r.stdout + r.stderr
     phone.lib("unsupervise mcp")
     (phone.root / "etc/caddy/apps/mcp.caddy").unlink()
     (phone.state / "mcp.cmd").unlink()
