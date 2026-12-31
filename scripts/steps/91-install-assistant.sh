@@ -3,7 +3,7 @@
 # steps/91-install-assistant.sh: the Assistant of the admin panel (OPTIONAL, off by default).
 #
 # A small service (scripts/assistant/, Python, standard library only) that answers questions
-# about this server with a language model and the tools of the MCP server, and runs jobs. It
+# about this server with the tools of the MCP server, with or without a language model, and runs jobs. It
 # listens on 127.0.0.1 only and answers only the admin panel. See docs/ASSISTANT.md.
 #
 # It runs in Termux, not in the Debian userland, like the panel and the MCP server: it
@@ -15,7 +15,7 @@
 #   2. makes the key for the panel (~/.pocket/assistant/panel.key, 0600),
 #   3. writes the launcher and starts the service.
 #
-# The model is chosen on the Assistant page of the panel.
+# It answers without a language model. One can be chosen on the Assistant page of the panel.
 
 set -euo pipefail
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/common.sh"
@@ -108,4 +108,4 @@ done
 [ "${up}" != another ] || die "another program uses port ${PORT}, so the assistant can't start. Put a free one into .env as ASSISTANT_PORT and run this step again"
 [ "${up}" = assistant ] || die "the assistant does not answer on 127.0.0.1:${PORT}: see ${POCKET_LOG_DIR}/assistant.log"
 
-ok "the assistant is running. Open the admin panel, page Assistant, and choose a model"
+ok "the assistant is running: admin panel, page Assistant. It answers without a language model; on that page you can choose one"
