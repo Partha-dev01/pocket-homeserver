@@ -67,8 +67,10 @@ def test_both_ways_when_the_sdk_can_not_be_built(phone):
     assert r.returncode != 0 and "does not start" in r.stdout + r.stderr, "installed, but it can't be loaded"
 
 
-# What "python3 -m venv [--clear] FOLDER" does, with a Python that has an SDK and a pip that installs nothing.
+# What "python3 -m venv [--clear] FOLDER" does, with a Python that has an SDK and a pip that installs nothing. And the step
+# is told that the server listens: otherwise it waits 20 seconds for it.
 VENV = """#!/bin/bash
+[[ "$*" != *connect_ex* ]] || exit 0
 if [ "$1 $2" = "-m venv" ]; then
   echo "$*" >> "$HOME/venv"
   d="${@: -1}"
