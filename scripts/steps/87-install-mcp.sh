@@ -105,8 +105,13 @@ chmod 700 "${SECRETS_DIR}" 2>/dev/null || true
 sdk_fails=""
 sdk() {
 # An environment whose pip doesn't start can't be mended by installing: the step was ended while it made it, or Termux
-# has another Python since. Then it is made anew.
-if ! "${MCP_VENV}/bin/pip" --version >/dev/null 2>&1; then
+# has another Python since. Then it is made anew. Asked twice: Android can end the question, and to build the SDK again can
+# take an hour. Behind a link lies a folder that isn't ours: --clear would empty it.
+pip_starts() { "${MCP_VENV}/bin/pip" --version >/dev/null 2>&1; }
+if ! pip_starts && ! pip_starts; then
+  if [ -L "${MCP_VENV}" ]; then
+    sdk_fails="${MCP_VENV} is a link, and there is no pip behind it that starts. Nothing in that folder was changed. Remove the link and run this step again"; return
+  fi
   if [ -e "${MCP_VENV}" ]; then warn "the MCP venv at ${MCP_VENV} can't be used, its pip does not start. It is made anew"
   else say "creating the MCP venv at ${MCP_VENV}"; fi
   python3 -m venv --clear "${MCP_VENV}" || { sdk_fails="failed to create the MCP venv (is python3-venv installed?)"; return; }
