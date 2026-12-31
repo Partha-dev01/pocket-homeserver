@@ -45,17 +45,27 @@ def error(ago, text="database is locked"):
     return f"{utc(NOW - ago)} ERROR {text}"
 
 
+def known_work():
+    """How long this computer needs now for 20,000 lines, each split, searched and changed: about 0.05 s on a fast one."""
+    text, began = f"2026-12-31T00:00:00Z INFO request 5 finished {'x' * 60}\n" * 1000, time.process_time()
+    for _ in range(20):
+        sum(len(re.sub(r"\d+", "0", x)) for x in text.splitlines())
+    return time.process_time() - began
+
+
 class Work:
-    """What this process does meanwhile: megabytes read and seconds of computing. The clock on the wall also counts
-    whatever else runs on this computer."""
+    """What this process does meanwhile: megabytes read, and its computing, as a multiple of known_work. Seconds say
+    nothing: the same page took 0.8 s, and 16 s on the same computer when that was hot and busy."""
     def __enter__(self):
+        self.one = known_work()
         self.read, self.cpu = self.so_far()
         return self
 
     def __exit__(self, *a):
         read, cpu = self.so_far()
         self.read, self.cpu = read - self.read, cpu - self.cpu
-        print(f"read {self.read:.1f} MB, computed {self.cpu:.2f} s")
+        self.times = 2 * self.cpu / (self.one + known_work())
+        print(f"read {self.read:.1f} MB, computed {self.cpu:.2f} s, {self.times:.1f} times the known work")
 
     @staticmethod
     def so_far():
@@ -396,10 +406,10 @@ def test_a_part_of_a_long_log_is_found_without_reading_it_all(monkeypatch):
     at = NOW - n * step // 2
     with Work() as one:
         got = [x[2] for x in shown(f"/logs/matrix?from={at}&to={at + 30}")]
-    assert len(got) == 1 and got[0].startswith("number 300009 ") and one.read < 3 and one.cpu < 1
+    assert len(got) == 1 and got[0].startswith("number 300009 ") and one.read < 3 and one.times < 15
     with Work() as search:
         assert "were looked through" in page("/logs/matrix?q=nowhere-to-be-found")
-    assert search.read < 10 and search.cpu < 5
+    assert search.read < 10 and search.times < 60
 
 
 # ── strangers write logs ─────────────────────────────────────────────────────
@@ -538,7 +548,7 @@ def test_many_logs_in_a_moment():
         page("/logs")
     with Work() as second:
         page("/logs")
-    assert first.read < 20 and first.cpu < 5 and second.read < 10 and second.cpu < 3
+    assert first.read < 20 and first.times < 60 and second.read < 10 and second.times < 35
 
 
 def test_the_own_domain_is_no_secret():
