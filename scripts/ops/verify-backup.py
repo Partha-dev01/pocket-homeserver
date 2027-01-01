@@ -4,17 +4,20 @@
     app DIR NAME   check that what the app NAME needs is there, and every database below DIR
     chat DIR       check that the Matrix server's database (RocksDB) is complete
     holds NAME X   check only the beginning of what the app NAME needs, in X: an archive (.tar.zst), or the app's own folder
+    whole ARCHIVE  check only that it can be read to its end
     needs          print for each app what has to be there
     json           turn "name TAB result TAB detail TAB archive" lines into the state for alerts.py
 
 app, chat and holds print what they found and exit with 1 if something is damaged or missing, with 3 if nothing of
-the app's own is there at all, holds with 2 if the archive can't be read to its end and 4 if it could not look.
+the app's own is there at all. holds and whole exit with 2 if the archive can't be read to its end, 4 if they could not
+look, and 137 if zstd was ended by somebody else.
 DIR must be a copy: opening a database can change it. holds opens none.
 """
 import fnmatch
 import json
 import os
 import re
+import signal
 import sqlite3
 import stat
 import struct
@@ -265,28 +268,47 @@ def in_folder(root, app):
     return found
 
 
-def in_archive(archive, app):
+class Member(tarfile.TarInfo):
+    """tarfile takes a name that can't be read, in the middle of an archive, for its end. Then a damaged one only lacked some files."""
+    @classmethod
+    def fromtarfile(cls, tar):
+        try:
+            return super().fromtarfile(tar)
+        except (tarfile.InvalidHeaderError, tarfile.TruncatedHeaderError) as e:
+            raise tarfile.ReadError(str(e)) from None
+
+
+def in_archive(archive, app=None):
     """Read an archive from front to back, without unpacking it to the disk."""
-    found = {}
+    found, cut = {}, False
     with subprocess.Popen(["zstd", "-dcq", "--", archive], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as zstd:
         try:
-            with tarfile.open(fileobj=zstd.stdout, mode="r|") as tar:
+            with tarfile.open(fileobj=zstd.stdout, mode="r|", tarinfo=Member) as tar:
                 while member := tar.next():
                     tar.members = []                        # it would remember each of 100,000 files
                     name = os.path.normpath(member.name)
                     if member.isreg():
-                        found[name] = beginning(tar.extractfile(member), name, member.size) if is_needed(app, name) else ""
+                        found[name] = beginning(tar.extractfile(member), name, member.size) if app and is_needed(app, name) else ""
                     elif member.islnk():
                         found[name] = found.get(os.path.normpath(member.linkname), "")
-                    elif member.issym() and is_needed(app, name):
+                    elif app and member.issym() and is_needed(app, name):
                         found[name] = LINK
             while zstd.stdout.read(1 << 20):
                 pass
         except (tarfile.TarError, EOFError, OSError):
-            raise Unreadable("the archive can't be read to its end") from None
-    if zstd.returncode:
-        raise Unreadable("the archive can't be read to its end")
+            cut = True
+    # Android ends programs that read for minutes. What came until then looks like an archive that was cut off, and a good one
+    # would be called damaged for ever. Signal 13 is no such end: it comes when we stop reading at the damage.
+    ended = -zstd.returncode if zstd.returncode < 0 else max(0, zstd.returncode - 128)
+    if ended and ended != signal.SIGPIPE:
+        sys.exit(137)
+    if zstd.returncode or cut:
+        raise Unreadable("it can't be read to its end")
     return found
+
+
+def whole(archive):
+    return f"{count(len(in_archive(archive)), 'file')}, read to the end"
 
 
 def holds(app, where):
@@ -479,15 +501,15 @@ def main():
     if sys.argv[1:] == ["needs"]:
         return print("\n".join(f"{app}: {', '.join(names)}" for app, names in NEEDS.items()))
     known = len(sys.argv) > 3 and sys.argv[3 if sys.argv[1] == "app" else 2] in NEEDS
-    if not (len(sys.argv) == 4 and sys.argv[1] in ("app", "holds") and known or len(sys.argv) == 3 and sys.argv[1] == "chat"):
+    if not (len(sys.argv) == 4 and sys.argv[1] in ("app", "holds") and known or len(sys.argv) == 3 and sys.argv[1] in ("chat", "whole")):
         sys.exit(__doc__)
     try:
-        print({"chat": check_chat, "app": check_app, "holds": holds}[sys.argv[1]](*sys.argv[2:]))
+        print({"chat": check_chat, "app": check_app, "holds": holds, "whole": whole}[sys.argv[1]](*sys.argv[2:]))
     except Damaged as e:
         print(e)
         sys.exit(e.code)
     except Exception as e:                                  # zstd is missing, no memory: that says nothing about the data
-        if sys.argv[1] != "holds":
+        if sys.argv[1] not in ("holds", "whole"):
             raise
         print(e)
         sys.exit(4)

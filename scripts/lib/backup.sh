@@ -159,6 +159,20 @@ look_into() {
   case "$rc" in 0|1|2|3) return "$rc" ;; *) return 4 ;; esac
 }
 
+# safe_and_whole ARCHIVE: assert_tar_safe, for somebody who notes what it says. tar can't tell an archive that is cut off from
+# a zstd that Android has ended, so "can't be read" counts only if a second reader says so too. rc 0 fine, 1 not one of ours,
+# 2 it can't be read to its end, 4 nobody can say.
+safe_and_whole() {
+  local rc _
+  for _ in 1 2; do
+    rc=0; assert_tar_safe "$1" || rc=$?
+    [ "$rc" -eq 2 ] || return "$rc"
+    rc=0; python3 "${POCKET_ROOT}/scripts/ops/verify-backup.py" whole "$1" >/dev/null 2>&1 || rc=$?
+    [ "$rc" -ne 2 ] || return 2
+  done
+  return 4
+}
+
 # archives_of DIR PREFIX: the archives there with a name that the scripts give, oldest first, without .age. A file that
 # somebody put there under a name of their own is not ours to count or to delete.
 archives_of() {
@@ -321,15 +335,18 @@ archive_complete() {
 write_sidecar() { sha256sum "$1" | awk '{print $1}' > "$1.sha256.part" && mv -f "$1.sha256.part" "$1.sha256"; }
 
 # Verify <archive>.sha256. A mismatch is fatal; a missing sidecar is a warning,
-# because older snapshots may predate sidecars.
+# because older snapshots may predate sidecars. Exit code 4: Android ended the program that was
+# reading, so nobody can say.
 verify_sidecar() {
-  local arc="$1" stored computed
+  local arc="$1" stored computed rc=0
   if [ ! -s "$arc.sha256" ]; then        # empty: up to v1.1.0, see write_sidecar
     warn "no .sha256 sidecar for $(basename "$arc") — integrity check skipped"
     return 0
   fi
   stored="$(awk '{print $1}' "$arc.sha256" 2>/dev/null)"
-  computed="$(sha256sum "$arc" 2>/dev/null | awk '{print $1}')"
+  computed="$(sha256sum "$arc" 2>/dev/null)" || rc=$?
+  if [ "$rc" -ge 128 ]; then warn "the program that reads $(basename "$arc") was ended in the middle. Try again"; exit 4; fi
+  computed="${computed%% *}"
   [ -n "$stored" ] && [ "$stored" = "$computed" ] \
     || die "sha256 MISMATCH for $arc — stored=$stored computed=$computed (refusing to restore)"
   ok "sha256 match: $(basename "$arc")"
@@ -338,11 +355,11 @@ verify_sidecar() {
 # Reject an archive with an absolute path or a `..` component. The backup volume
 # can be written by whoever holds the SD card, and restore accepts any file, so a
 # crafted tarball could otherwise write outside its target (for example over
-# ~/.ssh/authorized_keys). An archive that cannot be listed is rejected too.
+# ~/.ssh/authorized_keys). An archive that cannot be listed is rejected too, with rc 2.
 assert_tar_safe() {
   local arc="$1" members bad
   members="$(tar --zstd -tf "$arc" 2>/dev/null)" \
-    || { warn "REFUSING to extract $arc — it is not a readable .tar.zst"; return 1; }
+    || { warn "REFUSING to extract $arc — it is not a readable .tar.zst"; return 2; }
   bad="$(printf '%s\n' "$members" | grep -E '(^|/)\.\.(/|$)|^/|^[A-Za-z]:' | head -5 || true)"
   if [ -n "$bad" ]; then
     warn "REFUSING to extract $arc — unsafe member(s) detected (zip-slip):"

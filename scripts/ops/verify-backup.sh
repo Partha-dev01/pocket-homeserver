@@ -93,14 +93,18 @@ room_for() {
   return 1
 }
 
-# prove NAME ARCHIVE — sets RESULT and DETAIL, and SAW: what the check of the unpacked files ended with.
+# prove NAME ARCHIVE — sets RESULT and DETAIL, and SAW: what the check of the unpacked files ended with. Without SAW nothing is
+# noted beside the archive, for example if Android ended a program that was reading it: that says nothing about the backup.
+CUT_SHORT="reading it was cut short, so nobody can say whether it is good. Android may have ended the program. Run the test again"
 prove() {
-  local name="$1" arc="$2" plain need err look
+  local name="$1" arc="$2" plain need err look rc=0
   RESULT=failed DETAIL="" SAW=""
   if [ -z "$arc" ] && no_key_for "$name"; then RESULT="no key" DETAIL="${NO_KEY_FOR_CHATS}"; return; fi
   if [ -z "$arc" ]; then RESULT=missing DETAIL="there is no backup"; return; fi
   if [ -f "$arc.sha256" ]; then
-    ( verify_sidecar "$arc" ) || { DETAIL="the checksum is wrong: the file changed after the backup" SAW=2; return; }
+    ( verify_sidecar "$arc" ) || rc=$?
+    [ "$rc" -ne 4 ] || { RESULT="not checked" DETAIL="$CUT_SHORT"; return; }
+    [ "$rc" -eq 0 ] || { DETAIL="the checksum is wrong: the file changed after the backup" SAW=2; return; }
   fi
   mkdir -m 700 "$SCRATCH" || { DETAIL="can't create $SCRATCH"; return; }
 
@@ -115,7 +119,12 @@ prove() {
     plain="$(POCKET_STATE_DIR="$SCRATCH"; maybe_decrypt "$arc")" || { DETAIL="can't be decrypted. Is it the right key?"; return; }
   fi
 
-  assert_tar_safe "$plain" || { DETAIL="the archive can't be read to its end, or is not one of ours" SAW=2; return; }
+  safe_and_whole "$plain" || rc=$?
+  case "$rc" in
+    0) ;;
+    4) RESULT="not checked" DETAIL="$CUT_SHORT"; return ;;
+    *) DETAIL="it can't be read to its end, or is not one of ours" SAW=2; return ;;
+  esac
   need="$(tar --zstd --numeric-owner -tvf "$plain" 2>/dev/null | awk '{s += $3 + 2048} END {printf "%.0f", s / 1024}')"
   room_for "$need" || { RESULT="no space"; return; }
   mkdir "$SCRATCH/files"
@@ -127,6 +136,7 @@ prove() {
   look=(app "$SCRATCH/files" "$name")
   [ "$name" != chat ] || look=(chat "$SCRATCH/files")
   SAW=0; DETAIL="$(python3 "$CHECK" "${look[@]}" 2>&1)" || SAW=$?
+  [ "$SAW" -lt 128 ] || { RESULT="not checked" DETAIL="$CUT_SHORT" SAW=""; return; }
   [ "$SAW" -ne 0 ] || RESULT=proven
   DETAIL="$(tail -n 1 <<<"$DETAIL" | tr '\t' ' ')"
   [ -f "$arc.sha256" ] || DETAIL="$DETAIL (there is no checksum file)"
