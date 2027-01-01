@@ -1206,9 +1206,12 @@ def _problems(apps, answers, tunnel, about=None):
             else:
                 todo = "wait: it starts again when that is finished"
             lost = _lost(svc) if state[:3] == "its" or "crash" in state else ""
-            if lost and not any(x["kind"] == "lost" and x.get("name") == _backup_name(svc) for x in known):
+            if lost.endswith(_STILL_LOOKING):
+                add(app, lost, "wait a few minutes and ask again. Until then don't restart, update or back it up")
+                todo = "nothing before it is known whether its data is still there"
+            elif lost and not any(x["kind"] == "lost" and x.get("name") == _backup_name(svc) for x in known):
                 add(app, lost, _FROM_FILE["lost"])
-            if lost:
+            if lost and not lost.endswith(_STILL_LOOKING):
                 todo = "nothing before the owner has brought its data back"
             if svc == "caddy" and behind:
                 state += f"; without it nobody reaches {', '.join(behind)}"
@@ -1759,36 +1762,66 @@ def _size(n):
     return f"{n / 2**30:.1f} GB" if n >= 2**30 else f"{n / 2**20:.1f} MB" if n >= 2**20 else f"{n / 2**10:.0f} KB"
 
 
+_LOOKING, _LOOKING_LOCK = {}, threading.Lock()
+LOOK_S = 15
+
+
+def _looked(what, code, *args):
+    """What this shell code prints, or None: nobody knows yet. Backups from v1.1.1 and before have no note beside them, so it reads
+    each one once, and on a memory card that can take minutes. Then it goes on by itself, and whoever asks next gets the answer."""
+    def look(this):
+        try:
+            p = subprocess.run(["bash", "-c", '. "$1/lib/common.sh"; . "$1/lib/backup.sh"; load_env\n' + code, "_", SCRIPTS, *args],
+                               capture_output=True, text=True, timeout=1800, stdin=subprocess.DEVNULL, start_new_session=True)
+            if 0 <= p.returncode < 128:         # otherwise Android ended it
+                this["said"] = p.stdout
+        except (OSError, subprocess.SubprocessError):
+            pass
+        this["at"] = time.monotonic()
+        this["done"].set()
+    with _LOOKING_LOCK:
+        this = _LOOKING.get(what)
+        if not this or this["done"].is_set() and time.monotonic() - this["at"] > 300:
+            this = _LOOKING[what] = {"done": threading.Event(), "said": None, "at": 0}
+            threading.Thread(target=look, args=(this,), daemon=True).start()
+    if not this["done"].wait(LOOK_S):
+        return None
+    with _LOOKING_LOCK:
+        if _LOOKING.get(what) is this:
+            del _LOOKING[what]                  # an answer is used once: a minute later it can be another one
+    return this["said"]
+
+
 def _data_apps():
     """{app: has it data here} for the apps that ops/backup-apps.sh knows. "key": it has, but is only saved encrypted, and there is no key.
-    "gone": it has backups and no data any more."""
-    code = ('. "$1/lib/common.sh"; . "$1/lib/backup.sh"; load_env\n'
-            'for a in "${POCKET_DATA_APPS[@]}"; do if app_gone "$a"; then echo "$a gone"; elif ! app_has_data "$a"; then echo "$a 0"; elif no_key_for "$a"; then echo "$a key"; else echo "$a 1"; fi; done; '
+    "gone": it has backups and no data any more. Empty: nobody knows yet, see _looked."""
+    code = ('for a in "${POCKET_DATA_APPS[@]}"; do if app_gone "$a"; then echo "$a gone"; elif ! app_has_data "$a"; then echo "$a 0"; elif no_key_for "$a"; then echo "$a key"; else echo "$a 1"; fi; done; '
             '[ -n "${BACKUP_AGE_RECIPIENT:-}" ] || echo "settings key"')
     try:
-        p = subprocess.run(["bash", "-c", code, "_", SCRIPTS], capture_output=True, text=True, timeout=15,
-                           stdin=subprocess.DEVNULL)
-        return {a: n == "1" or n in ("key", "gone") and n for a, n in (ln.split() for ln in p.stdout.splitlines())}
-    except (OSError, subprocess.SubprocessError, ValueError):
+        return {a: n == "1" or n in ("key", "gone") and n for a, n in (ln.split() for ln in (_looked("apps", code) or "").splitlines())}
+    except ValueError:
         return {}
+
+
+_STILL_LOOKING = "being looked into for the first time, which can take minutes. Ask again in a few minutes."
 
 
 def _lost(name):
     """A sentence if the app of this name or service has lost its data and there is a backup that has it, otherwise ''. At its next
-    start such an app can make a new, empty database, so nothing here starts it (docs/BACKUPS.md, "When an app has lost its data")."""
+    start such an app can make a new, empty database, so nothing here starts it (docs/BACKUPS.md, "When an app has lost its data").
+    While nobody knows it yet there is a sentence too: it ends with _STILL_LOOKING."""
     app = _backup_name(name)
     app = {"webmail": "snappymail"}.get(app, app)
-    code = ('. "$1/lib/common.sh"; . "$1/lib/backup.sh"; load_env; a="$2" said="" rc=0; is_data_app "$a" || exit 0\n'
+    code = ('a="$2" said="" rc=0; is_data_app "$a" || exit 0\n'
             'good="$(newest_with_data "${BACKUP_DIR}/apps" "$a-")"; [ -n "$good" ] || exit 0\n'
             'if app_gone "$a"; then said="its folder is empty or gone"\n'
             'elif app_has_data "$a"; then said="$(look_into "$a" "$(app_data_dir "$a")")" || rc=$?; case "$rc" in 1|3) ;; *) said="" ;; esac; fi\n'
             '[ -z "$said" ] || printf "%s\\t%s\\n" "$said" "${good##*/}"')
-    try:
-        p = subprocess.run(["bash", "-c", code, "_", SCRIPTS, app], capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError):
-        return ""
-    why, _, good = p.stdout.strip().partition("\t")
+    said = _looked("lost " + app, code, app)
     title = _APPS.get({"snappymail": "webmail"}.get(app, app), (app,))[0].split(",")[0]
+    if said is None:
+        return f"Nobody knows yet whether {title[:1].upper() + title[1:]} still has its data: its backups are {_STILL_LOOKING}"
+    why, _, good = said.strip().partition("\t")
     return f'{title[:1].upper() + title[1:]} has lost its data: {_redact(why)[:120]}. Its backup {good} is kept. See docs/BACKUPS.md, "When an app has lost its data".' if good else ""
 
 
@@ -1863,6 +1896,8 @@ def pocket_backups_list(of: str = "") -> str:
         doc["nothing_new_is_saved_because_there_is_no_key_any_more"] = stale
     if gone:
         doc["lost_their_data"] = gone
+    if not apps:
+        doc["not_known_yet"] = f"which apps have data without a backup, and whether one has lost its data: the backups are {_STILL_LOOKING}"
     return _rows(doc)
 
 
@@ -2025,6 +2060,8 @@ def pocket_restore_describe(app: str = "") -> str:
 
 def _need_data_app(app):
     data, name = _data_apps(), _backup_name(app)
+    if not data:
+        raise RuntimeError(f"Nobody knows yet which apps have data here: the backups are {_STILL_LOOKING}")
     if name not in data:
         raise ValueError(f"{app[:80]!r} has no data of its own that is backed up. These have: {', '.join(data)}")
     return name
@@ -2253,7 +2290,7 @@ if MCP_ALLOW_OPERATE:
         name = _need_data_app(app)
         if lost := _lost(name):
             raise ValueError(f"{name} was not backed up. {lost}")
-        if not _data_apps()[name]:
+        if not _data_apps().get(name, True):
             raise ValueError(f"{name} has no data on this phone")
         return _start_work(f"the backup of {name}", "ops/backup-apps.sh", name)
 

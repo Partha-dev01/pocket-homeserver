@@ -541,7 +541,7 @@ def backup(d, app=None):
         for b in rows[1:]:
             ages.setdefault(b["age"], []).append(label(b["of"]))
         text += " The newest of the others: " + ", ".join(f"{listed(names)} {age} ago" for age, names in ages.items()) + "."
-    bad = missing(d) if d.get("data_without_a_backup") or d.get("only_saved_with_a_key_and_there_is_none") or d.get(STALE) or lost or any(map(no_use, rows)) else ""
+    bad = missing(d) if d.get("data_without_a_backup") or d.get("only_saved_with_a_key_and_there_is_none") or d.get(STALE) or d.get("not_known_yet") or lost or any(map(no_use, rows)) else ""
     return text + (" " + bad if bad else "") + (f" {MAKE}" if old and not lost else "")
 
 
@@ -562,6 +562,12 @@ def working(d, app=None):
     return ("No backup is running now. " if not busy else f"{upper(busy)} is running now. ") + backup(d, app)
 
 
+def not_known(d):
+    """The older backups are read once, and as long as that goes on nobody can say that all is well."""
+    return ("Whether an app has lost its data, or has data without a backup, is not known yet: the older backups are being looked into for the first time. "
+            "Ask me again in a few minutes.") if d.get("not_known_yet") else None
+
+
 def missing(d, app=None):
     if app:
         return backup(d, app)
@@ -569,7 +575,9 @@ def missing(d, app=None):
     said = [f"There is no backup of {listed(map(label, names))}." if names else None, no_key(locked) if locked else None,
             no_key(d[STALE], NOTHING_NEW) if d.get(STALE) else None, has_lost(lost) if lost else None, *map(no_use, d["backups"])]
     if any(said):
-        return " ".join(filter(None, said))
+        return " ".join(filter(None, [*said, not_known(d)]))
+    if d.get("not_known_yet"):
+        return not_known(d)
     return "Everything that has data here has a backup. Music, books and shared files are never in one."
 
 
