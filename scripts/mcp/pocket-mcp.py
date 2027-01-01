@@ -1744,6 +1744,8 @@ def _backups():
                 continue
             # What backup-apps.sh saw in it: "yes", or "no", "none" or "broken" and the reason. See scripts/lib/backup.sh.
             holds, _, why = _read_file(os.path.join(folder, fn.removesuffix(".age") + ".holds")).partition("\n")[0].partition("\t")
+            if holds == "broken" and why == "the archive can't be read to its end":      # IN_DOUBT there: nobody knows
+                holds = why = ""
             found.setdefault(_BUCKETS.get(bucket, m[1]), []).append(
                 {"file": f"{bucket}/{fn}", "made": _owner_time(taken), "age": _age(taken), "size": _size(size), "encrypted": bool(m[5]), "taken": taken,
                  "holds": holds, "why": _redact(why)[:200], "bytes": int((re.search(r"\((\d+) bytes\)$", why) or [0, 0])[1]),

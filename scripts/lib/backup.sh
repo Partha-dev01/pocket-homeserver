@@ -139,10 +139,19 @@ latest_archive() {
 # After a tab comes the reason. No file: from a version before this one, or a run that was killed; nobody knows.
 # ARCHIVE.keep, with the reason in it, stands beside an archive that the rotation must leave alone.
 note_beside() { printf '%s\n' "$3" > "${1%.age}.$2.part" && mv -f "${1%.age}.$2.part" "${1%.age}.$2"; }      # ARCHIVE KIND TEXT
+# Up to v1.3.0 these words could stand beside a good archive, because Android had ended the program that read it. So they count as
+# no note, and the archive is looked at once more. What is written now has other words. Also in admin/app.py and mcp/pocket-mcp.py.
+IN_DOUBT="broken the archive can't be read to its end"
 holds_of() {
-  local said=""
-  [ -z "$1" ] || [ ! -f "${1%.age}.holds" ] || read -r said _ < "${1%.age}.holds" || true
+  local said="" why=""
+  [ -z "$1" ] || [ ! -f "${1%.age}.holds" ] || read -r said why < "${1%.age}.holds" || true
+  [ "$said $why" != "$IN_DOUBT" ] || said=""
   printf '%s\n' "$said"
+}
+in_doubt() {
+  local said="" why=""
+  [ ! -f "${1%.age}.holds" ] || read -r said why < "${1%.age}.holds" || true
+  [ "$said $why" = "$IN_DOUBT" ]
 }
 
 # look_into APP PATH: does this archive, or this folder, hold what APP needs? Prints what it saw. rc 0 yes, 1 no,

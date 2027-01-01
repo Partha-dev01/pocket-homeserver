@@ -8,7 +8,8 @@
 # opt-in encryption never lingers past the retention window.
 #
 # An app's archive is only deleted if one of the newer ones that stay has the app's data in it, or
-# as many older ones are left. One with a file called ARCHIVE.keep beside it always stays. See
+# as many older ones are left. One with a file called ARCHIVE.keep beside it always stays, and one
+# that a version up to 1.3.0 called damaged is looked at once more before it goes. See
 # "What an archive holds" in lib/backup.sh. Files with a name of your own are not touched.
 #
 # Called automatically at the end of backup-db.sh / backup-all.sh, and exposed as
@@ -42,6 +43,14 @@ rotate() {
       continue
     fi
     if [ -f "${all[$i]}.keep" ]; then continue; fi
+    # Such a note was made when the app had lost its data. If the data is in it after all, it can be the only one that has it.
+    if [ "$unknown" = unknown ] && in_doubt "${all[$i]}"; then
+      holds="$(look_once "${prefix%-}" "${all[$i]}")"
+      case "$holds" in
+        yes) note_beside "${all[$i]}" keep "an older version called it damaged when the app was without its data. That was wrong, the data is in it"; continue ;;
+        "") continue ;;
+      esac
+    fi
     case "$holds" in
       no|none|broken) ;;
       *) if [ "$spare" -gt 0 ]; then spare=$((spare - 1)); continue; fi ;;

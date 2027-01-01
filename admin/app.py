@@ -4445,8 +4445,17 @@ def _app_gone(app_, mine, until=None):
         return False
     gone = _look_into_backups(app_, new, until)
     for f in mine:
-        f["holds"], _, f["why"] = read_file(os.path.join(BACKUP_DIR, "apps", f["file"].removesuffix(".age") + ".holds")).strip().partition("\t")
+        f["holds"], f["why"] = _holds(read_file(os.path.join(BACKUP_DIR, "apps", f["file"].removesuffix(".age") + ".holds")))
     return gone
+
+
+_IN_DOUBT = "the archive can't be read to its end"           # as IN_DOUBT there: written by versions up to 1.3.0, also beside good ones
+
+
+def _holds(text):
+    """(what an archive holds, why) from the note beside it."""
+    holds, _, why = text.strip().partition("\t")
+    return ("", "") if holds == "broken" and why == _IN_DOUBT else (holds, why)
 
 
 _LOOKS, _LOOKS_LOCK, _LOOK_TURN = {}, threading.Lock(), threading.Lock()
@@ -4513,7 +4522,7 @@ def _backup_files():
             except ValueError:
                 ts = int(st.st_mtime)
             prefix = fn[:m.start()] if m else re.split(r"-?\d|\.", fn)[0]
-            holds, _, why = note(fn, "holds").partition("\t")
+            holds, why = _holds(note(fn, "holds"))
             size = re.search(r"\((\d+) bytes\)$", why.split("\n")[0])
             some.append({"bucket": bucket, "bytes": int(size[1]) if size else 0, "file": fn, "id": f"{bucket}/{fn}", "kind": {"db": "chat", "rootfs": "system"}.get(bucket) or prefix or fn, "ts": ts,
                          "holds": holds, "why": why, "keep": note(fn, "keep"), "size": st.st_size, "locked": fn.endswith(".age"), "open": "inflight" in fn, "sum": os.path.isfile(os.path.join(d, fn + ".sha256"))})
