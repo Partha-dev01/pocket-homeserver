@@ -2763,7 +2763,7 @@ class _AuthGate:
         # Gate 3 — bearer credential (constant-time compare).
         auth = headers.get("authorization", "")
         presented = auth[7:].strip() if auth[:7].lower() == "bearer " else ""
-        if not (self.bearer and presented and hmac.compare_digest(presented, self.bearer)):
+        if not (self.bearer and presented and hmac.compare_digest(presented.encode("latin-1"), self.bearer.encode())):
             return await self._deny(send, 401, "unauthorized")
         # Gate 2 — in-process Cloudflare Access JWT validation (when configured).
         caller = "bearer"
