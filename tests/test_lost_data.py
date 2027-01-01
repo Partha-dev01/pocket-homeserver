@@ -835,6 +835,8 @@ def test_the_page_reads_one_archive_after_the_other(server, see, without_notes, 
     f.write_text(f'#!/bin/bash\nmkdir "{busy}" || echo x >> "{log}"\nsleep 0.3; "{real}" "$@"; rc=$?\nrmdir "{busy}"; exit $rc\n')
     f.chmod(0o755)
     monkeypatch.setenv("PATH", f"{server.bin}:{os.environ['PATH']}")
+    monkeypatch.setattr(A, "BACKUP_LOOK_S", 0)              # so the page doesn't wait for one app before it asks for the next
+    assert see()[0] == "Not known yet."
     monkeypatch.setattr(A, "BACKUP_LOOK_S", 30)
     assert see()[0] == "Yes." and not log.exists()
 
