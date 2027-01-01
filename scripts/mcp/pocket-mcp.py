@@ -1143,7 +1143,10 @@ def _data_dir_wrong():
                            capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
         return ""
-    return p.stdout.strip() if p.returncode == 0 else ""
+    said = p.stdout.strip() if p.returncode == 0 else ""
+    # With POCKET_STATE_DIR outside of it the scripts can go on, and say nothing. Here the owner asks what is wrong.
+    return said or (f"DATA_DIR ({DATA_DIR}) is not there. Is the memory card loose, or was the folder moved or renamed? Put it back, or write its new path into .env."
+                    if DATA_DIR and not os.path.isdir(DATA_DIR) else "")
 
 
 def _disk_full():
