@@ -5,6 +5,23 @@ All notable changes to pocket-homeserver are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Repaired
+
+- **Backups from 1.1.1 on a slow memory card.** They have no note yet about what is in them, so each is
+  read once. While that goes on, the Assistant and other AI programs leave the app alone and say that
+  nobody knows yet whether it still has its data. Before, they took a long wait for "all is well", and
+  could restart an app whose data was gone.
+- The page Backups starts that reading once for each app, however often you load the page, and waits
+  three seconds at most for all apps together. If Android ends it half-way, the page no longer says "its
+  data is gone". It begins anew when you load the page again.
+- **The data folder is away,** because the card is out or the folder was renamed: a question to the
+  Assistant or to an AI program no longer makes a new folder in its place. The answer to "What is
+  wrong?" names the missing folder, also when the alerts are off.
+- MCP over the internet: a wrong key with letters such as "ü" is refused like every other wrong key. It
+  got an error 500 before.
+
 ## [1.3.0] - 2026-12-31
 
 You can ask your server what is wrong, in the panel, and it can look after itself while you sleep.
