@@ -329,6 +329,63 @@ def test_an_app_that_has_lost_its_data_is_left_alone(app, monkeypatch):
     M.pocket_restart_service("memos")            # it has never run: that is no loss
 
 
+def test_while_nobody_knows_it_the_app_is_left_alone(app, monkeypatch):
+    """A backup from v1.1.1 has no note, and on a slow card it takes longer to look into it than an assistant waits. "Not lost", said the
+    server then, and restarted an app whose data was gone. The look goes on, and the next question gets its answer."""
+    monkeypatch.setattr(M, "_LOOKING", {})
+    monkeypatch.setattr(M, "LOOK_S", 0.2)
+    monkeypatch.setattr(M, "_supervised_services", lambda: {"memos"})
+    monkeypatch.setattr(M, "_installed", lambda: ({"memos": ("notes", ("memos",), None)}, {}))
+    monkeypatch.setattr(M, "_updates", lambda apps: ([("memos", "0.1.0", "0.2.0")], []))
+    script(app, "ops/restart.sh", 'echo restarted >> "$HOME/restarts"\n')
+    real, slow = shutil.which("zstd"), app.home / "slow/zstd"
+    slow.parent.mkdir()
+    slow.write_text(f'#!/bin/bash\nsleep 2; exec "{real}" "$@"\n')
+    slow.chmod(0o755)
+    folder = app.backups / "apps"
+    folder.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["tar", "--zstd", "-cf", str(folder / "memos-2026-01-01T04-00Z.tar.zst"), "-C", str(app.home / ".pocket/memos"), "."], check=True)
+    monkeypatch.setenv("PATH", f"{slow.parent}:{app.env['PATH']}")
+    (app.home / ".pocket/memos/memos_prod.db").unlink()
+    for tool, words in ((M.pocket_restart_service, "was not restarted"), (M.pocket_update_app, "was not updated")):
+        with pytest.raises(RuntimeError, match=f"{words}. Nobody knows yet whether Memos still has its data.*Ask again in a few minutes"):
+            tool("memos")
+    with pytest.raises(RuntimeError, match="Nobody knows yet which apps have data"):
+        M.pocket_backup_app("memos")
+    doc = json.loads(M.pocket_backups_list())
+    assert "lost_their_data" not in doc and "being looked into" in doc["not_known_yet"]
+    monkeypatch.setattr(M, "LOOK_S", 20)
+    with pytest.raises(RuntimeError, match="Memos has lost its data"):
+        M.pocket_restart_service("memos")
+    assert json.loads(M.pocket_backups_list())["lost_their_data"] == ["memos"] and not (app.home / "restarts").exists()
+
+
+def test_the_data_folder_is_away_and_nothing_takes_its_place(box, monkeypatch):
+    """One question to an assistant made a folder logs/ where the old one had been, and "mv old data" then put the old one inside."""
+    data = box.home / "the-card/data"
+    for k, v in {"DATA_DIR": data, "LOGS": data / "logs", "STATE": data / "state", "AUDIT_LOG": data / "logs/admin-audit.log"}.items():
+        monkeypatch.setattr(M, k, str(v))
+    monkeypatch.setattr(M, "_data_dir_wrong", lambda: "DATA_DIR is not there.", raising=False)
+    monkeypatch.setattr(M, "_installed", lambda: ({}, {}))
+    answer = json.loads(M.pocket_problems())
+    assert not data.parent.exists(), "the folder was made anew"
+    assert answer["problems"][0]["where"] == "card" and "not there" in answer["problems"][0]["problem"]
+    with pytest.raises(FileNotFoundError, match="is not there"):
+        M.pocket_backup_db()
+    assert M._launch_ops("sites/site-deploy.sh", "x") is None
+    assert not data.parent.exists()
+
+
+def test_why_the_data_folder_is_the_wrong_one_is_asked_of_the_shell(box):
+    assert M._data_dir_wrong() == ""
+    db = box.root / "var/lib/conduwuit/db"
+    db.mkdir(parents=True, exist_ok=True)
+    (db / "CURRENT").write_text("x")
+    away = box.home / "gone"
+    box.dotenv(f"DATA_DIR={away}\nPOCKET_STATE_DIR={away}/state\nBACKUP_DIR={away}/backups\n")
+    assert "is not there. Is the memory card loose" in M._data_dir_wrong()
+
+
 def test_a_lost_app_has_the_name_that_it_has_everywhere(box):
     """"FreshRSS keeps crashing. Freshrss has lost its data", in one answer."""
     for app_, name in (("freshrss", "FreshRSS"), ("snappymail", "SnappyMail"), ("memos", "Memos")):

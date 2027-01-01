@@ -56,5 +56,6 @@ def test_a_client_on_the_internet_gets_an_answer(web):
 def test_nobody_else_gets_one(web):
     assert web("mcp.example.org", key="wrong")[0] == 401
     assert web("mcp.example.org", key="")[0] == 401
+    assert web("mcp.example.org", key="schl\u00fcssel")[0] == 401        # letters outside ASCII gave 500
     assert web("evil.example.net")[0] == 421
     assert web("mcp.example.org", Origin="https://evil.example.net")[0] == 403

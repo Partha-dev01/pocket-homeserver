@@ -4,6 +4,7 @@ The real backup, rotation, proof, restore and alert scripts. Up to v1.1.1 such a
 after BACKUP_KEEP_APPS more backups no archive with the data was left.
 """
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -697,6 +698,68 @@ def test_the_page_does_not_wait_for_a_slow_card(server, see, without_notes, monk
     assert answer == "Not known yet." and "Vaultwarden: no data here. Whether there is any in the backups" in points and "being looked into" in text
     monkeypatch.setattr(A, "BACKUP_LOOK_S", 30)
     assert see()[0] == ("Not everything." if lost else "Yes.")
+
+
+def slow_zstd(server, monkeypatch, seconds):
+    """A card that needs this long for each archive. Every archive that is opened leaves a line in zstd.log."""
+    real, log = shutil.which("zstd"), server.tmp / "zstd.log"
+    f = server.tmp / "slow/zstd"
+    f.parent.mkdir(exist_ok=True)
+    f.write_text(f'#!/bin/bash\necho x >> "{log}"; sleep {seconds}; exec "{real}" "$@"\n')
+    f.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{f.parent}:{os.environ['PATH']}")
+    return lambda: len(log.read_text().splitlines()) if log.exists() else 0
+
+
+def test_a_page_that_is_loaded_again_and_again_starts_one_look(server, see, without_notes, monkeypatch):
+    """Each note that was written made it another question, and so another look: 7 archives were opened 28 times, side by side."""
+    d = server.home / ".pocket/vaultwarden"
+    (d / "attachments").mkdir(parents=True)
+    for day in range(1, 6):
+        without_notes(day, d)
+    opened = slow_zstd(server, monkeypatch, 0.4)
+    monkeypatch.setattr(A, "BACKUP_LOOK_S", 0.1)
+    for _ in range(60):
+        if see()[0] == "Yes.":
+            break
+        time.sleep(0.1)
+    assert see()[0] == "Yes." and opened() == 5
+
+
+def test_the_page_waits_once_for_all_apps_together(server, see, without_notes, monkeypatch):
+    for app in ("vaultwarden", "memos", "vikunja", "linkding"):
+        d = server.home / ".pocket" / app
+        (d / "x").mkdir(parents=True)
+        without_notes(1, d)
+    slow_zstd(server, monkeypatch, 3)
+    monkeypatch.setattr(A, "BACKUP_LOOK_S", 1)
+    began = time.monotonic()
+    answer, _, text = see()
+    assert answer == "Not known yet." and text.count("being looked into</b>") == 4 and time.monotonic() - began < 3
+
+
+@pytest.mark.parametrize("what", ["the look", "the program that reads"])
+def test_a_look_that_android_ended_says_nothing(server, see, without_notes, monkeypatch, what):
+    """The page said "its data is gone" about an app that never ran, until the panel was started again."""
+    d = server.home / ".pocket/vaultwarden"
+    (d / "attachments").mkdir(parents=True)
+    without_notes(1, d)
+    opened = slow_zstd(server, monkeypatch, 1)
+    monkeypatch.setattr(A, "BACKUP_LOOK_S", 0)
+    assert see()[0] == "Not known yet."
+    who = f"_ {A.SCRIPTS} vaultwarden" if what == "the look" else f"verify-backup.py holds vaultwarden {server.folder}"
+    for _ in range(100):
+        pids = subprocess.run(["pgrep", "-f", who], capture_output=True, text=True).stdout.split()
+        if pids and opened():
+            break
+        time.sleep(0.05)
+    for p in pids:
+        os.kill(int(p), 9)
+    time.sleep(0.3)
+    monkeypatch.setattr(A, "BACKUP_LOOK_S", 30)
+    for _ in range(2):
+        answer, _, text = see()
+        assert answer == "Yes." and "its data is gone" not in text and "no data yet" in text
 
 
 def test_a_copy_from_elsewhere_proves_nothing_about_the_file_here(server):
