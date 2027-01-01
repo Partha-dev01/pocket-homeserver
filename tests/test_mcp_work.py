@@ -283,7 +283,7 @@ def test_a_backup_without_the_data_is_not_listed_like_a_good_one(app):
     assert "memos_prod.db is empty" in rows[0]["without_the_data"] and "without_the_data" not in rows[1]
     text = M.pocket_restore_describe("memos")
     assert text.startswith("Newest backup of memos that has its data: apps/memos-2026-01-01T04-00Z.tar.zst") and "a newer one is without it" in text
-    saved(app, "2026-01-02T04-00Z", "broken\tthe archive can't be read to its end")
+    saved(app, "2026-01-02T04-00Z", "broken\tit can't be read to its end")
     assert "can't be read to its end" in json.loads(M.pocket_backups_list())["backups"][0]["the_newest_is_damaged"]
     saved(app, "2026-01-02T04-00Z", "yes\tmemos_prod.db is in it (4096 bytes)")
     assert not [k for k in json.loads(M.pocket_backups_list())["backups"][0] if "large" in k], "nobody has noted that it was a loss"
@@ -384,6 +384,26 @@ def test_why_the_data_folder_is_the_wrong_one_is_asked_of_the_shell(box):
     away = box.home / "gone"
     box.dotenv(f"DATA_DIR={away}\nPOCKET_STATE_DIR={away}/state\nBACKUP_DIR={away}/backups\n")
     assert "is not there. Is the memory card loose" in M._data_dir_wrong()
+
+
+def test_a_missing_data_folder_is_named_wherever_the_state_is(box, monkeypatch):
+    """With POCKET_STATE_DIR outside of it the scripts can go on, so they refuse nothing. The owner has to know all the same."""
+    away = box.home / "gone"
+    box.dotenv(f"DATA_DIR={away}\nPOCKET_STATE_DIR={box.home}/state\nBACKUP_DIR={away}/backups\n")
+    monkeypatch.setattr(M, "DATA_DIR", str(away))
+    assert f"DATA_DIR ({away}) is not there" in M._data_dir_wrong()
+    away.mkdir()
+    assert M._data_dir_wrong() == ""
+
+
+def test_an_app_is_not_called_healthy_because_of_an_old_wrong_note(app):
+    """Up to 1.3.0 a good backup could be noted as damaged. If it was the only one, the app was started again although its data was gone."""
+    (app.backups / "apps").mkdir(parents=True, exist_ok=True)
+    subprocess.run(["tar", "--zstd", "-cf", str(app.backups / "apps/memos-2026-01-01T04-00Z.tar.zst"), "-C", str(app.home / ".pocket/memos"), "."], check=True)
+    (app.backups / "apps/memos-2026-01-01T04-00Z.tar.zst.holds").write_text("broken\tthe archive can't be read to its end\n")
+    assert "the_newest_is_damaged" not in json.loads(M.pocket_backups_list())["backups"][0]
+    shutil.rmtree(app.home / ".pocket/memos")
+    assert M._lost("memos").startswith("Memos has lost its data")
 
 
 def test_a_lost_app_has_the_name_that_it_has_everywhere(box):

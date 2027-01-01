@@ -290,6 +290,89 @@ def test_without_a_look_nothing_grows_for_ever(server):
     assert server.days() == [3, 4, 5, 6]
 
 
+OLD_WORDS = "broken\tthe archive can't be read to its end\n"         # what versions up to 1.3.0 wrote, also beside a good one
+
+
+@pytest.mark.parametrize("how", ["kill -9 $$", "kill -15 $$", "exit 137"])
+@pytest.mark.parametrize("times", [1, 99])
+def test_a_program_that_android_ended_says_nothing_about_a_backup(server, without_notes, times, how):
+    """zstd was ended while the only backup with the data was read. It was noted as damaged for ever, and some nights later it was deleted."""
+    db = server.seed()
+    without_notes(1, db.parent)
+    shutil.rmtree(db.parent)
+    server.ended(times=times, how=how)
+    assert "ITS DATA IS GONE" in server.run("backup-apps.sh", "vaultwarden").stderr
+    assert not (server.note(1) or "").startswith("broken") and "the folder of the app was empty or gone" in server.note(1, "keep")
+    (server.bin / "zstd").unlink()
+    server.seed()                                           # the app was started again, and began anew
+    for day in range(2, 6):
+        server.night(day)
+    assert server.days() == [1, 4, 5]
+
+
+def test_a_new_backup_is_not_thrown_away_because_android_ended_its_reader(server):
+    server.seed()
+    server.ended()
+    assert "thrown away" not in server.night(1) and server.days() == [1] and server.note(1) is None
+
+
+def test_a_wrong_note_from_an_older_version_is_looked_at_once_more(server, without_notes):
+    """One of the two was really cut off. The good one is found again, and the other is not read each time anew."""
+    db = server.seed()
+    for day in (1, 2):
+        without_notes(day, db.parent)
+    good, cut = (server.folder / f"vaultwarden-2026-01-0{day}T04-00Z.tar.zst" for day in (1, 2))
+    cut.write_bytes(cut.read_bytes()[:-300])
+    for f in (good, cut):
+        f.with_name(f.name + ".holds").write_text(OLD_WORDS)
+    shutil.rmtree(db.parent)
+    opened = server.ended(times=0)
+    for _ in range(3):
+        server.run("backup-apps.sh", "vaultwarden")
+    assert server.note(1).startswith("yes\tdb.sqlite3 is in it") and server.note(1, "keep")
+    assert server.note(2).startswith("broken\t") and server.note(2) != OLD_WORDS.strip() and not server.note(2, "keep")
+    assert opened() == 2, "each one once"
+
+
+@pytest.mark.parametrize("state", ["good", "cut off", "nobody can say"])
+def test_the_rotation_looks_once_more_before_it_deletes_such_a_one(server, without_notes, state):
+    """The app was started again long ago, and its new backups look healthy. So nobody asks for the old one any more."""
+    db = server.seed()
+    without_notes(1, db.parent)
+    old = server.folder / "vaultwarden-2026-01-01T04-00Z.tar.zst"
+    if state == "cut off":
+        old.write_bytes(old.read_bytes()[:-300])
+    old.with_name(old.name + ".holds").write_text(OLD_WORDS)
+    for day in (2, 3):
+        server.night(day)
+    if state == "nobody can say":
+        server.ended()
+    server.rotate()
+    assert server.days() == ([2, 3] if state == "cut off" else [1, 2, 3])
+    assert bool(server.note(1, "keep")) == (state == "good")
+    (server.bin / "zstd").unlink(missing_ok=True)
+    server.rotate()
+    assert server.days() == ([2, 3] if state == "cut off" else [1, 2, 3]) and bool(server.note(1, "keep")) == (state != "cut off")
+
+
+@pytest.mark.parametrize("lost", [True, False])
+def test_the_page_looks_at_such_a_one_again_too(server, see, without_notes, lost):
+    db = server.seed()
+    if not lost:                                            # an installation that broke off
+        db.unlink()
+        (db.parent / "app.ini").unlink()
+        (db.parent / "attachments").mkdir()
+    without_notes(1, db.parent)
+    shutil.rmtree(db.parent)
+    (server.folder / "vaultwarden-2026-01-01T04-00Z.tar.zst.holds").write_text(OLD_WORDS)
+    answer, _, text = see()
+    row = re.sub("<[^>]+>", " ", re.search(r'id="bk-vaultwarden".*?</li>|id="bk-vaultwarden".*', text, re.S)[0])
+    if lost:
+        assert answer == "Not everything." and "its data is gone" in row and "has it, and is kept" in row
+    else:
+        assert answer == "Yes." and "no data yet" in row and "its data is gone" not in row
+
+
 def test_without_zstd_nobody_says_that_the_data_is_missing(server):
     server.seed()
     server.night(1)
@@ -738,7 +821,23 @@ def test_the_page_waits_once_for_all_apps_together(server, see, without_notes, m
     assert answer == "Not known yet." and text.count("being looked into</b>") == 4 and time.monotonic() - began < 3
 
 
-@pytest.mark.parametrize("what", ["the look", "the program that reads"])
+def test_the_page_reads_one_archive_after_the_other(server, see, without_notes, monkeypatch):
+    """Of several apps too: side by side they would slow down everything on a phone."""
+    for app in ("vaultwarden", "memos", "vikunja", "linkding"):
+        d = server.home / ".pocket" / app
+        (d / "x").mkdir(parents=True)
+        for day in (1, 2):
+            without_notes(day, d)
+    real, busy, log = shutil.which("zstd"), server.tmp / "reading", server.tmp / "side-by-side"
+    f = server.bin / "zstd"
+    f.write_text(f'#!/bin/bash\nmkdir "{busy}" || echo x >> "{log}"\nsleep 0.3; "{real}" "$@"; rc=$?\nrmdir "{busy}"; exit $rc\n')
+    f.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{server.bin}:{os.environ['PATH']}")
+    monkeypatch.setattr(A, "BACKUP_LOOK_S", 30)
+    assert see()[0] == "Yes." and not log.exists()
+
+
+@pytest.mark.parametrize("what", ["the look", "the program that reads", "zstd"])
 def test_a_look_that_android_ended_says_nothing(server, see, without_notes, monkeypatch, what):
     """The page said "its data is gone" about an app that never ran, until the panel was started again."""
     d = server.home / ".pocket/vaultwarden"
@@ -747,7 +846,7 @@ def test_a_look_that_android_ended_says_nothing(server, see, without_notes, monk
     opened = slow_zstd(server, monkeypatch, 1)
     monkeypatch.setattr(A, "BACKUP_LOOK_S", 0)
     assert see()[0] == "Not known yet."
-    who = f"_ {A.SCRIPTS} vaultwarden" if what == "the look" else f"verify-backup.py holds vaultwarden {server.folder}"
+    who = {"the look": f"_ {A.SCRIPTS} vaultwarden", "zstd": f"{server.tmp}/slow/zstd -dcq"}.get(what, f"verify-backup.py holds vaultwarden {server.folder}")
     for _ in range(100):
         pids = subprocess.run(["pgrep", "-f", who], capture_output=True, text=True).stdout.split()
         if pids and opened():

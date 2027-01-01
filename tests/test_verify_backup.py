@@ -9,6 +9,7 @@ import os
 import shutil
 import sqlite3
 import subprocess
+import sys
 import zlib
 
 import pytest
@@ -107,6 +108,19 @@ class Phone:
         assert ok is None or (r.returncode == 0) == ok, r.stderr
         assert not list((self.home / ".pocket").glob(".verify-*"))              # nothing private stays behind
         return r.stderr
+
+    def ended(self, name="zstd", times=99, how="kill -9 $$"):
+        """Android ends this program in the middle of its work, so many times. Returns how often it has read something."""
+        real, log, f = shutil.which(name), self.tmp / f"{name}.log", self.bin / name
+        part = 0 if name == "sha256sum" else 3000
+        f.write_text(f'''#!/bin/bash
+case "{name} $*" in zstd*-d*|sha256sum*) ;; *) exec "{real}" "$@" ;; esac
+echo x >> "{log}"
+[ "$(wc -l < "{log}")" -gt {times} ] || {{ "{real}" "$@" 2>/dev/null | head -c {part}; {how}; }}
+exec "{real}" "$@"
+''')
+        f.chmod(0o755)
+        return lambda: len(log.read_text().splitlines()) if log.exists() else 0
 
     def app(self, name="memos"):
         """An app with a database that was not closed properly: the last row is in the -wal file."""
@@ -613,3 +627,62 @@ def test_a_failed_proof_is_an_alert(phone):
     phone.verify("memos", ok=False)
     phone.run("alerts.sh", "check")
     assert "test of a backup failed: memos" in (phone.tmp / "sent").read_text()
+
+
+# ── Damaged, or only not read to its end? ────────────────────────────────────
+def spoil(arc, what):
+    data = arc.read_bytes()
+    if what == "a name in the middle is wrong":                 # the archive is whole for zstd, and much is left to read after it
+        raw = bytearray(subprocess.run(["zstd", "-dcq", str(arc)], capture_output=True, check=True).stdout)
+        second = raw.index(b"ustar", 600) - 257
+        raw[second:second + 400] = os.urandom(400)
+        subprocess.run(["zstd", "-qf", "-o", str(arc)], input=bytes(raw) + os.urandom(3 << 20), check=True)
+        return
+    arc.write_bytes({"the end is missing": data[:-9], "half is missing": data[:len(data) // 2], "it is empty": b"",
+                     "a byte is wrong": data[:len(data) // 2] + bytes([data[len(data) // 2] ^ 255]) + data[len(data) // 2 + 1:]}[what])
+
+
+DAMAGE = ["the end is missing", "half is missing", "a byte is wrong", "it is empty", "a name in the middle is wrong"]
+
+
+@pytest.mark.parametrize("what", DAMAGE)
+def test_what_is_really_damaged_is_called_damaged(phone, what):
+    def film(d):
+        (d / "attachments").mkdir(exist_ok=True)
+        (d / "attachments/film").write_bytes(os.urandom(1 << 20))
+    arc = phone.archive_of("vaultwarden", film)
+    spoil(arc, what)
+    r = subprocess.run([sys.executable, str(REPO_ROOT / "scripts/ops/verify-backup.py"), "holds", "vaultwarden", str(arc)], capture_output=True, text=True)
+    assert r.returncode == 2 and "can't be read to its end" in r.stdout, r
+    phone.live("vaultwarden")
+    phone.sign(arc)
+    assert "can't be read to its end" in phone.verify("vaultwarden", ok=False)
+    assert arc.with_name(arc.name + ".holds").read_text().startswith("broken\t")
+
+
+@pytest.mark.parametrize("program", ["zstd", "sha256sum"])
+@pytest.mark.parametrize("times", [1, 99])
+def test_the_monthly_test_blames_no_backup_for_a_program_that_android_ended(phone, program, times):
+    """It reads for minutes, and was told "the archive can't be read to its end": a good backup was noted as damaged for ever."""
+    arc = phone.archive_of("vaultwarden")
+    phone.live("vaultwarden")
+    phone.ended(program, times)
+    said = phone.verify("vaultwarden", ok=None)
+    note = arc.with_name(arc.name + ".holds")
+    assert not note.exists() or note.read_text().startswith("yes"), note.read_text()
+    test = json.loads(phone.state.read_text())["restore_test"]["items"]["vaultwarden"]
+    assert test["result"] in ("proven", "not checked") and "checksum is wrong" not in said, said
+    (phone.bin / program).unlink()
+    assert "vaultwarden: proven" in phone.verify("vaultwarden")
+    assert note.read_text().startswith("yes")
+
+
+def test_a_wrong_note_goes_when_the_backup_is_tested_again(phone):
+    """What an owner can do about a note from an older version."""
+    arc = phone.archive_of("vaultwarden")
+    phone.live("vaultwarden")
+    note = arc.with_name(arc.name + ".holds")
+    for words in ("the archive can't be read to its end, or is not one of ours", "the checksum is wrong: the file changed after the backup"):
+        note.write_text(f"broken\t{words}\n")
+        phone.verify(f"--archive={arc}")
+        assert note.read_text().startswith("yes")
