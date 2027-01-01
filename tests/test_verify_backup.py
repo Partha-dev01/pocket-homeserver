@@ -662,8 +662,8 @@ def test_what_is_really_damaged_is_called_damaged(phone, what):
 
 @pytest.mark.parametrize("program", ["zstd", "sha256sum"])
 @pytest.mark.parametrize("times", [1, 99])
-def test_the_monthly_test_blames_no_backup_for_a_program_that_android_ended(phone, program, times):
-    """It reads for minutes, and was told "the archive can't be read to its end": a good backup was noted as damaged for ever."""
+def test_the_test_blames_no_backup_for_a_program_that_android_ended(phone, program, times):
+    """It reads for minutes, and said "the archive can't be read to its end": a good backup was noted as damaged for ever."""
     arc = phone.archive_of("vaultwarden")
     phone.live("vaultwarden")
     phone.ended(program, times)

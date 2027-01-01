@@ -89,6 +89,8 @@ full size.
   to the phone, add `--key=FILE` to the command, and delete the file again.
 - **no data**: not one backup has any data of this app, and its installer never got as far as starting
   it. That is fine if you have never used it. If you have, its data was lost before the first backup.
+- **not checked**: reading it was cut short, for example because Android ended the program. That says
+  nothing about the backup: run the test again.
 - **no space**: it needs room for one unpacked backup plus 300 MB, and says how much.
 
 The full system backup (`rootfs-…`) is not covered. `alerts.sh status` shows when each backup

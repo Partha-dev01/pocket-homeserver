@@ -7,18 +7,42 @@ and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2
 
 ## [Unreleased]
 
+### Update from 1.3.0
+
+If you take this state from `main`, run in Termux or over SSH, in the folder `pocket-homeserver`:
+
+```sh
+git pull
+bash scripts/steps/70-install-admin.sh
+bash scripts/ops/restart.sh adminweb
+```
+
+- **If you use the MCP server,** also run `bash scripts/steps/87-install-mcp.sh`. Your AI client starts a
+  copy of the server, and only this step renews it. Then start the client again. With
+  `MCP_TRANSPORT=http` or `both`, also run `bash scripts/ops/restart.sh mcp`.
+- **If you use the Assistant,** also run `bash scripts/ops/restart.sh assistant`.
+
 ### Repaired
 
-- **Backups from 1.1.1 on a slow memory card.** They have no note yet about what is in them, so each is
-  read once. While that goes on, the Assistant and other AI programs leave the app alone and say that
-  nobody knows yet whether it still has its data. Before, they took a long wait for "all is well", and
-  could restart an app whose data was gone.
+- **A good backup could be noted as damaged for ever,** when Android ended the program that was reading
+  it. This concerned backups from 1.1.1 or older of an app whose data was missing, and the test of a backup.
+  Such a backup was no longer kept for the app, and could be deleted some nights later. Now that note is
+  only made if the backup itself can't be read to its end. A backup that an older version called damaged
+  while the app was without its data is read once more before it is deleted. If the page Backups calls
+  another one damaged and you doubt it, have it tested again, with its path in place of `FILE`:
+  `bash scripts/ops/verify-backup.sh --archive=FILE`. If it is good, the note goes.
+- A new backup is no longer thrown away because Android ended the program that looks into it.
+- **Backups from 1.1.1 on a slow memory card.** They have no note yet about what is in them, so they have
+  to be read first. While that goes on, the Assistant and other AI programs leave the app alone and say
+  that nobody knows yet whether it still has its data. Ask again after some minutes: each question goes
+  on with those that have no note yet. Before, they took a long wait for "all is well", and could
+  restart an app whose data was gone.
 - The page Backups starts that reading once for each app, however often you load the page, and waits
   three seconds at most for all apps together. If Android ends it half-way, the page no longer says "its
   data is gone". It begins anew when you load the page again.
 - **The data folder is away,** because the card is out or the folder was renamed: a question to the
   Assistant or to an AI program no longer makes a new folder in its place. The answer to "What is
-  wrong?" names the missing folder, also when the alerts are off.
+  wrong?" names the missing folder, also when the alerts are off or `POCKET_STATE_DIR` is somewhere else.
 - MCP over the internet: a wrong key with letters such as "ü" is refused like every other wrong key. It
   got an error 500 before.
 

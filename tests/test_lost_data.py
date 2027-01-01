@@ -329,7 +329,7 @@ def test_a_wrong_note_from_an_older_version_is_looked_at_once_more(server, witho
     opened = server.ended(times=0)
     for _ in range(3):
         server.run("backup-apps.sh", "vaultwarden")
-    assert server.note(1).startswith("yes\tdb.sqlite3 is in it") and server.note(1, "keep")
+    assert server.note(1) == "yes" and server.note(1, "keep")
     assert server.note(2).startswith("broken\t") and server.note(2) != OLD_WORDS.strip() and not server.note(2, "keep")
     assert opened() == 2, "each one once"
 
@@ -343,8 +343,10 @@ def test_the_rotation_looks_once_more_before_it_deletes_such_a_one(server, witho
     if state == "cut off":
         old.write_bytes(old.read_bytes()[:-300])
     old.with_name(old.name + ".holds").write_text(OLD_WORDS)
+    server.conf(BACKUP_KEEP_APPS=9)
     for day in (2, 3):
         server.night(day)
+    server.conf(BACKUP_KEEP_APPS=2)
     if state == "nobody can say":
         server.ended()
     server.rotate()
