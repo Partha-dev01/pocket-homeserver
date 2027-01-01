@@ -410,6 +410,13 @@ def _redact(text):
     return out
 
 
+def _folder(path):
+    """Make a folder in DATA_DIR, but never DATA_DIR itself: if it is away, an empty one would take the place of the old one."""
+    if DATA_DIR and path.startswith(DATA_DIR) and not os.path.isdir(DATA_DIR):
+        raise FileNotFoundError(f"DATA_DIR ({DATA_DIR}) is not there")
+    os.makedirs(path, exist_ok=True)
+
+
 # ---------- audit ----------
 def _audit(tool, **kw):
     """Append one JSON audit line for a tools/call, written to the SAME audit file
@@ -432,7 +439,7 @@ def _audit(tool, **kw):
     if clean:
         line["args"] = clean
     try:
-        os.makedirs(LOGS, exist_ok=True)
+        _folder(LOGS)
         with open(AUDIT_LOG, "a") as f:
             f.write(json.dumps(line) + "\n")
     except Exception:
@@ -528,7 +535,7 @@ def _launch_ops(script_name, *args, own_session=True):
     cmd = ["bash", path, *[str(a) for a in args]]
     sink = os.path.join(LOGS, _MCP_ASYNC_LOG)
     try:
-        os.makedirs(LOGS, exist_ok=True)
+        _folder(LOGS)
         with open(sink, "ab", buffering=0) as lf:
             return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=lf, stderr=lf,
                                     start_new_session=own_session, close_fds=True)
@@ -592,8 +599,8 @@ def _start_work(what, script_name, *args, own_session=True):
                 pass
     job, sink = _new_job_id(), os.path.join(LOGS, _MCP_ASYNC_LOG)
     base = os.path.join(STATE, f"mcp-work-{job}")
-    os.makedirs(LOGS, exist_ok=True)
-    os.makedirs(STATE, exist_ok=True)
+    _folder(LOGS)
+    _folder(STATE)
     with open(sink, "ab") as f:
         f.write(f"== {job}: {what}\n".encode())
         work = {"id": job, "what": what, "started": int(time.time()), "from": f.tell()}
@@ -1129,6 +1136,16 @@ _FROM_FILE = {       # what to do about the kinds of problems that only the file
 }
 
 
+def _data_dir_wrong():
+    """Why DATA_DIR is not the folder of this server, in the words of scripts/lib/common.sh, or ''."""
+    try:
+        p = subprocess.run(["bash", "-c", '. "$1/lib/common.sh"; load_env; if data_dir_wrong; then printf "%s" "$DATA_DIR_WRONG"; fi', "_", SCRIPTS],
+                           capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return p.stdout.strip() if p.returncode == 0 else ""
+
+
 def _disk_full():
     """Folders with almost no space left. Databases break first when that happens."""
     full = []
@@ -1154,6 +1171,8 @@ def _problems(apps, answers, tunnel, about=None):
     if panic:
         add("panic", _panic_words(), "tell the owner; nothing here can end it")
     known = [x for x in _health_file().get("problems", []) if isinstance(x, dict) and x.get("kind") in _FROM_FILE]
+    if not any(x["kind"] == "card" for x in known) and (wrong := _data_dir_wrong()):       # the alerts are off, or haven't looked yet
+        add("card", wrong, _FROM_FILE["card"])
     if not any(x["kind"] == "disk" for x in known):
         for words in _disk_full():
             add("storage", words, _FROM_FILE["disk"])
