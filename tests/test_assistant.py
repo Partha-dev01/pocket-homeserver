@@ -7,6 +7,7 @@ happened afterwards: is the service running, what stands in the audit log.
 import http.client
 import json
 import os
+import random
 import re
 import shutil
 import signal
@@ -30,9 +31,15 @@ LEVELS = ["look", "repair", "update"]
 
 
 def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """Not one that the system hands out by itself: until the service starts, a connection of another test can get that."""
+    while True:
+        with socket.socket() as s:
+            port = random.randrange(22000, 32000)
+            try:
+                s.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+            return port
 
 
 def wait(what, limit=30):

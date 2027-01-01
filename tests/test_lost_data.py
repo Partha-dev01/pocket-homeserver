@@ -8,6 +8,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import time
 
 import pytest
 
@@ -82,7 +83,7 @@ def test_the_last_backup_with_the_database_stays(server, damage):
     server.rotate()
     assert "SAVED, BUT WITHOUT ITS DATA: db.sqlite3" in said and "vaultwarden" in said
     assert server.days() == [3, 6, 7]
-    assert server.note(3).startswith("yes") and "2026" in server.note(3, "keep") and server.note(7).startswith("no\tdb.sqlite3")
+    assert server.note(3).startswith("yes") and time.strftime("%Y-", time.gmtime()) in server.note(3, "keep") and server.note(7).startswith("no\tdb.sqlite3")
 
 
 def test_it_stays_when_the_app_begins_anew(server):
