@@ -156,7 +156,7 @@ def test_a_key_that_was_taken_away(store, monkeypatch):
         return re.search(rf'id="bk-{kind}".*?</li>', page("/backups"), re.S)[0]
     monkeypatch.setattr(A.shutil, "which", lambda name: "/bin/age")
     store.data.update({"assistant", "memos"})
-    monkeypatch.setattr(A, "_app_gone", lambda a, mine: a == "vaultwarden")
+    monkeypatch.setattr(A, "_app_gone", lambda a, mine, until=None: a == "vaultwarden")
     chat = store.add("chat", 0)
     for name, days in (("settings", 1), ("assistant", 20), ("memos", 0)):
         store.add(name, days, ".tar.zst.age")

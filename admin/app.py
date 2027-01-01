@@ -4433,8 +4433,9 @@ def _app_switch(app_):
     return _FLAGS.get({"maddy": "email", "snappymail": "email"}.get(app_, app_), "")
 
 
-def _app_gone(app_, mine):
-    """As app_gone there: it has backups and no data any more, and .env doesn't say that it was switched off. None: not known yet."""
+def _app_gone(app_, mine, until=None):
+    """As app_gone there: it has backups and no data any more, and .env doesn't say that it was switched off. None: not known yet.
+    `until`, on time.monotonic(): no longer waited for than that."""
     if _app_has_data(app_) or _switch(_app_switch(app_), "") in ("false", "no", "off", "0"):
         return False
     if any(f["holds"] not in ("", "no", "none") for f in mine):
@@ -4442,33 +4443,38 @@ def _app_gone(app_, mine):
     new = tuple((f["file"], f["size"]) for f in mine if not f["holds"])
     if not new:
         return False
-    gone = _look_into_backups(app_, new)
+    gone = _look_into_backups(app_, new, until)
     for f in mine:
         f["holds"], _, f["why"] = read_file(os.path.join(BACKUP_DIR, "apps", f["file"].removesuffix(".age") + ".holds")).strip().partition("\t")
     return gone
 
 
-_LOOKS, _LOOKS_LOCK = {}, threading.Lock()
+_LOOKS, _LOOKS_LOCK, _LOOK_TURN = {}, threading.Lock(), threading.Lock()
 BACKUP_LOOK_S = 3
 
 
-def _look_into_backups(app_, files):
+def _look_into_backups(app_, files, until=None):
     """app_gone itself, for backups without a note, from v1.1.1 and before: it looks into them and writes the notes, so each is read
-    once. On a memory card that can take minutes. So it goes on by itself, and the page waits only a moment. None: it still looks."""
+    once. On a memory card that can take minutes. So it goes on by itself, one app after the other, and the page waits only a moment.
+    None: it still looks, or Android ended it, and the next page begins anew."""
     def look(this):
         try:
-            p = subprocess.run(["bash", "-c", '. "$1/lib/common.sh"; . "$1/lib/backup.sh"; load_env; if app_gone "$2"; then echo gone; else echo never; fi', "_", SCRIPTS, app_],
-                               capture_output=True, text=True, timeout=1800, stdin=subprocess.DEVNULL)
-            this["gone"] = p.stdout.strip() != "never"      # when in doubt it had data
-        except (OSError, subprocess.SubprocessError):
-            this["gone"] = True
+            with _LOOK_TURN:
+                p = subprocess.run(["bash", "-c", '. "$1/lib/common.sh"; . "$1/lib/backup.sh"; load_env; if app_gone "$2"; then echo gone; else echo never; fi', "_", SCRIPTS, app_],
+                                   capture_output=True, text=True, timeout=1800, stdin=subprocess.DEVNULL)
+            this["gone"] = {"gone": True, "never": False}.get(p.stdout.strip())
+        except subprocess.TimeoutExpired:
+            this["gone"] = True                 # when in doubt it had data
+        except OSError:
+            pass
         this["done"].set()
     with _LOOKS_LOCK:
-        this = _LOOKS.get((app_, files))
-        if not this:
-            this = _LOOKS[app_, files] = {"done": threading.Event(), "gone": None}
+        this = _LOOKS.get(app_)
+        # One look for each app. It writes its notes one by one, so the files without a note are fewer each time somebody asks.
+        if not this or this["done"].is_set() and (this["gone"] is None or this["files"] != files):
+            this = _LOOKS[app_] = {"done": threading.Event(), "gone": None, "files": files}
             threading.Thread(target=look, args=(this,), daemon=True).start()
-    this["done"].wait(BACKUP_LOOK_S)
+    this["done"].wait(BACKUP_LOOK_S if until is None else max(0, until - time.monotonic()))
     return this["gone"]
 
 
@@ -4552,7 +4558,7 @@ _ONLY_ENCRYPTED = ("settings", "assistant")
 def _backup_things(files, cfg):
     """One row for each thing that has a backup or should have one: its archives, what the last test said, what is wrong.
     `bad` is no (fine), warn or down; `say` the words for it."""
-    watch, rows = _watch(), []
+    watch, rows, until = _watch(), [], time.monotonic() + BACKUP_LOOK_S
     apps = _data_apps()
     have = {f["kind"] for f in files}
     kinds = ["chat"] + [k for k in SERVICES if k in apps] + [k for k in apps if k not in SERVICES] + ["settings", "system"]
@@ -4561,7 +4567,7 @@ def _backup_things(files, cfg):
         mine = [f for f in files if f["kind"] == kind and not f["open"]]
         made, test = watch["backups"].get(kind, {}), watch["tests"].get(kind)
         test = mine and _backup_test(mine[0]) or test       # the newest one was deleted: what about the one that is left?
-        gone = kind in apps and _app_gone(kind, mine)
+        gone = kind in apps and _app_gone(kind, mine, until)
         needed = kind in ("chat", "settings") or (kind in apps and (gone is not False or _app_has_data(kind)))
         never = kind in apps and gone is False and not _app_has_data(kind) and all(f["holds"] in ("no", "none") for f in mine)
         if not (mine or needed or made or test or kind == "system"):

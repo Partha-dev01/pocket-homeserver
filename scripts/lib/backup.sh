@@ -149,9 +149,13 @@ holds_of() {
 # 3 no, and there is no trace of a database, 2 the archive can't be read to its end, 4 nobody can say: it is encrypted,
 # or a program is missing for it.
 look_into() {
-  local rc=0
+  local rc _
   case "$2" in *.age) echo "it is encrypted"; return 4 ;; esac
-  python3 "${POCKET_ROOT}/scripts/ops/verify-backup.py" holds "$1" "$2" 2>/dev/null || rc=$?
+  for _ in 1 2; do             # twice if Android ended it: that says nothing about the archive
+    rc=0
+    python3 "${POCKET_ROOT}/scripts/ops/verify-backup.py" holds "$1" "$2" 2>/dev/null || rc=$?
+    [ "$rc" -ge 128 ] || break
+  done
   case "$rc" in 0|1|2|3) return "$rc" ;; *) return 4 ;; esac
 }
 
